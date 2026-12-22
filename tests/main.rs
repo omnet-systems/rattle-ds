@@ -34,6 +34,7 @@ mod kmp;
 mod knapsack;
 mod lazy_segment_tree;
 mod lcs;
+mod linked_order;
 mod max_subarray;
 mod merge;
 mod merge_sort;
@@ -102,6 +103,7 @@ fn main() {
     support::run("knapsack", &only, knapsack::test);
     support::run("lazy_segment_tree", &only, lazy_segment_tree::test);
     support::run("lcs", &only, lcs::test);
+    support::run("linked_order", &only, linked_order::test);
     support::run("max_subarray", &only, max_subarray::test);
     support::run("merge", &only, merge::test);
     support::run("merge_sort", &only, merge_sort::test);

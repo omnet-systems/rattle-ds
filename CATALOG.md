@@ -1,6 +1,6 @@
 # Catalog
 
-67 modules with 303 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+68 modules with 314 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -107,4 +107,5 @@
 | [`act`](src/act.rt) | Changes that apply to a whole range at once, for `lazy_segment_tree`. |  |
 | [`combine`](src/combine.rt) | Ways to combine two values into one, for the structures that answer questions about ranges. | `one` |
 | [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter` and `count_min`. | `hash_number`, `hash_bytes`, `place` |
+| [`linked_order`](src/linked_order.rt) | An order of numbers below a size, where one can be taken out of the middle or moved to the front in constant time: what an `lru_cache` keeps its slots in, or the turns of the tasks of a scheduler. | `new`, `len`, `is_empty`, `size`, `contains`, `front`, `back`, `after`, `push_front`, `remove`, `move_to_front` |
 | [`tree_list`](src/tree_list.rt) | A list in which items can be put in and taken out anywhere, all fast: for a text being edited, a playlist, or a queue in which some may jump ahead. | `new`, `len`, `is_empty`, `get`, `get_mut`, `insert`, `push`, `remove`, `clear` |

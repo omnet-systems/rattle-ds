@@ -2731,6 +2731,81 @@ The place of a hash in table number `table`, where each table has `size` places.
     ensures is { result ≡ place_of hash table size }
     ensures inside { 0 < size → result < size }
 
+## rattle_ds::linked_order
+
+An order of numbers below a size, where one can be taken out of the middle or moved to the front in
+constant time: what an `lru_cache` keeps its slots in, or the turns of the tasks of a scheduler.
+
+It is a doubly linked list with no allocation for each item: the numbers are the places of things that
+you keep in a list of your own. Every function takes constant time, but `new`.
+
+```
+let mut turns = LinkedOrder::new(4).unwrap();      // for the numbers 0 to 3
+turns.push_front(2);                               // 2
+turns.push_front(0);                               // 0 2
+turns.push_front(3);                               // 3 0 2
+turns.move_to_front(0);                            // true: 0 3 2
+turns.remove(3);                                   // true: 0 2
+turns.back();                                      // Some(2)
+turns.after(0);                                    // Some(2)
+```
+
+pub struct LinkedOrder
+The number after and the number before each one. One that isn't in the order is after itself.
+
+LinkedOrder: pub fn new(size: usize) -> Option<LinkedOrder>
+An order that has room for the numbers below `size`, and none of them yet. It is `None` only if `size` is `usize::MAX`.
+    ensures made { (it : Order) → result ≡ Some it → (it.items ≡ []) × (it.size ≡ size) }
+    ensures refused { result ≡ None → size + 1 ≡ 2 ^ usize_bits }
+
+LinkedOrder: pub fn len(&self) -> usize
+How many numbers are in the order.
+    ensures { result ≡ length self.now.items }
+
+LinkedOrder: pub fn is_empty(&self) -> bool
+Whether there are none.
+    ensures { result ≡ eqb (length self.now.items) 0 }
+
+LinkedOrder: pub fn size(&self) -> usize
+Only numbers below this can be put in.
+    ensures { result ≡ self.now.size }
+
+LinkedOrder: pub fn contains(&self, i: usize) -> bool
+Whether `i` is in the order.
+    ensures { result ≡ holds i self.now.items }
+
+LinkedOrder: pub fn front(&self) -> Option<usize>
+The first number.
+    ensures { result ≡ item_at self.now.items 0 }
+
+LinkedOrder: pub fn back(&self) -> Option<usize>
+The last number.
+    ensures { result ≡ item_at self.now.items (length self.now.items - 1) }
+
+LinkedOrder: pub fn after(&self, i: usize) -> Option<usize>
+The number right after `i`. It is `None` if `i` is the last, or isn't in the order.
+    ensures { result ≡ after_of i self.now.items }
+
+LinkedOrder: pub fn push_front(&mut self, i: usize) -> bool
+Puts `i` before all the others. It is false, and nothing changes, if `i` is in the order already or isn't below the size.
+    ensures fits { result ≡ (ltb i self.old.size && not (holds i self.old.items)) }
+    ensures items { self.new.items ≡ cond result (i ∷ self.old.items) self.old.items }
+    ensures size { self.new.size ≡ self.old.size }
+
+LinkedOrder: pub fn remove(&mut self, i: usize) -> bool
+Takes `i` out. It is true if it was in the order.
+    ensures there { result ≡ holds i self.old.items }
+    ensures items { self.new.items ≡ without i self.old.items }
+    ensures gone { holds i self.new.items ≡ false }
+    ensures below { result ≡ true → i < self.old.size }
+    ensures size { self.new.size ≡ self.old.size }
+
+LinkedOrder: pub fn move_to_front(&mut self, i: usize) -> bool
+Moves `i` before all the others. It is false, and nothing changes, if it isn't in the order.
+    ensures there { result ≡ holds i self.old.items }
+    ensures items { self.new.items ≡ cond result (i ∷ without i self.old.items) self.old.items }
+    ensures size { self.new.size ≡ self.old.size }
+
 ## rattle_ds::tree_list
 
 A list in which items can be put in and taken out anywhere, all fast: for a text being edited, a

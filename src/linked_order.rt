@@ -1,0 +1,212 @@
+//! An order of numbers below a size, where one can be taken out of the middle or moved to the front in
+//! constant time: what an `lru_cache` keeps its slots in, or the turns of the tasks of a scheduler.
+//!
+//! It is a doubly linked list with no allocation for each item: the numbers are the places of things that
+//! you keep in a list of your own. Every function takes constant time, but `new`.
+//!
+//! ```
+//! let mut turns = LinkedOrder::new(4).unwrap();      // for the numbers 0 to 3
+//! turns.push_front(2);                               // 2
+//! turns.push_front(0);                               // 0 2
+//! turns.push_front(3);                               // 3 0 2
+//! turns.move_to_front(0);                            // true: 0 3 2
+//! turns.remove(3);                                   // true: 0 2
+//! turns.back();                                      // Some(2)
+//! turns.after(0);                                    // Some(2)
+//! ```
+
+use core::marker::Model;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.LinkedOrder use Order, Ring, Within, after_of, holds, walked, without };
+ghost { from native.List use get_elem? as item_at };
+
+/// The number after and the number before each one. One that isn't in the order is after itself.
+#[derive(Drop)]
+pub struct LinkedOrder {
+    next: Vec<usize>,
+    prev: Vec<usize>,
+    size: usize,
+    count: usize,
+    ghost length: { length next ≡ size + 1 },
+    ghost within: { Within next prev },
+    ghost ring: { Ring next prev size (walked next size count) },
+}
+
+impl Model for LinkedOrder {
+    ghost Value = { Order };
+    ghost LinkedOrder = { λ next prev size count. record { items = walked next size count; size = size } };
+}
+
+impl LinkedOrder {
+    /// An order that has room for the numbers below `size`, and none of them yet. It is `None` only if
+    /// `size` is `usize::MAX`.
+    pub fn new(size: usize) -> Option<LinkedOrder>
+        ensures made { (it : Order) → result ≡ Some it → (it.items ≡ []) × (it.size ≡ size) }
+        ensures refused { result ≡ None → size + 1 ≡ 2 ^ usize_bits }
+    {
+        if size == usize::MAX {
+            return None;
+        }
+        let mut next = Vec::with_capacity(size + 1);
+        let mut prev = Vec::with_capacity(size + 1);
+        for i in 0..size + 1 {
+            next.push(i);
+            prev.push(i);
+        }
+        Some(LinkedOrder { next, prev, size, count: 0 })
+    }
+
+    /// How many numbers are in the order.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.items }
+    {
+        self.count
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.items) 0 }
+    {
+        self.count == 0
+    }
+
+    /// Only numbers below this can be put in.
+    pub fn size(&self) -> usize
+        ensures { result ≡ self.now.size }
+    {
+        self.size
+    }
+
+    /// Whether `i` is in the order.
+    pub fn contains(&self, i: usize) -> bool
+        ensures { result ≡ holds i self.now.items }
+    {
+        if i >= self.size {
+            return false;
+        }
+        self.next.as_slice()[i] != i
+    }
+
+    /// The first number.
+    pub fn front(&self) -> Option<usize>
+        ensures { result ≡ item_at self.now.items 0 }
+    {
+        let first = self.next.as_slice()[self.size];
+        if first == self.size {
+            return None;
+        }
+        Some(first)
+    }
+
+    /// The last number.
+    pub fn back(&self) -> Option<usize>
+        ensures { result ≡ item_at self.now.items (length self.now.items - 1) }
+    {
+        let last = self.prev.as_slice()[self.size];
+        if last == self.size {
+            return None;
+        }
+        Some(last)
+    }
+
+    /// The number right after `i`. It is `None` if `i` is the last, or isn't in the order.
+    pub fn after(&self, i: usize) -> Option<usize>
+        ensures { result ≡ after_of i self.now.items }
+    {
+        if i >= self.size {
+            return None;
+        }
+        let next = self.next.as_slice()[i];
+        if next == i || next == self.size {
+            return None;
+        }
+        Some(next)
+    }
+
+    /// Puts `i` before all the others. It is false, and nothing changes, if `i` is in the order already or
+    /// isn't below the size.
+    pub fn push_front(&mut self, i: usize) -> bool
+        ensures fits { result ≡ (ltb i self.old.size && not (holds i self.old.items)) }
+        ensures items { self.new.items ≡ cond result (i ∷ self.old.items) self.old.items }
+        ensures size { self.new.size ≡ self.old.size }
+    {
+        if i >= self.size {
+            return false;
+        }
+        if self.next.as_slice()[i] != i {
+            return false;
+        }
+        link(self.next.as_mut_slice(), self.prev.as_mut_slice(), self.size, i);
+        self.count += 1;
+        true
+    }
+
+    /// Takes `i` out. It is true if it was in the order.
+    pub fn remove(&mut self, i: usize) -> bool
+        ensures there { result ≡ holds i self.old.items }
+        ensures items { self.new.items ≡ without i self.old.items }
+        ensures gone { holds i self.new.items ≡ false }
+        ensures below { result ≡ true → i < self.old.size }
+        ensures size { self.new.size ≡ self.old.size }
+    {
+        if i >= self.size {
+            return false;
+        }
+        if self.next.as_slice()[i] == i {
+            return false;
+        }
+        unlink(self.next.as_mut_slice(), self.prev.as_mut_slice(), i);
+        self.count -= 1;
+        true
+    }
+
+    /// Moves `i` before all the others. It is false, and nothing changes, if it isn't in the order.
+    pub fn move_to_front(&mut self, i: usize) -> bool
+        ensures there { result ≡ holds i self.old.items }
+        ensures items { self.new.items ≡ cond result (i ∷ without i self.old.items) self.old.items }
+        ensures size { self.new.size ≡ self.old.size }
+    {
+        if !self.remove(i) {
+            return false;
+        }
+        self.push_front(i)
+    }
+}
+
+/// Puts `i` right after the end mark `size`.
+fn link(next: &mut [usize], prev: &mut [usize], size: usize, i: usize)
+    requires within { Within next.old prev.old }
+    requires size { size < length next.old }
+    requires i { i < size }
+    ensures length { length next.new ≡ length next.old }
+    ensures within { Within next.new prev.new }
+    ensures ring {
+        (items : List ℕ) → Ring next.old prev.old size items → holds i items ≡ false
+            → Ring next.new prev.new size (i ∷ items)
+    }
+{
+    let first = next[size];
+    next[size] = i;
+    next[i] = first;
+    prev[i] = size;
+    prev[first] = i;
+}
+
+/// Joins what is before `i` with what is after it, and makes `i` be after itself.
+fn unlink(next: &mut [usize], prev: &mut [usize], i: usize)
+    requires within { Within next.old prev.old }
+    requires i { i < length next.old }
+    ensures length { length next.new ≡ length next.old }
+    ensures within { Within next.new prev.new }
+    ensures ring {
+        (size : ℕ) (items : List ℕ) → Ring next.old prev.old size items → i < size → holds i items ≡ true
+            → Ring next.new prev.new size (without i items)
+    }
+{
+    let after = next[i];
+    let before = prev[i];
+    next[before] = after;
+    prev[after] = before;
+    next[i] = i;
+}

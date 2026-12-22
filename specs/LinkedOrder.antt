@@ -1,0 +1,57 @@
+-- An order of numbers that is kept as links: each number has the next one and the one before it. The
+-- number `size` stands for the end: what is after it is the first, and what is before it is the last.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, length, ℕ, ◌<◌, ◌∷◌, ◌||◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?, get_or
+
+pub record Order : Type 0 where
+  pub items : List ℕ
+  pub size : ℕ
+
+abbrev pub holds : ℕ → List ℕ → Bool
+holds _ [] = false
+holds x (y ∷ rest) = eqb x y || holds x rest
+
+abbrev pub without : ℕ → List ℕ → List ℕ
+without _ [] = []
+without x (y ∷ rest) = cond (eqb x y) rest (y ∷ without x rest)
+
+-- What is right after `x`.
+abbrev pub after_of : ℕ → List ℕ → Option ℕ
+after_of _ [] = None
+after_of x (y ∷ rest) = cond (eqb x y) (get_elem? rest 0) (after_of x rest)
+
+abbrev pub Distinct : List ℕ → Type 0
+Distinct [] = Unit {0}
+Distinct (x ∷ rest) = (holds x rest ≡ false) × Distinct rest
+
+abbrev pub AllBelow : ℕ → List ℕ → Type 0
+AllBelow _ [] = Unit {0}
+AllBelow size (x ∷ rest) = (x < size) × AllBelow size rest
+
+-- `b` is right after `a`.
+pub record Hop (next prev : List ℕ) (a b : ℕ) : Type 0 where
+  pub to : get_elem? next a ≡ Some b
+  pub back : get_elem? prev b ≡ Some a
+
+-- The links go from `a` through the items to `b`.
+abbrev pub Chain : (next prev : List ℕ) → ℕ → List ℕ → ℕ → Type 0
+Chain next prev a [] b = Hop next prev a b
+Chain next prev a (x ∷ rest) b = Hop next prev a x × Chain next prev x rest b
+
+pub record Ring (next prev : List ℕ) (size : ℕ) (items : List ℕ) : Type 0 where
+  pub chain : Chain next prev size items size
+  pub below : AllBelow size items
+  pub distinct : Distinct items
+  pub absent : (i : ℕ) → i < size → holds i items ≡ false → get_elem? next i ≡ Some i
+
+-- Every link is to a place that is there.
+pub record Within (next prev : List ℕ) : Type 0 where
+  pub same : length prev ≡ length next
+  pub next_in : (i link : ℕ) → get_elem? next i ≡ Some link → link < length next
+  pub prev_in : (i link : ℕ) → get_elem? prev i ≡ Some link → link < length next
+
+-- The first `count` numbers after `at`.
+abbrev pub walked : (next : List ℕ) → (at count : ℕ) → List ℕ
+walked _ _ zero = []
+walked next at (suc count) = get_or next at 0 ∷ walked next (get_or next at 0) count
