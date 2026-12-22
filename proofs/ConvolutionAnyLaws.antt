@@ -1,0 +1,100 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.rattle_ds.crate.proofs.SlabLaws use value_at
+from Rattle.rattle_ds.crate.proofs.TotalsLaws use total_add, total_joined, total_mod, total_none, total_same, total_scale, times_same
+from Rattle.rattle_ds.specs.Convolution use convolved
+from Rattle.rattle_ds.specs.ConvolutionAny use Halves
+from Rattle.rattle_ds.specs.Totals use total
+from native.List use get_elem?, get_or, get_or-eq_default
+from native.Nat use add-mul, mod-eq_of_lt, mod-lt, mul-add, mul-le-mul, mul_assoc, mul_comm, suc-mul
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev P : ℕ
+P = 18446744069414584321
+
+at_most : (n c : ℕ) (f : ℕ → ℕ) → ((i : ℕ) → f i ≤ c) → total n f ≤ n * c
+at_most zero c f small = omega
+at_most (suc n) c f small = let a = at_most n c f small in let b = small n in let e = suc-mul n c in omega only (a, b, e)
+
+-- Only the first `count` are more than 0.
+few : (n count c : ℕ) (f : ℕ → ℕ) → ((i : ℕ) → f i ≤ c) → ((i : ℕ) → count ≤ i → f i ≡ 0) → total n f ≤ count * c
+few n count c f small none = elim (let e : (n ≤ count) ⊎ (count ≤ n) = omega in e) [
+    inl less ↦ (let a = at_most n c f small in let b = mul-le-mul less (let e : c ≤ c = omega in e) in omega only (a, b))
+  | inr more ↦ (let e : count + (n - count) ≡ n = omega only (more) in
+      let split = ap (λ n. total n f) (sym e) ∙ total_joined count (n - count) f in
+      let rest = total_none (n - count) (λ i. f (count + i)) (λ i less. none (count + i) omega) in let a = at_most count c f small in omega only (split, rest, a)) ]
+
+-- Sums of products of halves are exact.
+exact : (a b : List ℕ) → length a ≤ 2147483648 → ((i : ℕ) → get_or a i 0 < 65536) → ((i : ℕ) → get_or b i 0 < 65536) → (l : ℕ) → convolved a b l % P ≡ convolved a b l
+exact a b short x y l = mod-eq_of_lt (
+  let f : (i : ℕ) → get_or a i 0 * get_or b (l - i) 0 ≤ 65535 * 65535 = λ i. mul-le-mul {n₂ = 65535} {m₂ = 65535} (let e = x i in omega only (e)) (let e = y (l - i) in omega only (e)) in
+  let t = few (l + 1) (length a) (65535 * 65535) (λ i. get_or a i 0 * get_or b (l - i) 0) f (λ i past. ap (λ x. x * get_or b (l - i) 0) (get_or-eq_default a 0 past) ∙ (let e : 0 * get_or b (l - i) 0 ≡ 0 = omega in e)) in
+  let u = mul-le-mul short (let e : 65535 * 65535 ≤ 65535 * 65535 = omega in e) in omega only (t, u))
+
+pub low_small : (items low high : List ℕ) (m : ℕ) → Halves items m low high → (i : ℕ) → get_or low i 0 < 65536
+low_small items low high m h i = let e = h.lows i in omega only (e)
+
+pub high_small : (items low high : List ℕ) (m : ℕ) → 0 < m → m < 4294967296 → Halves items m low high → (i : ℕ) → get_or high i 0 < 65536
+high_small items low high m some small h i = let e = h.highs i in let b = mod-lt (get_or items i 0) some in omega only (e, b, small)
+
+whole : (items low high : List ℕ) (m : ℕ) → Halves items m low high → (i : ℕ) → get_or low i 0 + 65536 * get_or high i 0 ≡ get_or items i 0 % m
+whole items low high m h i = let a = h.lows i in let b = h.highs i in omega only (a, b)
+
+mod _ (a b al ah bl bh : List ℕ) (m : ℕ) (some : 0 < m) (small : m < 4294967296) (short : length a ≤ 2147483648) (ha : Halves a m al ah) (hb : Halves b m bl bh) where
+  opened : (x y z w : ℕ) → (x + 65536 * y) * (z + 65536 * w) ≡ (x * z + 65536 * (x * w + y * z)) + 4294967296 * (y * w)
+  opened x y z w =
+    let e = add-mul x (65536 * y) (z + 65536 * w) in let f = mul-add x z (65536 * w) in let g = mul-add (65536 * y) z (65536 * w) in
+    let h : x * (65536 * w) ≡ 65536 * (x * w) = grind only (mul_assoc, mul_comm) in let i = mul_assoc 65536 y z in
+    let j : 65536 * y * (65536 * w) ≡ 65536 * (65536 * (y * w)) = grind only (mul_assoc, mul_comm) in omega only (e, f, g, h, i, j)
+
+  in_halves : (l : ℕ) → total (l + 1) (λ i. (get_or al i 0 + 65536 * get_or ah i 0) * (get_or bl (l - i) 0 + 65536 * get_or bh (l - i) 0))
+      ≡ (convolved al bl l + 65536 * (convolved al bh l + convolved ah bl l)) + 4294967296 * convolved ah bh l
+  in_halves l =
+    let n = l + 1 in let x = λ (i : ℕ). get_or al i 0 in let y = λ (i : ℕ). get_or ah i 0 in let z = λ (i : ℕ). get_or bl (l - i) 0 in let w = λ (i : ℕ). get_or bh (l - i) 0 in
+    total_same n _ (λ i. (x i * z i + 65536 * (x i * w i + y i * z i)) + 4294967296 * (y i * w i)) (λ i _. opened (x i) (y i) (z i) (w i))
+      ∙ total_add n (λ i. x i * z i + 65536 * (x i * w i + y i * z i)) (λ i. 4294967296 * (y i * w i))
+      ∙ ap (λ s. s + total n (λ i. 4294967296 * (y i * w i))) (total_add n (λ i. x i * z i) (λ i. 65536 * (x i * w i + y i * z i))
+          ∙ ap (λ s. convolved al bl l + s) (total_scale n 65536 (λ i. x i * w i + y i * z i) ∙ ap (λ s. 65536 * s) (total_add n (λ i. x i * w i) (λ i. y i * z i))))
+      ∙ ap (λ s. (convolved al bl l + 65536 * (convolved al bh l + convolved ah bl l)) + s) (total_scale n 4294967296 (λ i. y i * w i))
+
+  pub put_together : (l p q r s : ℕ) → p ≡ convolved al bl l % P → q ≡ convolved al bh l % P → r ≡ convolved ah bl l % P → s ≡ convolved ah bh l % P
+      → (p + (q + r) * 65536 + s * 4294967296) % m ≡ convolved a b l % m
+  put_together l p q r s p_is q_is r_is s_is =
+    let sa : length al ≤ 2147483648 = let e = ha.low_long in omega only (e, short) in let sh : length ah ≤ 2147483648 = let e = ha.high_long in omega only (e, short) in
+    let xl = low_small a al ah m ha in let xh = high_small a al ah m some small ha in let yl = low_small b bl bh m hb in let yh = high_small b bl bh m some small hb in
+    let e0 = p_is ∙ exact al bl sa xl yl l in let e1 = q_is ∙ exact al bh sa xl yh l in let e2 = r_is ∙ exact ah bl sh xh yl l in let e3 = s_is ∙ exact ah bh sh xh yh l in
+    let h = in_halves l in
+    let same : p + (q + r) * 65536 + s * 4294967296 ≡ total (l + 1) (λ i. (get_or al i 0 + 65536 * get_or ah i 0) * (get_or bl (l - i) 0 + 65536 * get_or bh (l - i) 0)) = omega only (e0, e1, e2, e3, h) in
+    ap (λ n. n % m) same ∙ total_mod (l + 1) m _ (λ i. get_or a i 0 * get_or b (l - i) 0) (λ i _.
+      times_same (get_or al i 0 + 65536 * get_or ah i 0) (get_or a i 0) (get_or bl (l - i) 0 + 65536 * get_or bh (l - i) 0) (get_or b (l - i) 0) m (part a al ah ha i) (part b bl bh hb (l - i)))
+    where
+      part : (items low high : List ℕ) → Halves items m low high → (i : ℕ) → (get_or low i 0 + 65536 * get_or high i 0) % m ≡ get_or items i 0 % m
+      part items low high h i = ap (λ n. n % m) (whole items low high m h i) ∙ mod-eq_of_lt (mod-lt (get_or items i 0) some)
+
+pub get_front : (l : List ℕ) (x k : ℕ) → k < length l → get_or (l ++ [ x ]) k 0 ≡ get_or l k 0
+get_front [] x k less = absurd (omega only (less))
+get_front (y ∷ l) x zero less = refl
+get_front (y ∷ l) x (suc k) less = get_front l x k (omega only (less))
+
+pub get_end : (l : List ℕ) (x : ℕ) → get_or (l ++ [ x ]) (length l) 0 ≡ x
+get_end [] x = refl
+get_end (y ∷ l) x = get_end l x
+
+-- One more item that is as it should be.
+pub grows : (l : List ℕ) (x n : ℕ) (f : ℕ → ℕ) → length l ≡ n → x ≡ f n → ((k : ℕ) → k < n → get_or l k 0 ≡ f k) → (k : ℕ) → k < n + 1 → get_or (l ++ [ x ]) k 0 ≡ f k
+grows l x n f long is all k less = elim (let c : (k < n) ⊎ (k ≡ n) = omega only (less) in c) [
+    inl front ↦ get_front l x k (omega only (front, long)) ∙ all k front
+  | inr last ↦ ap (get_or (l ++ [ x ]) k) refl ∙ ap (λ k. get_or (l ++ [ x ]) k 0) (last ∙ sym long) ∙ get_end l x ∙ is ∙ ap f (sym last) ]
+
+pub beyond : (items low : List ℕ) (g : ℕ → ℕ) → g 0 ≡ 0 → length low ≡ length items → ((k : ℕ) → k < length low → get_or low k 0 ≡ g (get_or items k 0)) → (k : ℕ) → get_or low k 0 ≡ g (get_or items k 0)
+beyond items low g zero_is long all k = elim (let c : (k < length low) ⊎ (length low ≤ k) = omega in c) [
+    inl inside ↦ all k inside
+  | inr past ↦ get_or-eq_default low 0 past ∙ sym (ap g (get_or-eq_default items 0 (omega only (past, long))) ∙ zero_is) ]
+
+-- An item that was read from a product of two parts.
+pub from_product : (made shown A B a b : List ℕ) (l x : ℕ) → shown ≡ made → A ≡ a → B ≡ b → get_elem? shown l ≡ Some x
+    → ((l : ℕ) → l < length made → get_or made l 0 ≡ convolved A B l % 18446744069414584321) → x ≡ convolved a b l % 18446744069414584321
+from_product made shown A B a b l x same a_is b_is at items =
+  let there = ap (λ m. get_elem? m l) (sym same) ∙ at in
+  sym (value_at made 0 l x there) ∙ items l (at_bound made l there) ∙ ap (λ a. convolved a B l % 18446744069414584321) a_is ∙ ap (λ b. convolved a b l % 18446744069414584321) b_is

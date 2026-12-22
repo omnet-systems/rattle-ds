@@ -1,0 +1,45 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ConvolutionAny ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use length, ℕ, [], ◌%◌, ◌/◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.rattle_ds.crate.proofs.ConvolutionAnyLaws use from_product, grows, put_together
+from Rattle.rattle_ds.crate.proofs.SlabLaws use value_at
+from Rattle.rattle_ds.specs.Convolution use convolved
+from RattleLanguage.Target use address_space
+from native.List use get_or, length-append
+from native.Nat use mod-eq_of_lt
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub convolution_any-halves-loop-i-preserved {𝓁} : needs.convolution_any-halves-loop-i-preserved-goal {𝓁}
+convolution_any-halves-loop-i-preserved known =
+  let i = known.loop-i.i in let inv = known.loop-i.invariant in let items = known.args.items.now in let m = known.args.m in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = mod-eq_of_lt (omega only (known.loop-i-test.is, known.len-3.range)) in
+  let item : known.item.result ≡ get_or items i 0 % m = known.item.is ∙ ap (λ x. x % m) (sym (value_at items 0 i known.element-items.value known.element-items.is)) in
+  let a = known.push.ensures.value in let b = known.push-2.ensures.value in
+  (ap length a ∙ (let n = length-append known.loop-i.low [ known.item.result % 65536 ] in let l = inv.0 in omega only (n, l, next)),
+   ap length b ∙ (let n = length-append known.loop-i.high [ known.item.result / 65536 ] in let l = inv.1 in omega only (n, l, next)),
+   λ k less. ap (λ l. get_or l k 0) a ∙ grows known.loop-i.low (known.item.result % 65536) i (λ k. get_or items k 0 % m % 65536) inv.0 (ap (λ x. x % 65536) item) inv.2 k (omega only (less, next)),
+   λ k less. ap (λ l. get_or l k 0) b ∙ grows known.loop-i.high (known.item.result / 65536) i (λ k. get_or items k 0 % m / 65536) inv.1 (ap (λ x. x / 65536) item) inv.3 k (omega only (less, next)))
+
+pub convolution_any-multiply_modulo-loop-l-preserved {𝓁} : needs.convolution_any-multiply_modulo-loop-l-preserved-goal {𝓁}
+convolution_any-multiply_modulo-loop-l-preserved known =
+  let l = known.loop-l.l in let inv = known.loop-l.invariant in let m = known.m.result in let a = known.args.a.now in let b = known.args.b.now in
+  let al = known.halves-a_low.result.0 in let ah = known.halves-a_low.result.1 in let bl = known.halves-b_low.result.0 in let bh = known.halves-b_low.result.1 in
+  let next : (l + 1) % address_space known.target ≡ l + 1 = mod-eq_of_lt (omega only (known.loop-l-test.is, known.len-3.range)) in
+  let x0 = from_product known.multiply-low.result known.deref.result.now known.as_slice.result.now known.as_slice-2.result.now al bl l known.element-value.value
+    known.deref.ensures.value known.as_slice.ensures.value known.as_slice-2.ensures.value known.element-value.is known.multiply-low.ensures.items in
+  let x1 = from_product known.multiply-one.result known.deref-2.result.now known.as_slice-3.result.now known.as_slice-4.result.now al bh l known.element-value-2.value
+    known.deref-2.ensures.value known.as_slice-3.ensures.value known.as_slice-4.ensures.value known.element-value-2.is known.multiply-one.ensures.items in
+  let x2 = from_product known.multiply-other.result known.deref-3.result.now known.as_slice-5.result.now known.as_slice-6.result.now ah bl l known.element-value-3.value
+    known.deref-3.ensures.value known.as_slice-5.ensures.value known.as_slice-6.ensures.value known.element-value-3.is known.multiply-other.ensures.items in
+  let x3 = from_product known.multiply-high.result known.deref-4.result.now known.as_slice-7.result.now known.as_slice-8.result.now ah bh l known.element-value-4.value
+    known.deref-4.ensures.value known.as_slice-7.ensures.value known.as_slice-8.ensures.value known.element-value-4.is known.multiply-high.ensures.items in
+  let some : 0 < m = omega only (known.if-modulus-eq0.is, known.m.is) in let small : m < 4294967296 = omega only (known.ranges.modulus, known.m.is) in
+  let short : length a ≤ 2147483648 = omega only (known.len.ensures.value, known.if-len-gt2147483648.is) in
+  let one : known.sum.result % m ≡ convolved a b l % m = ap (λ n. n % m) known.sum.is
+    ∙ put_together a b al ah bl bh m some small short known.halves-a_low.ensures.value known.halves-b_low.ensures.value l
+      known.element-value.value known.element-value-2.value known.element-value-3.value known.element-value-4.value x0 x1 x2 x3 in
+  let push = known.push.ensures.value in
+  (ap length push ∙ (let n = length-append known.loop-l.out [ known.sum.result % m ] in let e = inv.0 in omega only (n, e, next)),
+   λ k less. ap (λ l. get_or l k 0) push ∙ grows known.loop-l.out (known.sum.result % m) l (λ k. convolved a b k % m) inv.0 one inv.1 k (omega only (less, next)))

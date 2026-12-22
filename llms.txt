@@ -5859,3 +5859,73 @@ pub fn most_intervals(intervals: &[(u64, u64)]) -> Vec<usize>
 The indices of the most intervals, each a start and an end, of which none starts before the one before it ends. They are in the order of time. An interval that doesn't end after it starts is never taken.  Proved: the intervals follow one another without overlap, and no other choice of that kind has more.
     ensures schedule { IsSchedule intervals.now 0 result }
     ensures most { (other : List ℕ) → IsSchedule intervals.now 0 other → length other ≤ length result }
+
+# More
+
+## rattle_ds::convolution_any
+
+The product of two polynomials modulo any number up to 2^32 - 1, in O(n log n): every sum of products
+`a[0] b[l] + a[1] b[l - 1] + …`, reduced.
+
+Use it when a result is asked for modulo a given number, such as 1,000,000,007, as in counting. If the exact sums
+are less than 2^64 - 2^32 + 1, `convolution` is about four times as fast. It multiplies the halves of
+the numbers, whose sums are small enough to be exact, four times.
+
+```
+multiply_modulo(&[1, 2], &[3, 4], 5)                // Some([3, 0, 3]): 3 + 10x + 8x²
+multiply_modulo(&[u64::MAX], &[2], 1_000_000_007)   // Some([164_688_007])
+multiply_modulo(&[1], &[1], 0)                      // None
+```
+
+pub fn multiply_modulo(a: &[u64], b: &[u64], modulus: u32) -> Option<Vec<u64>>
+The coefficients of the product of `a` and `b`, modulo `modulus`. If one of them is empty, the product is too. It is `None` if `modulus` is 0, or if `a` has more than 2^31 items; `b` can have any number.
+    ensures some {
+        0 < modulus → length a.now ≤ 2147483648 → (made : List ℕ) × (result ≡ Some made) × IsProduct a.now b.now modulus made
+    }
+    ensures none { (modulus ≡ 0) ⊎ (2147483648 < length a.now) → result ≡ None }
+
+## rattle_ds::point_index
+
+Finds the point nearest to a place, and the points in a rectangle, among points that stay as they are.
+
+Use it to answer many such questions about shops on a map, things to click on, or the pixels of a palette. Building
+takes O(n log n) steps. A question looks only at groups of points that can matter, which for points that are
+spread out is a small part of them, plus those that it gives back. In the worst case it looks at all of them.
+
+Distances are exact, along a straight line. Coordinates are any `i32`.
+
+```
+let shops = PointIndex::new(vec![(0, 0), (10, 0), (10, 10), (3, 4)]);
+shops.nearest((8, 1));           // Some(1), the place of (10, 0) in the list
+shops.nearest((5, 0));           // Some(3), at distance √20
+shops.in_box((2, 0), (10, 5));   // 1 and 3
+```
+
+That the answers are right is proved. How few steps they take isn't.
+
+pub struct PointIndex
+Contracts see the list of points.
+
+PointIndex: pub fn new(points: Vec<(i32, i32)>) -> PointIndex
+An index of these points. Each is known by its place in this list.
+    ensures { result ≡ points }
+
+PointIndex: pub fn len(&self) -> usize
+How many points there are.
+    ensures { result ≡ length self.now }
+
+PointIndex: pub fn is_empty(&self) -> bool
+Whether there are no points.
+    ensures { result ≡ eqb (length self.now) 0 }
+
+PointIndex: pub fn points(&self) -> &[(i32, i32)]
+The points.
+    ensures { result.now ≡ self.now }
+
+PointIndex: pub fn nearest(&self, to: (i32, i32)) -> Option<usize>
+The number of the point nearest to `to`. Of several that are equally near, it is the first in the list. It is `None` if there are no points.
+    ensures { IsNear self.now to result }
+
+PointIndex: pub fn in_box(&self, low: (i32, i32), high: (i32, i32)) -> Vec<usize>
+The numbers of the points in the box between these two corners, edges included, each once and in no particular order. If `high` is less than `low` in either direction, there are none.
+    ensures { Finds self.now low high result }

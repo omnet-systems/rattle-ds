@@ -1,0 +1,66 @@
+//! The product of two polynomials modulo any number up to 2^32 - 1, in O(n log n): every sum of products
+//! `a[0] b[l] + a[1] b[l - 1] + …`, reduced.
+//!
+//! Use it when a result is asked for modulo a given number, such as 1,000,000,007, as in counting. If the exact sums
+//! are less than 2^64 - 2^32 + 1, `convolution` is about four times as fast. It multiplies the halves of
+//! the numbers, whose sums are small enough to be exact, four times.
+//!
+//! ```
+//! multiply_modulo(&[1, 2], &[3, 4], 5)                // Some([3, 0, 3]): 3 + 10x + 8x²
+//! multiply_modulo(&[u64::MAX], &[2], 1_000_000_007)   // Some([164_688_007])
+//! multiply_modulo(&[1], &[1], 0)                      // None
+//! ```
+
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+
+use crate::convolution::multiply;
+
+ghost { from native.List use get_or };
+ghost { from Rattle.rattle_ds.specs.Convolution use convolved };
+ghost { from Rattle.rattle_ds.specs.ConvolutionAny use Halves, IsProduct };
+
+/// The most items that `a` can have.
+const LONGEST: usize = 2_147_483_648;
+
+/// The coefficients of the product of `a` and `b`, modulo `modulus`. If one of them is empty, the product is too. It is
+/// `None` if `modulus` is 0, or if `a` has more than 2^31 items; `b` can have any number.
+pub fn multiply_modulo(a: &[u64], b: &[u64], modulus: u32) -> Option<Vec<u64>>
+    ensures some {
+        0 < modulus → length a.now ≤ 2147483648 → (made : List ℕ) × (result ≡ Some made) × IsProduct a.now b.now modulus made
+    }
+    ensures none { (modulus ≡ 0) ⊎ (2147483648 < length a.now) → result ≡ None }
+{
+    if modulus == 0 || a.len() > LONGEST {
+        return None;
+    }
+    let m = modulus as u64;
+    let (a_low, a_high) = halves(a, m);
+    let (b_low, b_high) = halves(b, m);
+    let low = multiply(a_low.as_slice(), b_low.as_slice());
+    let one = multiply(a_low.as_slice(), b_high.as_slice());
+    let other = multiply(a_high.as_slice(), b_low.as_slice());
+    let high = multiply(a_high.as_slice(), b_high.as_slice());
+    let mut out = Vec::with_capacity(low.len());
+    for l in 0..low.len() {
+        let sum = low[l] as u128 + (one[l] as u128 + other[l] as u128) * 65_536 + high[l] as u128 * 4_294_967_296;
+        out.push((sum % m as u128) as u64);
+    }
+    Some(out)
+}
+
+/// The low 16 bits of each item modulo `m`, and the rest of it.
+fn halves(items: &[u64], m: u64) -> (Vec<u64>, Vec<u64>)
+    requires some { 0 < m }
+    requires small { m < 4294967296 }
+    ensures { Halves items.now m result.0 result.1 }
+{
+    let mut low = Vec::with_capacity(items.len());
+    let mut high = Vec::with_capacity(items.len());
+    for i in 0..items.len() {
+        let item = items[i] % m;
+        low.push(item % 65_536);
+        high.push(item / 65_536);
+    }
+    (low, high)
+}

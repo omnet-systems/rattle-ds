@@ -1,0 +1,225 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, inl, inr, length, pos, refl, true, ℕ, ℤ, ◌++◌, ◌+◌, ◌-◌, ◌*ℤ◌, ◌-ℤ◌, ◌<◌, ◌<ℤ◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ⊤
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, at_take, has_some
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_dropped, at_pushed, same_or, same_some
+from Rattle.rattle_ds.crate.proofs.ClosestPairLaws use square_up
+from Rattle.rattle_ds.crate.proofs.RingLaws use ring, sign, square
+from Rattle.rattle_ds.crate.proofs.TreePathsLaws use part_less
+from Rattle.rattle_ds.specs.ClosestPair use apart
+from Rattle.rattle_ds.specs.Orientation use Point
+from Rattle.rattle_ds.specs.PointIndex use AsGood, Before, Entries, Finds, Holds, In, IsLaid, IsNear, Span, True, Truly, Undoes, ids_in, within
+from Rattle.rattle_ds.specs.Sums use part
+from native.Nat use min-eq_left
+from native.List use drop, get_elem?, length-set, length-take, set, take, take-append-drop, take-take, take_of_length-le
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- The best so far
+
+before_same : (a : ℤ × ℕ) → Before a a
+before_same a = inr (refl, omega)
+
+before_so : (a b c : ℤ × ℕ) → Before a b → Before b c → Before a c
+before_so a b c (inl one) (inl two) = inl (omega only (auto, one, two))
+before_so a b c (inl one) (inr two) = inl (let e = two.0 in omega only (auto, one, e))
+before_so a b c (inr one) (inl two) = inl (let e = one.0 in omega only (auto, two, e))
+before_so a b c (inr one) (inr two) = inr (one.0 ∙ two.0, (let e = one.1 in let f = two.1 in omega only (e, f)))
+
+pub good_same : (a : Option (ℤ × ℕ)) → AsGood a a
+good_same None = tt
+good_same (Some a) = before_same a
+
+pub good_so : (a b c : Option (ℤ × ℕ)) → AsGood a b → AsGood b c → AsGood a c
+good_so a b None one two = tt
+good_so None None (Some c) one two = absurd two
+good_so None (Some b) (Some c) one two = absurd one
+good_so (Some a) None (Some c) one two = absurd two
+good_so (Some a) (Some b) (Some c) one two = before_so a b c one two
+
+mod _ (laid : Entries) (place : Point) where
+  abbrev pub Way : Point × ℕ → ℤ × ℕ
+  Way it = (apart place it.0, it.1)
+
+  pub holds_none : (m : ℕ) (old : Option (ℤ × ℕ)) → Holds laid place m m old old
+  holds_none m old = record { is = inl refl; kept = good_same old; least = λ j it a b. absurd (omega only (a, b)); }
+
+  pub holds_both : (a b c d from to : ℕ) (old mid new : Option (ℤ × ℕ)) → Holds laid place a b old mid → Holds laid place c d mid new
+      → ((j : ℕ) → from ≤ j → j < to → ((a ≤ j) × (j < b)) ⊎ ((c ≤ j) × (j < d))) → Holds laid place from to old new
+  holds_both a b c d from to old mid new one two cover = record {
+    is = elim two.is [ inl e ↦ elim one.is [ inl f ↦ inl (e ∙ f) | inr z ↦ inr (z.0, z.1, z.2, e ∙ z.3) ] | inr z ↦ inr z ];
+    kept = good_so new mid old two.kept one.kept;
+    least = λ j it low high at. elim (cover j low high) [
+        inl in_one ↦ good_so new mid (Some (Way it)) two.kept (one.least j it in_one.0 in_one.1 at)
+      | inr in_two ↦ two.least j it in_two.0 in_two.1 at ]; }
+
+  only_one : (i : ℕ) (it : Point × ℕ) (new : Option (ℤ × ℕ)) → get_elem? laid i ≡ Some it → AsGood new (Some (Way it))
+      → (j : ℕ) (other : Point × ℕ) → i ≤ j → j < i + 1 → get_elem? laid j ≡ Some other → AsGood new (Some (Way other))
+  only_one i it new at good j other low high there =
+    let e : it ≡ other = same_some it other (sym at ∙ ap (get_elem? laid) (let e : i ≡ j = omega only (low, high) in e) ∙ there) in
+    subst (λ it. AsGood new (Some (Way it))) e good
+
+  pub holds_new : (i : ℕ) (it : Point × ℕ) (old : Option (ℤ × ℕ)) → get_elem? laid i ≡ Some it → AsGood (Some (Way it)) old → Holds laid place i (i + 1) old (Some (Way it))
+  holds_new i it old at good = record { is = inr (i, it, at, refl); kept = good; least = only_one i it (Some (Way it)) at (before_same (Way it)); }
+
+  pub holds_old : (i : ℕ) (it : Point × ℕ) (old : Option (ℤ × ℕ)) → get_elem? laid i ≡ Some it → AsGood old (Some (Way it)) → Holds laid place i (i + 1) old old
+  holds_old i it old at good = record { is = inl refl; kept = good_same old; least = only_one i it old at good; }
+
+  pub holds_far : (from to : ℕ) (best : ℤ × ℕ) → ((j : ℕ) (it : Point × ℕ) → from ≤ j → j < to → get_elem? laid j ≡ Some it → Before best (Way it))
+      → Holds laid place from to (Some best) (Some best)
+  holds_far from to best far = record { is = inl refl; kept = before_same best; least = λ j it low high at. far j it low high at; }
+
+  -- What the whole search answers.
+  pub near_some : (points : List Point) → IsLaid points laid → (d : ℤ) (i : ℕ) → Holds laid place 0 (length laid) None (Some (d, i)) → IsNear points place (Some i)
+  near_some points l d i h = elim h.is [
+      inl never ↦ absurd (grind_qf only (never))
+    | inr z ↦ (let e = same_some (d, i) (Way z.1) z.3 in let id : i ≡ z.1.1 = ap (λ (p : ℤ × ℕ). p.1) e in let dist : d ≡ apart place z.1.0 = ap (λ (p : ℤ × ℕ). p.0) e in
+        (z.1.0, ap (get_elem? points) id ∙ l.each z.0 z.1 z.2,
+         λ k q at. (let j = l.all k q at in subst (λ d. Before (d, i) (apart place q, k)) dist (h.least j.0 (q, k) omega (at_bound laid j.0 j.1) j.1)))) ]
+
+  pub near_none : (points : List Point) → IsLaid points laid → Holds laid place 0 (length laid) None None → IsNear points place None
+  near_none [] l h = refl
+  near_none (p ∷ points) l h = absurd (let j = l.all 0 p refl in h.least j.0 (p, 0) omega (at_bound laid j.0 j.1) j.1)
+
+-- ---- Those in a box
+
+by_bool : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+by_bool true = inl refl
+by_bool false = inr refl
+
+mod _ (low high : Point) where
+  pub is_in : (p : Point) → within low high p ≡ true → In low high p
+  is_in p is = record { left = grind only (is); right = grind only (is); down = grind only (is); up = grind only (is); }
+
+  pub in_is : (p : Point) → In low high p → within low high p ≡ true
+  in_is p i = let a = i.left in let b = i.right in let c = i.down in let d = i.up in grind only (a, b, c, d)
+
+  pub ids_both : (a b : Entries) → ids_in low high (a ++ b) ≡ ids_in low high a ++ ids_in low high b
+  ids_both [] b = refl
+  ids_both (it ∷ a) b = let more = ids_both a b in elim (by_bool (within low high it.0)) [ inl hit ↦ grind_qf only (hit, more) | inr miss ↦ grind_qf only (miss, more) ]
+
+  pub ids_none : (l : Entries) → ((j : ℕ) (it : Point × ℕ) → get_elem? l j ≡ Some it → within low high it.0 ≡ false) → ids_in low high l ≡ []
+  ids_none [] out = refl
+  ids_none (it ∷ l) out = let miss = out 0 it refl in let more = ids_none l (λ j. out (suc j)) in grind_qf only (miss, more)
+
+  taken : (it : Point × ℕ) (l : Entries) → within low high it.0 ≡ true → ids_in low high (it ∷ l) ≡ it.1 ∷ ids_in low high l
+  taken it l hit = ap (λ b. cond b (it.1 ∷ ids_in low high l) (ids_in low high l)) hit
+
+  passed : (it : Point × ℕ) (l : Entries) → within low high it.0 ≡ false → ids_in low high (it ∷ l) ≡ ids_in low high l
+  passed it l miss = ap (λ b. cond b (it.1 ∷ ids_in low high l) (ids_in low high l)) miss
+
+  from_ids : (l : Entries) (k i : ℕ) → get_elem? (ids_in low high l) k ≡ Some i → (j : ℕ) × (p : Point) × (get_elem? l j ≡ Some (p, i)) × (within low high p ≡ true)
+  from_ids [] k i at = absurd (grind_qf only (at))
+  from_ids (it ∷ l) k i at = elim (by_bool (within low high it.0)) [
+      inl hit ↦ here (from_ids l) k (ap (λ m. get_elem? m k) (sym (taken it l hit)) ∙ at) hit
+    | inr miss ↦ (let z = from_ids l k i (ap (λ m. get_elem? m k) (sym (passed it l miss)) ∙ at) in (suc z.0, z.1, z.2, z.3)) ]
+    where
+      here : ((k i : ℕ) → get_elem? (ids_in low high l) k ≡ Some i → (j : ℕ) × (p : Point) × (get_elem? l j ≡ Some (p, i)) × (within low high p ≡ true))
+          → (k : ℕ) → get_elem? (it.1 ∷ ids_in low high l) k ≡ Some i → within low high it.0 ≡ true
+          → (j : ℕ) × (p : Point) × (get_elem? (it ∷ l) j ≡ Some (p, i)) × (within low high p ≡ true)
+      here rest zero at hit = (0, it.0, ap (λ n. Some (it.0, n)) (same_some it.1 i at), hit)
+      here rest (suc k) at hit = let z = rest k i at in (suc z.0, z.1, z.2, z.3)
+
+  to_ids : (l : Entries) (j : ℕ) (it : Point × ℕ) → get_elem? l j ≡ Some it → within low high it.0 ≡ true → (k : ℕ) × (get_elem? (ids_in low high l) k ≡ Some it.1)
+  to_ids [] j it at hit = absurd (grind_qf only (at))
+  to_ids (x ∷ l) zero it at hit = let e : x ≡ it = same_some x it at in
+    (0, ap (λ m. get_elem? m 0) (taken x l (ap (λ (x : Point × ℕ). within low high x.0) e ∙ hit)) ∙ ap (λ (x : Point × ℕ). Some x.1) e)
+  to_ids (x ∷ l) (suc j) it at hit = let z = to_ids l j it at hit in elim (by_bool (within low high x.0)) [
+      inl in_it ↦ (suc z.0, ap (λ m. get_elem? m (suc z.0)) (taken x l in_it) ∙ z.1)
+    | inr miss ↦ (z.0, ap (λ m. get_elem? m z.0) (passed x l miss) ∙ z.1) ]
+
+  once_ids : (l : Entries) → ((j k : ℕ) (it other : Point × ℕ) → get_elem? l j ≡ Some it → get_elem? l k ≡ Some other → it.1 ≡ other.1 → j ≡ k)
+      → (k m i : ℕ) → get_elem? (ids_in low high l) k ≡ Some i → get_elem? (ids_in low high l) m ≡ Some i → k ≡ m
+  once_ids [] apart k m i one two = absurd (grind_qf only (one))
+  once_ids (it ∷ l) apart k m i one two = elim (by_bool (within low high it.0)) [
+      inl hit ↦ here (once_ids l less) k m (ap (λ s. get_elem? s k) (sym (taken it l hit)) ∙ one) (ap (λ s. get_elem? s m) (sym (taken it l hit)) ∙ two)
+    | inr miss ↦ once_ids l less k m i (ap (λ s. get_elem? s k) (sym (passed it l miss)) ∙ one) (ap (λ s. get_elem? s m) (sym (passed it l miss)) ∙ two) ]
+    where
+      less : (j k : ℕ) (x other : Point × ℕ) → get_elem? l j ≡ Some x → get_elem? l k ≡ Some other → x.1 ≡ other.1 → j ≡ k
+      less j k x other a b same = let e = apart (suc j) (suc k) x other a b same in omega only (e)
+      twice : (m : ℕ) → it.1 ≡ i → get_elem? (ids_in low high l) m ≡ Some i → ⊥
+      twice m is at = let z = from_ids l m i at in let e = apart 0 (suc z.0) it (z.1, i) refl z.2 is in omega only (e)
+      here : ((k m i : ℕ) → get_elem? (ids_in low high l) k ≡ Some i → get_elem? (ids_in low high l) m ≡ Some i → k ≡ m) → (k m : ℕ) → get_elem? (it.1 ∷ ids_in low high l) k ≡ Some i → get_elem? (it.1 ∷ ids_in low high l) m ≡ Some i → k ≡ m
+      here rest zero zero one two = refl
+      here rest zero (suc m) one two = absurd (twice m (same_some it.1 i one) two)
+      here rest (suc k) zero one two = absurd (twice k (same_some it.1 i two) one)
+      here rest (suc k) (suc m) one two = ap suc (rest k m i one two)
+
+  pub finds_ids : (points : List Point) (laid : Entries) → IsLaid points laid → Finds points low high (ids_in low high laid)
+  finds_ids points laid l = record {
+    right = λ k i at. (let z = from_ids laid k i at in (z.1, l.each z.0 (z.1, i) z.2, is_in z.1 z.3));
+    all = λ i p at inside. (let j = l.all i p at in to_ids laid j.0 (p, i) j.1 (in_is p inside));
+    once = once_ids laid l.apart; }
+
+-- What a part of a list has is in the list.
+pub in_part : {A : Type 0} (l : List A) (from to j : ℕ) (x : A) → get_elem? (part l from to) j ≡ Some x → (from + j < to) × (get_elem? l (from + j) ≡ Some x)
+in_part l from to j x at =
+  let b = at_bound (part l from to) j at in let n = length-take (to - from) (drop from l) in
+  let less : j < to - from = omega only (b, n) in
+  (omega only (less), sym (at_dropped l from j) ∙ sym (at_take (drop from l) (to - from) j less) ∙ at)
+
+-- ---- Laying them out
+
+pub laid_so : (points : List Point) (place order : List ℕ) (laid : Entries) → Undoes (length points) place order → length laid ≡ length order
+    → ((j : ℕ) (it : Point × ℕ) → get_elem? laid j ≡ Some it → (get_elem? order j ≡ Some it.1) × (get_elem? points it.1 ≡ Some it.0)) → IsLaid points laid
+laid_so points place order laid u long is = record {
+  each = λ j it at. (is j it at).1;
+  all = λ i p at. (
+    let q = has_some place i (let b = at_bound points i at in let n = u.places in omega only (b, n)) in let back = u.back i q.0 q.1 in
+    let it = has_some laid q.0 (let b = at_bound order q.0 back in omega only (b, long)) in let same = is q.0 it.0 it.1 in
+    let id : it.0.1 ≡ i = same_some it.0.1 i (sym same.0 ∙ back) in
+    let pt : it.0.0 ≡ p = same_some it.0.0 p (sym same.1 ∙ ap (get_elem? points) id ∙ at) in
+    (q.0, it.1 ∙ ap Some (ap (λ x. (x, it.0.1)) pt ∙ ap (λ n. (p, n)) id)));
+  apart = λ j k it other a b same. (
+    let x = is j it a in let y = is k other b in let one = u.forth j it.1 x.0 in let two = u.forth k other.1 y.0 in
+    same_some j k (sym one ∙ ap (get_elem? place) same ∙ two)); }
+
+mod _ (laid : Entries) (place : Point) (i : ℕ) (it : Point × ℕ) (at : get_elem? laid i ≡ Some it) (far : ℤ) (is : far ≡ apart place it.0) where
+  -- The next point is taken, or left.
+  pub took : (old new : Option (ℤ × ℕ)) → new ≡ Some (far, it.1) → AsGood (Some (far, it.1)) old → Holds laid place i (i + 1) old new
+  took old new new_is good = let e : (far, it.1) ≡ Way laid place it = ap (λ (d : ℤ). (d, it.1)) is in
+    subst (Holds laid place i (i + 1) old) (ap (λ (p : ℤ × ℕ). Some p) (sym e) ∙ sym new_is) (holds_new laid place i it old at (subst (λ (p : ℤ × ℕ). AsGood (Some p) old) e good))
+
+  pub left_it : (old new : Option (ℤ × ℕ)) → new ≡ old → AsGood old (Some (far, it.1)) → Holds laid place i (i + 1) old new
+  left_it old new new_is good = let e : (far, it.1) ≡ Way laid place it = ap (λ (d : ℤ). (d, it.1)) is in
+    subst (Holds laid place i (i + 1) old) (sym new_is) (holds_old laid place i it old at (subst (λ (p : ℤ × ℕ). AsGood old (Some p)) e good))
+
+turned : (a b : ℤ) → (a -ℤ b) *ℤ (a -ℤ b) ≡ (b -ℤ a) *ℤ (b -ℤ a)
+turned a b = simp ring (omega auto)
+
+-- What is at most as far as `q` is from `at` along one direction, has at most that square.
+pub side : (x at q : ℤ) → pos 0 ≤ℤ x → (x ≤ℤ q -ℤ at) ⊎ ((x ≤ℤ at -ℤ q) ⊎ (x ≡ pos 0)) → x *ℤ x ≤ℤ (q -ℤ at) *ℤ (q -ℤ at)
+side x at q low (inl a) = square_up x (q -ℤ at) low a
+side x at q low (inr (inl b)) = let s = square_up x (at -ℤ q) low b in let e = turned at q in omega only (auto, s, e)
+side x at q low (inr (inr c)) = let s = square (q -ℤ at) in let e : x *ℤ x ≡ pos 0 = ap (λ x. x *ℤ x) c in omega only (auto, s, e)
+
+pub part_whole : {A : Type 0} (l : List A) (n : ℕ) → n ≡ length l → part l 0 n ≡ l
+part_whole l n is = take_of_length-le l {i = n - 0} (omega only (is))
+
+pub part_split : {A : Type 0} (l : List A) (from middle to : ℕ) → from ≤ middle → middle ≤ to → part l from to ≡ part l from middle ++ part l middle to
+part_split l from middle to a b =
+  sym (take-append-drop (middle - from) (part l from to))
+    ∙ ap (λ m. m ++ drop (middle - from) (part l from to)) (take-take (middle - from) (to - from) (drop from l) ∙ ap (λ n. take n (drop from l)) (min-eq_left (omega only (b))))
+    ∙ ap (λ m. part l from middle ++ m) (part_less l from to (middle - from) ∙ ap (λ n. part l n to) (let e : from + (middle - from) ≡ middle = omega only (a) in e))
+
+pub spans_set : (laid : Entries) (spans : List Span) (k : ℕ) (s : Span) → Truly laid spans → True laid s → Truly laid (set spans k s)
+spans_set laid spans k s all one m other at = elim (same_or m k) [
+    inl same ↦ (let b = at_bound (set spans k s) m at in let n = length-set spans k s in
+      subst (True laid) (same_some s other (sym (at_set_same spans k s (omega only (b, n, same))) ∙ ap (get_elem? (set spans k s)) (sym same) ∙ at)) one)
+  | inr apart ↦ all m other (sym (at_set_other spans k m s apart) ∙ at) ]
+
+pub spans_more : (laid : Entries) (spans : List Span) (s : Span) → Truly laid spans → True laid s → Truly laid (spans ++ [ s ])
+spans_more laid spans s all one m other at = elim (at_pushed spans s m other at) [
+    inl z ↦ all m other z.1
+  | inr z ↦ subst (True laid) (sym z.1) one ]
+
+pub nothing_after : {A : Type 0} (l : List A) → l ≡ l ++ []
+nothing_after [] = refl
+nothing_after (x ∷ l) = ap (λ l. x ∷ l) (nothing_after l)
+
+-- A box that is further away, or as far with no lesser number, has nothing that goes before.
+pub goes_before : (least there d : ℤ) (at first id : ℕ) → (least <ℤ there) ⊎ ((least ≡ there) × (at ≤ first)) → there ≤ℤ d → first ≤ id → Before (least, at) (d, id)
+goes_before least there d at first id (inl less) le _ = inl (omega only (auto, less, le))
+goes_before least there d at first id (inr same) le low = elim (sign (d -ℤ least)) [
+    inl under ↦ absurd (let e = same.0 in omega only (auto, under, e, le))
+  | inr (inl zero_is) ↦ inr ((omega only (auto, zero_is)), (let a = same.1 in omega only (a, low)))
+  | inr (inr over) ↦ inl (omega only (auto, over)) ]

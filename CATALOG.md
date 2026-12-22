@@ -1,6 +1,6 @@
 # Catalog
 
-125 modules with 627 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+127 modules with 634 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 The basic structures are in `std`, proved: `Vec`, `VecDeque`, `LinkedList`, `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet` and `BinaryHeap`.
 
@@ -188,3 +188,10 @@ The basic structures are in `std`, proved: `Vec`, `VecDeque`, `LinkedList`, `Has
 | [`knapsack`](src/knapsack.rt) | The 0/1 knapsack: which items, each a weight and a value, are worth the most within a total weight. | `best_value`, `best_items` |
 | [`coin_change`](src/coin_change.rt) | Pays an amount in the fewest coins, when there are as many of each coin as needed. | `fewest_coins` |
 | [`scheduling`](src/scheduling.rt) | Interval scheduling: the most intervals that don't overlap, such as the most talks that one can hear. | `most_intervals` |
+
+## More
+
+| Module | What it does | Functions |
+|---|---|---|
+| [`convolution_any`](src/convolution_any.rt) | The product of two polynomials modulo any number up to 2^32 - 1, in O(n log n): every sum of products `a[0] b[l] + a[1] b[l - 1] + …`, reduced. | `multiply_modulo` |
+| [`point_index`](src/point_index.rt) | Finds the point nearest to a place, and the points in a rectangle, among points that stay as they are. | `new`, `len`, `is_empty`, `points`, `nearest`, `in_box` |

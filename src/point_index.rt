@@ -1,0 +1,380 @@
+//! Finds the point nearest to a place, and the points in a rectangle, among points that stay as they are.
+//!
+//! Use it to answer many such questions about shops on a map, things to click on, or the pixels of a palette. Building
+//! takes O(n log n) steps. A question looks only at groups of points that can matter, which for points that are
+//! spread out is a small part of them, plus those that it gives back. In the worst case it looks at all of them.
+//!
+//! Distances are exact, along a straight line. Coordinates are any `i32`.
+//!
+//! ```
+//! let shops = PointIndex::new(vec![(0, 0), (10, 0), (10, 10), (3, 4)]);
+//! shops.nearest((8, 1));           // Some(1), the place of (10, 0) in the list
+//! shops.nearest((5, 0));           // Some(3), at distance √20
+//! shops.in_box((2, 0), (10, 5));   // 1 and 3
+//! ```
+//!
+//! That the answers are right is proved. How few steps they take isn't.
+
+use core::marker::Model;
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+
+use crate::closest_pair::square_of_distance;
+use crate::select::select;
+
+ghost { from RattleGenerated.Prelude use pos, ℤ, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌ };
+ghost { from native.List use get_elem? };
+ghost { from Rattle.rattle_ds.specs.ClosestPair use apart as square_apart };
+ghost { from Rattle.rattle_ds.specs.Orientation use Point };
+ghost { from Rattle.rattle_ds.specs.PointIndex use Before, Entries, Finds, Holds, In, IsLaid, IsNear, True, Truly, Undoes, ids_in, within };
+ghost { from Rattle.rattle_ds.specs.Sums use part };
+
+/// The low and the high corner of a box, from where and up to where the points are all in it, and a number that none of
+/// theirs is less than.
+type Span = ((i32, i32), (i32, i32), usize, usize, usize);
+
+/// Contracts see the list of points.
+#[derive(Drop)]
+pub struct PointIndex {
+    points: Vec<(i32, i32)>,
+    // The points and their numbers, so that those near each other are often close in the list.
+    laid: Vec<((i32, i32), usize)>,
+    // A tree of groups of them. Each group's halves are at twice its place, plus one and two.
+    spans: Vec<Span>,
+    ghost laid_out: { IsLaid points laid },
+    ghost truly: { Truly laid spans },
+}
+
+impl Model for PointIndex {
+    ghost Value = { List Point };
+    ghost PointIndex = { λ points laid spans. points };
+}
+
+impl PointIndex {
+    /// An index of these points. Each is known by its place in this list.
+    pub fn new(points: Vec<(i32, i32)>) -> PointIndex
+        ensures { result ≡ points }
+    {
+        let laid = lay_out(points.as_slice());
+        let spans = group(laid.as_slice());
+        PointIndex { points, laid, spans }
+    }
+
+    /// How many points there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.points.len()
+    }
+
+    /// Whether there are no points.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.points.len() == 0
+    }
+
+    /// The points.
+    pub fn points(&self) -> &[(i32, i32)]
+        ensures { result.now ≡ self.now }
+    {
+        self.points.as_slice()
+    }
+
+    /// The number of the point nearest to `to`. Of several that are equally near, it is the first in the list. It is `None`
+    /// if there are no points.
+    pub fn nearest(&self, to: (i32, i32)) -> Option<usize>
+        ensures { IsNear self.now to result }
+    {
+        match look(self.laid.as_slice(), self.spans.as_slice(), 0, 0, self.laid.len(), to, None) {
+            Some((_, at)) => Some(at),
+            None => None,
+        }
+    }
+
+    /// The numbers of the points in the box between these two corners, edges included, each once and in no particular
+    /// order. If `high` is less than `low` in either direction, there are none.
+    pub fn in_box(&self, low: (i32, i32), high: (i32, i32)) -> Vec<usize>
+        ensures { Finds self.now low high result }
+    {
+        let mut found = Vec::new();
+        collect(self.laid.as_slice(), self.spans.as_slice(), 0, 0, self.laid.len(), low, high, &mut found);
+        found
+    }
+}
+
+/// The nearest of `best` and the points from `from` up to `to`, as its square distance and its number.
+fn look(laid: &[((i32, i32), usize)], spans: &[Span], group: usize, from: usize, to: usize, place: (i32, i32), best: Option<(i128, usize)>)
+    -> Option<(i128, usize)>
+    requires truly { Truly laid.now spans.now }
+    requires order { from ≤ to }
+    requires inside { to ≤ length laid.now }
+    ensures { Holds laid.now place from to best result }
+{
+    if to - from <= 8 {
+        let mut best = best;
+        for i in from..to {
+            let (point, at) = laid[i];
+            let far = square_of_distance(place, point);
+            best = match best {
+                Some((least, first)) => if far < least || far == least && at < first { Some((far, at)) } else { best },
+                None => Some((far, at)),
+            };
+        }
+        return best;
+    }
+    if let Some((least, at)) = best {
+        if skips(spans, group, from, to, place, least, at) {
+            return best;
+        }
+    }
+    let middle = from + (to - from) / 2;
+    let left = group.wrapping_mul(2).wrapping_add(1);
+    let right = left.wrapping_add(1);
+    // The half that is nearer first, since what it finds may rule out the other.
+    if gap(spans, right, place) < gap(spans, left, place) {
+        let first = look(laid, spans, right, middle, to, place, best);
+        look(laid, spans, left, from, middle, place, first)
+    } else {
+        let first = look(laid, spans, left, from, middle, place, best);
+        look(laid, spans, right, middle, to, place, first)
+    }
+}
+
+/// Appends the numbers of the points in the box, among those from `from` up to `to`.
+fn collect(laid: &[((i32, i32), usize)], spans: &[Span], group: usize, from: usize, to: usize, low: (i32, i32), high: (i32, i32), found: &mut Vec<usize>)
+    requires truly { Truly laid.now spans.now }
+    requires order { from ≤ to }
+    requires inside { to ≤ length laid.now }
+    ensures { found.new ≡ found.old ++ ids_in low high (part laid.now from to) }
+{
+    if to - from <= 8 {
+        for i in from..to {
+            let (point, at) = laid[i];
+            if inside(point, low, high) {
+                found.push(at);
+            }
+        }
+        return;
+    }
+    if apart(spans, group, from, to, low, high) {
+        return;
+    }
+    let middle = from + (to - from) / 2;
+    let left = group.wrapping_mul(2).wrapping_add(1);
+    collect(laid, spans, left, from, middle, low, high, found);
+    collect(laid, spans, left.wrapping_add(1), middle, to, low, high, found);
+}
+
+#[inline]
+fn inside(point: (i32, i32), low: (i32, i32), high: (i32, i32)) -> bool
+    ensures { result ≡ within low high point }
+{
+    low.0 <= point.0 && point.0 <= high.0 && low.1 <= point.1 && point.1 <= high.1
+}
+
+/// Whether the group's box shows that the point `at`, which is as far as `least`, goes before all its points.
+#[inline]
+fn skips(spans: &[Span], group: usize, from: usize, to: usize, place: (i32, i32), least: i128, at: usize) -> bool
+    ensures {
+        result ≡ true → (laid : Entries) → Truly laid spans.now → (j : ℕ) (it : Point × ℕ) → from ≤ j → j < to → get_elem? laid j ≡ Some it
+        → Before (least, at) (square_apart place it.0, it.1)
+    }
+{
+    match spans.get(group) {
+        Some(span) => {
+            if span.2 <= from && to <= span.3 {
+                let there = to_box(place, span.0, span.1);
+                return least < there || least == there && at <= span.4;
+            }
+            false
+        }
+        None => false,
+    }
+}
+
+/// Whether the group's box shows that none of its points is in the box between `low` and `high`.
+#[inline]
+fn apart(spans: &[Span], group: usize, from: usize, to: usize, low: (i32, i32), high: (i32, i32)) -> bool
+    ensures {
+        result ≡ true → (laid : Entries) → Truly laid spans.now → (j : ℕ) (it : Point × ℕ) → from ≤ j → j < to → get_elem? laid j ≡ Some it
+        → within low high it.0 ≡ false
+    }
+{
+    match spans.get(group) {
+        Some(span) => {
+            span.2 <= from && to <= span.3
+                && (span.1.0 < low.0 || high.0 < span.0.0 || span.1.1 < low.1 || high.1 < span.0.1)
+        }
+        None => false,
+    }
+}
+
+/// The square of the distance to a group's box, only to choose what to look at first.
+#[inline]
+fn gap(spans: &[Span], group: usize, place: (i32, i32)) -> i128 {
+    match spans.get(group) {
+        Some(span) => to_box(place, span.0, span.1),
+        None => 0,
+    }
+}
+
+/// No point in the box is nearer than this square distance.
+#[inline]
+fn to_box(place: (i32, i32), low: (i32, i32), high: (i32, i32)) -> i128
+    ensures { (p : Point) → In low high p → result ≤ℤ square_apart place p }
+{
+    let x = outside(place.0, low.0, high.0);
+    let y = outside(place.1, low.1, high.1);
+    x as i128 * x as i128 + y as i128 * y as i128
+}
+
+/// How far `at` is from the range from `low` to `high`.
+#[inline]
+fn outside(at: i32, low: i32, high: i32) -> i64
+    ensures least { pos 0 ≤ℤ result }
+    ensures limit { result ≤ℤ pos 4294967295 }
+    ensures near { (x : ℤ) → low ≤ℤ x → x ≤ℤ high → (result ≤ℤ x -ℤ at) ⊎ ((result ≤ℤ at -ℤ x) ⊎ (result ≡ pos 0)) }
+{
+    if at < low {
+        low as i64 - at as i64
+    } else if high < at {
+        at as i64 - high as i64
+    } else {
+        0
+    }
+}
+
+/// The points with their numbers, ordered so that those near each other are often close in the list.
+fn lay_out(points: &[(i32, i32)]) -> Vec<((i32, i32), usize)>
+    ensures { IsLaid points.now result }
+{
+    let order = by_halves(points);
+    let mut laid = Vec::with_capacity(points.len());
+    for j in 0..order.len() {
+        laid.push((points[order[j]], order[j]));
+    }
+    laid
+}
+
+/// Each point's number once, in an order where near points are often close.
+fn by_halves(points: &[(i32, i32)]) -> Vec<usize>
+    ensures { (place : List ℕ) × Undoes (length points.now) place result }
+{
+    let n = points.len();
+    let mut keyed: Vec<(i32, i32, usize)> = Vec::with_capacity(n);
+    for v in 0..n {
+        let (x, y) = points[v];
+        keyed.push((x, y, v));
+    }
+    halve(keyed.as_mut_slice());
+    let mut order = Vec::with_capacity(n);
+    for j in 0..keyed.len() {
+        order.push(keyed[j].2);
+    }
+    let mut place = Vec::with_capacity(n);
+    for v in 0..n {
+        place.push(0);
+    }
+    for j in 0..order.len() {
+        let v = order[j];
+        if v < n {
+            place[v] = j;
+        }
+    }
+    if undo(n, place.as_slice(), order.as_slice()) {
+        return order;
+    }
+    // `halve` only changes the order, so this isn't needed. But it is simpler to check than to prove that.
+    let mut each = Vec::with_capacity(n);
+    for v in 0..n {
+        each.push(v);
+    }
+    each
+}
+
+/// Whether these are `n` numbers each, and undo each other.
+fn undo(n: usize, place: &[usize], order: &[usize]) -> bool
+    ensures { result ≡ true → Undoes n place.now order.now }
+{
+    if place.len() != n || order.len() != n {
+        return false;
+    }
+    for v in 0..n {
+        if order[v] >= n || place[v] >= n || order[place[v]] != v || place[order[v]] != v {
+            return false;
+        }
+    }
+    true
+}
+
+/// Puts the half with the lesser first numbers in front, and then does the same in each half with the second numbers.
+/// These are the halves that `look` and `collect` go into, so the boxes around them are small.
+fn halve(items: &mut [(i32, i32, usize)]) {
+    let n = items.len();
+    if n <= 8 {
+        return;
+    }
+    select(items, n / 2);
+    for i in 0..n {
+        let (x, y, at) = items[i];
+        items[i] = (y, x, at);
+    }
+    let (front, back) = items.split_at_mut(n / 2);
+    halve(front);
+    halve(back);
+}
+
+/// The boxes around all groups of more than 8 points.
+fn group(laid: &[((i32, i32), usize)]) -> Vec<Span>
+    ensures { Truly laid.now result }
+{
+    let mut size = 0;
+    let mut left = laid.len();
+    while left > 8 {
+        size = if size < 1_000_000_000_000 { size * 2 + 1 } else { size };
+        left = left - left / 2;
+    }
+    let mut spans = Vec::with_capacity(size);
+    for i in 0..size {
+        spans.push(((0, 0), (0, 0), 0, 0, 0));
+    }
+    fill(laid, spans.as_mut_slice(), 0, 0, laid.len());
+    spans
+}
+
+fn fill(laid: &[((i32, i32), usize)], spans: &mut [Span], group: usize, from: usize, to: usize)
+    requires truly { Truly laid.now spans.old }
+    requires order { from ≤ to }
+    requires inside { to ≤ length laid.now }
+    ensures { Truly laid.now spans.new }
+{
+    if to - from <= 8 {
+        return;
+    }
+    if group < spans.len() {
+        spans[group] = around(laid, from, to);
+    }
+    let middle = from + (to - from) / 2;
+    let left = group.wrapping_mul(2).wrapping_add(1);
+    fill(laid, spans, left, from, middle);
+    fill(laid, spans, left.wrapping_add(1), middle, to);
+}
+
+/// The box around the points from `from` up to `to`.
+fn around(laid: &[((i32, i32), usize)], from: usize, to: usize) -> Span
+    requires order { from < to }
+    requires inside { to ≤ length laid.now }
+    ensures { True laid.now result }
+{
+    let mut low = laid[from].0;
+    let mut high = low;
+    let mut first = laid[from].1;
+    for i in from + 1..to {
+        let (point, at) = laid[i];
+        low = (if point.0 < low.0 { point.0 } else { low.0 }, if point.1 < low.1 { point.1 } else { low.1 });
+        high = (if point.0 > high.0 { point.0 } else { high.0 }, if point.1 > high.1 { point.1 } else { high.1 });
+        first = if at < first { at } else { first };
+    }
+    (low, high, from, to, first)
+}

@@ -1,0 +1,76 @@
+-- Finding the nearest of some points, and those in a box.
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, length, ℕ, ℤ, ⊤, ◌&&◌, ◌<◌, ◌<ℤ◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌
+from RattleIntegers.Integer use leb_ℤ
+from Rattle.rattle_ds.specs.ClosestPair use apart
+from Rattle.rattle_ds.specs.Orientation use Point
+from native.List use get_elem?
+
+-- A square distance and a number come before others if the distance is less, or it is the same and the number isn't greater.
+abbrev pub Before : (a b : ℤ × ℕ) → Type 0
+Before a b = (a.0 <ℤ b.0) ⊎ ((a.0 ≡ b.0) × (a.1 ≤ b.1))
+
+-- The number of the point nearest to `to`, the first of those that are equally near. Or that there are no points.
+abbrev pub IsNear : (points : List Point) (to : Point) → Option ℕ → Type 0
+IsNear points to None = length points ≡ 0
+IsNear points to (Some i) = (p : Point) × (get_elem? points i ≡ Some p)
+  × ((k : ℕ) (q : Point) → get_elem? points k ≡ Some q → Before (apart to p, i) (apart to q, k))
+
+-- In the box between these corners, edges included.
+pub record In (low high p : Point) : Type 0 where
+  pub left : low.0 ≤ℤ p.0
+  pub right : p.0 ≤ℤ high.0
+  pub down : low.1 ≤ℤ p.1
+  pub up : p.1 ≤ℤ high.1
+
+-- The numbers of exactly the points in the box, each once.
+pub record Finds (points : List Point) (low high : Point) (found : List ℕ) : Type 0 where
+  pub right : (k i : ℕ) → get_elem? found k ≡ Some i → (p : Point) × (get_elem? points i ≡ Some p) × In low high p
+  pub all : (i : ℕ) (p : Point) → get_elem? points i ≡ Some p → In low high p → (k : ℕ) × (get_elem? found k ≡ Some i)
+  pub once : (k l i : ℕ) → get_elem? found k ≡ Some i → get_elem? found l ≡ Some i → k ≡ l
+
+-- ---- How they are kept: in another order, with their numbers, and with boxes around some groups.
+
+abbrev pub Entries : Type 0
+Entries = List (Point × ℕ)
+
+pub record IsLaid (points : List Point) (laid : Entries) : Type 0 where
+  pub each : (j : ℕ) (it : Point × ℕ) → get_elem? laid j ≡ Some it → get_elem? points it.1 ≡ Some it.0
+  pub all : (i : ℕ) (p : Point) → get_elem? points i ≡ Some p → (j : ℕ) × (get_elem? laid j ≡ Some (p, i))
+  pub apart : (j k : ℕ) (it other : Point × ℕ) → get_elem? laid j ≡ Some it → get_elem? laid k ≡ Some other → it.1 ≡ other.1 → j ≡ k
+
+-- A box's corners, from where and up to where the points are in it, and a number that none of theirs is less than.
+abbrev pub Span : Type 0
+Span = Point × Point × ℕ × ℕ × ℕ
+
+abbrev pub True : Entries → Span → Type 0
+True laid s = (j : ℕ) (it : Point × ℕ) → s.2 ≤ j → j < s.3 → get_elem? laid j ≡ Some it → In s.0 s.1 it.0 × (s.4 ≤ it.1)
+
+abbrev pub Truly : Entries → List Span → Type 0
+Truly laid spans = (k : ℕ) (s : Span) → get_elem? spans k ≡ Some s → True laid s
+
+-- That `a` is as good as `b`: nothing is the worst.
+abbrev pub AsGood : (a b : Option (ℤ × ℕ)) → Type 0
+AsGood a None = ⊤
+AsGood None (Some b) = ⊥
+AsGood (Some a) (Some b) = Before a b
+
+-- What is known of the best after looking at the points from `from` up to `to`.
+pub record Holds (laid : Entries) (place : Point) (from to : ℕ) (old new : Option (ℤ × ℕ)) : Type 0 where
+  pub is : (new ≡ old) ⊎ ((j : ℕ) × (it : Point × ℕ) × (get_elem? laid j ≡ Some it) × (new ≡ Some (apart place it.0, it.1)))
+  pub kept : AsGood new old
+  pub least : (j : ℕ) (it : Point × ℕ) → from ≤ j → j < to → get_elem? laid j ≡ Some it → AsGood new (Some (apart place it.0, it.1))
+
+abbrev pub within : (low high p : Point) → Bool
+within low high p = leb_ℤ low.0 p.0 && leb_ℤ p.0 high.0 && leb_ℤ low.1 p.1 && leb_ℤ p.1 high.1
+
+-- The numbers of those that are in the box, in the order that they are kept in.
+abbrev pub ids_in : (low high : Point) → Entries → List ℕ
+ids_in low high [] = []
+ids_in low high (it ∷ rest) = cond (within low high it.0) (it.1 ∷ ids_in low high rest) (ids_in low high rest)
+
+-- That two lists of `n` numbers undo each other.
+pub record Undoes (n : ℕ) (place order : List ℕ) : Type 0 where
+  pub places : length place ≡ n
+  pub orders : length order ≡ n
+  pub back : (v j : ℕ) → get_elem? place v ≡ Some j → get_elem? order j ≡ Some v
+  pub forth : (j v : ℕ) → get_elem? order j ≡ Some v → get_elem? place v ≡ Some j
