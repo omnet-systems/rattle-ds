@@ -1,0 +1,134 @@
+//! A queue of fixed size. When it is full, a new item pushes out the oldest one.
+//!
+//! Use it for the last `n` of something: recent log lines, samples for a moving average, undo steps.
+//! Each operation takes constant time, but for `clear`.
+//!
+//! ```
+//! let mut recent = RingBuffer::new(2);
+//! recent.push('a');              // None
+//! recent.push('b');              // None
+//! recent.push('c');              // Some('a')
+//! recent.get(0);                 // Some(&'b'), the oldest
+//! recent.newest();               // Some(&'c')
+//! ```
+
+use core::marker::Model;
+use std::collections::VecDeque;
+
+ghost { from Rattle.rattle_ds.specs.RingBuffer use Ring, pushed, evicted };
+ghost { from Rattle.rattle_ds.specs.Reads use Reads };
+ghost { from native.List use get_elem? as item_at };
+
+/// At most `capacity` items, from the oldest to the newest.
+#[derive(Drop)]
+pub struct RingBuffer<T> {
+    items: VecDeque<T>,
+    capacity: usize,
+    ghost fits: { length items ≤ capacity },
+}
+
+impl<T> Model for RingBuffer<T> {
+    ghost Value = { Ring T };
+    ghost RingBuffer = { λ items capacity. record { items = items; capacity = capacity } };
+}
+
+impl<T> RingBuffer<T> {
+    /// An empty buffer that holds up to `capacity` items. It takes memory only as items come.
+    pub fn new(capacity: usize) -> RingBuffer<T>
+        ensures empty { result.items ≡ [] }
+        ensures capacity { result.capacity ≡ capacity }
+    {
+        RingBuffer { items: VecDeque::new(), capacity }
+    }
+
+    /// How many items it can hold.
+    pub fn capacity(&self) -> usize
+        ensures { result ≡ self.now.capacity }
+    {
+        self.capacity
+    }
+
+    /// How many items it holds, which is never more than its capacity.
+    pub fn len(&self) -> usize
+        ensures value { result ≡ length self.now.items }
+        ensures fits { result ≤ self.now.capacity }
+    {
+        self.items.len()
+    }
+
+    /// Whether it holds nothing.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.items) 0 }
+    {
+        self.items.is_empty()
+    }
+
+    /// Whether the next `push` gives an item back.
+    pub fn is_full(&self) -> bool
+        ensures { result ≡ eqb (length self.now.items) self.now.capacity }
+    {
+        self.items.len() == self.capacity
+    }
+
+    /// Adds the newest item. If the buffer was full, this gives back the oldest one, which is `value`
+    /// itself if the capacity is 0.
+    pub fn push(&mut self, value: T) -> Option<T>
+        ensures items { self.new.items ≡ pushed self.old.capacity self.old.items value }
+        ensures evicts { result ≡ evicted self.old.capacity self.old.items value }
+        ensures capacity { self.new.capacity ≡ self.old.capacity }
+    {
+        if self.items.len() < self.capacity {
+            self.items.push_back(value);
+            return None;
+        }
+        self.items.push_back(value);
+        self.items.pop_front()
+    }
+
+    /// Takes the oldest item out.
+    pub fn pop(&mut self) -> Option<T>
+        ensures first { result ≡ item_at self.old.items 0 }
+        ensures rest { self.new.items ≡ drop 1 self.old.items }
+        ensures capacity { self.new.capacity ≡ self.old.capacity }
+    {
+        self.items.pop_front()
+    }
+
+    /// The item at `index`, counting from the oldest at 0, or `None` if there are fewer.
+    pub fn get(&self, index: usize) -> Option<&T>
+        ensures { Reads self.now.items index result }
+    {
+        self.items.get(index)
+    }
+
+    /// The item that `pop` would take.
+    pub fn oldest(&self) -> Option<&T>
+        ensures { Reads self.now.items 0 result }
+    {
+        self.items.front()
+    }
+
+    /// The item that was pushed last.
+    pub fn newest(&self) -> Option<&T>
+        ensures { Reads self.now.items (length self.now.items - 1) result }
+    {
+        self.items.back()
+    }
+
+    /// The items in two pieces, which follow one another from the oldest to the newest.
+    pub fn as_slices(&self) -> (&[T], &[T])
+        ensures { result.0.now ++ result.1.now ≡ self.now.items }
+    {
+        self.items.as_slices()
+    }
+
+    /// Drops every item. The capacity stays.
+    pub fn clear(&mut self)
+    where
+        T: Drop,
+        ensures empty { self.new.items ≡ [] }
+        ensures capacity { self.new.capacity ≡ self.old.capacity }
+    {
+        self.items.clear();
+    }
+}
