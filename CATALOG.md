@@ -128,6 +128,8 @@
 | [`bits`](src/bits.rt) | Bits packed into bytes, eight to each, to store or send what a [`crate::huffman`] code gives. | `pack`, `unpack` |
 | [`lz77`](src/lz77.rt) | Compression by pointing back at what came before (LZ77), the idea behind gzip, LZ4 and Zstandard. | `compress`, `decompress` |
 | [`json`](src/json.rt) | JSON: a parser, a printer and the values between them, after RFC 8259. | `new`, `as_bytes`, `as_u64`, `as_i64`, `from_u64`, `from_i64`, `parse`, `is_null`, `as_bool`, `as_number`, `as_str`, `as_array`, `as_object`, `at`, `get`, `print` |
+| [`json_string`](src/json_string.rt) | The strings of JSON texts, for `json`. |  |
+| [`json_number`](src/json_number.rt) | The numbers of JSON texts, for `json`. |  |
 | [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter`, `count_min` and `hyper_log_log`. | `hash_number`, `hash_bytes`, `place` |
 
 ## Geometry
@@ -175,7 +177,5 @@
 
 | Module | What it does | Functions |
 |---|---|---|
-| [`json_number`](src/json_number.rt) | The numbers of JSON texts, for `json`. |  |
-| [`json_string`](src/json_string.rt) | The strings of JSON texts, for `json`. |  |
 | [`linear`](src/linear.rt) | Sums of rows of numbers modulo a number. |  |
 | [`recurrence`](src/recurrence.rt) | Far terms of sequences like Fibonacci's, in which each term is a sum of the terms before it, each times a constant. | `nth_term`, `fibonacci` |

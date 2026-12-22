@@ -50,7 +50,7 @@ Rattle's standard library already has a proved hash map, B-tree map, double-ende
 | `persistent_stack`, `persistent_vector` | Old versions stay usable |
 | `kmp`, `z_function`, `rolling_hash`, `aho_corasick` | Finding text |
 | `palindrome`, `suffix_array` | The structure of a text |
-| `edit_distance`, `lcs` | How two texts differ |
+| `edit_distance`, `lcs`, `diff` | How two texts differ |
 
 ## Graphs
 
@@ -83,7 +83,8 @@ Rattle's standard library already has a proved hash map, B-tree map, double-ende
 | `varint` | Small numbers in few bytes |
 | `crc32` | A checksum |
 | `run_length`, `huffman`, `lz77` | Making data shorter, and getting it back |
-| `json` | Reading and writing JSON |
+| `json`, `csv`, `url`, `html_escape` | The formats of the web |
+| `regex` | Patterns, with no input that makes them slow |
 
 ## Geometry
 

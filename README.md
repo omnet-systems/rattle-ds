@@ -22,7 +22,7 @@ fn main() {
 }
 ```
 
-There are more than 90 modules so far:
+There are more than 110 modules so far:
 
 | | |
 |---|---|
@@ -31,8 +31,9 @@ There are more than 90 modules so far:
 | **Ask about ranges** | prefix sums, Fenwick tree, segment trees, sparse table, interval set |
 | **Trees and text** | ranked tree map, trie, KMP, Aho-Corasick, suffix array, edit distance |
 | **Graphs** | BFS, Dijkstra, Bellman-Ford, spanning tree, strong components, max flow, matching |
-| **Encode** | hex, base64, URLs, varints, CRC-32, Huffman |
-| **Run a service** | rate limiter, timers, consistent hashing |
+| **Encode** | JSON, hex, base64, URLs, varints, CRC-32, Huffman, LZ77 |
+| **Run a service** | rate limiter, timers, consistent hashing, caches that expire, top k |
+| **Be exact** | big numbers, fractions, convex hull, closest pair |
 | **Choose and count** | knapsack, scheduling, coin change, primes, modular powers |
 
 **[See everything that is in it →](CATALOG.md)** What is planned is in the [roadmap](ROADMAP.md).
@@ -51,17 +52,23 @@ scripts/run --proved examples/demo/src/main.rs   # prove the library and the pro
 
 `scripts/run` takes any `.rs` file of yours that says `use rattle_ds::..`.
 
+**The [cookbook](COOKBOOK.md)** has 31 everyday problems, each solved in a few lines: autocomplete, leaderboards, meeting rooms, undo, shortest routes and more.
+
 These examples solve a whole problem in steps, each step with another module:
 
 - [`traffic`](examples/traffic/src/main.rs): how much a server sent in a period (`search`, `prefix_sum`, `ring_buffer`)
 - [`hotel`](examples/hotel/src/main.rs): guests, breakfasts and quiet nights from a list of bookings (`difference`, `prefix_sum`, `heap`)
 - [`maze`](examples/maze/src/main.rs): the shortest way out of a maze (`graph`, `bfs`, `sieve`). An AI assistant wrote it at its first try, from `llms.txt` and the problem alone
+- [`project`](examples/project/src/main.rs): the order of a project's tasks, and what can run side by side
+- [`deliveries`](examples/deliveries/src/main.rs): which driver takes which parcel, and by which roads
+- [`gateway`](examples/gateway/src/main.rs): a web gateway with rate limits, cached answers and a choice of servers
+- [`finder`](examples/finder/src/main.rs): a search over notes that forgives typing errors
 
 ## With an AI assistant
 
 Give it [`llms.txt`](llms.txt). That one file has the whole public interface: what each module is for, every signature, and every contract. Then describe your problem:
 
-> Read llms.txt in this folder. Solve my problem in steps with rattle_ds, in one file, and run it with `scripts/run --proved`.
+> Read llms.txt and COOKBOOK.md in this folder. Solve my problem in steps with rattle_ds, in one file, and run it with `scripts/run --proved`.
 
 An assistant can't misuse a function in a way that crashes, and it can check from the contract that a function does what the step needs.
 
@@ -81,7 +88,7 @@ The first clause says what it returns. The second says that the shortcuts it lea
 ## What is and isn't proved
 
 - **Proved:** each contract, for the code as Rattle's compiler sees it. `scripts/prove` then gives a verdict for a whole program, which covers the executable. There are no axioms and no skipped proofs. Run it yourself: the first time takes a minute or two, and later runs only redo what changed.
-- **Contracts can say too little.** A proof shows that code meets its contract, not that the contract says all that the comment does. So we had a reviewer look for just that. It found 18 gaps, one of them hiding a real bug, and we closed them. If you find another, please open an issue.
+- **Contracts can say too little.** A proof shows that code meets its contract, not that the contract says all that the comment does. So we have an outside reviewer look for just that in every new module. The first rounds found 18 gaps, one of them hiding a real bug, and we closed them. If you find another, please open an issue.
 - **Tested too:** each structure is compared with a plain model on random inputs, to check that the contracts describe what really runs.
 - **Speed is measured, not proved.** The costs in the comments, such as "about log n steps", are ordinary claims.
 - **Memory can still run out.** A program that exhausts the heap or the stack stops.

@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Runs every recipe of COOKBOOK.md, and checks that it prints what the page shows.
+
+  scripts/cookbook            a build without proofs, in seconds
+  scripts/cookbook --proved   proves the library and the recipes too
+
+A recipe is a `## ` heading with a line `Modules: ..`, a `rust` block, which is the body of a function, and a
+`text` block with what it prints. All recipes are one program, which is left in build/cookbook.rs.
+"""
+import pathlib
+import re
+import subprocess
+import sys
+
+root = pathlib.Path(__file__).resolve().parent.parent
+page = (root / "COOKBOOK.md").read_text()
+MARK = "=== recipe "
+wrong = []
+recipes = []
+for part in re.split(r"^## ", page, flags=re.M)[1:]:
+    title = part.split("\n", 1)[0]
+    code = re.search(r"^```rust\n(.*?)^```$", part, re.M | re.S)
+    if not code:
+        continue
+    shown = re.search(r"^```text\n(.*?)^```$", part, re.M | re.S)
+    listed = re.search(r"^Modules: (.*)$", part, re.M)
+    if not shown or not listed:
+        sys.exit(f"cookbook: '{title}' lacks its modules or its output")
+    named = set(re.findall(r"`(\w+)`", listed[1]))
+    used = set(re.findall(r"rattle_ds::(\w+)", code[1]))
+    if named != used:
+        wrong.append(f"{title}: lists {sorted(named)} but uses {sorted(used)}")
+    recipes.append((title, code[1], shown[1]))
+
+contents = re.findall(r"^- \[(.*?)\]\(#", page, re.M)
+if contents != [title for title, _, _ in recipes]:
+    wrong.append("The list at the top doesn't have just these recipes in their order")
+
+program = ["//! Written by scripts/cookbook."]
+for number, (title, code, _) in enumerate(recipes):
+    body = "".join(f"    {line}".rstrip() + "\n" for line in code.splitlines())
+    program.append(f"/// {title}\nfn recipe_{number}() {{\n{body}}}")
+calls = "".join(f'    println!("{MARK}{n}");\n    recipe_{n}();\n' for n in range(len(recipes)))
+program.append(f"fn main() {{\n{calls}}}")
+file = root / "build/cookbook.rs"
+file.parent.mkdir(exist_ok=True)
+file.write_text("\n\n".join(program) + "\n")
+
+run = subprocess.run([root / "scripts/run", *sys.argv[1:], file], stdout=subprocess.PIPE, text=True)
+if run.returncode:
+    print(run.stdout[-4000:])
+    sys.exit(f"cookbook: the recipes didn't build or run ({file})")
+printed = {}
+for part in run.stdout.split(MARK)[1:]:
+    number, _, text = part.partition("\n")
+    printed[int(number)] = text
+for number, (title, _, shown) in enumerate(recipes):
+    if printed.get(number) != shown:
+        wrong.append(f"{title}: prints\n{printed.get(number)}and not\n{shown}")
+print("\n".join(wrong) or f"cookbook: {len(recipes)} recipes print what the page shows")
+sys.exit(bool(wrong))
