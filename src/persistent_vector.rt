@@ -19,12 +19,14 @@
 //!
 //! If only the last item ever changes, `persistent_stack` is smaller and faster.
 
+use core::cmp::{Ord, Ordering};
 use core::marker::Model;
 use core::option::Option::{self, None, Some};
 use std::vec::Vec;
 
-ghost { from Rattle.std.specs.Collections.BTree use seen };
-ghost { from Rattle.rattle_ds.specs.PersistentVector use Adds, Grows, Made, Rooted, Roots, Within, versions };
+ghost { from Rattle.std.specs.Collections.BTree use Ascends, lookup, seen };
+ghost { from Rattle.rattle_ds.specs.FlatMap use Located };
+ghost { from Rattle.rattle_ds.specs.PersistentVector use Adds, Fetches, Grows, Holds, Keeps, Made, Rooted, Roots, Seeks, Within, pick, value_at, versions };
 ghost { from native.List use drop, get_elem? as item_at, set, take };
 
 /// Stands for no node.
@@ -202,6 +204,35 @@ impl<T> PersistentVector<T> {
         self.nodes.clear();
         self.roots.clear();
         self.roots.push((NONE, 0));
+    }
+}
+
+/// Where `key` is in `version`, whose items are entries in order of their keys, or where it would go. It is `None`
+/// if there is no such version.
+pub(crate) fn locate<K: Ord, V>(list: &PersistentVector<(K, V)>, version: usize, key: &K) -> Option<Result<usize, usize>>
+    ensures { Seeks K-Ord.cmp (K-Ord.cmp key.now) list.now version result }
+{
+    let roots = list.roots.as_slice();
+    if version >= roots.len() {
+        return None;
+    }
+    let (root, len) = roots[version];
+    Some(seek(list.nodes.as_slice(), list.items.as_slice(), root, len, key))
+}
+
+/// The entry with `key` in `version`, whose items are entries in order of their keys. It reads less than `locate`.
+pub(crate) fn fetch<'a, K: Ord, V>(list: &'a PersistentVector<(K, V)>, version: usize, key: &K) -> Option<&'a (K, V)>
+    ensures { Fetches K-Ord.cmp (K-Ord.cmp key.now) list.now version (seen result) }
+{
+    let roots = list.roots.as_slice();
+    if version >= roots.len() {
+        return None;
+    }
+    let (root, len) = roots[version];
+    let items = list.items.as_slice();
+    match pursue(list.nodes.as_slice(), items, root, len, key) {
+        Some(item) => return Some(&items[item]),
+        None => return None,
     }
 }
 
@@ -383,4 +414,50 @@ fn take_out(nodes: &mut Vec<Node>, root: usize, count: usize, index: usize) -> (
         return (balanced(nodes, item, node.left, right), node.item);
     }
     (NONE, node.item)
+}
+
+/// Where `key` is in the tree at `root`, which has `count` nodes, if its items are entries in order of their keys.
+fn seek<K: Ord, V>(nodes: &[Node], items: &[(K, V)], root: usize, count: usize, key: &K) -> Result<usize, usize>
+    requires { Holds nodes.now (length items.now) root count }
+    ensures {
+        (l : List ℕ) → Grows nodes.now (length items.now) root l → Ascends K-Ord.cmp (pick items.now l)
+        → Located (K-Ord.cmp key.now) (pick items.now l) result
+    }
+{
+    if root == NONE {
+        return Err(0);
+    }
+    let node = look(nodes, root);
+    let before = size(nodes, node.left);
+    match key.cmp(&items[node.item].0) {
+        Ordering::Less => return seek(nodes, items, node.left, before, key),
+        Ordering::Equal => return Ok(before),
+        Ordering::Greater => {
+            match seek(nodes, items, node.right, size(nodes, node.right), key) {
+                Ok(at) => return Ok(before.wrapping_add(at).wrapping_add(1)),
+                Err(at) => return Err(before.wrapping_add(at).wrapping_add(1)),
+            }
+        }
+    }
+}
+
+/// The number of the entry with `key` in the tree at `root`, which has at most `most` nodes and entries in order of
+/// their keys.
+fn pursue<K: Ord, V>(nodes: &[Node], items: &[(K, V)], root: usize, most: usize, key: &K) -> Option<usize>
+    requires { Keeps nodes.now (length items.now) root most }
+    ensures within { (item : ℕ) → result ≡ Some item → item < length items.now }
+    ensures value {
+        (l : List ℕ) → Grows nodes.now (length items.now) root l → Ascends K-Ord.cmp (pick items.now l)
+        → lookup (K-Ord.cmp key.now) (pick items.now l) ≡ value_at items.now result
+    }
+{
+    if root == NONE || most == 0 {
+        return None;
+    }
+    let node = look(nodes, root);
+    match key.cmp(&items[node.item].0) {
+        Ordering::Less => return pursue(nodes, items, node.left, most - 1, key),
+        Ordering::Equal => return Some(node.item),
+        Ordering::Greater => return pursue(nodes, items, node.right, most - 1, key),
+    }
 }

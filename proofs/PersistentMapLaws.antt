@@ -1,0 +1,238 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Traits.Cmp use flipped
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_front, has_some
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering
+from Rattle.rattle_ds.crate.proofs.FlatMapLaws use Before, NextIsMore, all_less, all_more, each_more, same_there
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed
+from Rattle.rattle_ds.crate.proofs.PersistentVectorLaws use same_list
+from Rattle.rattle_ds.crate.proofs.SequenceLaws use at_after, at_middle
+from Rattle.rattle_ds.specs.FlatMap use Located, Reached
+from Rattle.rattle_ds.specs.PersistentMap use AllAscend, placed
+from Rattle.rattle_ds.specs.PersistentVector use Adds, Fetches, Seeks, value_of
+from Rattle.std.specs.Collections.BTree use Ascends, Each, has, is_some, lookup
+from RattleGenerated.Prelude use false, Err, List, None, Ok, Option, Result, Some, [], drop, inl, inr, length, refl, take, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_elem?-eq-none, length-append, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+by_order : (r : Ordering) → (r ≡ Less) ⊎ ((r ≡ Equal) ⊎ (r ≡ Greater))
+by_order Less = inl refl
+by_order Equal = inr (inl refl)
+by_order Greater = inr (inr refl)
+
+mod _ {A : Type 0} where
+  -- Where an item of a list in three parts is.
+  pub where_at : (a b : List A) (x it : A) (i : ℕ) → get_elem? (a ++ (x ∷ b)) i ≡ Some it
+      → ((i < length a) × (get_elem? a i ≡ Some it)) ⊎ (((i ≡ length a) × (it ≡ x)) ⊎ ((length a < i) × (get_elem? b (i - length a - 1) ≡ Some it)))
+  where_at [] b x it zero at = inr (inl (refl, grind_qf only (at)))
+  where_at [] b x it (suc i) at = inr (inr (omega, ap (get_elem? b) (let e : suc i - 0 - 1 ≡ i = omega in e) ∙ at))
+  where_at (y ∷ a) b x it zero at = inl (omega, at)
+  where_at (y ∷ a) b x it (suc i) at = elim (where_at a b x it i at) [
+      inl z ↦ inl ((let l = z.0 in omega only (l)), z.1)
+    | inr (inl z) ↦ inr (inl (ap suc z.0, z.1))
+    | inr (inr z) ↦ inr (inr ((let l = z.0 in omega only (l)), ap (get_elem? b) (let e : suc i - suc (length a) - 1 ≡ i - length a - 1 = omega in e) ∙ z.1)) ]
+
+mod _ {K V : Type 0} where
+  each_left : {P : K × V → Type 0} (a b : List (K × V)) → Each P (a ++ b) → Each P a
+  each_left [] b e = tt
+  each_left (y ∷ a) b e = (e.0, each_left a b e.1)
+
+  pub ascends_left : {cmp : K → K → Ordering} (a b : List (K × V)) → Ascends cmp (a ++ b) → Ascends cmp a
+  ascends_left [] b up = tt
+  ascends_left (y ∷ a) b up = (each_left a b up.0, ascends_left a b up.1)
+
+  pub ascends_right : {cmp : K → K → Ordering} (a : List (K × V)) (x : K × V) (b : List (K × V)) → Ascends cmp (a ++ (x ∷ b)) → Ascends cmp b
+  ascends_right [] x b up = up.1
+  ascends_right (y ∷ a) x b up = ascends_right a x b up.1
+
+  mod _ {cmp : K → K → Ordering} (order : IsTotalOrder cmp) (key : K) (a : List (K × V)) (x : K × V) (b : List (K × V)) (up : Ascends cmp (a ++ (x ∷ b))) where
+    abbrev whole : List (K × V)
+    whole = a ++ (x ∷ b)
+
+    middle : get_elem? whole (length a) ≡ Some x
+    middle = at_middle a b x (length a) refl
+
+    pub seek_here : cmp key x.0 ≡ Equal → Located (cmp key) whole (Ok (length a))
+    seek_here same = (record {
+        within = let m = length-append a (x ∷ b) in omega only (m);
+        before = λ i it less at. all_more order key whole up (length a) x middle (λ e. grind_qf only (e, same)) i it less at;
+        from = λ i it le at e. elim (where_at a b x it i at) [
+            inl z ↦ absurd (let l = z.0 in omega only (l, le))
+          | inr (inl z) ↦ (let q = ap (λ (it : K × V). cmp key it.0) z.1 in grind_qf only (e, same, q))
+          | inr (inr z) ↦ (let q = all_less order key whole up (length a) x middle (λ e. grind_qf only (e, same)) i it z.0 at in grind_qf only (e, q)) ];
+      }, (x, middle, same))
+
+    -- What is not in the left part has a greater key.
+    after_less : cmp key x.0 ≡ Less → (i : ℕ) (it : K × V) → length a ≤ i → get_elem? whole i ≡ Some it → cmp key it.0 ≡ Less
+    after_less less i it le at = elim (where_at a b x it i at) [
+        inl z ↦ absurd (let l = z.0 in omega only (l, le))
+      | inr (inl z) ↦ ap (λ (it : K × V). cmp key it.0) z.1 ∙ less
+      | inr (inr z) ↦ all_less order key whole up (length a) x middle (λ e. grind_qf only (e, less)) i it z.0 at ]
+
+    left_reached : cmp key x.0 ≡ Less → (at : ℕ) → Reached (cmp key) a at → Reached (cmp key) whole at
+    left_reached less at r = let w = r.within in record {
+        within = let m = length-append a (x ∷ b) in omega only (m, w);
+        before = λ i it lt there. r.before i it lt (sym (at_front a (x ∷ b) i (omega only (lt, w))) ∙ there);
+        from = λ i it le there e. elim (where_at a b x it i there) [
+            inl z ↦ r.from i it le z.1 e
+          | inr (inl z) ↦ (let q = after_less less i it (let l = z.0 in omega only (l)) there in grind_qf only (e, q))
+          | inr (inr z) ↦ (let q = after_less less i it (let l = z.0 in omega only (l)) there in grind_qf only (e, q)) ];
+      }
+
+    pub seek_left : cmp key x.0 ≡ Less → (r : Result ℕ ℕ) → Located (cmp key) a r → Located (cmp key) whole r
+    seek_left less (Ok at) l = (left_reached less at l.0, (l.1.0, at_front a (x ∷ b) at (at_bound a at l.1.1) ∙ l.1.1, l.1.2))
+    seek_left less (Err at) l = (left_reached less at l.0, λ i it le there. elim (where_at a b x it i there) [
+        inl z ↦ l.1 i it le z.1
+      | inr (inl z) ↦ after_less less i it (let l = z.0 in omega only (l)) there
+      | inr (inr z) ↦ after_less less i it (let l = z.0 in omega only (l)) there ])
+
+    right_reached : cmp key x.0 ≡ Greater → (at : ℕ) → Reached (cmp key) b at → Reached (cmp key) whole (length a + at + 1)
+    right_reached more at r = let w = r.within in record {
+        within = let m = length-append a (x ∷ b) in omega only (m, w);
+        before = λ i it lt there. elim (where_at a b x it i there) [
+            inl z ↦ all_more order key whole up (length a) x middle (λ e. grind_qf only (e, more)) i it z.0 there
+          | inr (inl z) ↦ ap (λ (it : K × V). cmp key it.0) z.1 ∙ more
+          | inr (inr z) ↦ r.before (i - length a - 1) it (let l = z.0 in omega only (l, lt)) z.1 ];
+        from = λ i it le there. elim (where_at a b x it i there) [
+            inl z ↦ absurd (let l = z.0 in omega only (l, le))
+          | inr (inl z) ↦ absurd (let l = z.0 in omega only (l, le))
+          | inr (inr z) ↦ r.from (i - length a - 1) it (omega only (le)) z.1 ];
+      }
+
+    pub seek_right_ok : cmp key x.0 ≡ Greater → (at : ℕ) → Located (cmp key) b (Ok at) → Located (cmp key) whole (Ok (length a + at + 1))
+    seek_right_ok more at l = (right_reached more at l.0, (l.1.0,
+      at_after a b x (length a + at + 1) omega ∙ ap (get_elem? b) (let e : length a + at + 1 - length a - 1 ≡ at = omega in e) ∙ l.1.1, l.1.2))
+
+    pub seek_right_err : cmp key x.0 ≡ Greater → (at : ℕ) → Located (cmp key) b (Err at) → Located (cmp key) whole (Err (length a + at + 1))
+    seek_right_err more at l = (right_reached more at l.0, λ i it le there. elim (where_at a b x it i there) [
+        inl z ↦ absurd (let l = z.0 in omega only (l, le))
+      | inr (inl z) ↦ absurd (let l = z.0 in omega only (l, le))
+      | inr (inr z) ↦ l.1 (i - length a - 1) it (omega only (le)) z.1 ])
+
+  -- ---- What `placed` does at the place that a search gives
+
+  mod _ (query : K → Ordering) (entry : K × V) where
+    pub placed_same : (l : List (K × V)) (at : ℕ) (it : K × V) → Before query l at → get_elem? l at ≡ Some it → query it.0 ≡ Equal
+        → set l at entry ≡ placed query entry l
+    placed_same [] at it _ there _ = absurd (let b = at_bound [] at there in omega)
+    placed_same (e ∷ l) zero it _ there equal =
+      let is : e ≡ it = grind_qf only (there) in let q = ap (λ (it : K × V). query it.0) is ∙ equal in grind_qf only (q)
+    placed_same (e ∷ l) (suc at) it before there equal =
+      let q = before 0 e omega refl in
+      let more = placed_same l at it (λ i it lt at. before (suc i) it (omega only (lt)) at) there equal in grind_qf only (q, more)
+
+    pub placed_in : (l : List (K × V)) (at : ℕ) → at ≤ length l → Before query l at → NextIsMore query l at
+        → take at l ++ (entry ∷ drop at l) ≡ placed query entry l
+    placed_in [] zero _ _ _ = refl
+    placed_in [] (suc at) le _ _ = absurd (omega only (le))
+    placed_in (e ∷ l) zero _ _ more = let q = more e refl in grind_qf only (q)
+    placed_in (e ∷ l) (suc at) le before more =
+      let q = before 0 e omega refl in
+      let next = placed_in l at (omega only (le)) (λ i it lt at. before (suc i) it (omega only (lt)) at) more in grind_qf only (q, next)
+
+  mod _ {cmp : K → K → Ordering} (order : IsTotalOrder cmp) (key : K) (value : V) where
+    each_placed : (low : K) → cmp low key ≡ Less → (l : List (K × V)) → Each (λ it. cmp low it.0 ≡ Less) l
+        → Each (λ it. cmp low it.0 ≡ Less) (placed (cmp key) (key, value) l)
+    each_placed low less [] _ = (less, tt)
+    each_placed low less (e ∷ l) each = elim (by_order (cmp key e.0)) [
+        inl q ↦ subst (Each (λ it. cmp low it.0 ≡ Less)) (sym (is_less q)) (less, each)
+      | inr (inl q) ↦ subst (Each (λ it. cmp low it.0 ≡ Less)) (sym (is_same q)) (less, each.1)
+      | inr (inr q) ↦ subst (Each (λ it. cmp low it.0 ≡ Less)) (sym (is_more q)) (each.0, each_placed low less l each.1) ]
+      where
+        is_less : cmp key e.0 ≡ Less → placed (cmp key) (key, value) (e ∷ l) ≡ (key, value) ∷ (e ∷ l)
+        is_less q = grind_qf only (q)
+        is_same : cmp key e.0 ≡ Equal → placed (cmp key) (key, value) (e ∷ l) ≡ (key, value) ∷ l
+        is_same q = grind_qf only (q)
+        is_more : cmp key e.0 ≡ Greater → placed (cmp key) (key, value) (e ∷ l) ≡ e ∷ placed (cmp key) (key, value) l
+        is_more q = grind_qf only (q)
+
+    pub ascends_placed : (l : List (K × V)) → Ascends cmp l → Ascends cmp (placed (cmp key) (key, value) l)
+    ascends_placed [] _ = (tt, tt)
+    ascends_placed (e ∷ l) up = elim (by_order (cmp key e.0)) [
+        inl q ↦ subst (Ascends cmp) (sym (is_less q)) ((q, each_more (λ other more. order.trans key e.0 other.0 q more) l up.0), up)
+      | inr (inl q) ↦ subst (Ascends cmp) (sym (is_same q)) (each_more (λ other more. order.congr key e.0 other.0 q ∙ more) l up.0, up.1)
+      | inr (inr q) ↦ subst (Ascends cmp) (sym (is_more q)) (each_placed e.0 (flipped order q) l up.0, ascends_placed l up.1) ]
+      where
+        is_less : cmp key e.0 ≡ Less → placed (cmp key) (key, value) (e ∷ l) ≡ (key, value) ∷ (e ∷ l)
+        is_less q = grind_qf only (q)
+        is_same : cmp key e.0 ≡ Equal → placed (cmp key) (key, value) (e ∷ l) ≡ (key, value) ∷ l
+        is_same q = grind_qf only (q)
+        is_more : cmp key e.0 ≡ Greater → placed (cmp key) (key, value) (e ∷ l) ≡ e ∷ placed (cmp key) (key, value) l
+        is_more q = grind_qf only (q)
+
+  -- ---- Versions
+
+  -- The version that a search was in, and where the key is there.
+  pub record Sought (cmp : K → K → Ordering) (query : K → Ordering) (all : List (List (K × V))) (version : ℕ) (at : Result ℕ ℕ) : Type 0 where
+    pub map : List (K × V)
+    pub there : get_elem? all version ≡ Some map
+    pub up : Ascends cmp map
+    pub is : Located query map at
+
+  mod _ {cmp : K → K → Ordering} {query : K → Ordering} {all : List (List (K × V))} {version : ℕ} where
+    pub sought : AllAscend cmp all → {r : Option (Result ℕ ℕ)} → Seeks cmp query all version r → (s t : Result ℕ ℕ) → r ≡ Some s → s ≡ t → Sought cmp query all version t
+    sought ups seeks s t is same =
+      let q = subst (Seeks cmp query all version) (is ∙ ap Some same) seeks in let m = has_some all version q.0 in
+      record { map = m.0; there = m.1; up = ups version m.0 m.1; is = q.1 m.0 m.1 (ups version m.0 m.1) }
+
+    pub no_version : {r : Option (Result ℕ ℕ)} → Seeks cmp query all version r → r ≡ None → get_elem? all version ≡ None
+    no_version seeks is = get_elem?-eq-none all (subst (Seeks cmp query all version) is seeks)
+
+  pub all_ascend : {cmp : K → K → Ordering} {old new : List (List (K × V))} {version : ℕ} {Allowed : List (K × V) → Type 0}
+      {change : List (K × V) → List (K × V)} {result : Option ℕ} (map : List (K × V)) → AllAscend cmp old → Adds old new version Allowed change result
+      → get_elem? old version ≡ Some map → Allowed map → Ascends cmp (change map) → AllAscend cmp new
+  all_ascend {cmp} {old = old} {change = change} map ups adds there ok up i m at =
+    elim (at_pushed old (change map) i m (ap (λ l. get_elem? l i) (sym (adds.made map there ok).1) ∙ at)) [
+        inl z ↦ ups i m z.1
+      | inr z ↦ subst (Ascends cmp) (sym z.1) up ]
+
+  pub adds_at : {old old' new new' : List (List (K × V))} {version : ℕ} {Allowed : List (K × V) → Type 0} {change : List (K × V) → List (K × V)} {result : Option ℕ}
+      → old ≡ old' → new ≡ new' → Adds old new version Allowed change result → Adds old' new' version Allowed change result
+  adds_at {old = old} {new' = new'} {version} {Allowed} {change} {result} o n a =
+    subst (λ l. Adds l new' version Allowed change result) o (subst (λ l. Adds old l version Allowed change result) n a)
+
+  -- ---- What a key has, from the side of a tree that may have it
+
+  mod _ (query : K → Ordering) where
+    pub lookup_left : (a : List (K × V)) (x : K × V) (b : List (K × V)) → query x.0 ≡ Less → lookup query (a ++ (x ∷ b)) ≡ lookup query a
+    lookup_left [] x b less = grind_qf only (less)
+    lookup_left (e ∷ a) x b less = let more = lookup_left a x b less in elim (by_order (query e.0)) [
+        inl q ↦ grind_qf only (q)
+      | inr (inl q) ↦ grind_qf only (q)
+      | inr (inr q) ↦ grind_qf only (q, more) ]
+
+    pub lookup_right : (a b : List (K × V)) → ((i : ℕ) (it : K × V) → get_elem? a i ≡ Some it → query it.0 ≡ Greater) → lookup query (a ++ b) ≡ lookup query b
+    lookup_right [] b more = refl
+    lookup_right (e ∷ a) b more = let q = more 0 e refl in let next = lookup_right a b (λ i. more (suc i)) in grind_qf only (q, next)
+
+  mod _ {cmp : K → K → Ordering} (order : IsTotalOrder cmp) (key : K) (a : List (K × V)) (x : K × V) (b : List (K × V)) (up : Ascends cmp (a ++ (x ∷ b))) (not_less : cmp key x.0 ≢ Less) where
+    front : (i : ℕ) (it : K × V) → get_elem? a i ≡ Some it → cmp key it.0 ≡ Greater
+    front i it at = let small = at_bound a i at in
+      all_more order key (a ++ (x ∷ b)) up (length a) x (at_middle a b x (length a) refl) not_less i it small (at_front a (x ∷ b) i small ∙ at)
+
+    pub lookup_here : cmp key x.0 ≡ Equal → lookup (cmp key) (a ++ (x ∷ b)) ≡ Some x.1
+    lookup_here same = lookup_right (cmp key) a (x ∷ b) front ∙ (let e : lookup (cmp key) (x ∷ b) ≡ Some x.1 = grind_qf only (same) in e)
+
+    pub lookup_after : cmp key x.0 ≡ Greater → lookup (cmp key) (a ++ (x ∷ b)) ≡ lookup (cmp key) b
+    lookup_after more = lookup_right (cmp key) a (x ∷ b) front ∙ (let e : lookup (cmp key) (x ∷ b) ≡ lookup (cmp key) b = grind_qf only (more) in e)
+
+  -- What `key` has in a version, or nothing if there is no such version.
+  pub looks_up : {cmp : K → K → Ordering} (query : K → Ordering) (all : List (List (K × V))) (version : ℕ) (entry : Option (K × V))
+      → AllAscend cmp all → Fetches cmp query all version entry
+      → elim (get_elem? all version) [ None ↦ None | Some map ↦ lookup query map ] ≡ value_of entry
+  looks_up query all version entry ups f = by_case (get_elem? all version) refl
+    where
+      by_case : (o : Option (List (K × V))) → get_elem? all version ≡ o → elim o [ None ↦ None | Some map ↦ lookup query map ] ≡ value_of entry
+      by_case None is = sym (ap value_of (f.0 is))
+      by_case (Some map) is = f.1 map is (ups version map is)
+
+  pub looks_for : {cmp : K → K → Ordering} (query : K → Ordering) (all : List (List (K × V))) (version : ℕ) (entry : Option (K × V))
+      → AllAscend cmp all → Fetches cmp query all version entry
+      → elim (get_elem? all version) [ None ↦ false | Some map ↦ has query map ] ≡ is_some entry
+  looks_for query all version entry ups f = by_case (get_elem? all version) refl
+    where
+      either : (o : Option (K × V)) → is_some (value_of o) ≡ is_some o
+      either None = refl
+      either (Some _) = refl
+      by_case : (o : Option (List (K × V))) → get_elem? all version ≡ o → elim o [ None ↦ false | Some map ↦ has query map ] ≡ is_some entry
+      by_case None is = sym (ap is_some (f.0 is))
+      by_case (Some map) is = ap is_some (f.1 map is (ups version map is)) ∙ either entry

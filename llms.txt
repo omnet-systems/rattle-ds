@@ -5298,3 +5298,83 @@ pub fn most_intervals(intervals: &[(u64, u64)]) -> Vec<usize>
 The indices of the most intervals, each a start and an end, of which none starts before the one before it ends. They are in the order of time. An interval that doesn't end after it starts is never taken.  Proved: the intervals follow one another without overlap, and no other choice of that kind has more.
     ensures schedule { IsSchedule intervals.now 0 result }
     ensures most { (other : List ℕ) → IsSchedule intervals.now 0 other → length other ≤ length result }
+
+# More
+
+## rattle_ds::persistent_map
+
+Sorted maps that never change: a change gives a new version, and every older one is still there. Use it for
+undo, for snapshots that take no time, or to ask what a map said before some change.
+
+A version is a number, and version 0 is the empty map. `get`, `insert`, `remove`, `rank` and `at` each take
+O(log n) steps, for any version. A new version shares nearly all of its memory with the one that it was made
+from: it takes O(log n) more, whatever the size. Memory is given back only by `clear`.
+
+```
+let mut prices = PersistentMap::new();
+let monday = prices.insert(0, "tea", 3).unwrap();          // tea 3
+let tuesday = prices.insert(monday, "jam", 5).unwrap();    // jam 5, tea 3
+let friday = prices.insert(tuesday, "tea", 4).unwrap();    // jam 5, tea 4
+prices.get(friday, &"tea");                                // Some(&4)
+prices.get(monday, &"tea");                                // Some(&3), as it was
+prices.at(friday, 0);                                      // Some(&("jam", 5)), the least key
+prices.rank(friday, &"tea");                               // Some(1), as one key is less
+prices.remove(friday, &"jam");                             // a version with: tea 4
+```
+
+If you need only the newest version, `flat_map` and `tree_map` are smaller and faster.
+
+pub struct PersistentMap<K: Ord, V>
+Each version has its entries in order of their keys, where no two keys are equal.
+
+PersistentMap: pub fn new() -> PersistentMap<K, V>
+Only the empty map, which is version 0. A contract sees the list of all versions.
+    ensures { result ≡ [ [] ] }
+
+PersistentMap: pub fn newest(&self) -> usize
+The version that was made last. All the numbers up to it are versions.
+    ensures { result + 1 ≡ length self.now }
+
+PersistentMap: pub fn len(&self, version: usize) -> Option<usize>
+How many entries `version` has, or `None` if there is no such version.
+    ensures {
+        result ≡ elim (item_at self.now version) [ None ↦ None | Some map ↦ Some (length map) ]
+    }
+
+PersistentMap: pub fn get(&self, version: usize, key: &K) -> Option<&V>
+The value that `key` has in `version`. It is `None` if it has none, or if there is no such version.
+    ensures {
+        seen result ≡ elim (item_at self.now version) [ None ↦ None | Some map ↦ lookup (K-Ord.cmp key.now) map ]
+    }
+
+PersistentMap: pub fn contains_key(&self, version: usize, key: &K) -> bool
+Whether `key` has a value in `version`. It is false if there is no such version.
+    ensures {
+        result ≡ elim (item_at self.now version) [ None ↦ false | Some map ↦ has (K-Ord.cmp key.now) map ]
+    }
+
+PersistentMap: pub fn insert(&mut self, version: usize, key: K, value: V) -> Option<usize> where K: Drop, V: Drop,
+Makes a version that is `version` with this value for `key`, and returns its number. An entry with an equal key is left out of it, key and all. The result is `None`, and nothing changes, if there is no such version.
+    ensures { Adds self.old self.new version (λ _. ⊤) (placed (K-Ord.cmp key) (key, value)) result }
+
+PersistentMap: pub fn remove(&mut self, version: usize, key: &K) -> Option<usize>
+Makes a version that is `version` without `key`, and returns its number. It is `None`, and nothing changes, if there is no such version, or if the key has no value there.
+    ensures {
+        Adds self.old self.new version (λ map. has (K-Ord.cmp key.now) map ≡ true)
+        (altered (K-Ord.cmp key.now) None None) result
+    }
+
+PersistentMap: pub fn rank(&self, version: usize, key: &K) -> Option<usize>
+How many keys of `version` are less than `key`: where it is for `at`, or where it would go. It is `None` if there is no such version.
+    ensures { Ranks (K-Ord.cmp key.now) self.now version result }
+
+PersistentMap: pub fn at(&self, version: usize, index: usize) -> Option<&(K, V)>
+The entry at `index` of `version`, in order of the keys, or `None` if there is no such entry or version.
+    ensures entry {
+        seen result ≡ elim (item_at self.now version) [ None ↦ None | Some map ↦ item_at map index ]
+    }
+    ensures ascend { AllAscend K-Ord.cmp self.now }
+
+PersistentMap: pub fn clear(&mut self) where K: Drop, V: Drop,
+Takes out every version but 0, and gives back their memory.
+    ensures { self.new ≡ [ [] ] }

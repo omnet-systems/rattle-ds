@@ -4,14 +4,18 @@ mod PersistentVector ⦃this_target : ThisTarget⦄ where
 use Rattle.rattle_ds.crate.needs as needs
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering
 from Rattle.rattle_ds.crate.proofs.LazySegmentTreeLaws use regrouped
-from Rattle.rattle_ds.crate.proofs.PersistentVectorLaws use Split, Under, adds_none, adds_one, adds_so, first_only, grows_on, nothing_there, out_size, pick_at, pick_both, pick_drop, pick_on, pick_one, pick_set, pick_size, pick_take, roots_more, same_list, set_left, set_middle, set_right, something_there, split, under_all, under_more, version_at, version_none, versions_more, versions_size, within_more, within_trans
+from Rattle.rattle_ds.crate.proofs.PersistentMapLaws use ascends_left, ascends_right, lookup_after, lookup_here, lookup_left, seek_here, seek_left, seek_right_err, seek_right_ok
+from Rattle.rattle_ds.crate.proofs.PersistentVectorLaws use Split, Under, adds_none, adds_one, adds_so, first_only, grows_on, nothing_there, out_size, pick_at, pick_both, pick_drop, pick_on, pick_one, pick_set, pick_size, pick_take, read_all, roots_more, same_list, set_left, set_middle, set_right, something_there, split, under_all, under_more, version_at, version_none, versions_more, versions_size, within_more, within_trans
 from Rattle.rattle_ds.crate.proofs.ReadsLaws use reads as as_read
 from Rattle.rattle_ds.crate.proofs.SequenceLaws use at_after, at_middle, last_out, nothing_in, out_left, out_middle, out_right, put_left, put_right, put_size, size_of, whole_at
-from Rattle.rattle_ds.specs.PersistentVector use Adds, Grows, Made, Roots, Within, empty, node, pick, reads, versions
+from Rattle.rattle_ds.specs.FlatMap use Located
+from Rattle.rattle_ds.specs.PersistentVector use Adds, Grows, Holds, Keeps, Made, Roots, Within, empty, node, pick, reads, value_at, value_of, versions
 from Rattle.rattle_ds.specs.Reads use Reads
 from Rattle.rattle_ds.specs.TreeList use Near, nil
-from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, length, refl, usize_bits, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌^◌
+from Rattle.std.specs.Collections.BTree use Ascends, lookup
+from RattleGenerated.Prelude use Err, List, None, Ok, Option, Result, Some, [], inl, inr, length, refl, usize_bits, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌^◌
 from native.List use drop, drop-length, get_elem?, get_elem?-eq-none, length-append, length-set, set, take, take-length
 from native.Nat use mod-eq_of_lt
 from std.Path use ap, subst, sym, ◌∙◌
@@ -644,3 +648,206 @@ persistent_vector-impl-PersistentVector-T-push-returns-in-Some g known =
     let e : Some known.in-Some.field-0 ≡ Some (length list) = sym known.in-Some.is ∙ known.len.ensures.value ∙ ap (λ (o : Option (List g.T.Value)). elim o [ None ↦ None | Some list ↦ Some (length list) ]) at in
     let n : known.in-Some.field-0 ≡ length list = grind_qf only (e) in
     ((λ _. omega only (n)), (λ _. tt), ap (λ i. take i list ++ (x ∷ drop i list)) n ∙ ap (λ l. l ++ (x ∷ drop (length list) list)) (take-length list) ∙ ap (λ l. list ++ (x ∷ l)) (drop-length list)))
+
+-- ---- Where a key is
+
+same_tree : {nodes : Nodes} {count i : ℕ} {l m : List ℕ} → Grows nodes count i l → Grows nodes count i m → l ≡ m
+same_tree {l = l} {m = m} one other = sym (read_all one (length l + length m) omega) ∙ read_all other (length l + length m) omega
+
+mod _ {K V : Type 0} (cmp : K → K → Ordering) (order : IsTotalOrder cmp) (key : K) (nodes : Nodes) (items : List (K × V)) (root count : ℕ)
+    (holds : Holds nodes (length items) root count) (not_nil : root ≢ nil) (item left right size : ℕ)
+    (look : (n : ℕ × (ℕ × (ℕ × ℕ))) → get_elem? nodes root ≡ Some n → (item, (left, (right, size))) ≡ n)
+    (before : ℕ) (counts : (count : ℕ) (l : List ℕ) → Grows nodes count left l → before ≡ length l) where
+
+  -- The sides of the tree that is there.
+  pub sides : Split nodes (length items) item left right holds.l
+  sides = split holds.tree not_nil item left right size look
+
+  mod _ (x : K × V) (at : get_elem? items item ≡ Some x) where
+    parts : (l : List ℕ) → l ≡ holds.l → pick items l ≡ pick items sides.a ++ (x ∷ pick items sides.b)
+    parts l is = ap (pick items) (is ∙ sides.is) ∙ pick_both items sides.a (item ∷ sides.b) (under_all sides.on_left)
+      ∙ ap (λ l. pick items sides.a ++ l) (pick_one items item x sides.b at)
+
+    size_left : length (pick items sides.a) ≡ before
+    size_left = pick_size items sides.a (under_all sides.on_left) ∙ sym (counts (length items) sides.a sides.on_left)
+
+    abbrev Sought : List ℕ → Result ℕ ℕ → Type 0
+    Sought l r = Ascends cmp (pick items l) → Located (cmp key) (pick items l) r
+
+    back : (l : List ℕ) (is : l ≡ holds.l) (r : Result ℕ ℕ)
+        → (Ascends cmp (pick items sides.a ++ (x ∷ pick items sides.b)) → Located (cmp key) (pick items sides.a ++ (x ∷ pick items sides.b)) r) → Sought l r
+    back l is r f up = subst (λ L. Located (cmp key) L r) (sym (parts l is)) (f (subst (Ascends cmp) (parts l is) up))
+
+    pub sought_left : cmp key x.0 ≡ Less → (r : Result ℕ ℕ) → ((l : List ℕ) → Grows nodes (length items) left l → Sought l r)
+        → (l : List ℕ) → Grows nodes (length items) root l → Sought l r
+    sought_left less r more l tree = back l (same_tree tree holds.tree) r (λ up.
+      seek_left order key (pick items sides.a) x (pick items sides.b) up less r
+        (more sides.a sides.on_left (ascends_left (pick items sides.a) (x ∷ pick items sides.b) up)))
+
+    pub sought_here : cmp key x.0 ≡ Equal → (l : List ℕ) → Grows nodes (length items) root l → Sought l (Ok before)
+    sought_here same l tree = back l (same_tree tree holds.tree) (Ok before) (λ up.
+      subst (λ n. Located (cmp key) (pick items sides.a ++ (x ∷ pick items sides.b)) (Ok n)) size_left
+        (seek_here order key (pick items sides.a) x (pick items sides.b) up same))
+
+    -- The two additions don't wrap around.
+    sums : (limit at sum total : ℕ) → count < limit → at ≤ length (pick items sides.b)
+        → sum ≡ (before + at) % limit → total ≡ (sum + 1) % limit → length (pick items sides.a) + at + 1 ≡ total
+    sums limit at sum total c le s t =
+      let n = sides.size in let is = holds.is in let q = pick_size items sides.b (under_all sides.on_right) in let a = counts (length items) sides.a sides.on_left in
+      let small : before + at < limit = omega only (c, le, n, is, q, a) in let e : sum ≡ before + at = s ∙ mod-eq_of_lt small in
+      let more : sum + 1 < limit = omega only (e, c, le, n, is, q, a) in let z = t ∙ mod-eq_of_lt more in let w = size_left in omega only (z, e, w)
+
+    pub sought_right_ok : cmp key x.0 ≡ Greater → (limit at sum total : ℕ) → count < limit → sum ≡ (before + at) % limit → total ≡ (sum + 1) % limit
+        → ((l : List ℕ) → Grows nodes (length items) right l → Sought l (Ok at)) → (l : List ℕ) → Grows nodes (length items) root l → Sought l (Ok total)
+    sought_right_ok more limit at sum total c s t next l tree = back l (same_tree tree holds.tree) (Ok total) (λ up.
+      let there = next sides.b sides.on_right (ascends_right (pick items sides.a) x (pick items sides.b) up) in
+      subst (λ n. Located (cmp key) (pick items sides.a ++ (x ∷ pick items sides.b)) (Ok n)) (sums limit at sum total c there.0.within s t)
+        (seek_right_ok order key (pick items sides.a) x (pick items sides.b) up more at there))
+
+    pub sought_right_err : cmp key x.0 ≡ Greater → (limit at sum total : ℕ) → count < limit → sum ≡ (before + at) % limit → total ≡ (sum + 1) % limit
+        → ((l : List ℕ) → Grows nodes (length items) right l → Sought l (Err at)) → (l : List ℕ) → Grows nodes (length items) root l → Sought l (Err total)
+    sought_right_err more limit at sum total c s t next l tree = back l (same_tree tree holds.tree) (Err total) (λ up.
+      let there = next sides.b sides.on_right (ascends_right (pick items sides.a) x (pick items sides.b) up) in
+      subst (λ n. Located (cmp key) (pick items sides.a ++ (x ∷ pick items sides.b)) (Err n)) (sums limit at sum total c there.0.within s t)
+        (seek_right_err order key (pick items sides.a) x (pick items sides.b) up more at there))
+
+pub persistent_vector-seek-returns-in-Less {𝓁} : needs.persistent_vector-seek-returns-in-Less-goal {𝓁}
+persistent_vector-seek-returns-in-Less g known = let f = known.fields_of-node in let nodes = known.args.nodes.now in
+  sought_left g.K-Ord.cmp g.K-Ord.total known.args.key.now nodes known.args.items.now known.args.root known.args.count known.requires known.if-root-eq18446744073709551615.is
+    f.item f.left f.right f.size (looked {s = nodes} {at = known.args.root} refl f.is known.look-node.ensures.value) known.size-before.result known.size-before.ensures.value
+    known.element-items.value known.element-items.is (sym known.cmp.ensures.value ∙ known.in-Less.is) known.seek.result known.seek.ensures.value
+
+pub persistent_vector-seek-returns-in-Equal {𝓁} : needs.persistent_vector-seek-returns-in-Equal-goal {𝓁}
+persistent_vector-seek-returns-in-Equal g known = let f = known.fields_of-node in let nodes = known.args.nodes.now in
+  sought_here g.K-Ord.cmp g.K-Ord.total known.args.key.now nodes known.args.items.now known.args.root known.args.count known.requires known.if-root-eq18446744073709551615.is
+    f.item f.left f.right f.size (looked {s = nodes} {at = known.args.root} refl f.is known.look-node.ensures.value) known.size-before.result known.size-before.ensures.value
+    known.element-items.value known.element-items.is (sym known.cmp.ensures.value ∙ known.in-Equal.is)
+
+pub persistent_vector-seek-returns-in-Ok {𝓁} : needs.persistent_vector-seek-returns-in-Ok-goal {𝓁}
+persistent_vector-seek-returns-in-Ok g known = let f = known.fields_of-node in let nodes = known.args.nodes.now in
+  sought_right_ok g.K-Ord.cmp g.K-Ord.total known.args.key.now nodes known.args.items.now known.args.root known.args.count known.requires known.if-root-eq18446744073709551615.is
+    f.item f.left f.right f.size (looked {s = nodes} {at = known.args.root} refl f.is known.look-node.ensures.value) known.size-before.result known.size-before.ensures.value
+    known.element-items.value known.element-items.is (sym known.cmp.ensures.value ∙ known.in-Greater.is)
+    (2 ^ usize_bits) known.in-Ok.field-0 known.wrapping_add.result known.wrapping_add-in-Ok.result (let r = known.ranges.count in let w = known.target-width in omega only (r, w))
+    known.wrapping_add.ensures.value known.wrapping_add-in-Ok.ensures.value
+    (λ l tree up. subst (Located (g.K-Ord.cmp known.args.key.now) (pick known.args.items.now l)) known.in-Ok.is (known.seek-in-Greater.ensures.value l tree up))
+
+pub persistent_vector-seek-returns-in-Err {𝓁} : needs.persistent_vector-seek-returns-in-Err-goal {𝓁}
+persistent_vector-seek-returns-in-Err g known = let f = known.fields_of-node in let nodes = known.args.nodes.now in
+  sought_right_err g.K-Ord.cmp g.K-Ord.total known.args.key.now nodes known.args.items.now known.args.root known.args.count known.requires known.if-root-eq18446744073709551615.is
+    f.item f.left f.right f.size (looked {s = nodes} {at = known.args.root} refl f.is known.look-node.ensures.value) known.size-before.result known.size-before.ensures.value
+    known.element-items.value known.element-items.is (sym known.cmp.ensures.value ∙ known.in-Greater.is)
+    (2 ^ usize_bits) known.in-Err.field-0 known.wrapping_add-in-Err.result known.wrapping_add-in-Err-2.result (let r = known.ranges.count in let w = known.target-width in omega only (r, w))
+    known.wrapping_add-in-Err.ensures.value known.wrapping_add-in-Err-2.ensures.value
+    (λ l tree up. subst (Located (g.K-Ord.cmp known.args.key.now) (pick known.args.items.now l)) known.in-Err.is (known.seek-in-Greater.ensures.value l tree up))
+
+mod _ {K V : Type 0} (cmp : K → K → Ordering) (key : K) (root : ℕ) (r : Result ℕ ℕ) where
+  abbrev Finds : Nodes → List (K × V) → Type 0
+  Finds nodes items = (l : List ℕ) → Grows nodes (length items) root l → Ascends cmp (pick items l) → Located (cmp key) (pick items l) r
+
+  pub finds_so : {nodes nodes' : Nodes} {items items' : List (K × V)} → nodes' ≡ nodes → items' ≡ items → Finds nodes' items' → Finds nodes items
+  finds_so {nodes' = nodes'} {items = items} n i f = subst (λ n. Finds n items) n (subst (Finds nodes') i f)
+
+pub persistent_vector-locate-returns {𝓁} : needs.persistent_vector-locate-returns-goal {𝓁}
+persistent_vector-locate-returns g known =
+  let f = known.fields_of-list in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.list.now ≡ old = f.is in
+  let r = known.element-roots.value in let at : get_elem? f.roots v ≡ Some r = ap (λ l. get_elem? l v) (sym show) ∙ known.element-roots.is in
+  let each = known.invariant_of-list.valid.each v r at in let l = reads f.nodes r.1 r.0 in
+  let there : get_elem? old v ≡ Some (pick f.items l) = version_at f.items f.nodes f.roots v r at in
+  let finds = finds_so g.K-Ord.cmp known.args.key.now r.0 known.seek.result known.as_slice.ensures.value known.as_slice-2.ensures.value known.seek.ensures.value in
+  (at_bound known.args.list.now v (ap (λ l. get_elem? l v) is ∙ there),
+   λ list here up. let e : pick f.items l ≡ list = same_list (sym there ∙ ap (λ l. get_elem? l v) (sym is) ∙ here) in
+     subst (λ l. Located (g.K-Ord.cmp known.args.key.now) l known.seek.result) e (finds l each.0 (subst (Ascends g.K-Ord.cmp) (sym e) up)))
+
+-- ---- What a key has
+
+mod _ {K V : Type 0} (cmp : K → K → Ordering) (order : IsTotalOrder cmp) (key : K) (nodes : Nodes) (items : List (K × V)) (root most : ℕ)
+    (keeps : Keeps nodes (length items) root most) (not_nil : root ≢ nil) (item left right size : ℕ)
+    (look : (n : ℕ × (ℕ × (ℕ × ℕ))) → get_elem? nodes root ≡ Some n → (item, (left, (right, size))) ≡ n)
+    (x : K × V) (at : get_elem? items item ≡ Some x) where
+  abbrev Has : ℕ → Option V → Type 0
+  Has root value = (l : List ℕ) → Grows nodes (length items) root l → Ascends cmp (pick items l) → lookup (cmp key) (pick items l) ≡ value
+
+  mod _ (l : List ℕ) (tree : Grows nodes (length items) root l) (up : Ascends cmp (pick items l)) where
+    halves : Split nodes (length items) item left right l
+    halves = split tree not_nil item left right size look
+
+    parts_are : pick items l ≡ pick items halves.a ++ (x ∷ pick items halves.b)
+    parts_are = ap (pick items) halves.is ∙ pick_both items halves.a (item ∷ halves.b) (under_all halves.on_left)
+      ∙ ap (λ l. pick items halves.a ++ l) (pick_one items item x halves.b at)
+
+    up_parts : Ascends cmp (pick items halves.a ++ (x ∷ pick items halves.b))
+    up_parts = subst (Ascends cmp) parts_are up
+
+    pub has_left : cmp key x.0 ≡ Less → (value : Option V) → Has left value → lookup (cmp key) (pick items l) ≡ value
+    has_left less value more = ap (lookup (cmp key)) parts_are ∙ lookup_left (cmp key) (pick items halves.a) x (pick items halves.b) less
+      ∙ more halves.a halves.on_left (ascends_left (pick items halves.a) (x ∷ pick items halves.b) up_parts)
+
+    pub has_here : cmp key x.0 ≡ Equal → lookup (cmp key) (pick items l) ≡ Some x.1
+    has_here same = ap (lookup (cmp key)) parts_are
+      ∙ lookup_here order key (pick items halves.a) x (pick items halves.b) up_parts (λ e. grind_qf only (e, same)) same
+
+    pub has_right : cmp key x.0 ≡ Greater → (value : Option V) → Has right value → lookup (cmp key) (pick items l) ≡ value
+    has_right greater value more = ap (lookup (cmp key)) parts_are
+      ∙ lookup_after order key (pick items halves.a) x (pick items halves.b) up_parts (λ e. grind_qf only (e, greater)) greater
+      ∙ more halves.b halves.on_right (ascends_right (pick items halves.a) x (pick items halves.b) up_parts)
+
+pub persistent_vector-pursue-returns-in-Less {𝓁} : needs.persistent_vector-pursue-returns-in-Less-goal {𝓁}
+persistent_vector-pursue-returns-in-Less g known l tree up = let f = known.fields_of-node in let nodes = known.args.nodes.now in
+  has_left g.K-Ord.cmp g.K-Ord.total known.args.key.now nodes known.args.items.now known.args.root known.args.most known.requires known.if-root-eq18446744073709551615.is
+    f.item f.left f.right f.size (looked {s = nodes} {at = known.args.root} refl f.is known.look-node.ensures.value) known.element-items.value known.element-items.is l tree up (sym known.cmp.ensures.value ∙ known.in-Less.is) (value_at known.args.items.now known.pursue.result) known.pursue.ensures.value
+
+pub persistent_vector-pursue-returns-in-Equal {𝓁} : needs.persistent_vector-pursue-returns-in-Equal-goal {𝓁}
+persistent_vector-pursue-returns-in-Equal g known l tree up = let f = known.fields_of-node in let nodes = known.args.nodes.now in
+  has_here g.K-Ord.cmp g.K-Ord.total known.args.key.now nodes known.args.items.now known.args.root known.args.most known.requires known.if-root-eq18446744073709551615.is
+    f.item f.left f.right f.size (looked {s = nodes} {at = known.args.root} refl f.is known.look-node.ensures.value) known.element-items.value known.element-items.is l tree up (sym known.cmp.ensures.value ∙ known.in-Equal.is) ∙ sym (ap value_of known.element-items.is)
+
+pub persistent_vector-pursue-returns-in-Greater {𝓁} : needs.persistent_vector-pursue-returns-in-Greater-goal {𝓁}
+persistent_vector-pursue-returns-in-Greater g known l tree up = let f = known.fields_of-node in let nodes = known.args.nodes.now in
+  has_right g.K-Ord.cmp g.K-Ord.total known.args.key.now nodes known.args.items.now known.args.root known.args.most known.requires known.if-root-eq18446744073709551615.is
+    f.item f.left f.right f.size (looked {s = nodes} {at = known.args.root} refl f.is known.look-node.ensures.value) known.element-items.value known.element-items.is l tree up (sym known.cmp.ensures.value ∙ known.in-Greater.is) (value_at known.args.items.now known.pursue-in-Greater.result) known.pursue-in-Greater.ensures.value
+
+mod _ {K V : Type 0} (cmp : K → K → Ordering) (key : K) (root : ℕ) (r : Option ℕ) where
+  abbrev Meets : Nodes → List (K × V) → Type 0
+  Meets nodes items = (l : List ℕ) → Grows nodes (length items) root l → Ascends cmp (pick items l) → lookup (cmp key) (pick items l) ≡ value_at items r
+
+  pub meets_so : {nodes nodes' : Nodes} {items items' : List (K × V)} → nodes' ≡ nodes → items' ≡ items → Meets nodes' items' → Meets nodes items
+  meets_so {nodes' = nodes'} {items = items} n i f = subst (λ n. Meets n items) n (subst (Meets nodes') i f)
+
+pub persistent_vector-fetch-returns-then-version-len {𝓁} : needs.persistent_vector-fetch-returns-then-version-len-goal {𝓁}
+persistent_vector-fetch-returns-then-version-len g known =
+  let f = known.fields_of-list in let v = known.args.version in let show = known.as_slice-roots.ensures.value in
+  let none : get_elem? (versions f.items f.nodes f.roots) v ≡ None = version_none f.items f.nodes f.roots v (let t = known.if-version-len.is in let n = known.len.ensures.value ∙ ap length show in omega only (t, n)) in
+  (λ _. refl, λ list there _. absurd (let e = ap (λ l. get_elem? l v) (sym f.is) ∙ there in grind_qf only (none, e)))
+
+pub persistent_vector-fetch-returns-in-Some {𝓁} : needs.persistent_vector-fetch-returns-in-Some-goal {𝓁}
+persistent_vector-fetch-returns-in-Some g known =
+  let f = known.fields_of-list in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let r = known.element-roots.value in let at : get_elem? f.roots v ≡ Some r = ap (λ l. get_elem? l v) (sym show) ∙ known.element-roots.is in
+  let each = known.invariant_of-list.valid.each v r at in let l = reads f.nodes r.1 r.0 in
+  let there : get_elem? old v ≡ Some (pick f.items l) = version_at f.items f.nodes f.roots v r at in
+  let meets = meets_so g.K-Ord.cmp known.args.key.now r.0 known.pursue.result known.as_slice.ensures.value known.as_slice-items.ensures.value known.pursue.ensures.value in
+  (λ none. absurd (let e = ap (λ l. get_elem? l v) (sym f.is) ∙ none in grind_qf only (there, e)),
+   λ list here up. let e : pick f.items l ≡ list = same_list (sym there ∙ ap (λ l. get_elem? l v) (sym f.is) ∙ here) in
+     ap (lookup (g.K-Ord.cmp known.args.key.now)) (sym e) ∙ meets l each.0 (subst (Ascends g.K-Ord.cmp) (sym e) up) ∙ ap (value_at f.items) known.in-Some.is ∙ ap value_of (ap (λ l. get_elem? l known.in-Some.field-0) (sym known.as_slice-items.ensures.value) ∙ known.element-items.is))
+
+pub persistent_vector-fetch-returns-in-None {𝓁} : needs.persistent_vector-fetch-returns-in-None-goal {𝓁}
+persistent_vector-fetch-returns-in-None g known =
+  let f = known.fields_of-list in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let r = known.element-roots.value in let at : get_elem? f.roots v ≡ Some r = ap (λ l. get_elem? l v) (sym show) ∙ known.element-roots.is in
+  let each = known.invariant_of-list.valid.each v r at in let l = reads f.nodes r.1 r.0 in
+  let there : get_elem? old v ≡ Some (pick f.items l) = version_at f.items f.nodes f.roots v r at in
+  let meets = meets_so g.K-Ord.cmp known.args.key.now r.0 known.pursue.result known.as_slice.ensures.value known.as_slice-items.ensures.value known.pursue.ensures.value in
+  (λ _. refl,
+   λ list here up. let e : pick f.items l ≡ list = same_list (sym there ∙ ap (λ l. get_elem? l v) (sym f.is) ∙ here) in
+     ap (lookup (g.K-Ord.cmp known.args.key.now)) (sym e) ∙ meets l each.0 (subst (Ascends g.K-Ord.cmp) (sym e) up) ∙ ap (value_at f.items) known.in-None.is)
+
+-- With no root or no entries, the list is empty.
+pub persistent_vector-pursue-returns-then-most-eq0 {𝓁} : needs.persistent_vector-pursue-returns-then-most-eq0-goal {𝓁}
+persistent_vector-pursue-returns-then-most-eq0 g known l tree up =
+  let k = known.requires in
+  let nothing : l ≡ [] = elim known.after-if-root-eq18446744073709551615-2.branch [
+      inl way ↦ nothing_there tree way.if-root-eq18446744073709551615.is
+    | inr way ↦ no_length l (let e = ap length (same_tree tree k.tree) in let f = k.few in let m = way.if-most-eq0.is in omega only (e, f, m)) ] in
+  ap (λ l. lookup (g.K-Ord.cmp known.args.key.now) (pick known.args.items.now l)) nothing

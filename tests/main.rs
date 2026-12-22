@@ -80,6 +80,7 @@ mod orientation;
 mod palindrome;
 mod percent;
 mod permutation;
+mod persistent_map;
 mod persistent_stack;
 mod persistent_vector;
 mod polygon;
@@ -199,6 +200,7 @@ fn main() {
     support::run("palindrome", &only, palindrome::test);
     support::run("percent", &only, percent::test);
     support::run("permutation", &only, permutation::test);
+    support::run("persistent_map", &only, persistent_map::test);
     support::run("persistent_stack", &only, persistent_stack::test);
     support::run("persistent_vector", &only, persistent_vector::test);
     support::run("polygon", &only, polygon::test);

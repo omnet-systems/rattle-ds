@@ -1,6 +1,6 @@
 # Catalog
 
-118 modules with 566 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+119 modules with 576 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -179,3 +179,9 @@
 | [`knapsack`](src/knapsack.rt) | The 0/1 knapsack: which items, each a weight and a value, are worth the most within a total weight. | `best_value`, `best_items` |
 | [`coin_change`](src/coin_change.rt) | Pays an amount in the fewest coins, when there are as many of each coin as needed. | `fewest_coins` |
 | [`scheduling`](src/scheduling.rt) | Interval scheduling: the most intervals that don't overlap, such as the most talks that one can hear. | `most_intervals` |
+
+## More
+
+| Module | What it does | Functions |
+|---|---|---|
+| [`persistent_map`](src/persistent_map.rt) | Sorted maps that never change: a change gives a new version, and every older one is still there. | `new`, `newest`, `len`, `get`, `contains_key`, `insert`, `remove`, `rank`, `at`, `clear` |
