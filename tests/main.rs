@@ -8,6 +8,7 @@ mod bit_set;
 mod bloom_filter;
 mod coin_change;
 mod components;
+mod count_min;
 mod counting_sort;
 mod dfs;
 mod difference;
@@ -72,6 +73,7 @@ fn main() {
     support::run("bloom_filter", &only, bloom_filter::test);
     support::run("coin_change", &only, coin_change::test);
     support::run("components", &only, components::test);
+    support::run("count_min", &only, count_min::test);
     support::run("counting_sort", &only, counting_sort::test);
     support::run("dfs", &only, dfs::test);
     support::run("difference", &only, difference::test);

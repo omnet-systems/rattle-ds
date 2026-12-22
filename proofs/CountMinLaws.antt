@@ -1,0 +1,40 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.rattle_ds.specs.CountMin use Added, cell, count_in, estimated, lowest
+from Rattle.rattle_ds.specs.Grid use Table
+from Rattle.rattle_ds.specs.Hashing use place_of
+from RattleGenerated.Prelude use min, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ (f g : ℕ → ℕ) (count : ℕ) where
+  lowest_more : (most n : ℕ) → ((i : ℕ) → i ≤ n → g i ≡ min (f i + count) most) → lowest g n ≡ min (lowest f n + count) most
+  lowest_more most zero is = is 0 omega
+  lowest_more most (suc n) is = let a = lowest_more most n (λ i le. is i omega) in let b = is (suc n) omega in omega
+
+  lowest_kept : (n : ℕ) → ((i : ℕ) → f i ≤ g i) → lowest f n ≤ lowest g n
+  lowest_kept zero le = le 0
+  lowest_kept (suc n) le = let a = lowest_kept n le in let b = le (suc n) in omega
+
+  lowest_close : (n : ℕ) → ((i : ℕ) → g i ≤ f i + count) → lowest g n ≤ lowest f n + count
+  lowest_close zero le = le 0
+  lowest_close (suc n) le = let a = lowest_close n le in let b = le (suc n) in omega
+
+mod _ {old now : Table ℕ} {hash count most n : ℕ} (is : Added old now hash count most n) (some : 0 < old.height) (all : old.height ≤ n) where
+  last : (item : ℕ) → estimated now item ≡ lowest (count_in now item) (old.height - 1)
+  last item = ap (λ h. lowest (count_in now item) (h - 1)) is.height
+
+  pub counted : estimated now hash ≡ min (estimated old hash + count) most
+  counted = last hash ∙ lowest_more (count_in old hash) (count_in now hash) count most (old.height - 1) (λ i le. is.done i omega)
+
+  -- An item is in the same places of both.
+  same_place : (item row : ℕ) → place_of item row old.width ≡ place_of item row now.width
+  same_place item row = ap (place_of item row) (sym is.width)
+
+  pub kept : (item : ℕ) → estimated old item ≤ estimated now item
+  kept item = subst (λ e. estimated old item ≤ e) (sym (last item))
+      (lowest_kept (count_in old item) (count_in now item) count (old.height - 1) (λ row.
+        subst (λ c. count_in old item row ≤ cell now row c) (same_place item row) (is.kept row (place_of item row old.width))))
+
+  pub close : (item : ℕ) → estimated now item ≤ estimated old item + count
+  close item = subst (λ e. e ≤ estimated old item + count) (sym (last item))
+      (lowest_close (count_in old item) (count_in now item) count (old.height - 1) (λ row.
+        subst (λ c. cell now row c ≤ count_in old item row + count) (same_place item row) (is.close row (place_of item row old.width))))

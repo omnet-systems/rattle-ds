@@ -1000,6 +1000,44 @@ Takes everything out.
     ensures size { self.new.size ≡ self.old.size }
     ensures tables { self.new.tables ≡ self.old.tables }
 
+## rattle_ds::count_min
+
+How often each thing came by, in a fixed and small amount of memory, however many different things there
+are: the busiest addresses, the commonest words, or a limit on each user's requests.
+
+An estimate is never less than the true count. It is more when others share the same cells: with `size`
+cells in each table, one table is off by more than `2 * total / size` at most half of the time, and an
+estimate takes the best of all the tables. 1000 cells and 5 tables are a good start. `add` and
+`estimate` take one step for each table. An item is given by its hash, as in `bloom_filter`.
+
+```
+let mut hits = CountMin::new(1000, 5).unwrap();
+hits.add(hash_bytes(b"/home"), 1);
+hits.add(hash_bytes(b"/home"), 2);
+hits.estimate(hash_bytes(b"/home"));       // 3, or a little more after many others
+```
+
+pub struct CountMin
+A row of counts for each table.
+
+CountMin: pub fn new(size: usize, tables: usize) -> Option<CountMin>
+Counts of nothing, in this many tables of `size` cells. There is at least one table with one cell. It is `None` only if a `usize` can't count the cells.
+    ensures made {
+        (it : Table ℕ) → result ≡ Some it → (it.height ≡ cond (eqb tables 0) 1 tables)
+        × (it.width ≡ cond (eqb size 0) 1 size) × ((hash : ℕ) → estimated it hash ≡ 0)
+    }
+    ensures refused { result ≡ None → 2 ^ usize_bits ≤ tables * size }
+
+CountMin: pub fn add(&mut self, hash: u64, count: usize)
+Counts the item with this hash `count` more times. A count that would pass `usize::MAX` stays there. The estimate of another item never falls, and grows by `count` at most.
+    ensures counted { estimated self.new hash ≡ min (estimated self.old hash + count) (2 ^ usize_bits - 1) }
+    ensures kept { (other : ℕ) → estimated self.old other ≤ estimated self.new other }
+    ensures close { (other : ℕ) → estimated self.new other ≤ estimated self.old other + count }
+
+CountMin: pub fn estimate(&self, hash: u64) -> usize
+About how many times the item with this hash was counted, and never less than that.
+    ensures { result ≡ estimated self.now hash }
+
 # Put things in order
 
 ## rattle_ds::search
