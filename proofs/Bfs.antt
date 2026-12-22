@@ -7,7 +7,7 @@ from RattleGenerated.Prelude use inl, inr, false, true, List, Option, None, Some
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.rattle_ds.crate.proofs.BfsLaws use
     clones_none, filled_from, kept, none_at, outside, same_label, search_ends, search_new, search_seen, search_starts, search_turn, was_there
-from Rattle.rattle_ds.specs.Bfs use Comes, Explored, Labelled, Search
+from Rattle.rattle_ds.specs.Bfs use Comes, Explored, Labelled, Measured, Search, Seeks
 from Rattle.rattle_ds.specs.Graph use Joins, Leads, Net, stops
 from native.List use drop, drop_of_length-le, get_elem?, length-replicate, length-set, replicate, set
 from std.Path use ap, subst, sym, ◌∙◌
@@ -97,6 +97,44 @@ bfs-visit-returns known =
     (subst (λ b. Search net source known.loop-upto.steps b known.args.queue.new (head + 1) 0) (sym known.end-before)
       (subst (λ q. Search net source known.loop-upto.steps known.loop-upto.before q (head + 1) 0) (sym known.end-queue) turned))
 
+-- ---- label
+
+pub bfs-label-in_bounds-steps {𝓁} : needs.bfs-label-in_bounds-steps-goal {𝓁}
+bfs-label-in_bounds-steps known =
+  let (d, label, _) = known.requires.search.1.queued known.args.head known.element-value.value
+    (ap (λ l. get_elem? l known.args.head) (sym known.deref-node.ensures.value) ∙ known.element-value.is) in
+  at_bound known.args.steps.old known.element-value.value label
+
+pub bfs-label-loop-upto-preserved-2 {𝓁} : needs.bfs-label-loop-upto-preserved-2-goal {𝓁}
+bfs-label-loop-upto-preserved-2 known =
+  let ((before, it), here, label) = known.loop-upto.invariant in
+  let net = known.args.graph.now in let source = known.args.source in let head = known.args.head in
+  let u = known.loop-upto.upto in let arc = known.element-arcs.value in
+  let row_at = ap (λ r. get_elem? r u) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let blank : get_elem? known.loop-upto.steps arc.0 ≡ Some None = none_there known.loop-upto.steps arc.0 known.element-steps-2.value known.element-steps-2.is (sym known.is_some.ensures.value ∙ known.if-is_some.is) in
+  let made = search_new net source known.loop-upto.steps before known.loop-upto.queue head u known.element-value.value
+    known.in-Some.field-0 arc.0 arc.1 it here label row_at blank in
+  let far = known.in-Some.field-0 in let up : suc far ≡ far + 1 = omega in let next : u + 1 ≡ known.upto.result = omega in
+  let q = known.push.ensures.value in
+  ((set before arc.0 known.element-value.value, subst (λ f. Search net source (set known.loop-upto.steps arc.0 (Some f)) (set before arc.0 known.element-value.value)
+        known.borrow-push.new head known.upto.result) up
+      (subst (Search net source (set known.loop-upto.steps arc.0 (Some (suc far))) (set before arc.0 known.element-value.value)
+          known.borrow-push.new head) next
+        (subst (λ q. Search net source (set known.loop-upto.steps arc.0 (Some (suc far))) (set before arc.0 known.element-value.value)
+            q head (u + 1)) (sym q) made))),
+    subst (λ q. get_elem? q head ≡ Some known.element-value.value) (sym q) (was_there known.loop-upto.queue arc.0 head known.element-value.value here),
+    kept known.loop-upto.steps arc.0 (far + 1) blank known.element-value.value far label)
+
+pub bfs-label-returns {𝓁} : needs.bfs-label-returns-goal {𝓁}
+bfs-label-returns known =
+  let ((before, it), here, label) = known.loop-upto.invariant in
+  let net = known.args.graph.now in let source = known.args.source in let head = known.args.head in
+  let row = ap length known.arcs-arcs.ensures.value in
+  let turned = search_turn net source known.loop-upto.steps before known.loop-upto.queue head known.loop-upto.upto known.element-value.value it here
+    (omega (known.loop-upto-test.is, row, known.len.ensures.value)) in
+  subst (λ s. Seeks net source s known.args.queue.new (head + 1) 0) (sym known.end-steps)
+    (subst (λ q. Seeks net source known.loop-upto.steps q (head + 1) 0) (sym known.end-queue) (before, turned))
+
 -- ---- explore
 
 pub bfs-explore-returns-then-source-size {𝓁} : needs.bfs-explore-returns-then-source-size-goal {𝓁}
@@ -120,6 +158,29 @@ bfs-explore-loop-head-init known =
 pub bfs-explore-returns {𝓁} : needs.bfs-explore-returns-goal {𝓁}
 bfs-explore-returns known = search_ends known.args.graph.now known.args.source known.loop-head.steps known.loop-head.before known.loop-head.queue
   known.loop-head.head known.loop-head.invariant omega
+
+-- ---- measure
+
+pub bfs-measure-returns-then-source-size {𝓁} : needs.bfs-measure-returns-then-source-size-goal {𝓁}
+bfs-measure-returns-then-source-size known =
+  let net = known.args.graph.now in let source = known.args.source in
+  let far : net.size ≤ source = omega (known.if-source-size.is, known.len-size.ensures.value) in
+  subst (Measured net source)
+    (ap (λ n. replicate n None) (sym known.len-size.ensures.value) ∙ sym known.unlabelled-steps.ensures.value)
+    ([], outside net source [] far (known.len-size.ensures.closed.outside source far))
+
+pub bfs-measure-loop-head-init {𝓁} : needs.bfs-measure-loop-head-init-goal {𝓁}
+bfs-measure-loop-head-init known =
+  let net = known.args.graph.now in let source = known.args.source in let size = known.len-size.ensures.value in
+  let begun : known.borrow-as_mut_slice.new ≡ set (replicate net.size None) source (Some 0) = known.as_mut_slice.ensures.after ∙ known.end-value ∙ known.begin.ensures.value ∙ ap (λ l. set l source (Some 0)) (known.as_mut_slice.ensures.before ∙ known.unlabelled-steps.ensures.value ∙ ap (λ n. replicate n None) size) in
+  let queue : known.borrow-push.new ≡ [ source ] = grind_qf only (known.push.ensures.value, known.with_capacity-queue.ensures.value) in
+  subst (λ l. Seeks net source l known.borrow-push.new 0 0) (sym begun)
+    (subst (λ q. Seeks net source (set (replicate net.size None) source (Some 0)) q 0 0) (sym queue)
+      (replicate net.size 0, search_starts net source (replicate net.size 0) (omega (known.if-source-size.is, size)) (length-replicate net.size 0)))
+
+pub bfs-measure-returns {𝓁} : needs.bfs-measure-returns-goal {𝓁}
+bfs-measure-returns known = let (before, it) = known.loop-head.invariant in
+  (before, search_ends known.args.graph.now known.args.source known.loop-head.steps before known.loop-head.queue known.loop-head.head it omega)
 
 pub bfs-unlabelled-returns {𝓁} : needs.bfs-unlabelled-returns-goal {𝓁}
 bfs-unlabelled-returns known = clones_none (λ c it. elim it [ inl e ↦ e | inr is ↦ is.0.0 ]) known.args.count known.vec!from_elem.result known.vec!from_elem.ensures.elements

@@ -13,7 +13,7 @@ use crate::graph::Graph;
 use std::vec::Vec;
 
 ghost { from Rattle.rattle_ds.specs.Graph use Fewest, Leads, Reaches, Shortest, Unreachable, stops };
-ghost { from Rattle.rattle_ds.specs.Bfs use Explored, Search, blanks };
+ghost { from Rattle.rattle_ds.specs.Bfs use Explored, Measured, Search, Seeks, blanks };
 ghost { from native.List use get_elem? as item_at, replicate, set };
 
 /// The fewest steps from `source` to each node, or `None` for a node that can't be reached. Proved over every
@@ -24,8 +24,7 @@ pub fn steps_from(graph: &Graph, source: usize) -> Vec<Option<usize>>
         (v : ℕ) (answer : Option ℕ) → item_at result v ≡ Some answer → Fewest graph.now source v answer
     }
 {
-    let (steps, _) = explore(graph, source);
-    steps
+    measure(graph, source)
 }
 
 /// A path with the fewest arcs, as the nodes it visits, both ends included. `None` if no path leads from `from`
@@ -58,7 +57,7 @@ pub fn reaches(graph: &Graph, from: usize, to: usize) -> bool
     ensures no { result ≡ false → to < graph.now.size → Unreachable graph.now from to }
     ensures outside { graph.now.size ≤ to → result ≡ false }
 {
-    let (steps, _) = explore(graph, from);
+    let steps = measure(graph, from);
     if to >= steps.len() {
         return false;
     }
@@ -122,6 +121,26 @@ fn explore(graph: &Graph, source: usize) -> (Vec<Option<usize>>, Vec<usize>)
     (steps, before)
 }
 
+/// The steps to each node, as in `explore`, but without the nodes before them, which take time to write.
+fn measure(graph: &Graph, source: usize) -> Vec<Option<usize>>
+    ensures { Measured graph.now source result }
+{
+    let size = graph.len();
+    let mut steps = unlabelled(size);
+    if source >= size {
+        return steps;
+    }
+    let mut queue = Vec::with_capacity(size);
+    queue.push(source);
+    begin(source, steps.as_mut_slice());
+    let mut head = 0;
+    while head < queue.len() {
+        label(graph, source, head, steps.as_mut_slice(), &mut queue);
+        head += 1;
+    }
+    steps
+}
+
 /// The source is no steps from itself.
 fn begin(source: usize, steps: &mut [Option<usize>])
     requires { source < length steps.old }
@@ -151,6 +170,30 @@ fn visit(graph: &Graph, source: usize, head: usize, steps: &mut [Option<usize>],
         }
         steps[next] = Some(far + 1);
         before[next] = node;
+        queue.push(next);
+    }
+}
+
+/// `visit` without the nodes before.
+fn label(graph: &Graph, source: usize, head: usize, steps: &mut [Option<usize>], queue: &mut Vec<usize>)
+    requires head { head < length queue.old }
+    requires search { Seeks graph.now source steps.old queue.old head 0 }
+    ensures { Seeks graph.now source steps.new queue.new (head + 1) 0 }
+{
+    let node = queue[head];
+    let far = match steps[node] {
+        Some(far) => far,
+        None => return,
+    };
+    let arcs = graph.arcs(node);
+    let mut upto = 0;
+    while upto < arcs.len() {
+        let next = arcs[upto].0;
+        upto += 1;
+        if steps[next].is_some() {
+            continue;
+        }
+        steps[next] = Some(far + 1);
         queue.push(next);
     }
 }
