@@ -1,6 +1,6 @@
 # Catalog
 
-95 modules with 477 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+97 modules with 482 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -120,6 +120,13 @@
 | [`huffman`](src/huffman.rt) | Huffman codes: words of bits for symbols, short for the frequent ones, to make data smaller. | `new`, `len`, `is_empty`, `word`, `encode`, `decode` |
 | [`lz77`](src/lz77.rt) | Compression by pointing back at what came before (LZ77), the idea behind gzip, LZ4 and Zstandard. | `compress`, `decompress` |
 | [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter`, `count_min` and `hyper_log_log`. | `hash_number`, `hash_bytes`, `place` |
+
+## Geometry
+
+| Module | What it does | Functions |
+|---|---|---|
+| [`orientation`](src/orientation.rt) | Which way three points turn, and whether segments meet, without rounding. | `cross`, `orientation`, `on_segment`, `segments_meet` |
+| [`convex_hull`](src/convex_hull.rt) | The smallest convex shape around some points: what a rubber band around them would touch. | `convex_hull` |
 
 ## Numbers
 

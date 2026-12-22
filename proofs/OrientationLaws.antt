@@ -1,0 +1,436 @@
+-- What the cross product of two vectors tells about a third, and the tests for a point on a segment.
+from RattleGenerated.Prelude use inl, inr, pos, refl, ℕ, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≡◌, ◌≤ℤ◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Numbers.Integers.Ring use *ℤ-+ℤ, *ℤ-zero, *ℤ_comm, zero-*ℤ
+from Rattle.rattle_ds.crate.proofs.RingLaws use cancel_nonneg, cancel_positive, cancel_zero, nonneg, positive, ring, sign, square, times_zero
+from Rattle.rattle_ds.specs.Orientation use Between, Meet, Point, cross, dot
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub wedge : (u v : Point) → ℤ
+wedge u v = u.0 *ℤ v.1 -ℤ u.1 *ℤ v.0
+
+-- How far a vector goes in some direction.
+abbrev pub along : (d u : Point) → ℤ
+along d u = d.0 *ℤ u.0 +ℤ d.1 *ℤ u.1
+
+abbrev pub way : (a b : Point) → Point
+way a b = (b.0 -ℤ a.0, b.1 -ℤ a.1)
+
+pub three : (d u v w : Point) → along d v *ℤ wedge u w ≡ along d u *ℤ wedge v w +ℤ along d w *ℤ wedge u v
+three d u v w = simp ring (omega auto)
+
+-- ---- A point on a segment.
+
+-- With v the way along the segment and q the way to the point: their product, which is 0 on the line.
+off_0 : (v q : Point) → along v v *ℤ q.0 ≡ along q v *ℤ v.0 -ℤ v.1 *ℤ wedge v q
+off_0 v q = simp ring (omega auto)
+
+off_1 : (v q : Point) → along v v *ℤ q.1 ≡ along q v *ℤ v.1 +ℤ v.0 *ℤ wedge v q
+off_1 v q = simp ring (omega auto)
+
+-- `dot` by the same two ways, and by a multiple of the second of them.
+turned : (x y v q : ℤ) → x ≡ pos 0 -ℤ q → y ≡ v -ℤ q → x *ℤ y ≡ q *ℤ q -ℤ q *ℤ v
+turned x y v q e f = ap (λ x. x *ℤ y) e ∙ ap (λ y. (pos 0 -ℤ q) *ℤ y) f ∙ simp ring (omega auto)
+
+pub dot_is : (p a b : Point) → dot p a b ≡ along (way a p) (way a p) -ℤ along (way a p) (way a b)
+dot_is p a b =
+  let x = turned (a.0 -ℤ p.0) (b.0 -ℤ p.0) (b.0 -ℤ a.0) (p.0 -ℤ a.0) (omega auto) (omega auto) in
+  let y = turned (a.1 -ℤ p.1) (b.1 -ℤ p.1) (b.1 -ℤ a.1) (p.1 -ℤ a.1) (omega auto) (omega auto) in omega only (auto, x, y)
+
+rest_of : (v q : ℤ) → (v -ℤ q) *ℤ (v -ℤ q) ≡ v *ℤ v -ℤ q *ℤ v -ℤ q *ℤ v +ℤ q *ℤ q
+rest_of v q = simp ring (omega auto)
+
+after_it : (v q : Point) → pos 0 ≤ℤ along v v -ℤ along q v -ℤ along q v +ℤ along q q
+after_it v q =
+  let a = square (v.0 -ℤ q.0) in let b = square (v.1 -ℤ q.1) in let e = rest_of v.0 q.0 in let f = rest_of v.1 q.1 in
+  omega only (auto, a, b, e, f)
+
+pub long : (v : Point) → pos 0 ≤ℤ along v v
+long v = let a = square v.0 in let b = square v.1 in omega only (auto, a, b)
+
+no_square : (a : ℤ) → a *ℤ a ≤ℤ pos 0 → a ≡ pos 0
+no_square a le = elim (sign a) [
+    inl low ↦ let p = positive (pos 0 -ℤ a) (pos 0 -ℤ a) (omega only (auto, low)) (omega only (auto, low)) in
+      let e : (pos 0 -ℤ a) *ℤ (pos 0 -ℤ a) ≡ a *ℤ a = simp ring (omega auto) in absurd (omega only (auto, p, e, le))
+  | inr (inl none) ↦ none
+  | inr (inr high) ↦ let p = positive a a high high in absurd (omega only (auto, p, le)) ]
+
+-- A vector of no length is 0.
+pub short : (v : Point) → along v v ≤ℤ pos 0 → (v.0 ≡ pos 0) × (v.1 ≡ pos 0)
+short v le = let a = square v.0 in let b = square v.1 in
+  (no_square v.0 (omega only (auto, a, b, le)), no_square v.1 (omega only (auto, a, b, le)))
+
+pub is_between : (p a b : Point) → cross a b p ≡ pos 0 → dot p a b ≤ℤ pos 0 → Between p a b
+is_between p a b on inside =
+  let v = way a b in let q = way a p in
+  let dot_as = dot_is p a b in let after = after_it v q in
+  let first = long q in let whole = long v in
+  elim (sign (along v v)) [
+    inl low ↦ absurd (omega only (auto, low, whole))
+  | inr (inl none) ↦
+      let there = short q (let low : along q v ≤ℤ pos 0 = omega only (auto, after, none, inside, dot_as, first) in
+        let e = short v (omega only (auto, none)) in
+        let flat : along q v ≡ pos 0 = (let x = times_zero q.0 v.0 e.0 in let y = times_zero q.1 v.1 e.1 in omega only (auto, x, y)) in
+        omega only (auto, dot_as, flat, inside)) in
+      (pos 1, pos 0, omega auto, omega auto, omega auto,
+        (let e = times_zero (pos 1) q.0 there.0 in let z : pos 0 *ℤ v.0 ≡ pos 0 = simp ring (omega auto) in omega only (auto, e, z)),
+        (let e = times_zero (pos 1) q.1 there.1 in let z : pos 0 *ℤ v.1 ≡ pos 0 = simp ring (omega auto) in omega only (auto, e, z)))
+  | inr (inr some) ↦
+      (along v v, along q v, some, omega only (auto, dot_as, first, inside), omega only (auto, after, dot_as, inside),
+        (let e = off_0 v q in let z = times_zero v.1 (wedge v q) on in omega only (auto, e, z)),
+        (let e = off_1 v q in let z = times_zero v.0 (wedge v q) on in omega only (auto, e, z))) ]
+
+on_line : (v q : Point) (m : ℤ) → m *ℤ wedge v q ≡ v.0 *ℤ (m *ℤ q.1) -ℤ v.1 *ℤ (m *ℤ q.0)
+on_line v q m = simp ring (omega auto)
+
+abbrev spare : (m x v : ℤ) → ℤ
+spare m x v = x *ℤ (m *ℤ v -ℤ x)
+
+spaced : (m : ℤ) (q v : Point) → (m *ℤ m) *ℤ (pos 0 -ℤ (along q q -ℤ along q v)) ≡ spare m (m *ℤ q.0) v.0 +ℤ spare m (m *ℤ q.1) v.1
+spaced m q v = simp ring (omega auto)
+
+spare_is : (m s : ℤ) (v : Point) → spare m (s *ℤ v.0) v.0 +ℤ spare m (s *ℤ v.1) v.1 ≡ (s *ℤ (m -ℤ s)) *ℤ along v v
+spare_is m s v = simp ring (omega auto)
+
+pub was_between : (p a b : Point) → Between p a b → (cross a b p ≡ pos 0) × (dot p a b ≤ℤ pos 0)
+was_between p a b (m, s, up, low, high, at_x, at_y) =
+  let v = way a b in let q = way a p in
+  let line : m *ℤ cross a b p ≡ pos 0 =
+    on_line v q m ∙ ap (λ y. v.0 *ℤ y -ℤ v.1 *ℤ (m *ℤ q.0)) at_y ∙ ap (λ x. v.0 *ℤ (s *ℤ v.1) -ℤ v.1 *ℤ x) at_x ∙ simp ring (omega auto) in
+  let apart : (m *ℤ m) *ℤ (pos 0 -ℤ dot p a b) ≡ (s *ℤ (m -ℤ s)) *ℤ along v v =
+    ap (λ n. (m *ℤ m) *ℤ (pos 0 -ℤ n)) (dot_is p a b) ∙ spaced m q v ∙ ap (λ x. spare m x v.0 +ℤ spare m (m *ℤ q.1) v.1) at_x
+      ∙ ap (λ y. spare m (s *ℤ v.0) v.0 +ℤ spare m y v.1) at_y ∙ spare_is m s v in
+  let some = nonneg (s *ℤ (m -ℤ s)) (along v v) (nonneg s (m -ℤ s) low (omega only (auto, high))) (long v) in
+  let more = cancel_nonneg (m *ℤ m) (pos 0 -ℤ dot p a b) (positive m m up up) (omega only (auto, some, apart)) in
+  (cancel_zero m (cross a b p) up line, omega only (auto, more))
+
+-- ---- Segments that meet.
+
+-- With z the way from the start of the second segment to that of the first, and v and w along them.
+wedge_sum : (w z v x : Point) → x.0 ≡ z.0 +ℤ v.0 → x.1 ≡ z.1 +ℤ v.1 → wedge w x ≡ wedge w z +ℤ wedge w v
+wedge_sum w z v x e f = ap (λ y. w.0 *ℤ y -ℤ w.1 *ℤ x.0) f ∙ ap (λ y. w.0 *ℤ (z.1 +ℤ v.1) -ℤ w.1 *ℤ y) e ∙ simp ring (omega auto)
+
+pub anti : (v w : Point) → wedge v w ≡ pos 0 -ℤ wedge w v
+anti v w = simp ring (omega auto)
+
+chained : (n p q r s : ℤ) → n ≡ p +ℤ q → p ≡ r → q ≡ pos 0 -ℤ s → n ≡ r -ℤ s
+chained n p q r s e f g = omega only (auto, e, f, g)
+
+-- The four tests, all by d = w × z, e = z × v and k = w × v.
+mod _ (a b c d : Point) where
+  abbrev pub v : Point
+  v = way a b
+  abbrev pub w : Point
+  w = way c d
+  abbrev pub z : Point
+  z = way c a
+
+  flip : (x y : ℤ) → y ≡ pos 0 -ℤ x → (n : ℤ) → n *ℤ y ≡ pos 0 -ℤ n *ℤ x
+  flip x y e n = ap (λ y. n *ℤ y) e ∙ simp ring (omega auto)
+
+  pub second : cross c d b ≡ wedge w z +ℤ wedge w v
+  second = wedge_sum w z v (way c b) (omega auto) (omega auto)
+
+  pub third : cross a b c ≡ wedge z v
+  third =
+    let e = flip z.1 (c.1 -ℤ a.1) (omega auto) v.0 in let f = flip z.0 (c.0 -ℤ a.0) (omega auto) v.1 in
+    let g = *ℤ_comm v.0 z.1 in let h = *ℤ_comm v.1 z.0 in omega only (auto, e, f, g, h)
+
+  pub fourth : cross a b d ≡ wedge z v -ℤ wedge w v
+  fourth =
+    let e = wedge_sum v (way a c) w (way a d) (omega auto) (omega auto) in let f = third in
+    chained (cross a b d) (cross a b c) (wedge v w) (wedge z v) (wedge w v) e f (anti v w)
+
+-- (w × v) z = (w × z) v + (z × v) w
+joined_0 : (w z v : Point) → wedge w v *ℤ z.0 ≡ wedge w z *ℤ v.0 +ℤ wedge z v *ℤ w.0
+joined_0 w z v = simp ring (omega auto)
+
+joined_1 : (w z v : Point) → wedge w v *ℤ z.1 ≡ wedge w z *ℤ v.1 +ℤ wedge z v *ℤ w.1
+joined_1 w z v = simp ring (omega auto)
+
+minus : (m x : ℤ) → (pos 0 -ℤ m) *ℤ x ≡ pos 0 -ℤ m *ℤ x
+minus m x = simp ring (omega auto)
+
+taken : (m x y : ℤ) → m *ℤ (x -ℤ y) ≡ m *ℤ x -ℤ m *ℤ y
+taken m x y = simp ring (omega auto)
+
+-- Ends on both sides, both ways: they cross.
+pub they_meet : (a b c d : Point)
+    → (cross c d a <ℤ pos 0 × pos 0 <ℤ cross c d b) ⊎ (pos 0 <ℤ cross c d a × cross c d b <ℤ pos 0)
+    → (cross a b c <ℤ pos 0 × pos 0 <ℤ cross a b d) ⊎ (pos 0 <ℤ cross a b c × cross a b d <ℤ pos 0)
+    → Meet a b c d
+they_meet a b c d one other =
+  let v = way a b in let w = way c d in let z = way c a in
+  let k = wedge w v in let i = wedge w z in let j = wedge z v in
+  let s2 = second a b c d in let s3 = third a b c d in let s4 = fourth a b c d in
+  let x = joined_0 w z v in let y = joined_1 w z v in
+  elim one [
+    inl up ↦ elim other [
+        inl other_way ↦ absurd (omega only (auto, up.0, up.1, other_way.0, other_way.1, s2, s3, s4))
+      | inr too ↦ (k, pos 0 -ℤ i, j, omega only (auto, up.0, up.1, s2), omega only (auto, up.0), omega only (auto, up.1, s2),
+          omega only (auto, too.0, s3), omega only (auto, too.1, s4),
+          (let e = minus i v.0 in let f = taken k a.0 c.0 in omega only (auto, e, f, x)),
+          (let e = minus i v.1 in let f = taken k a.1 c.1 in omega only (auto, e, f, y))) ]
+  | inr down ↦ elim other [
+        inr other_way ↦ absurd (omega only (auto, down.0, down.1, other_way.0, other_way.1, s2, s3, s4))
+      | inl too ↦ (pos 0 -ℤ k, i, pos 0 -ℤ j, omega only (auto, down.0, down.1, s2), omega only (auto, down.0), omega only (auto, down.1, s2),
+          omega only (auto, too.0, s3), omega only (auto, too.1, s4),
+          (let e = minus j w.0 in let f = taken k a.0 c.0 in let g = minus k a.0 in let h = minus k c.0 in omega only (auto, e, f, g, h, x)),
+          (let e = minus j w.1 in let f = taken k a.1 c.1 in let g = minus k a.1 in let h = minus k c.1 in omega only (auto, e, f, g, h, y))) ] ]
+
+-- An end of one on the other: they touch.
+mod _ (a b c d : Point) where
+  pub starts_on : Between a c d → Meet a b c d
+  starts_on (m, t, up, low, high, at_x, at_y) = (m, pos 0, t, up, omega auto, omega only (auto, up), low, high,
+    (let e = taken m a.0 c.0 in let f = zeroth (b.0 -ℤ a.0) in omega only (auto, e, f, at_x)),
+    (let e = taken m a.1 c.1 in let f = zeroth (b.1 -ℤ a.1) in omega only (auto, e, f, at_y)))
+    where
+      zeroth : (x : ℤ) → pos 0 *ℤ x ≡ pos 0
+      zeroth x = simp ring
+
+  pub ends_on : Between b c d → Meet a b c d
+  ends_on (m, t, up, low, high, at_x, at_y) = (m, m, t, up, omega only (auto, up), omega auto, low, high,
+    (let e = taken m b.0 c.0 in let f = taken m b.0 a.0 in omega only (auto, e, f, at_x)),
+    (let e = taken m b.1 c.1 in let f = taken m b.1 a.1 in omega only (auto, e, f, at_y)))
+
+pub swapped : (a b c d : Point) → Meet c d a b → Meet a b c d
+swapped a b c d (m, s, t, up, s_low, s_high, t_low, t_high, at_x, at_y) = (m, t, s, up, t_low, t_high, s_low, s_high, sym at_x, sym at_y)
+
+-- ---- And if they meet, then a test finds it.
+
+abbrev pub OnIt : (p a b : Point) → Type 0
+OnIt p a b = (cross a b p ≡ pos 0) × (dot p a b ≤ℤ pos 0)
+
+-- m z + s v = t w, and so with m times their products.
+wedge_there : (w z v : Point) (m s t : ℤ) → m *ℤ z.0 +ℤ s *ℤ v.0 ≡ t *ℤ w.0 → m *ℤ z.1 +ℤ s *ℤ v.1 ≡ t *ℤ w.1
+    → m *ℤ wedge w z ≡ pos 0 -ℤ s *ℤ wedge w v
+wedge_there w z v m s t x y =
+  let e : m *ℤ wedge w z ≡ w.0 *ℤ (m *ℤ z.1 +ℤ s *ℤ v.1) -ℤ w.1 *ℤ (m *ℤ z.0 +ℤ s *ℤ v.0) -ℤ s *ℤ wedge w v = simp ring (omega auto) in
+  let f : w.0 *ℤ (t *ℤ w.1) -ℤ w.1 *ℤ (t *ℤ w.0) -ℤ s *ℤ wedge w v ≡ pos 0 -ℤ s *ℤ wedge w v = simp ring (omega auto) in
+  e ∙ ap (λ y. w.0 *ℤ y -ℤ w.1 *ℤ (m *ℤ z.0 +ℤ s *ℤ v.0) -ℤ s *ℤ wedge w v) y ∙ ap (λ x. w.0 *ℤ (t *ℤ w.1) -ℤ w.1 *ℤ x -ℤ s *ℤ wedge w v) x ∙ f
+
+wedge_here : (w z v : Point) (m s t : ℤ) → m *ℤ z.0 +ℤ s *ℤ v.0 ≡ t *ℤ w.0 → m *ℤ z.1 +ℤ s *ℤ v.1 ≡ t *ℤ w.1
+    → m *ℤ wedge z v ≡ t *ℤ wedge w v
+wedge_here w z v m s t x y =
+  let e : m *ℤ wedge z v ≡ (m *ℤ z.0 +ℤ s *ℤ v.0) *ℤ v.1 -ℤ (m *ℤ z.1 +ℤ s *ℤ v.1) *ℤ v.0 = simp ring (omega auto) in
+  let f : (t *ℤ w.0) *ℤ v.1 -ℤ (t *ℤ w.1) *ℤ v.0 ≡ t *ℤ wedge w v = simp ring (omega auto) in
+  e ∙ ap (λ y. (m *ℤ z.0 +ℤ s *ℤ v.0) *ℤ v.1 -ℤ y *ℤ v.0) y ∙ ap (λ x. x *ℤ v.1 -ℤ (t *ℤ w.1) *ℤ v.0) x ∙ f
+
+along_there : (w z v : Point) (m s t : ℤ) → m *ℤ z.0 +ℤ s *ℤ v.0 ≡ t *ℤ w.0 → m *ℤ z.1 +ℤ s *ℤ v.1 ≡ t *ℤ w.1
+    → m *ℤ along w z +ℤ s *ℤ along w v ≡ t *ℤ along w w
+along_there w z v m s t x y =
+  let e : m *ℤ along w z +ℤ s *ℤ along w v ≡ w.0 *ℤ (m *ℤ z.0 +ℤ s *ℤ v.0) +ℤ w.1 *ℤ (m *ℤ z.1 +ℤ s *ℤ v.1) = simp ring (omega auto) in
+  let f : w.0 *ℤ (t *ℤ w.0) +ℤ w.1 *ℤ (t *ℤ w.1) ≡ t *ℤ along w w = simp ring (omega auto) in
+  e ∙ ap (λ y. w.0 *ℤ (m *ℤ z.0 +ℤ s *ℤ v.0) +ℤ w.1 *ℤ y) y ∙ ap (λ x. w.0 *ℤ x +ℤ w.1 *ℤ (t *ℤ w.1)) x ∙ f
+
+-- Two vectors measured along a third.
+measured : (w p q : Point) → along w w *ℤ along p q ≡ along w p *ℤ along w q +ℤ wedge w p *ℤ wedge w q
+measured w p q = simp ring (omega auto)
+
+-- a (a - W) is at most 0 just when a is from 0 to W.
+inside_or : (a n : ℤ) → pos 0 <ℤ n → (a *ℤ (a -ℤ n) ≤ℤ pos 0) ⊎ ((a <ℤ pos 0) ⊎ (n <ℤ a))
+inside_or a n up =
+  let cases : (a <ℤ pos 0) ⊎ ((n <ℤ a) ⊎ ((pos 0 ≤ℤ a) × (a ≤ℤ n))) = elim (sign a) [
+      inl low ↦ inl low
+    | inr more ↦ elim (sign (n -ℤ a)) [
+        inl high ↦ inr (inl (omega only (auto, high)))
+      | inr less ↦ inr (inr (elim more [ inl e ↦ omega only (auto, e) | inr e ↦ omega only (auto, e) ], elim less [ inl e ↦ omega only (auto, e) | inr e ↦ omega only (auto, e) ])) ] ] in
+  elim cases [
+    inl low ↦ inr (inl low)
+  | inr (inl high) ↦ inr (inr high)
+  | inr (inr within) ↦ inl (let p = nonneg a (n -ℤ a) within.0 (omega only (auto, within.1)) in
+      let e = taken a n a in let f = taken a a n in omega only (auto, p, e, f)) ]
+
+cancel_nonpos : (m x : ℤ) → pos 0 <ℤ m → m *ℤ x ≤ℤ pos 0 → x ≤ℤ pos 0
+cancel_nonpos m x up le =
+  let e = taken m (pos 0) x in let z = *ℤ-zero m in
+  let p = cancel_nonneg m (pos 0 -ℤ x) up (omega only (auto, le, e, z)) in omega only (auto, p)
+
+abbrev pub Opposite : (x y : ℤ) → Type 0
+Opposite x y = (x <ℤ pos 0 × pos 0 <ℤ y) ⊎ (pos 0 <ℤ x × y <ℤ pos 0)
+
+-- On one line: an end of one is on the other.
+mod _ (a b c d : Point) (m s t : ℤ) (up : pos 0 <ℤ m) (s_low : pos 0 ≤ℤ s) (s_high : s ≤ℤ m) (t_low : pos 0 ≤ℤ t) (t_high : t ≤ℤ m)
+    (x : m *ℤ (way c a).0 +ℤ s *ℤ (way a b).0 ≡ t *ℤ (way c d).0) (y : m *ℤ (way c a).1 +ℤ s *ℤ (way a b).1 ≡ t *ℤ (way c d).1)
+    (along_line : wedge (way c d) (way a b) ≡ pos 0) where
+  first_on : cross c d a ≡ pos 0
+  first_on = let e = wedge_there (way c d) (way c a) (way a b) m s t x y in let f = times_zero s (wedge (way c d) (way a b)) along_line in
+    cancel_zero m (cross c d a) up (omega only (auto, e, f))
+
+  third_on : cross a b c ≡ pos 0
+  third_on = let e = wedge_here (way c d) (way c a) (way a b) m s t x y in let f = times_zero t (wedge (way c d) (way a b)) along_line in
+    third a b c d ∙ cancel_zero m (wedge (way c a) (way a b)) up (e ∙ f)
+
+  -- How far each end is along the second segment, whose length squared is W.
+  W : ℤ
+  W = along (way c d) (way c d)
+
+  far : Point → ℤ
+  far p = along (way c d) (way c p)
+
+  tested : (p : Point) → pos 0 <ℤ W → cross c d p ≡ pos 0 → far p *ℤ (far p -ℤ W) ≤ℤ pos 0 → OnIt p c d
+  unfolding far W
+  tested p long_enough on le =
+    let q = way c p in let w = way c d in
+    let e = measured w q q in let f = taken W (along q q) (along q w) in let g = taken (far p) (far p) W in
+    let h : along q w ≡ far p = around q w in
+    let i = times_zero (wedge w q) (wedge w q) on in let j = ap (λ n. W *ℤ (along q q -ℤ n)) h in
+    let k = taken W (along q q) (far p) in let l = *ℤ_comm W (far p) in
+    let whole = ap (λ n. W *ℤ n) (dot_is p c d) in
+    (on, cancel_nonpos W (dot p c d) long_enough (omega only (auto, e, g, i, j, k, l, whole, le)))
+    where
+      around : (q w : Point) → along q w ≡ along w q
+      around q w = simp ring (omega auto)
+
+  -- The product of the ways from `c` to both ends of the first segment.
+  both : pos 0 <ℤ W → far a *ℤ far b ≤ℤ pos 0 → OnIt c a b
+  unfolding far W
+  both long_enough opposite_ways =
+    let w = way c d in let p = way c a in let q = way c b in
+    let e = measured w p q in let i = times_zero (wedge w p) (wedge w q) (second a b c d ∙ sums (wedge w p) (wedge w (way a b)) first_on along_line) in
+    (third_on, cancel_nonpos W (dot c a b) long_enough (omega only (auto, e, i, opposite_ways)))
+    where
+      sums : (x y : ℤ) → x ≡ pos 0 → y ≡ pos 0 → x +ℤ y ≡ pos 0
+      sums x y e f = omega only (auto, e, f)
+
+  second_on : cross c d b ≡ pos 0
+  second_on = let e = second a b c d in let f = first_on in omega only (auto, e, f, along_line)
+
+  -- m (far a) + s (far b - far a) = t W
+  balance : m *ℤ far a +ℤ s *ℤ (far b -ℤ far a) ≡ t *ℤ W
+  unfolding far W
+  balance =
+    ap (λ n. m *ℤ along (way c d) (way c a) +ℤ s *ℤ n) (parted (way c d) (way c a) (way a b) (way c b) (omega auto) (omega auto))
+      ∙ along_there (way c d) (way c a) (way a b) m s t x y
+    where
+      parted : (w z v u : Point) → u.0 ≡ z.0 +ℤ v.0 → u.1 ≡ z.1 +ℤ v.1 → along w u -ℤ along w z ≡ along w v
+      parted w z v u e f =
+        ap (λ n. w.0 *ℤ n +ℤ w.1 *ℤ u.1 -ℤ along w z) e ∙ ap (λ n. w.0 *ℤ (z.0 +ℤ v.0) +ℤ w.1 *ℤ n -ℤ along w z) f ∙ simp ring (omega auto)
+
+  overlap : pos 0 <ℤ W → OnIt a c d ⊎ (OnIt b c d ⊎ OnIt c a b)
+  overlap some =
+    let e = balance in let part = nonneg t W t_low (omega only (auto, some)) in
+    elim (inside_or (far a) W some) [
+      inl on ↦ inl (tested a some first_on on)
+    | inr off ↦ elim (inside_or (far b) W some) [
+        inl on ↦ inr (inl (tested b some second_on on))
+      | inr also ↦ elim off [
+          inl low ↦ elim also [
+              inl low_too ↦ absurd (
+                let p = nonneg (m -ℤ s) (pos 0 -ℤ pos 1 -ℤ far a) (omega only (auto, s_high)) (omega only (auto, low)) in
+                let q = nonneg s (pos 0 -ℤ pos 1 -ℤ far b) s_low (omega only (auto, low_too)) in
+                let f = below_all (far a) (far b) in omega only (auto, e, f, p, q, part, up))
+            | inr high ↦ inr (inr (both some (across_it (far a) (far b) low (omega only (auto, high, some))))) ]
+        | inr high ↦ elim also [
+              inl low ↦ inr (inr (both some (from_eq (*ℤ_comm (far a) (far b)) (across_it (far b) (far a) low (omega only (auto, high, some))))))
+            | inr high_too ↦ absurd (
+                let p = nonneg (m -ℤ s) (far a -ℤ (W +ℤ pos 1)) (omega only (auto, s_high)) (omega only (auto, high)) in
+                let q = nonneg s (far b -ℤ (W +ℤ pos 1)) s_low (omega only (auto, high_too)) in
+                let r = nonneg (m -ℤ t) W (omega only (auto, t_high)) (omega only (auto, some)) in
+                let f = above_all (far a) (far b) (W +ℤ pos 1) in let h : m *ℤ (W +ℤ pos 1) ≡ m *ℤ W +ℤ m *ℤ pos 1 = *ℤ-+ℤ m W (pos 1) in let g = parted m t W in omega only (auto, e, f, g, h, p, q, r, up)) ] ] ] ]
+    where
+      below_all : (x y : ℤ) → (m -ℤ s) *ℤ (pos 0 -ℤ pos 1 -ℤ x) +ℤ s *ℤ (pos 0 -ℤ pos 1 -ℤ y) ≡ pos 0 -ℤ m *ℤ pos 1 -ℤ (m *ℤ x +ℤ s *ℤ (y -ℤ x))
+      below_all x y = simp ring (omega auto)
+      above_all : (x y n : ℤ) → (m -ℤ s) *ℤ (x -ℤ n) +ℤ s *ℤ (y -ℤ n) ≡ (m *ℤ x +ℤ s *ℤ (y -ℤ x)) -ℤ m *ℤ n
+      above_all x y n = simp ring (omega auto)
+      parted : (m t n : ℤ) → (m -ℤ t) *ℤ n ≡ m *ℤ n -ℤ t *ℤ n
+      parted m t n = simp ring (omega auto)
+      across_it : (x y : ℤ) → x <ℤ pos 0 → pos 0 <ℤ y → x *ℤ y ≤ℤ pos 0
+      across_it x y low high =
+        let p = nonneg (pos 0 -ℤ x) y (omega only (auto, low)) (omega only (auto, high)) in let e = minus x y in omega only (auto, p, e)
+      from_eq : {x y : ℤ} → x ≡ y → y ≤ℤ pos 0 → x ≤ℤ pos 0
+      from_eq e l = omega only (auto, e, l)
+
+  -- If the second segment is a single point, that is on the first.
+  single : W ≤ℤ pos 0 → OnIt c a b
+  unfolding W
+  single none =
+    let w = way c d in let e = short w none in
+    was_between c a b (m, s, up, s_low, s_high,
+      (let f = times_zero t w.0 e.0 in let g = taken m a.0 c.0 in let h = taken m c.0 a.0 in omega only (auto, f, g, h, x)),
+      (let f = times_zero t w.1 e.1 in let g = taken m a.1 c.1 in let h = taken m c.1 a.1 in omega only (auto, f, g, h, y)))
+
+  pub touching : OnIt a c d ⊎ (OnIt b c d ⊎ OnIt c a b)
+  touching = elim (sign W) [
+      inl low ↦ inr (inr (single (omega only (auto, low))))
+    | inr (inl none) ↦ inr (inr (single (omega only (auto, none))))
+    | inr (inr some) ↦ overlap some ]
+
+vector : (m s t a b c d : ℤ) → m *ℤ a +ℤ s *ℤ (b -ℤ a) ≡ m *ℤ c +ℤ t *ℤ (d -ℤ c) → m *ℤ (a -ℤ c) +ℤ s *ℤ (b -ℤ a) ≡ t *ℤ (d -ℤ c)
+vector m s t a b c d e = let f = taken m a c in omega only (auto, e, f)
+
+on_side : (m n x : ℤ) → pos 0 <ℤ m → m *ℤ x ≡ n → (n <ℤ pos 0 → x <ℤ pos 0) × (pos 0 <ℤ n → pos 0 <ℤ x)
+on_side m n x up e =
+  ((λ low. let f = taken m (pos 0) x in let z = *ℤ-zero m in let p = cancel_positive m (pos 0 -ℤ x) up (omega only (auto, e, f, z, low)) in omega only (auto, p)),
+   (λ high. cancel_positive m x up (omega only (auto, e, high))))
+
+pub found : (a b c d : Point) → Meet a b c d
+    → (Opposite (cross c d a) (cross c d b) × Opposite (cross a b c) (cross a b d))
+      ⊎ (OnIt a c d ⊎ (OnIt b c d ⊎ (OnIt c a b ⊎ OnIt d a b)))
+found a b c d (m, s, t, up, s_low, s_high, t_low, t_high, at_x, at_y) =
+  let v = way a b in let w = way c d in let z = way c a in let k = wedge w v in
+  let x = vector m s t a.0 b.0 c.0 d.0 at_x in let y = vector m s t a.1 b.1 c.1 d.1 at_y in
+  let ends_s : (s ≡ pos 0) ⊎ ((s ≡ m) ⊎ ((pos 0 <ℤ s) × (s <ℤ m))) = split s m s_low s_high in
+  let ends_t : (t ≡ pos 0) ⊎ ((t ≡ m) ⊎ ((pos 0 <ℤ t) × (t <ℤ m))) = split t m t_low t_high in
+  elim ends_s [
+    inl start ↦ inr (inl (was_between a c d (m, t, up, t_low, t_high,
+      (let e = nothing s v.0 start in omega only (auto, e, x)), (let e = nothing s v.1 start in omega only (auto, e, y)))))
+  | inr (inl end) ↦ inr (inr (inl (was_between b c d (m, t, up, t_low, t_high,
+      (let e = ap (λ n. n *ℤ v.0) end in let f = joined m a.0 b.0 c.0 in omega only (auto, e, f, x)),
+      (let e = ap (λ n. n *ℤ v.1) end in let f = joined m a.1 b.1 c.1 in omega only (auto, e, f, y))))))
+  | inr (inr s_in) ↦ elim ends_t [
+      inl start ↦ inr (inr (inr (inl (was_between c a b (m, s, up, s_low, s_high,
+        (let e = nothing t w.0 start in let f = turned_over m a.0 c.0 in omega only (auto, e, f, x)),
+        (let e = nothing t w.1 start in let f = turned_over m a.1 c.1 in omega only (auto, e, f, y)))))))
+    | inr (inl end) ↦ inr (inr (inr (inr (was_between d a b (m, s, up, s_low, s_high,
+        (let e = ap (λ n. n *ℤ w.0) end in let f = joined m a.0 d.0 c.0 in omega only (auto, e, f, x)),
+        (let e = ap (λ n. n *ℤ w.1) end in let f = joined m a.1 d.1 c.1 in omega only (auto, e, f, y)))))))
+    | inr (inr t_in) ↦
+        let i = wedge_there w z v m s t x y in let j = wedge_here w z v m s t x y in
+        let one = second a b c d in let two = third a b c d in let three = fourth a b c d in
+        let i_next : m *ℤ (wedge w z +ℤ k) ≡ (m -ℤ s) *ℤ k = after m s (wedge w z) k i in
+        let j_next : m *ℤ (wedge z v -ℤ k) ≡ pos 0 -ℤ (m -ℤ t) *ℤ k = before m t (wedge z v) k j in
+        let a_side = on_side m (pos 0 -ℤ s *ℤ k) (wedge w z) up i in
+        let b_side = on_side m ((m -ℤ s) *ℤ k) (wedge w z +ℤ k) up i_next in
+        let c_side = on_side m (t *ℤ k) (wedge z v) up j in
+        let d_side = on_side m (pos 0 -ℤ (m -ℤ t) *ℤ k) (wedge z v -ℤ k) up j_next in
+        let s_rest : pos 0 <ℤ m -ℤ s = (let e = s_in.1 in omega only (auto, e)) in
+        let t_rest : pos 0 <ℤ m -ℤ t = (let e = t_in.1 in omega only (auto, e)) in
+        elim (sign k) [
+          inl low ↦
+            let neg_k : pos 0 <ℤ pos 0 -ℤ k = omega only (auto, low) in
+            let p = below s k (positive s (pos 0 -ℤ k) s_in.0 neg_k) in let q = below (m -ℤ s) k (positive (m -ℤ s) (pos 0 -ℤ k) s_rest neg_k) in
+            let r = below t k (positive t (pos 0 -ℤ k) t_in.0 neg_k) in let u = below (m -ℤ t) k (positive (m -ℤ t) (pos 0 -ℤ k) t_rest neg_k) in
+            let e = a_side.1 (omega only (auto, p)) in let f = b_side.0 q in let g = c_side.0 r in let h = d_side.1 (omega only (auto, u)) in
+            inl (inr (e, omega only (auto, f, one)), inl (omega only (auto, g, two), omega only (auto, h, three)))
+        | inr (inl none) ↦ elim (touching a b c d m s t up s_low s_high t_low t_high x y none) [
+              inl on ↦ inr (inl on) | inr (inl on) ↦ inr (inr (inl on)) | inr (inr on) ↦ inr (inr (inr (inl on))) ]
+        | inr (inr high) ↦
+            let p = positive s k s_in.0 high in let q = positive (m -ℤ s) k s_rest high in
+            let r = positive t k t_in.0 high in let u = positive (m -ℤ t) k t_rest high in
+            let e = a_side.0 (omega only (auto, p)) in let f = b_side.1 q in let g = c_side.1 r in let h = d_side.0 (omega only (auto, u)) in
+            inl (inl (e, omega only (auto, f, one)), inr (omega only (auto, g, two), omega only (auto, h, three))) ] ] ]
+  where
+    split : (s m : ℤ) → pos 0 ≤ℤ s → s ≤ℤ m → (s ≡ pos 0) ⊎ ((s ≡ m) ⊎ ((pos 0 <ℤ s) × (s <ℤ m)))
+    split s m low high = elim (sign s) [
+        inl less ↦ absurd (omega only (auto, less, low))
+      | inr (inl none) ↦ inl none
+      | inr (inr some) ↦ elim (sign (m -ℤ s)) [
+          inl less ↦ absurd (omega only (auto, less, high))
+        | inr (inl none) ↦ inr (inl (omega only (auto, none)))
+        | inr (inr more) ↦ inr (inr (some, omega only (auto, more))) ] ]
+    nothing : (s v : ℤ) → s ≡ pos 0 → s *ℤ v ≡ pos 0
+    nothing s v e = ap (λ s. s *ℤ v) e ∙ zero-*ℤ v
+    joined : (m a b c : ℤ) → m *ℤ (b -ℤ c) ≡ m *ℤ (a -ℤ c) +ℤ m *ℤ (b -ℤ a)
+    joined m a b c = simp ring (omega auto)
+    turned_over : (m a c : ℤ) → m *ℤ (c -ℤ a) ≡ pos 0 -ℤ m *ℤ (a -ℤ c)
+    turned_over m a c = simp ring (omega auto)
+    after : (m s i k : ℤ) → m *ℤ i ≡ pos 0 -ℤ s *ℤ k → m *ℤ (i +ℤ k) ≡ (m -ℤ s) *ℤ k
+    after m s i k e =
+      let f : m *ℤ (i +ℤ k) ≡ m *ℤ i +ℤ m *ℤ k = simp ring (omega auto) in let g : (m -ℤ s) *ℤ k ≡ m *ℤ k -ℤ s *ℤ k = simp ring (omega auto) in
+      omega only (auto, e, f, g)
+    before : (m t j k : ℤ) → m *ℤ j ≡ t *ℤ k → m *ℤ (j -ℤ k) ≡ pos 0 -ℤ (m -ℤ t) *ℤ k
+    before m t j k e =
+      let f = taken m j k in let g : (m -ℤ t) *ℤ k ≡ m *ℤ k -ℤ t *ℤ k = simp ring (omega auto) in omega only (auto, e, f, g)
+    below : (s k : ℤ) → pos 0 <ℤ s *ℤ (pos 0 -ℤ k) → s *ℤ k <ℤ pos 0
+    below s k p = let e : s *ℤ (pos 0 -ℤ k) ≡ pos 0 -ℤ s *ℤ k = simp ring (omega auto) in omega only (auto, p, e)

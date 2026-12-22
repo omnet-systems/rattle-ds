@@ -1,0 +1,89 @@
+-- The corners of the smallest convex shape around some points.
+from RattleGenerated.Prelude use List, Some, [], length, pos, ℕ, ℤ, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌<◌, ◌<ℤ◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌
+from Rattle.rattle_ds.specs.Orientation use Between, Point, cross
+from RattleIntegers.Integer use positive_part
+from native.List use get_elem?
+
+abbrev pub Among : Point → List Point → Type 0
+Among p points = (i : ℕ) × (get_elem? points i ≡ Some p)
+
+-- The corners go around counterclockwise, and after the last comes the first again.
+pub record IsHull (points hull : List Point) : Type 0 where
+  -- Every corner is one of the points, and none is there twice.
+  pub from_points : (p : Point) → Among p hull → Among p points
+  pub apart : (i j : ℕ) (p : Point) → get_elem? hull i ≡ Some p → get_elem? hull j ≡ Some p → i ≡ j
+  -- Each corner turns to the left, and none is on the line between its neighbours.
+  pub turns : 3 ≤ length hull → (i : ℕ) (a b c : Point) → get_elem? hull i ≡ Some a → get_elem? hull ((i + 1) % length hull) ≡ Some b
+      → get_elem? hull ((i + 2) % length hull) ≡ Some c → pos 0 <ℤ cross a b c
+  -- No point is outside, which is to the right of a side.
+  pub inside : (r : Point) → Among r points → (i : ℕ) (a b : Point) → get_elem? hull i ≡ Some a
+      → get_elem? hull ((i + 1) % length hull) ≡ Some b → pos 0 ≤ℤ cross a b r
+  -- With fewer than three corners there is no shape with an inside: all points are on one segment, or are one point, or
+  -- there are none.
+  pub two : (a b : Point) → hull ≡ a ∷ b ∷ [] → (r : Point) → Among r points → Between r a b
+  pub one : (a : Point) → hull ≡ a ∷ [] → (r : Point) → Among r points → r ≡ a
+  pub none : hull ≡ [] → points ≡ []
+
+-- ---- What the program holds while it runs.
+
+-- How far a point is in some direction.
+abbrev pub along : (d p : Point) → ℤ
+along d p = d.0 *ℤ p.0 +ℤ d.1 *ℤ p.1
+
+-- Each point is further in this direction than those before it.
+abbrev pub Rises : (d : Point) (points : List Point) → Type 0
+Rises d points = (i j : ℕ) (a b : Point) → i < j → get_elem? points i ≡ Some a → get_elem? points j ≡ Some b → along d a <ℤ along d b
+
+-- By x, and by y where that is the same: coordinates differ by less than 2^32.
+abbrev pub by_x : Point
+by_x = (pos 4294967296, pos 1)
+
+-- The same points, each once and in that order.
+pub record IsSpread (points out : List Point) : Type 0 where
+  pub from_points : (p : Point) → Among p out → Among p points
+  pub all : (p : Point) → Among p points → Among p out
+  pub rises : Rises by_x out
+
+-- The corners from the first point to the last that have all points to their left or on them.
+pub record Chain (d : Point) (points hull : List Point) : Type 0 where
+  pub some : 0 < length points → 0 < length hull
+  pub from_points : (p : Point) → Among p hull → Among p points
+  pub rises : Rises d hull
+  pub turns : (i : ℕ) (a b c : Point) → get_elem? hull i ≡ Some a → get_elem? hull (i + 1) ≡ Some b → get_elem? hull (i + 2) ≡ Some c
+      → pos 0 <ℤ cross a b c
+  pub inside : (r : Point) → Among r points → (i : ℕ) (a b : Point) → get_elem? hull i ≡ Some a → get_elem? hull (i + 1) ≡ Some b
+      → pos 0 ≤ℤ cross a b r
+  pub first : (a r : Point) → get_elem? hull 0 ≡ Some a → Among r points → along d a ≤ℤ along d r
+  pub last : (a r : Point) → get_elem? hull (length hull - 1) ≡ Some a → Among r points → along d r ≤ℤ along d a
+
+-- The same while corners are taken off to make room for the next point, `p`.
+pub record Before (d : Point) (points : List Point) (p : Point) (hull : List Point) : Type 0 where
+  pub some : 0 < length points → 0 < length hull
+  pub from_points : (p : Point) → Among p hull → Among p points
+  pub rises : Rises d hull
+  pub turns : (i : ℕ) (a b c : Point) → get_elem? hull i ≡ Some a → get_elem? hull (i + 1) ≡ Some b → get_elem? hull (i + 2) ≡ Some c
+      → pos 0 <ℤ cross a b c
+  pub inside : (r : Point) → Among r points → (i : ℕ) (a b : Point) → get_elem? hull i ≡ Some a → get_elem? hull (i + 1) ≡ Some b
+      → pos 0 ≤ℤ cross a b r
+  pub first : (a r : Point) → get_elem? hull 0 ≡ Some a → Among r points → along d a ≤ℤ along d r
+  -- The points that aren't before the last corner are to the left of the way from there to `p`.
+  pub seen : (a r : Point) → get_elem? hull (length hull - 1) ≡ Some a → Among r points → along d a ≤ℤ along d r → pos 0 ≤ℤ cross a p r
+  pub below : (r : Point) → Among r points → along d r <ℤ along d p
+
+-- x and y as one number, each from 0 to 2^32.
+abbrev pub key_of : Point → ℕ
+key_of p = positive_part (p.0 +ℤ pos 2147483648) * 4294967296 + positive_part (p.1 +ℤ pos 2147483648)
+
+-- Its coordinates fit in an `i32`.
+abbrev pub InPlane : Point → Type 0
+InPlane p = (pos 0 ≤ℤ p.0 +ℤ pos 2147483648) × (p.0 +ℤ pos 2147483648 <ℤ pos 4294967296)
+  × (pos 0 ≤ℤ p.1 +ℤ pos 2147483648) × (p.1 +ℤ pos 2147483648 <ℤ pos 4294967296)
+
+-- `out` has the points of the first `i` keys, which are in order.
+abbrev pub Spreading : (keys : List ℕ) (out : List Point) (i : ℕ) → Type 0
+Spreading keys out i =
+  ((p : Point) → Among p out → (k : ℕ) × (get_elem? keys k ≡ Some (key_of p)))
+  × ((k x : ℕ) → k < i → get_elem? keys k ≡ Some x → (p : Point) × Among p out × (key_of p ≡ x))
+  × ((a b : ℕ) (p q : Point) → a < b → get_elem? out a ≡ Some p → get_elem? out b ≡ Some q → key_of p < key_of q)
+  × ((p : Point) → Among p out → (j : ℕ) × (j < i) × (get_elem? keys j ≡ Some (key_of p)))
+  × ((p : Point) → Among p out → InPlane p)

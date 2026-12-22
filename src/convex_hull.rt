@@ -1,0 +1,108 @@
+//! The smallest convex shape around some points: what a rubber band around them would touch.
+//!
+//! It takes O(n log n) steps for n points, most of it to sort them, and memory for O(n) points. Coordinates
+//! are `i32`, and the answer is exact, with no rounding, also for points that are almost on one line.
+//!
+//! ```text
+//! use rattle_ds::convex_hull::convex_hull;
+//!
+//! convex_hull(&[(0, 0), (4, 0), (2, 1), (4, 4), (0, 4), (2, 0)])   // [(0, 0), (4, 0), (4, 4), (0, 4)]
+//! ```
+
+use std::vec::Vec;
+
+use crate::orientation::cross;
+use crate::quick_sort::quick_sort;
+
+ghost { from native.List use get_elem? as item_at };
+ghost { from Rattle.rattle_ds.specs.ConvexHull use Chain, IsHull, IsSpread, Rises, key_of };
+
+/// The corners of the smallest convex shape that contains all points, counterclockwise. Points on a side
+/// between two corners aren't corners.
+///
+/// Proved: every corner is one of the points, and none is there twice; each three corners in a row, around the
+/// end too, turn to the left; and no point is to the right of a side. If all points are on one line, the answer
+/// is the two ends, and every point is between them; it is one point if they are all equal, and empty just when
+/// there are none.
+pub fn convex_hull(points: &[(i32, i32)]) -> Vec<(i32, i32)>
+    ensures { IsHull points.now result }
+{
+    let sorted = spread(points);
+    if sorted.len() < 2 {
+        return sorted;
+    }
+    // From the first point to the last below all others, and back above them.
+    let mut hull = chain(sorted.as_slice());
+    let mut back = chain(turned(sorted.as_slice()).as_slice());
+    hull.pop();
+    back.pop();
+    hull.append(&mut back);
+    hull
+}
+
+/// The corners from the first point to the last that have all others to the left, or on them.
+fn chain(points: &[(i32, i32)]) -> Vec<(i32, i32)>
+    ensures { (d : ℤ × ℤ) → Rises d points.now → Chain d points.now result }
+{
+    let mut hull = Vec::new();
+    let mut i = 0;
+    while i < points.len() {
+        let next = points[i];
+        while hull.len() >= 2 && cross(hull[hull.len() - 2], hull[hull.len() - 1], next) <= 0 {
+            hull.pop();
+        }
+        hull.push(next);
+        i += 1;
+    }
+    hull
+}
+
+/// The points in the opposite order.
+fn turned(points: &[(i32, i32)]) -> Vec<(i32, i32)>
+    ensures size { length result ≡ length points.now }
+    ensures turned { (k : ℕ) → k < length points.now → item_at result k ≡ item_at points.now (length points.now - (k + 1)) }
+{
+    let mut out = Vec::with_capacity(points.len());
+    let mut i = points.len();
+    while i > 0 {
+        i -= 1;
+        out.push(points[i]);
+    }
+    out
+}
+
+/// The points by x, and by y where that is the same, each once.
+fn spread(points: &[(i32, i32)]) -> Vec<(i32, i32)>
+    ensures { IsSpread points.now result }
+{
+    let mut keys = Vec::with_capacity(points.len());
+    for i in 0..points.len() {
+        keys.push(key(points[i]));
+    }
+    quick_sort(keys.as_mut_slice());
+    let mut out = Vec::with_capacity(points.len());
+    for i in 0..keys.len() {
+        if i == 0 || keys[i - 1] != keys[i] {
+            out.push(point(keys[i]));
+        }
+    }
+    out
+}
+
+/// A number that is in the same order as the points are, and holds one.
+pub(crate) fn key(point: (i32, i32)) -> u64
+    ensures { result ≡ key_of point }
+{
+    let x = (point.0 as i64 + 2_147_483_648) as u64;
+    let y = (point.1 as i64 + 2_147_483_648) as u64;
+    x * 4_294_967_296 + y
+}
+
+/// The point that `key` was made from.
+pub(crate) fn point(key: u64) -> (i32, i32)
+    ensures { key_of result ≡ key }
+{
+    let x = (key / 4_294_967_296) as i64 - 2_147_483_648;
+    let y = (key % 4_294_967_296) as i64 - 2_147_483_648;
+    (x as i32, y as i32)
+}

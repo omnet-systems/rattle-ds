@@ -1,0 +1,679 @@
+-- Taking a corner off a chain, putting the next on, and joining the two chains to one shape.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Some, [], false, inl, inr, length, pos, refl, true, ℕ, ℤ,
+    ◌%◌, ◌*ℤ◌, ◌++◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌<◌, ◌<ℤ◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Numbers.Integers.Ring use *ℤ_comm
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_end, at_front, at_take, has_some, take_next
+from Rattle.core.specs.Traits.Cmp use Perm
+from Rattle.rattle_ds.crate.proofs.HeapSortLaws use elsewhere as elsewhere_in
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, below_or, same_or
+from Rattle.rattle_ds.crate.proofs.OrientationLaws use anti, three, way, wedge
+from Rattle.rattle_ds.crate.proofs.RingLaws use cancel_nonneg, cancel_positive, cancel_zero, nonneg, positive, ring, sign, times_zero
+from Rattle.rattle_ds.specs.ConvexHull use Among, Before, Chain, InPlane, IsHull, IsSpread, Rises, Spreading, along, by_x, key_of
+from Rattle.rattle_ds.specs.Orientation use Between, Point, cross
+from native.Nat use add-mod_left, mod-eq_of_lt, mod-one
+from native.List use get_elem?, get_elem?-eq-none, length-append, length-take, take
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Vectors that all go forward turn like numbers compare.
+
+turn_on : (d u v w : Point) → pos 0 ≤ℤ along d u → pos 0 <ℤ along d v → pos 0 ≤ℤ along d w
+    → pos 0 ≤ℤ wedge u v → pos 0 ≤ℤ wedge v w → pos 0 ≤ℤ wedge u w
+turn_on d u v w fu fv fw uv vw =
+  let e = three d u v w in let p = nonneg (along d u) (wedge v w) fu vw in let q = nonneg (along d w) (wedge u v) fw uv in
+  cancel_nonneg (along d v) (wedge u w) fv (omega only (auto, e, p, q))
+
+turn_far : (d u v w : Point) → pos 0 <ℤ along d u → pos 0 <ℤ along d v → pos 0 ≤ℤ along d w
+    → pos 0 ≤ℤ wedge u v → pos 0 <ℤ wedge v w → pos 0 <ℤ wedge u w
+turn_far d u v w fu fv fw uv vw =
+  let e = three d u v w in let p = positive (along d u) (wedge v w) fu vw in let q = nonneg (along d w) (wedge u v) fw uv in
+  cancel_positive (along d v) (wedge u w) fv (omega only (auto, e, p, q))
+
+-- What `cross` is by other ways than those from its first point.
+sum_of_ways : (u v x : Point) → x.0 ≡ u.0 +ℤ v.0 → x.1 ≡ u.1 +ℤ v.1 → wedge u x ≡ wedge u v
+sum_of_ways u v x e f = ap (λ y. u.0 *ℤ y -ℤ u.1 *ℤ x.0) f ∙ ap (λ y. u.0 *ℤ (u.1 +ℤ v.1) -ℤ u.1 *ℤ y) e ∙ simp ring (omega auto)
+
+pub from_second : (a b c : Point) → cross a b c ≡ wedge (way a b) (way b c)
+from_second a b c = sum_of_ways (way a b) (way b c) (way a c) (omega only auto) (omega only auto)
+
+along_way : (d a b x : Point) → x.0 ≡ b.0 -ℤ a.0 → x.1 ≡ b.1 -ℤ a.1 → along d x ≡ along d b -ℤ along d a
+along_way d a b x e f = ap (λ n. d.0 *ℤ n +ℤ d.1 *ℤ x.1) e ∙ ap (λ n. d.0 *ℤ (b.0 -ℤ a.0) +ℤ d.1 *ℤ n) f ∙ simp ring (omega auto)
+
+pub ahead : (d a b : Point) → along d a <ℤ along d b → pos 0 <ℤ along d (way a b)
+ahead d a b less = let e = along_way d a b (way a b) refl refl in omega only (auto, e, less)
+
+pub not_behind : (d a b : Point) → along d a ≤ℤ along d b → pos 0 ≤ℤ along d (way a b)
+not_behind d a b le = let e = along_way d a b (way a b) refl refl in omega only (auto, e, le)
+
+backward : (u v x : Point) → x.0 ≡ pos 0 -ℤ v.0 → x.1 ≡ pos 0 -ℤ v.1 → (wedge u x ≡ wedge v u) × (wedge x u ≡ wedge u v)
+backward u v x e f =
+  (ap (λ n. u.0 *ℤ n -ℤ u.1 *ℤ x.0) f ∙ ap (λ n. u.0 *ℤ (pos 0 -ℤ v.1) -ℤ u.1 *ℤ n) e ∙ simp ring (omega auto),
+   ap (λ n. x.0 *ℤ u.1 -ℤ n *ℤ u.0) f ∙ ap (λ n. n *ℤ u.1 -ℤ (pos 0 -ℤ v.1) *ℤ u.0) e ∙ simp ring (omega auto))
+
+mod _ (d : Point) where
+  -- a and b are corners with r to the left, and p turns right after b: from a straight to p, r is still to the left.
+  -- First for an r before b, then for one after it that was to the left of the way from b to p.
+  pub nearer : (a b p r : Point) → along d a <ℤ along d b → along d b <ℤ along d p → along d a ≤ℤ along d r
+      → pos 0 ≤ℤ cross a b r → cross a b p ≤ℤ pos 0 → pos 0 ≤ℤ cross a p r
+  nearer a b p r ab bp ar left right =
+    let flip = wedge_flip (way a p) (way a b) in
+    turn_on d (way a p) (way a b) (way a r) (not_behind d a p (omega only (auto, ab, bp))) (ahead d a b ab) (not_behind d a r ar)
+      (omega only (auto, flip, right)) left
+    where
+      wedge_flip : (u v : Point) → wedge u v ≡ pos 0 -ℤ wedge v u
+      wedge_flip u v = simp ring (omega auto)
+
+  pub further : (a b p r : Point) → pos 0 ≤ℤ cross a b r → cross a b p ≤ℤ pos 0 → pos 0 ≤ℤ cross b p r → pos 0 ≤ℤ cross a p r
+  further a b p r left right after =
+    let e = parts (way a b) (way b p) (way b r) (way a p) (way a r) (omega only auto) (omega only auto) (omega only auto) (omega only auto) in
+    let f = from_second a b p in let g = from_second a b r in omega only (auto, e, f, g, left, right, after)
+    where
+      split : (u v x y : Point) → x.0 ≡ u.0 +ℤ v.0 → x.1 ≡ u.1 +ℤ v.1 → wedge x y ≡ wedge u y +ℤ wedge v y
+      split u v x y e f = ap (λ n. n *ℤ y.1 -ℤ x.1 *ℤ y.0) e ∙ ap (λ n. (u.0 +ℤ v.0) *ℤ y.1 -ℤ n *ℤ y.0) f ∙ simp ring (omega auto)
+      swapped_split : (v u w y : Point) → y.0 ≡ u.0 +ℤ w.0 → y.1 ≡ u.1 +ℤ w.1 → wedge v y ≡ wedge v w -ℤ wedge u v
+      swapped_split v u w y g h =
+        let e = split_right v u w y g h in let f = anti v u in omega only (auto, e, f)
+        where
+          split_right : (v u w y : Point) → y.0 ≡ u.0 +ℤ w.0 → y.1 ≡ u.1 +ℤ w.1 → wedge v y ≡ wedge v u +ℤ wedge v w
+          split_right v u w y g h = ap (λ n. v.0 *ℤ y.1 -ℤ v.1 *ℤ n) g ∙ ap (λ n. v.0 *ℤ n -ℤ v.1 *ℤ (u.0 +ℤ w.0)) h ∙ simp ring (omega auto)
+      parts : (u v w x y : Point) → x.0 ≡ u.0 +ℤ v.0 → x.1 ≡ u.1 +ℤ v.1 → y.0 ≡ u.0 +ℤ w.0 → y.1 ≡ u.1 +ℤ w.1
+          → wedge x y ≡ wedge v w -ℤ wedge u v +ℤ wedge u w
+      parts u v w x y e f g h =
+        let first = split u v x y e f in let second = sum_of_ways u w y g h in let third = swapped_split v u w y g h in
+        omega only (auto, first, second, third)
+
+  -- p turns left after b, and r before b is to the left of the way to b: it is to the left of the way from there on.
+  pub behind : (a b p r : Point) → along d a <ℤ along d b → along d b <ℤ along d p → along d r ≤ℤ along d b
+      → pos 0 ≤ℤ cross a b r → pos 0 <ℤ cross a b p → pos 0 ≤ℤ cross b p r
+  behind a b p r ab bp rb left turn =
+    let back = backward (way b p) (way r b) (way b r) (omega only auto) (omega only auto) in
+    let back_a = backward (way a b) (way r b) (way b r) (omega only auto) (omega only auto) in
+    let f = from_second a b p in let g = from_second a b r in
+    let h = turn_on d (way r b) (way a b) (way b p) (not_behind d r b rb) (ahead d a b ab) (not_behind d b p (omega only (auto, bp)))
+      (omega only (auto, g, back_a.0, left)) (omega only (auto, f, turn)) in
+    omega only (auto, h, back.0)
+
+  -- What is to the left of one side is to the left of the side before it.
+  pub all_left : (a b c p : Point) → along d a <ℤ along d b → along d b <ℤ along d c → along d b <ℤ along d p
+      → pos 0 <ℤ cross a b c → pos 0 <ℤ cross b c p → pos 0 <ℤ cross a b p
+  all_left a b c p ab bc bp turn left =
+    let f = from_second a b c in let g = from_second a b p in
+    let h = turn_far d (way a b) (way b c) (way b p) (ahead d a b ab) (ahead d b c bc) (not_behind d b p (omega only (auto, bp)))
+      (omega only (auto, f, turn)) left in omega only (auto, h, g)
+
+pub order_or : (x y : ℤ) → (x ≤ℤ y) ⊎ (y <ℤ x)
+order_or x y = elim (sign (y -ℤ x)) [
+    inl low ↦ inr (omega only (auto, low))
+  | inr (inl e) ↦ inl (omega only (auto, e))
+  | inr (inr high) ↦ inl (omega only (auto, high)) ]
+
+-- ---- Lists
+
+mod _ {A : Type 0} where
+  kept : (list : List A) (n k : ℕ) (x : A) → get_elem? (take n list) k ≡ Some x → get_elem? list k ≡ Some x
+  kept list n k x at = sym (at_take list n k (let b = at_bound (take n list) k at in let l = length-take n list in omega only (b, l))) ∙ at
+
+  shorter : (list : List A) (n : ℕ) → n ≤ length list → length (take n list) ≡ n
+  shorter list n small = let l = length-take n list in omega only (l, small)
+
+  pub one_value : (o : _) (x y : A) → o ≡ Some x → o ≡ Some y → x ≡ y
+  one_value o x y e f = grind_qf only (e, f)
+
+-- ---- One corner less, and one more
+
+mod _ (d : Point) (points : List Point) (p : Point) (hull : List Point) (it : Before d points p hull) where
+  pub take_off : (a b : Point) (n : ℕ) → n + 2 ≡ length hull → get_elem? hull n ≡ Some a → get_elem? hull (n + 1) ≡ Some b
+      → cross a b p ≤ℤ pos 0 → Before d points p (take (n + 1) hull)
+  take_off a b n size at_a at_b right =
+    let long : length (take (n + 1) hull) ≡ n + 1 = shorter hull (n + 1) (omega only (size)) in
+    let rest = kept hull (n + 1) in
+    record {
+      some = λ _. omega only (long);
+      from_points = λ q (k, at). it.from_points q (k, rest k q at);
+      rises = λ i j x y less at_x at_y. it.rises i j x y less (rest i x at_x) (rest j y at_y);
+      turns = λ i x y z at_x at_y at_z. it.turns i x y z (rest i x at_x) (rest (i + 1) y at_y) (rest (i + 2) z at_z);
+      inside = λ r there i x y at_x at_y. it.inside r there i x y (rest i x at_x) (rest (i + 1) y at_y);
+      first = λ x r at there. it.first x r (rest 0 x at) there;
+      seen = λ x r at there ahead_of.
+        let last : length (take (n + 1) hull) - 1 ≡ n = omega only (long) in
+        let is : x ≡ a = one_value (get_elem? hull n) x a (ap (get_elem? hull) (sym last) ∙ rest (length (take (n + 1) hull) - 1) x at) at_a in
+        let le : along d a ≤ℤ along d r = subst (λ x. along d x ≤ℤ along d r) is ahead_of in
+        let left = it.inside r there n a b at_a at_b in let ab = it.rises n (n + 1) a b omega at_a at_b in
+        let bp = it.below b (it.from_points b (n + 1, at_b)) in
+        let top : get_elem? hull (length hull - 1) ≡ Some b = ap (get_elem? hull) (let e : length hull - 1 ≡ n + 1 = omega only (size) in e) ∙ at_b in
+        subst (λ x. pos 0 ≤ℤ cross x p r) (sym is) (elim (order_or (along d b) (along d r)) [
+            inl past ↦ further d a b p r left right (it.seen b r top there past)
+          | inr before ↦ nearer d a b p r ab bp le left right ]);
+      below = it.below }
+
+  -- The next point is to the left of all sides that are left.
+  sides_left : (n : ℕ) (a b : Point) → n + 2 ≡ length hull → get_elem? hull n ≡ Some a → get_elem? hull (n + 1) ≡ Some b → pos 0 <ℤ cross a b p
+      → (k i : ℕ) (x y : Point) → k + i ≡ n → get_elem? hull i ≡ Some x → get_elem? hull (i + 1) ≡ Some y → pos 0 <ℤ cross x y p
+  sides_left n a b size at_a at_b left zero i x y sum at_x at_y =
+    let same : n ≡ i = omega only (sum) in
+    let e : x ≡ a = one_value (get_elem? hull n) x a (ap (get_elem? hull) same ∙ at_x) at_a in
+    let f : y ≡ b = one_value (get_elem? hull (n + 1)) y b (ap (λ i. get_elem? hull (i + 1)) same ∙ at_y) at_b in
+    subst (λ x. pos 0 <ℤ cross x y p) (sym e) (subst (λ y. pos 0 <ℤ cross a y p) (sym f) left)
+  sides_left n a b size at_a at_b left (suc k) i x y sum at_x at_y =
+    let (z, at_z) = has_some hull (i + 2) (omega only (size, sum)) in
+    let next = sides_left n a b size at_a at_b left k (i + 1) y z (omega only (sum)) at_y (ap (get_elem? hull) (let e : i + 1 + 1 ≡ i + 2 = omega in e) ∙ at_z) in
+    all_left d x y z p (it.rises i (i + 1) x y omega at_x at_y) (it.rises (i + 1) (i + 2) y z omega at_y at_z)
+      (it.below y (it.from_points y (i + 1, at_y))) (it.turns i x y z at_x at_y at_z) next
+
+  -- The last two corners go on to the left, if there are two.
+  abbrev pub GoesOn : Type 0
+  GoesOn = (length hull < 2) ⊎ ((a b : Point) × (n : ℕ) × (n + 2 ≡ length hull) × (get_elem? hull n ≡ Some a) × (get_elem? hull (n + 1) ≡ Some b) × (pos 0 <ℤ cross a b p))
+
+  pub put_on : GoesOn → Chain d (points ++ [ p ]) (hull ++ [ p ])
+  put_on on = record {
+    some = λ _. omega only (size);
+    from_points = λ q (k, at). elim (at_pushed hull p k q at) [
+        inl old ↦ earlier q (it.from_points q (k, old.1))
+      | inr last ↦ (length points, at_end points p ∙ ap Some (sym last.1)) ];
+    rises = λ i j x y less at_x at_y. elim (at_pushed hull p i x at_x) [
+        inr last ↦ absurd (let b = at_bound (hull ++ [ p ]) j at_y in omega only (last.0, less, b, size))
+      | inl old ↦ elim (at_pushed hull p j y at_y) [
+          inl old_y ↦ it.rises i j x y less old.1 old_y.1
+        | inr last ↦ subst (λ y. along d x <ℤ along d y) (sym last.1) (it.below x (it.from_points x (i, old.1))) ] ];
+    turns = λ i x y z at_x at_y at_z.
+      let bound = at_bound (hull ++ [ p ]) (i + 2) at_z in
+      let on_x = before_last i x (omega only (bound, size)) at_x in let on_y = before_last (i + 1) y (omega only (bound, size)) at_y in
+      elim (at_pushed hull p (i + 2) z at_z) [
+          inl old ↦ it.turns i x y z on_x on_y old.1
+        | inr last ↦ subst (λ z. pos 0 <ℤ cross x y z) (sym last.1) (left_of i x y (omega only (last.0)) on_x on_y) ];
+    inside = λ r there i x y at_x at_y.
+      let bound = at_bound (hull ++ [ p ]) (i + 1) at_y in
+      let on_x = before_last i x (omega only (bound, size)) at_x in
+      elim (at_pushed hull p (i + 1) y at_y) [
+          inl old ↦ elim (was_there r there) [
+              inl before ↦ it.inside r before i x y on_x old.1
+            | inr is ↦ subst (λ r. pos 0 ≤ℤ cross x y r) (sym is) (let l = left_of i x y (omega only (old.0)) on_x old.1 in omega only (auto, l)) ]
+        | inr last ↦ subst (λ y. pos 0 ≤ℤ cross x y r) (sym last.1) (elim (was_there r there) [
+              inr is ↦ subst (λ r. pos 0 ≤ℤ cross x p r) (sym is) (let e = itself x p in omega only (auto, e))
+            | inl before ↦ new_side r before i x (omega only (last.0)) on_x ]) ];
+    first = λ x r at there. elim (at_pushed hull p 0 x at) [
+          inl old ↦ elim (was_there r there) [
+              inl before ↦ it.first x r old.1 before
+            | inr is ↦ subst (λ r. along d x ≤ℤ along d r) (sym is) (let l = it.below x (it.from_points x (0, old.1)) in omega only (auto, l)) ]
+        | inr only_one ↦ elim (was_there r there) [
+              inl (k, at_r) ↦ absurd (let b = at_bound points k at_r in let s = it.some (omega only (b)) in omega only (s, only_one.0))
+            | inr is ↦ let e = ap (along d) (only_one.1 ∙ sym is) in omega only (auto, e) ] ];
+    last = λ x r at there.
+      let is : x ≡ p = one_value (get_elem? (hull ++ [ p ]) (length hull)) x p (ap (get_elem? (hull ++ [ p ])) (let e : length hull ≡ length (hull ++ [ p ]) - 1 = omega only (size) in e) ∙ at) (at_end hull p) in
+      subst (λ x. along d r ≤ℤ along d x) (sym is) (elim (was_there r there) [
+          inl before ↦ let l = it.below r before in omega only (auto, l)
+        | inr is ↦ let e = ap (along d) is in omega only (auto, e) ]) }
+    where
+      size : length (hull ++ [ p ]) ≡ length hull + 1
+      size = length-append hull [ p ]
+      earlier : (q : Point) → Among q points → Among q (points ++ [ p ])
+      earlier q (k, at) = (k, at_front points [ p ] k (at_bound points k at) ∙ at)
+      was_there : (r : Point) → Among r (points ++ [ p ]) → Among r points ⊎ (r ≡ p)
+      was_there r (k, at) = elim (at_pushed points p k r at) [ inl old ↦ inl (k, old.1) | inr last ↦ inr last.1 ]
+      before_last : (i : ℕ) (x : Point) → i < length hull → get_elem? (hull ++ [ p ]) i ≡ Some x → get_elem? hull i ≡ Some x
+      before_last i x small at = sym (at_front hull [ p ] i small) ∙ at
+      left_of : (i : ℕ) (x y : Point) → i + 2 ≤ length hull → get_elem? hull i ≡ Some x → get_elem? hull (i + 1) ≡ Some y → pos 0 <ℤ cross x y p
+      left_of i x y small at_x at_y = elim on [
+          inl few ↦ absurd (omega only (few, small))
+        | inr (a, b, n, count, at_a, at_b, left) ↦ sides_left n a b count at_a at_b left (n - i) i x y (omega only (small, count)) at_x at_y ]
+      itself : (x p : Point) → cross x p p ≡ pos 0
+      itself x p = alone (way x p)
+        where
+          alone : (u : Point) → wedge u u ≡ pos 0
+          alone u = simp ring (omega auto)
+      new_side : (r : Point) → Among r points → (i : ℕ) (x : Point) → i + 1 ≡ length hull → get_elem? hull i ≡ Some x → pos 0 ≤ℤ cross x p r
+      new_side r there i x is_last at_x =
+        let top : get_elem? hull (length hull - 1) ≡ Some x = ap (get_elem? hull) (let e : length hull - 1 ≡ i = omega only (is_last) in e) ∙ at_x in
+        elim (order_or (along d x) (along d r)) [
+          inl past ↦ it.seen x r top there past
+        | inr before ↦ elim on [
+            inl few ↦ absurd (
+              let f = it.first x r (ap (get_elem? hull) (let e : 0 ≡ i = omega only (few, is_last) in e) ∙ at_x) there in omega only (auto, f, before))
+          | inr (a, b, n, count, at_a, at_b, left) ↦
+              let is : b ≡ x = one_value (get_elem? hull i) b x (ap (get_elem? hull) (let e : i ≡ n + 1 = omega only (count, is_last) in e) ∙ at_b) at_x in
+              subst (λ x. pos 0 ≤ℤ cross x p r) is (behind d a b p r (it.rises n (n + 1) a b omega at_a at_b) (it.below b (it.from_points b (n + 1, at_b)))
+                (let e = ap (along d) is in omega only (auto, before, e)) (it.inside r there n a b at_a at_b) left) ] ]
+
+-- ---- Both chains
+
+abbrev pub back : Point → Point
+back d = (pos 0 -ℤ d.0, pos 0 -ℤ d.1)
+
+pub along_back : (d p : Point) → along (back d) p ≡ pos 0 -ℤ along d p
+along_back d p = simp ring (omega auto)
+
+back_back : (d : Point) → back (back d) ≡ d
+back_back d = let e : pos 0 -ℤ (pos 0 -ℤ d.0) ≡ d.0 = omega auto in let f : pos 0 -ℤ (pos 0 -ℤ d.1) ≡ d.1 = omega auto in λ i. (e i, f i)
+
+pub elsewhere : (d : Point) (points others hull : List Point) → ((p : Point) → Among p points → Among p others) → ((p : Point) → Among p others → Among p points)
+    → Chain d points hull → Chain d others hull
+elsewhere d points others hull there here it = record {
+  some = λ any. let (p, at) = has_some others 0 any in let (k, found) = here p (0, at) in it.some (let b = at_bound points k found in omega only (b));
+  from_points = λ p among. there p (it.from_points p among);
+  rises = it.rises;
+  turns = it.turns;
+  inside = λ r among. it.inside r (here r among);
+  first = λ a r at among. it.first a r at (here r among);
+  last = λ a r at among. it.last a r at (here r among) }
+
+mod _ (d : Point) (points : List Point) (rises : Rises d points) where
+  same_point : (a b : Point) → Among a points → Among b points → along d a ≡ along d b → a ≡ b
+  same_point a b (i, at_a) (j, at_b) e =
+    let cases : (i < j) ⊎ ((i ≡ j) ⊎ (j < i)) = omega in elim cases [
+      inl less ↦ absurd (let l = rises i j a b less at_a at_b in omega only (auto, l, e))
+    | inr (inl is) ↦ one_value (get_elem? points j) a b (ap (get_elem? points) (sym is) ∙ at_a) at_b
+    | inr (inr more) ↦ absurd (let l = rises j i b a more at_b at_a in omega only (auto, l, e)) ]
+
+  pub two_corners : (hull : List Point) → 2 ≤ length points → Chain d points hull → 2 ≤ length hull
+  two_corners hull many it =
+    let some = it.some (omega only (many)) in
+    elim (below_or (length hull) 2) [
+      inr enough ↦ enough
+    | inl few ↦ absurd (
+        let (a, at_a) = has_some hull 0 some in let (p, at_p) = has_some points 0 (omega only (many)) in let (q, at_q) = has_some points 1 many in
+        let l = rises 0 1 p q omega at_p at_q in
+        let e : length hull - 1 ≡ 0 = omega only (few) in
+        let low = it.first a p at_a (0, at_p) in let high = it.last a q (ap (get_elem? hull) e ∙ at_a) (1, at_q) in omega only (auto, l, low, high)) ]
+
+  -- One chain ends where the other starts.
+  pub joins : (one other : List Point) → Chain d points one → Chain (back d) points other → (n : ℕ) → n + 1 ≡ length one
+      → (b c : Point) → get_elem? one n ≡ Some b → get_elem? other 0 ≡ Some c → b ≡ c
+  joins one other there again n size b c at_b at_c =
+    let in_b = there.from_points b (n, at_b) in let in_c = again.from_points c (0, at_c) in
+    let high = there.last b c (ap (get_elem? one) (let e : length one - 1 ≡ n = omega only (size) in e) ∙ at_b) in_c in
+    let low = again.first c b at_c in_b in let e = along_back d b in let f = along_back d c in
+    same_point b c in_b in_c (omega only (auto, high, low, e, f))
+
+-- What is on one line with a forward vector is on one line.
+flat : (d a b p q r : Point) → along d a <ℤ along d b → cross a b p ≡ pos 0 → cross a b q ≡ pos 0 → cross a b r ≡ pos 0 → cross p q r ≡ pos 0
+flat d a b p q r ab on_p on_q on_r =
+  let u = way a b in
+  let x : wedge u (way p q) ≡ pos 0 = (let e = less u (way a p) (way a q) (way p q) (omega only auto) (omega only auto) in omega only (auto, e, on_p, on_q)) in
+  let y : wedge u (way p r) ≡ pos 0 = (let e = less u (way a p) (way a r) (way p r) (omega only auto) (omega only auto) in omega only (auto, e, on_p, on_r)) in
+  let e = three d (way p q) u (way p r) in
+  let f = times_zero (along d (way p q)) (wedge u (way p r)) y in
+  let g = times_zero (along d (way p r)) (wedge (way p q) u) (let i = anti (way p q) u in omega only (auto, i, x)) in
+  cancel_zero (along d u) (cross p q r) (ahead d a b ab) (omega only (auto, e, f, g))
+  where
+    less : (u v w x : Point) → x.0 ≡ w.0 -ℤ v.0 → x.1 ≡ w.1 -ℤ v.1 → wedge u x ≡ wedge u w -ℤ wedge u v
+    less u v w x e f = ap (λ n. u.0 *ℤ n -ℤ u.1 *ℤ x.0) f ∙ ap (λ n. u.0 *ℤ (w.1 -ℤ v.1) -ℤ u.1 *ℤ n) e ∙ simp ring (omega auto)
+
+-- A straight turn at the end of a chain, with r to the left of both sides: r is on their line.
+all_on : (d a b c r : Point) → along d a <ℤ along d b → along d c <ℤ along d b → cross a b c ≡ pos 0 → pos 0 ≤ℤ cross a b r → pos 0 ≤ℤ cross b c r
+    → cross a b r ≡ pos 0
+all_on d a b c r ab cb straight left_1 left_2 =
+  let u = way a b in let v = way b c in let q = way b r in
+  let e = three d v u q in let f = from_second a b c in let g = from_second a b r in
+  let flip = anti v u in
+  let zeroth = times_zero (along d q) (wedge v u) (omega only (auto, flip, f, straight)) in
+  let fu = ahead d a b ab in
+  let fv : pos 0 <ℤ pos 0 -ℤ along d v = (let e = along_way d b c v refl refl in omega only (auto, e, cb)) in
+  let p = nonneg (along d u) (wedge v q) (omega only (auto, fu)) left_2 in
+  let h : (pos 0 -ℤ along d v) *ℤ (pos 0 -ℤ wedge u q) ≡ along d v *ℤ wedge u q = both_ways (along d v) (wedge u q) in
+  let low = cancel_nonneg (pos 0 -ℤ along d v) (pos 0 -ℤ wedge u q) fv (omega only (auto, h, e, zeroth, p)) in
+  omega only (auto, low, g, left_1)
+  where
+    both_ways : (x y : ℤ) → (pos 0 -ℤ x) *ℤ (pos 0 -ℤ y) ≡ x *ℤ y
+    both_ways x y = simp ring (omega auto)
+
+pub corner : (d : Point) (points one other : List Point) → Chain d points one → Chain (back d) points other
+    → (n : ℕ) → n + 2 ≡ length one → 5 ≤ length one + length other
+    → (a b c : Point) → get_elem? one n ≡ Some a → get_elem? one (n + 1) ≡ Some b → get_elem? other 0 ≡ Some b → get_elem? other 1 ≡ Some c
+    → pos 0 <ℤ cross a b c
+corner d points one other there again n size many a b c at_a at_b at_b2 at_c =
+  let ab = there.rises n (n + 1) a b omega at_a at_b in
+  let cb : along d c <ℤ along d b = (let l = again.rises 0 1 b c omega at_b2 at_c in let e = along_back d b in let f = along_back d c in omega only (auto, l, e, f)) in
+  let ge = there.inside c (again.from_points c (1, at_c)) n a b at_a at_b in
+  elim (sign (cross a b c)) [
+    inl low ↦ absurd (omega only (auto, low, ge))
+  | inr (inr high) ↦ high
+  | inr (inl straight) ↦ absurd (
+      let on : (r : Point) → Among r points → cross a b r ≡ pos 0 = λ r at. all_on d a b c r ab cb straight (there.inside r at n a b at_a at_b) (again.inside r at 0 b c at_b2 at_c) in
+      let none : (e : Point) (hull : List Point) → Chain e points hull → 3 ≤ length hull → ⊥ = λ e hull it three_long.
+        let (p, at_p) = has_some hull 0 (omega only (three_long)) in let (q, at_q) = has_some hull 1 (omega only (three_long)) in let (r, at_r) = has_some hull 2 three_long in
+        let turn = it.turns 0 p q r at_p at_q at_r in
+        let e = flat d a b p q r ab (on p (it.from_points p (0, at_p))) (on q (it.from_points q (1, at_q))) (on r (it.from_points r (2, at_r))) in omega only (auto, turn, e) in
+      let cases : (3 ≤ length one) ⊎ (3 ≤ length other) = omega only (many) in
+      elim cases [ inl l ↦ none d one there l | inr l ↦ none (back d) other again l ]) ]
+
+-- ---- The start of a chain, and of each round
+
+pub start : (d : Point) → Chain d [] []
+start d = record {
+  some = λ any. any;
+  from_points = λ p among. among;
+  rises = λ i j a b less at_a at_b. absurd (let e = at_bound [] i at_a in omega only (e));
+  turns = λ i a b c at_a at_b at_c. absurd (let e = at_bound [] i at_a in omega only (e));
+  inside = λ r there i a b at_a at_b. absurd (let e = at_bound [] i at_a in omega only (e));
+  first = λ a r at_a there. absurd (let e = at_bound [] 0 at_a in omega only (e));
+  last = λ a r at_a there. absurd (let e = at_bound [] 0 at_a in omega only (e)) }
+
+pub first_try : (d : Point) (all : List Point) (n : ℕ) (p : Point) (hull : List Point) → Rises d all → get_elem? all n ≡ Some p
+    → Chain d (take n all) hull → Before d (take n all) p hull
+first_try d all n p hull rises at_p it = record {
+  some = it.some; from_points = it.from_points; rises = it.rises; turns = it.turns; inside = it.inside; first = it.first;
+  seen = λ a r at_a there ahead_of.
+    let is = same_point d all rises a r (whole a (it.from_points a (length hull - 1, at_a))) (whole r there)
+      (let l = it.last a r at_a there in omega only (auto, l, ahead_of)) in
+    subst (λ r. pos 0 ≤ℤ cross a p r) is (let e = start_again (way a p) a in omega only (auto, e));
+  below = λ r (k, at). rises k n r p (let b = at_bound (take n all) k at in let l = length-take n all in omega only (b, l)) (kept all n k r at) at_p }
+  where
+    whole : (q : Point) → Among q (take n all) → Among q all
+    whole q (k, at) = (k, kept all n k q at)
+    start_again : (u a : Point) → wedge u (way a a) ≡ pos 0
+    start_again u a =
+      let e : a.0 -ℤ a.0 ≡ pos 0 = omega auto in let f : a.1 -ℤ a.1 ≡ pos 0 = omega auto in
+      let g = times_zero u.0 (a.1 -ℤ a.1) f in let h = times_zero u.1 (a.0 -ℤ a.0) e in omega only (auto, g, h)
+
+-- ---- Around both chains
+
+next_or : (n i : ℕ) → i < n → ((i + 1 < n) × ((i + 1) % n ≡ i + 1)) ⊎ ((i + 1 ≡ n) × ((i + 1) % n ≡ 0))
+next_or n i small =
+  let cases : (i + 1 < n) ⊎ (i + 1 ≡ n) = omega only (small) in elim cases [
+    inl less ↦ inl (less, mod-eq_of_lt less)
+  | inr is ↦ inr (is, ap (λ k. k % n) (let e : i + 1 ≡ n + 0 = omega only (is) in e) ∙ add-mod_left n 0 ∙ mod-eq_of_lt (let e : 0 < n = omega only (small) in e)) ]
+
+second_next : (n i : ℕ) → 2 ≤ n → i < n → (i + 2) % n ≡ ((i + 1) % n + 1) % n
+second_next n i two small = elim (next_or n i small) [
+    inl next ↦ ap (λ k. k % n) (let e : i + 2 ≡ i + 1 + 1 = omega in e ∙ ap (λ k. k + 1) (sym next.1))
+  | inr around ↦ ap (λ k. k % n) (let e : i + 2 ≡ n + 1 = omega only (around.0) in e) ∙ add-mod_left n 1 ∙ ap (λ k. (k + 1) % n) (sym around.1) ]
+
+-- A point between two others in a direction, and on their line.
+between_along : (d a b r : Point) → along d a <ℤ along d b → along d a ≤ℤ along d r → along d r ≤ℤ along d b → cross a b r ≡ pos 0 → Between r a b
+between_along d a b r ab ar rb on =
+  let v = way a b in let q = way a r in
+  let e = along_way d a r q refl refl in let f = along_way d a b v refl refl in
+  (along d v, along d q, ahead d a b ab, not_behind d a r ar, omega only (auto, e, f, rb),
+    (let g = first_part d v q in let z = times_zero d.1 (wedge v q) on in omega only (auto, g, z)),
+    (let g = second_part d v q in let z = times_zero d.0 (wedge v q) on in omega only (auto, g, z)))
+  where
+    first_part : (d v q : Point) → along d v *ℤ q.0 ≡ along d q *ℤ v.0 -ℤ d.1 *ℤ wedge v q
+    first_part d v q = simp ring (omega auto)
+    second_part : (d v q : Point) → along d v *ℤ q.1 ≡ along d q *ℤ v.1 +ℤ d.0 *ℤ wedge v q
+    second_part d v q = simp ring (omega auto)
+
+mod _ (d : Point) (points one other : List Point) (rises : Rises d points) (there : Chain d points one) (again : Chain (back d) points other)
+    (n m : ℕ) (n_up : 0 < n) (m_up : 0 < m) (size_n : n + 1 ≡ length one) (size_m : m + 1 ≡ length other) where
+  hull : List Point
+  hull = take n one ++ take m other
+
+  size_one : length (take n one) ≡ n
+  size_one = shorter one n (omega only (size_n))
+
+  size : length hull ≡ n + m
+  unfolding hull
+  size = let e = length-append (take n one) (take m other) in let f = shorter other m (omega only (size_m)) in let g = size_one in omega only (e, f, g)
+
+  falls : (i j : ℕ) (a b : Point) → i < j → get_elem? other i ≡ Some a → get_elem? other j ≡ Some b → along d b <ℤ along d a
+  falls i j a b less at_a at_b = let l = again.rises i j a b less at_a at_b in let e = along_back d a in let f = along_back d b in omega only (auto, l, e, f)
+
+  -- The end of each chain is the start of the other.
+  top : (b : Point) → get_elem? one n ≡ Some b → get_elem? other 0 ≡ Some b
+  top b at_b = let (c, at_c) = has_some other 0 (omega only (size_m)) in
+    at_c ∙ ap Some (sym (joins d points rises one other there again n size_n b c at_b at_c))
+
+  bottom : (b : Point) → get_elem? other m ≡ Some b → get_elem? one 0 ≡ Some b
+  bottom b at_b = let (c, at_c) = has_some one 0 (omega only (size_n)) in
+    let in_b = again.from_points b (m, at_b) in let in_c = there.from_points c (0, at_c) in
+    let low = again.last b c (ap (get_elem? other) (let e : length other - 1 ≡ m = omega only (size_m) in e) ∙ at_b) in_c in
+    let high = there.first c b at_c in_b in let e = along_back d b in let f = along_back d c in
+    at_c ∙ ap Some (sym (same_point d points rises b c in_b in_c (omega only (auto, low, high, e, f))))
+
+  place : (i : ℕ) (a : Point) → get_elem? hull i ≡ Some a → ((i < n) × (get_elem? one i ≡ Some a)) ⊎ ((n ≤ i) × (i < n + m) × (get_elem? other (i - n) ≡ Some a))
+  unfolding hull
+  place i a at =
+    let bound = at_bound hull i at in let g = size_one in elim (below_or i n) [
+      inl less ↦ inl (less, kept one n i a (sym (at_front (take n one) (take m other) i (omega only (less, g))) ∙ at))
+    | inr past ↦ inr (past, omega only (bound, size), kept other m (i - n) a
+        (sym (at_back (take n one) (take m other) i (i - n) (omega only (past, g))) ∙ at)) ]
+
+  side : (i : ℕ) (a b : Point) → get_elem? hull i ≡ Some a → get_elem? hull ((i + 1) % (n + m)) ≡ Some b
+      → ((i < n) × (get_elem? one i ≡ Some a) × (get_elem? one (i + 1) ≡ Some b))
+        ⊎ ((n ≤ i) × (i < n + m) × (get_elem? other (i - n) ≡ Some a) × (get_elem? other (i - n + 1) ≡ Some b))
+  side i a b at_a at_b = elim (place i a at_a) [
+      inl low ↦ inl (low.0, low.1, elim (next_or (n + m) i (omega only (low.0))) [
+          inr around ↦ absurd (omega only (around.0, low.0, m_up))
+        | inl next ↦ elim (place (i + 1) b (ap (get_elem? hull) (sym next.1) ∙ at_b)) [
+            inl still ↦ still.1
+          | inr over ↦
+              let is : i + 1 ≡ n = omega only (over.0, low.0) in let (c, at_c) = has_some one n (omega only (size_n)) in
+              let start_c = top c at_c in
+              let same = one_value (get_elem? other 0) c b start_c (ap (get_elem? other) (let e : 0 ≡ i + 1 - n = omega only (is) in e) ∙ over.2) in
+              ap (get_elem? one) is ∙ at_c ∙ ap Some same ] ])
+    | inr high ↦ inr (high.0, high.1, high.2, elim (next_or (n + m) i high.1) [
+          inl next ↦ elim (place (i + 1) b (ap (get_elem? hull) (sym next.1) ∙ at_b)) [
+              inl no_way ↦ absurd (omega only (no_way.0, high.0))
+            | inr still ↦ ap (get_elem? other) (let e : i - n + 1 ≡ i + 1 - n = omega only (high.0) in e) ∙ still.2 ]
+        | inr around ↦ elim (place 0 b (ap (get_elem? hull) (sym around.1) ∙ at_b)) [
+              inr no_way ↦ absurd (omega only (no_way.0, n_up))
+            | inl first ↦
+                let is : i - n + 1 ≡ m = omega only (around.0, high.0) in let (c, at_c) = has_some other m (omega only (size_m)) in
+                ap (get_elem? other) is ∙ at_c ∙ ap Some (one_value (get_elem? one 0) c b (bottom c at_c) first.1) ] ]) ]
+
+  bend : 3 ≤ n + m → (i : ℕ) (a b c : Point) → get_elem? hull i ≡ Some a → get_elem? hull ((i + 1) % (n + m)) ≡ Some b
+      → get_elem? hull ((i + 2) % (n + m)) ≡ Some c → pos 0 <ℤ cross a b c
+  bend many i a b c at_a at_b at_c =
+    let bound = at_bound hull i at_a in let small : i < n + m = omega only (bound, size) in
+    let j = (i + 1) % (n + m) in
+    let next_side = side j b c at_b (ap (get_elem? hull) (sym (second_next (n + m) i (omega only (many)) small)) ∙ at_c) in
+    elim (next_or (n + m) i small) [
+      inl next ↦ elim (side i a b at_a at_b) [
+          inl low ↦ elim next_side [
+              inl still ↦ there.turns i a b c low.1 low.2 (ap (get_elem? one) (let e : i + 2 ≡ j + 1 = omega only (next.1) in e) ∙ still.2)
+            | inr over ↦
+                let zeroth : j - n ≡ 0 = omega only (next.1, over.0, low.0) in
+                corner d points one other there again i (omega only (size_n, next.1, over.0, low.0)) (omega only (many, size_n, size_m)) a b c low.1 low.2
+                  (ap (get_elem? other) (sym zeroth) ∙ over.2) (ap (λ k. get_elem? other (k + 1)) (sym zeroth) ∙ over.3) ]
+        | inr high ↦ elim next_side [
+              inl no_way ↦ absurd (omega only (no_way.0, high.0, next.1))
+            | inr still ↦ again.turns (i - n) a b c high.2 high.3 (ap (get_elem? other) (let e : i - n + 2 ≡ j - n + 1 = omega only (next.1, high.0) in e) ∙ still.3) ] ]
+    | inr around ↦ elim (side i a b at_a at_b) [
+          inl no_way ↦ absurd (omega only (no_way.0, around.0, m_up))
+        | inr high ↦ elim next_side [
+              inr no_way ↦ absurd (omega only (no_way.0, around.1, n_up))
+            | inl first ↦
+                corner (back d) points other one again (subst (λ d. Chain d points one) (sym (back_back d)) there) (i - n)
+                  (omega only (around.0, high.0, size_m)) (omega only (many, size_n, size_m)) a b c high.2 high.3
+                  (ap (get_elem? one) (sym around.1) ∙ first.1) (ap (λ k. get_elem? one (k + 1)) (sym around.1) ∙ first.2) ] ] ]
+
+  -- No corner of one chain is one of the other, but for the ends.
+  crossed : (i k : ℕ) (c : Point) → i < n → k < m → get_elem? one i ≡ Some c → get_elem? other k ≡ Some c → ⊥
+  crossed zero k c _ small at_i at_k =
+    let (e, at_e) = has_some other m (omega only (size_m)) in let f = one_value (get_elem? one 0) e c (bottom e at_e) at_i in
+    let l = falls k m c e small at_k at_e in let g = ap (along d) f in omega only (auto, l, g)
+  crossed (suc i) zero c small _ at_i at_k =
+    let (e, at_e) = has_some one n (omega only (size_n)) in let f = one_value (get_elem? other 0) e c (top e at_e) at_k in
+    let l = there.rises (suc i) n c e small at_i at_e in let g = ap (along d) f in omega only (auto, l, g)
+  crossed (suc i) (suc k) c small_i small_k at_i2 at_k2 =
+    let at_i : get_elem? one (i + 1) ≡ Some c = ap (get_elem? one) (let e : i + 1 ≡ suc i = omega in e) ∙ at_i2 in
+    let at_k : get_elem? other (k + 1) ≡ Some c = ap (get_elem? other) (let e : k + 1 ≡ suc k = omega in e) ∙ at_k2 in
+    let (a, at_a) = has_some one i (omega only (small_i, size_n)) in let (b, at_b) = has_some one (i + 2) (omega only (small_i, size_n)) in
+    let (x, at_x) = has_some other k (omega only (small_k, size_m)) in
+    let at_b2 : get_elem? one (i + 1 + 1) ≡ Some b = ap (get_elem? one) (let e : i + 1 + 1 ≡ i + 2 = omega in e) ∙ at_b in
+    let in_a = there.from_points a (i, at_a) in let in_x = again.from_points x (k, at_x) in
+    let A = way c a in let B = way c b in let X = way c x in
+    let turn : pos 0 <ℤ wedge B A = (let e = from_second a c b in let f = backward B A (way a c) (omega only auto) (omega only auto) in
+      let t = there.turns i a c b at_a at_i at_b in omega only (auto, e, f.1, t)) in
+    let left_1 : pos 0 ≤ℤ wedge B X = there.inside x in_x (i + 1) c b at_i at_b2 in
+    let left_2 : pos 0 ≤ℤ wedge X A = (let e = from_second a c x in let f = backward X A (way a c) (omega only auto) (omega only auto) in
+      let t = there.inside x in_x i a c at_a at_i in omega only (auto, e, f.1, t)) in
+    let left_3 : pos 0 ≤ℤ wedge A X = (let e = from_second x c a in let f = backward A X (way x c) (omega only auto) (omega only auto) in
+      let t = again.inside a in_a k x c at_x at_k in omega only (auto, e, f.1, t)) in
+    let fa : pos 0 <ℤ pos 0 -ℤ along d A = (let e = along_way d c a A refl refl in let l = there.rises i (i + 1) a c omega at_a at_i in omega only (auto, e, l)) in
+    let fx = ahead d c x (falls k (k + 1) x c omega at_x at_k) in
+    let e = three d B X A in let p = positive (along d X) (wedge B A) fx turn in
+    let q = nonneg (pos 0 -ℤ along d A) (wedge B X) (omega only (auto, fa)) left_1 in
+    let f = minus_times (along d A) (wedge B X) in
+    let z = times_zero (along d B) (wedge X A) (let g = anti X A in omega only (auto, g, left_2, left_3)) in
+    omega only (auto, e, p, q, f, z)
+    where
+      minus_times : (x y : ℤ) → (pos 0 -ℤ x) *ℤ y ≡ pos 0 -ℤ x *ℤ y
+      minus_times x y = simp ring (omega auto)
+
+  once : (e : Point) (l : List Point) → Rises e l → (i j : ℕ) (p : Point) → get_elem? l i ≡ Some p → get_elem? l j ≡ Some p → i ≡ j
+  once e l up i j p at_i at_j =
+    let cases : (i < j) ⊎ ((i ≡ j) ⊎ (j < i)) = omega in elim cases [
+      inl less ↦ absurd (let f = up i j p p less at_i at_j in omega only (auto, f))
+    | inr (inl is) ↦ is
+    | inr (inr more) ↦ absurd (let f = up j i p p more at_j at_i in omega only (auto, f)) ]
+
+  pub joined : (input : List Point) → ((p : Point) → Among p points → Among p input) → ((p : Point) → Among p input → Among p points) → IsHull input (take n one ++ take m other)
+  unfolding hull
+  joined input to_input to_points = record {
+    from_points = λ p (i, at). to_input p (elim (place i p at) [
+        inl low ↦ there.from_points p (i, low.1) | inr high ↦ again.from_points p (i - n, high.2) ]);
+    apart = λ i j p at_i at_j. elim (place i p at_i) [
+        inl low ↦ elim (place j p at_j) [
+            inl low_too ↦ once d one there.rises i j p low.1 low_too.1
+          | inr high ↦ absurd (crossed i (j - n) p low.0 (omega only (high.0, high.1)) low.1 high.2) ]
+      | inr high ↦ elim (place j p at_j) [
+            inl low ↦ absurd (crossed j (i - n) p low.0 (omega only (high.0, high.1)) low.1 high.2)
+          | inr high_too ↦ let e = once (back d) other again.rises (i - n) (j - n) p high.2 high_too.2 in omega only (e, high.0, high_too.0) ] ];
+    turns = λ many i a b c at_a at_b at_c. bend (omega only (many, size)) i a b c at_a
+      (ap (λ n. get_elem? hull ((i + 1) % n)) (sym size) ∙ at_b) (ap (λ n. get_elem? hull ((i + 2) % n)) (sym size) ∙ at_c);
+    inside = λ r among i a b at_a at_b. elim (side i a b at_a (ap (λ n. get_elem? hull ((i + 1) % n)) (sym size) ∙ at_b)) [
+        inl low ↦ there.inside r (to_points r among) i a b low.1 low.2
+      | inr high ↦ again.inside r (to_points r among) (i - n) a b high.2 high.3 ];
+    two = λ a b is r among.
+      let len : n + m ≡ 2 = sym size ∙ ap length is in let in_r = to_points r among in
+      let at_a : get_elem? hull 0 ≡ Some a = ap (λ l. get_elem? l 0) is in let at_b : get_elem? hull 1 ≡ Some b = ap (λ l. get_elem? l 1) is in
+      let first : (get_elem? one 0 ≡ Some a) × (get_elem? one 1 ≡ Some b) = elim (side 0 a b at_a (ap (λ n. get_elem? hull ((0 + 1) % n)) len ∙ at_b)) [
+          inl low ↦ (low.1, low.2) | inr no_way ↦ absurd (omega only (no_way.0, n_up)) ] in
+      let second : (get_elem? other 0 ≡ Some b) × (get_elem? other 1 ≡ Some a) = elim (side 1 b a at_b (ap (λ n. get_elem? hull ((1 + 1) % n)) len ∙ at_a)) [
+          inl no_way ↦ absurd (omega only (no_way.0, len, m_up))
+        | inr high ↦ let z : 1 - n ≡ 0 = omega only (n_up) in (ap (get_elem? other) (sym z) ∙ high.2, ap (λ k. get_elem? other (k + 1)) (sym z) ∙ high.3) ] in
+      let l = there.inside r in_r 0 a b first.0 first.1 in let k = again.inside r in_r 0 b a second.0 second.1 in
+      let low = there.first a r first.0 in_r in
+      let high = there.last b r (ap (get_elem? one) (let e : length one - 1 ≡ 1 = omega only (size_n, len, n_up, m_up) in e) ∙ first.1) in_r in
+      between_along d a b r (there.rises 0 1 a b omega first.0 first.1) low high
+        (let e = from_second a b r in let f = (backward (way b r) (way a b) (way b a) (omega only auto) (omega only auto)).1 in
+         let g = anti (way b r) (way a b) in omega only (auto, e, f, g, l, k));
+    one = λ a is. absurd (let e = sym size ∙ ap length is in omega only (e, n_up, m_up));
+    none = λ is. absurd (let e = sym size ∙ ap length is in omega only (e, n_up, m_up)) }
+
+-- With at most one point they are the hull.
+pub few : (input hull : List Point) → length hull < 2 → ((p : Point) → Among p hull → Among p input) → ((p : Point) → Among p input → Among p hull) → IsHull input hull
+few input hull small to_input to_hull = record {
+  from_points = to_input;
+  apart = λ i j p at_i at_j. let a = at_bound hull i at_i in let b = at_bound hull j at_j in omega only (a, b, small);
+  turns = λ many. absurd (omega only (many, small));
+  inside = λ r among i a b at_a at_b.
+    let bound = at_bound hull i at_a in let is : length hull ≡ 1 = omega only (bound, small) in let i_is : i ≡ 0 = omega only (bound, small) in
+    let next : (i + 1) % length hull ≡ i = ap (λ n. (i + 1) % n) is ∙ mod-one (i + 1) ∙ sym i_is in
+    let same : b ≡ a = one_value (get_elem? hull i) b a (ap (get_elem? hull) (sym next) ∙ at_b) at_a in
+    subst (λ b. pos 0 ≤ℤ cross a b r) (sym same) (let e = no_way a (way a r) in omega only (auto, e));
+  two = λ a b is. absurd (let e = ap length is in omega only (e, small));
+  one = λ a is r among.
+    let (k, at) = to_hull r among in let bound = at_bound hull k at in
+    one_value (get_elem? hull 0) r a (ap (get_elem? hull) (let e : 0 ≡ k = omega only (bound, small) in e) ∙ at) (ap (λ l. get_elem? l 0) is);
+  none = λ is. empty input (λ p among. let (k, at) = to_hull p among in let bound = at_bound hull k at in let e = ap length is in omega only (bound, e)) }
+  where
+    no_way : (a u : Point) → wedge (way a a) u ≡ pos 0
+    no_way a u =
+      let e : a.0 -ℤ a.0 ≡ pos 0 = omega auto in let f : a.1 -ℤ a.1 ≡ pos 0 = omega auto in
+      let g = times_zero u.1 (a.0 -ℤ a.0) e in let h = times_zero u.0 (a.1 -ℤ a.1) f in
+      let i = *ℤ_comm (a.0 -ℤ a.0) u.1 in let j = *ℤ_comm (a.1 -ℤ a.1) u.0 in omega only (auto, g, h, i, j)
+    empty : (l : List Point) → ((p : Point) → Among p l → ⊥) → l ≡ []
+    empty [] _ = refl
+    empty (x ∷ l) never = absurd (never x (0, refl))
+
+-- ---- The points the other way round
+
+mod _ (points mirrored : List Point) (size : length mirrored ≡ length points)
+    (mirror : (k : ℕ) → k < length points → get_elem? mirrored k ≡ get_elem? points (length points - (k + 1))) where
+  pub turned_falls : (d : Point) → Rises d points → Rises (back d) mirrored
+  turned_falls d rises i j a b less at_a at_b =
+    let bound = at_bound mirrored j at_b in let n = length points in
+    let l = rises (n - (j + 1)) (n - (i + 1)) b a (omega only (less, bound, size)) (sym (mirror j (omega only (bound, size))) ∙ at_b)
+      (sym (mirror i (omega only (less, bound, size))) ∙ at_a) in
+    let e = along_back d a in let f = along_back d b in omega only (auto, l, e, f)
+
+  pub turned_same : ((p : Point) → Among p mirrored → Among p points) × ((p : Point) → Among p points → Among p mirrored)
+  turned_same =
+    ((λ p (k, at). (length points - (k + 1), sym (mirror k (let b = at_bound mirrored k at in omega only (b, size))) ∙ at)),
+     (λ p (k, at). let b = at_bound points k at in let n = length points in
+       (n - (k + 1), mirror (n - (k + 1)) (omega only (b)) ∙ ap (get_elem? points) (let e : n - (n - (k + 1) + 1) ≡ k = omega only (b) in e) ∙ at)))
+
+-- ---- Keys
+
+pub key_along : (p : Point) → InPlane p → along by_x p +ℤ pos 9223372039002259456 ≡ pos (key_of p)
+key_along p (a, b, c, d) = omega only (auto, a, b, c, d)
+
+pub key_same : (p q : Point) → InPlane p → InPlane q → key_of p ≡ key_of q → p ≡ q
+key_same p q (a, b, c, d) (e, f, g, h) same =
+  let x : p.0 ≡ q.0 = omega only (auto, a, b, c, d, e, f, g, h, same) in
+  let y : p.1 ≡ q.1 = omega only (auto, a, b, c, d, e, f, g, h, same) in λ i. (x i, y i)
+
+mod _ (keys : List ℕ) (up : (a b x y : ℕ) → a < b → get_elem? keys a ≡ Some x → get_elem? keys b ≡ Some y → x ≤ y) (out : List Point) (i : ℕ)
+    (it : Spreading keys out i) (x : ℕ) (at_x : get_elem? keys i ≡ Some x) where
+  pub same_again : 0 < i → get_elem? keys (i - 1) ≡ Some x → Spreading keys out (i + 1)
+  same_again some before =
+    (it.0, (λ k y small at. elim (below_or k i) [
+        inl less ↦ it.1 k y less at
+      | inr is ↦ let e = one_value (get_elem? keys i) y x (ap (get_elem? keys) (let e : i ≡ k = omega only (is, small) in e) ∙ at) at_x in
+          let (p, among, key) = it.1 (i - 1) x (omega only (some)) before in (p, among, key ∙ sym e) ]),
+     it.2, (λ p among. let (j, small, at) = it.3 p among in (j, omega only (small), at)), it.4)
+
+  pub new_one : (p : Point) → key_of p ≡ x → InPlane p → (i ≡ 0) ⊎ ((w : ℕ) × (get_elem? keys (i - 1) ≡ Some w) × (w ≡ x → ⊥)) → Spreading keys (out ++ [ p ]) (i + 1)
+  new_one p key plane fresh =
+    ((λ q among. let (j, _, at) = placed q among in (j, at)),
+     (λ k y small at. elim (below_or k i) [
+        inl less ↦ let (q, (j, at_q), e) = it.1 k y less at in (q, (j, at_front out [ p ] j (at_bound out j at_q) ∙ at_q), e)
+      | inr is ↦ let e = one_value (get_elem? keys i) y x (ap (get_elem? keys) (let e : i ≡ k = omega only (is, small) in e) ∙ at) at_x in
+          (p, (length out, at_end out p), key ∙ sym e) ]),
+     (λ a b q r less at_q at_r. elim (at_pushed out p b r at_r) [
+        inl old ↦ elim (at_pushed out p a q at_q) [
+            inl old_q ↦ it.2 a b q r less old_q.1 old.1
+          | inr last ↦ absurd (omega only (last.0, old.0, less)) ]
+      | inr last ↦ elim (at_pushed out p a q at_q) [
+            inl old_q ↦ let e = below q (a, old_q.1) in let f = ap key_of last.1 in omega only (e, f, key)
+          | inr last_q ↦ absurd (omega only (last_q.0, last.0, less)) ] ]),
+     placed,
+     (λ q (k, at). elim (at_pushed out p k q at) [ inl old ↦ it.4 q (k, old.1) | inr last ↦ subst InPlane (sym last.1) plane ]))
+    where
+      placed : (q : Point) → Among q (out ++ [ p ]) → (j : ℕ) × (j < i + 1) × (get_elem? keys j ≡ Some (key_of q))
+      placed q (k, at) = elim (at_pushed out p k q at) [
+          inl old ↦ let (j, small, found) = it.3 q (k, old.1) in (j, omega only (small), found)
+        | inr last ↦ (i, omega, at_x ∙ ap Some (sym (ap key_of last.1 ∙ key))) ]
+      below : (q : Point) → Among q out → key_of q < x
+      below q among =
+        let (j, small, at_j) = it.3 q among in elim fresh [
+          inl none ↦ absurd (omega only (none, small))
+        | inr (w, at_w, other) ↦
+            let le_w : key_of q ≤ w = (let cases : (j < i - 1) ⊎ (j ≡ i - 1) = omega only (small) in elim cases [
+                inl less ↦ up j (i - 1) (key_of q) w less at_j at_w
+              | inr is ↦ let e = one_value (get_elem? keys (i - 1)) (key_of q) w (ap (get_elem? keys) (sym is) ∙ at_j) at_w in omega only (e) ]) in
+            let le_x = up (i - 1) i w x (omega only (small)) at_w at_x in
+            let apart : (w < x) ⊎ (w ≡ x) = omega only (le_x) in elim apart [ inl less ↦ omega only (le_w, less) | inr is ↦ absurd (other is) ] ]
+
+pub all_spread : (points out : List Point) (keys : List ℕ) (i : ℕ) → i ≡ length keys → Spreading keys out i
+    → ((p : Point) → Among p points → InPlane p)
+    → ((k x : ℕ) → get_elem? keys k ≡ Some x → (p : Point) × Among p points × (key_of p ≡ x))
+    → ((p : Point) → Among p points → (k : ℕ) × (get_elem? keys k ≡ Some (key_of p))) → IsSpread points out
+all_spread points out keys i whole it plane from to = record {
+  from_points = λ p among. let (j, _, at) = it.3 p among in let (q, among_q, e) = from j (key_of p) at in
+    subst (λ p. Among p points) (key_same q p (plane q among_q) (it.4 p among) e) among_q;
+  all = λ p among. let (k, at) = to p among in let (q, among_q, e) = it.1 k (key_of p) (let b = at_bound keys k at in omega only (b, whole)) at in
+    subst (λ p. Among p out) (key_same q p (it.4 q among_q) (plane p among) e) among_q;
+  rises = λ a b p q less at_p at_q.
+    let e = key_along p (it.4 p (a, at_p)) in let f = key_along q (it.4 q (b, at_q)) in let l = it.2 a b p q less at_p at_q in omega only (auto, e, f, l) }
+
+-- Where a number of one list is in another with the same ones.
+search : (l : List ℕ) (x : ℕ) → ((k : ℕ) × (get_elem? l k ≡ Some x)) ⊎ ((k : ℕ) → get_elem? l k ≡ Some x → ⊥)
+search [] x = inr (λ k at. let b = at_bound [] k at in omega only (b))
+search (y ∷ l) x = elim (same_or y x) [
+    inl is ↦ inl (0, ap Some is)
+  | inr other ↦ elim (search l x) [
+      inl (k, at) ↦ inl (suc k, at)
+    | inr never ↦ inr (λ k at. not_here k at other never) ] ]
+  where
+    not_here : (k : ℕ) → get_elem? (y ∷ l) k ≡ Some x → (y ≡ x → ⊥) → ((k : ℕ) → get_elem? l k ≡ Some x → ⊥) → ⊥
+    not_here zero at other never = other (one_value (Some y) y x refl at)
+    not_here (suc k) at other never = never k at
+
+pub in_other : (new old : List ℕ) (i x : ℕ) → Perm new old → get_elem? new i ≡ Some x → (k : ℕ) × (get_elem? old k ≡ Some x)
+in_other new old i x moved at = elim (search old x) [
+    inl found ↦ found
+  | inr never ↦ absurd (elsewhere_in new old i x {Q = λ y. y ≡ y} moved at (λ k at_k _. never k at_k) refl) ]
