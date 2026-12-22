@@ -8,6 +8,7 @@ Rattle's standard library already has a proved hash map, B-tree map, double-ende
 
 | Module | What it is |
 |---|---|
+| `linked_list` | A doubly linked list with handles, to change it anywhere |
 | `ring_buffer` | A queue of fixed size that drops the oldest |
 | `slab` | Items kept under stable numbers |
 | `bit_set` | A set of small numbers, one bit each |
@@ -93,6 +94,7 @@ Rattle's standard library already has a proved hash map, B-tree map, double-ende
 | `orientation` | Which way three points turn, and whether segments cross |
 | `convex_hull`, `closest_pair` | The outline of many points, and the nearest two |
 | `polygon`, `rectangles` | Areas, and what is inside |
+| `point_index` | The nearest point, and the points in a box |
 
 ## Exact arithmetic
 

@@ -24,6 +24,7 @@ Everyday problems, each solved in a few steps with modules of this library. Look
 - [Order of tasks that depend on each other](#order-of-tasks-that-depend-on-each-other): `graph`, `interner`, `topological_sort`
 - [Pattern: find every date in a text](#pattern-find-every-date-in-a-text): `regex`
 - [Percentile of the last requests](#percentile-of-the-last-requests): `percentile`
+- [Playlist, or any list that a user puts in order](#playlist-or-any-list-that-a-user-puts-in-order): `linked_list`
 - [Read JSON, and say what is wrong with it](#read-json-and-say-what-is-wrong-with-it): `json`
 - [Reminders, timeouts and retries](#reminders-timeouts-and-retries): `timer_queue`
 - [Route a web address to its handler](#route-a-web-address-to-its-handler): `percent`, `trie`
@@ -670,6 +671,39 @@ println!("{:?}", percentile(&[120, 80, 700, 95], 50));
 95% took at most 470 ms
 99% took at most 490 ms
 Some(95)
+```
+
+## Playlist, or any list that a user puts in order
+
+Modules: `linked_list`
+
+Each item has a handle, for the button or the row that shows it. Through that you insert next to it, move it or take it out in constant time, wherever it is by now. The handle of a removed item finds nothing, even when other items came since.
+
+```rust
+use rattle_ds::linked_list::LinkedList;
+
+let mut songs = LinkedList::new();
+let intro = songs.push_back("Intro");
+let ballad = songs.push_back("Ballad");
+let finale = songs.push_back("Finale");
+songs.insert_after(intro, "Waltz"); // play this next
+songs.move_to_front(finale);
+songs.remove(ballad);
+println!("{:?}", songs.remove(ballad)); // a second click changes nothing
+let mut at = songs.front();
+while let Some(song) = at {
+    if let Some(title) = songs.get(song) {
+        println!("{title}");
+    }
+    at = songs.next(song);
+}
+```
+
+```text
+None
+Finale
+Intro
+Waltz
 ```
 
 ## Read JSON, and say what is wrong with it

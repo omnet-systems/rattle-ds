@@ -26,7 +26,7 @@ There are more than 120 modules so far:
 
 | | |
 |---|---|
-| **Hold things** | ring buffer, bit set, sorted map and set, LRU cache, slab, two-way map, versions that stay usable |
+| **Hold things** | linked list with handles, ring buffer, bit set, sorted map and set, LRU cache, slab, two-way map, versions that stay usable |
 | **Put in order** | quick, merge, heap and radix sort, binary search, priority queues, the k least |
 | **Ask about ranges** | prefix sums, Fenwick tree, segment trees, sparse table, interval set |
 | **Trees and text** | ranked tree map, trie, KMP, Aho-Corasick, suffix array, edit distance |
@@ -56,7 +56,7 @@ scripts/new ../my-project                        # start a project of your own
 
 `scripts/run` takes any `.rs` file of yours that says `use rattle_ds::..`.
 
-**The [cookbook](COOKBOOK.md)** has 35 everyday problems, each solved in a few lines: autocomplete, leaderboards, meeting rooms, undo, shortest routes and more.
+**The [cookbook](COOKBOOK.md)** has 36 everyday problems, each solved in a few lines: autocomplete, leaderboards, meeting rooms, undo, shortest routes and more.
 
 These examples solve a whole problem in steps, each step with another module:
 
