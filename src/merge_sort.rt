@@ -1,7 +1,8 @@
 //! A fast stable sort.
 //!
-//! It takes O(n log n) steps whatever the order of the elements, and memory for a copy of them. It is
-//! stable: equal elements stay in the order they had, so to sort by two keys, sort by the lesser one first.
+//! It takes O(n log n) steps whatever the order of the elements, and memory for a copy of them. A slice that is
+//! sorted already, or in strictly reverse order, takes O(n) steps and no memory. It is stable:
+//! equal elements stay in the order they had, so to sort by two keys, sort by the lesser one first.
 //!
 //! ```
 //! let mut items = vec![(2, 'b'), (1, 'x'), (2, 'a')];
@@ -12,8 +13,9 @@ use core::cmp::Ord;
 use core::marker::Copy;
 use std::vec::Vec;
 
-use crate::insertion_sort::insertion_sort;
-use crate::merge::merge_into;
+use crate::heap::less;
+use crate::insertion_sort::{insertion_sort, sort_run};
+use crate::merge::merge_halves;
 
 ghost { from Rattle.core.specs.Sequences.Sort use IsStable };
 
@@ -23,6 +25,9 @@ pub fn merge_sort<T: Ord + Copy>(items: &mut [T])
     ensures sorted { specs.IsSorted T-Ord.cmp items.new }
     ensures stable { IsStable T-Ord.cmp items }
 {
+    if sort_run(items) {
+        return;
+    }
     let mut spare = copy(items);
     sort_beside(items, spare.as_mut_slice());
 }
@@ -44,7 +49,7 @@ fn sort_beside<T: Ord + Copy>(items: &mut [T], spare: &mut [T])
     ensures stable { IsStable T-Ord.cmp items }
 {
     let count = items.len();
-    if count <= 16 {
+    if count <= 8 {
         insertion_sort(items);
         return;
     }
@@ -54,5 +59,10 @@ fn sort_beside<T: Ord + Copy>(items: &mut [T], spare: &mut [T])
     // Each half is sorted into `spare`, and merged back from there.
     sort_beside(spare_low, low);
     sort_beside(spare_high, high);
-    merge_into(spare_low, spare_high, items);
+    if !less(&spare_high[0], &spare_low[middle - 1]) {
+        low.copy_from_slice(spare_low);
+        high.copy_from_slice(spare_high);
+        return;
+    }
+    merge_halves(spare_low, spare_high, items);
 }

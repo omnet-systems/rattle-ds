@@ -2,14 +2,14 @@
 from RattleGenerated.Prelude use List, length, Option, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌-◌, ◌+◌, ◌⊎◌, inl, inr, take, [], ◌++◌, ◌∷◌, cond, eqb, Bool, true, false, ⊤
 from std.Bool use beq
 from Prim.Native.Nat use suc, zero
-from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_itself, at_most_trans, by_ordering, equals_itself, flipped, less_then_at_most
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_end, at_front, at_set_other, at_set_same, has_some, take_next, written_next
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_itself, at_most_trans, by_bool, by_ordering, equals_itself, flipped, less_of_at_most, less_then_at_most
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_end, at_front, at_set_other, at_set_same, has_some, same_elements, take_next, written_next
 from Rattle.core.specs.Sequences.Sort use IsStable
 from Rattle.core.specs.Traits.Cmp use Equal, IsAtMost, IsSorted, IsTotalOrder, Greater, Less, Ordering, Perm
 from Rattle.rattle_ds.crate.proofs.HeapLaws use at_most_by, at_most_of_less, last_first, same_item, which
 from Rattle.rattle_ds.crate.proofs.HeapSortLaws use elsewhere
 from Rattle.rattle_ds.crate.proofs.IndexedHeapLaws use appended
-from Rattle.rattle_ds.specs.Merge use Among, Has, Deduped, HasBefore, IsStrict, IsUpTo, Keeps, Left, Merging, Precedes, Pushed, Skips, Taken, Wanted
+from Rattle.rattle_ds.specs.Merge use Among, Has, Deduped, HasBefore, IsCut, IsNextOfA, IsNextOfB, IsPlaced, IsStrict, IsUpTo, Keeps, Left, Merging, Precedes, Pushed, Skips, Taken, Wanted
 from native.List use get_elem?, lengths, set, take-length
 use std.List.Perm
 from std.Path use ap, refl, subst, sym, ◌∙◌
@@ -395,3 +395,199 @@ differ true true e same = absurd (grind only e)
 differ false false e same = absurd (grind only e)
 differ true false _ same = absurd (grind only same)
 differ false true _ same = absurd (grind only same)
+
+-- ---- Merging from both ends
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
+  -- There is one cut of each size.
+  pub one_cut : (a b : List A) (i j i' j' : ℕ) → i + j ≡ i' + j' → IsCut cmp a b i j → IsCut cmp a b i' j' → i ≡ i'
+  one_cut a b i j i' j' size one other =
+    let cases : (i ≡ i') ⊎ ((i < i') ⊎ (i' < i)) = omega in elim cases [
+      inl same ↦ same
+    | inr apart ↦ elim apart [
+        inl less ↦ absurd (clash i j i' j' size less one other)
+      | inr more ↦ absurd (clash i' j' i j (sym size) more other one)
+      ]
+    ]
+    where
+      clash : (i j i' j' : ℕ) → i + j ≡ i' + j' → i < i' → IsCut cmp a b i j → IsCut cmp a b i' j' → ⊥
+      clash i j i' j' size less one other =
+        let x = has_some a i (omega (less, other.in_a)) in let y = has_some b j' (omega (less, size, one.in_b)) in
+        other.a_first i j' x.0 y.0 less omega x.1 y.1 (flipped order (one.b_first i j' x.0 y.0 omega (omega (less, size)) x.1 y.1))
+
+  pub cut_none : (a b : List A) → IsCut cmp a b 0 0
+  cut_none a b = record { in_a = omega; in_b = omega; a_first = λ p q x y none. absurd (omega none); b_first = λ p q x y _ none. absurd (omega none); }
+
+  pub cut_all : (a b : List A) (i j : ℕ) → i ≡ length a → j ≡ length b → IsCut cmp a b i j
+  cut_all a b i j all_a all_b = record {
+    in_a = omega all_a; in_b = omega all_b;
+    a_first = λ p q x y _ past _ at. let c = at_bound b q at in absurd (omega (c, past, all_b));
+    b_first = λ p q x y past _ at _. let c = at_bound a p at in absurd (omega (c, past, all_a));
+  }
+
+  -- The next one from the front.
+  pub cut_a : (a b : List A) (i j : ℕ) (x y : A) → IsSorted cmp b → get_elem? a i ≡ Some x → get_elem? b j ≡ Some y → IsAtMost cmp x y
+      → IsCut cmp a b i j → IsCut cmp a b (i + 1) j
+  cut_a a b i j x y sorted_b at_x at_y le cut = record {
+    in_a = let c = at_bound a i at_x in omega c; in_b = cut.in_b;
+    a_first = λ p q z w below past at_z at_w. elim (which p i) [
+        inl same ↦ at_most_by order (same_item at_z (ap (get_elem? a) same ∙ at_x)) (λ _. w)
+          (at_most_trans order x y w le (sorted_least order b j q y w sorted_b past at_y at_w))
+      | inr other ↦ cut.a_first p q z w (omega (below, other)) past at_z at_w
+      ];
+    b_first = λ p q z w past below at_z at_w. cut.b_first p q z w (omega past) below at_z at_w;
+  }
+
+  pub cut_b : (a b : List A) (i j : ℕ) (x y : A) → IsSorted cmp a → get_elem? a i ≡ Some x → get_elem? b j ≡ Some y → cmp y x ≡ Less
+      → IsCut cmp a b i j → IsCut cmp a b i (j + 1)
+  cut_b a b i j x y sorted_a at_x at_y less cut = record {
+    in_a = cut.in_a; in_b = let c = at_bound b j at_y in omega c;
+    a_first = λ p q z w below past at_z at_w. cut.a_first p q z w below (omega past) at_z at_w;
+    b_first = λ p q z w past below at_z at_w. elim (which q j) [
+        inl same ↦ ap (λ w. cmp w z) (same_item at_w (ap (get_elem? b) same ∙ at_y))
+          ∙ less_then_at_most order y x z less (sorted_least order a i p x z sorted_a past at_x at_z)
+      | inr other ↦ cut.b_first p q z w past (omega (below, other)) at_z at_w
+      ];
+  }
+
+  -- The last one from the back.
+  pub uncut_a : (a b : List A) (i j : ℕ) (x y : A) → 0 < i → 0 < j → IsSorted cmp b → get_elem? a (i - 1) ≡ Some x → get_elem? b (j - 1) ≡ Some y → cmp y x ≡ Less
+      → IsCut cmp a b i j → IsCut cmp a b (i - 1) j
+  uncut_a a b i j x y some_a some_b sorted_b at_x at_y less cut = record {
+    in_a = let c = cut.in_a in omega c; in_b = cut.in_b;
+    a_first = λ p q z w below past at_z at_w. cut.a_first p q z w (omega below) past at_z at_w;
+    b_first = λ p q z w past below at_z at_w. elim (which p (i - 1)) [
+        inl same ↦ ap (cmp w) (same_item at_z (ap (get_elem? a) same ∙ at_x))
+          ∙ less_of_at_most order w y x (sorted_least order b q (j - 1) w y sorted_b (omega (below, some_b)) at_w at_y) less
+      | inr other ↦ cut.b_first p q z w (omega (past, other)) below at_z at_w
+      ];
+  }
+
+  pub uncut_b : (a b : List A) (i j : ℕ) (x y : A) → 0 < i → 0 < j → IsSorted cmp a → get_elem? a (i - 1) ≡ Some x → get_elem? b (j - 1) ≡ Some y → IsAtMost cmp x y
+      → IsCut cmp a b i j → IsCut cmp a b i (j - 1)
+  uncut_b a b i j x y some_a some_b sorted_a at_x at_y le cut = record {
+    in_a = cut.in_a; in_b = let c = cut.in_b in omega c;
+    a_first = λ p q z w below past at_z at_w. elim (which q (j - 1)) [
+        inl same ↦ at_most_by order (λ _. z) (same_item at_w (ap (get_elem? b) same ∙ at_y))
+          (at_most_trans order z x y (sorted_least order a p (i - 1) z x sorted_a (omega (below, some_a)) at_z at_x) le)
+      | inr other ↦ cut.a_first p q z w below (omega (past, other)) at_z at_w
+      ];
+    b_first = λ p q z w past below at_z at_w. cut.b_first p q z w past (omega below) at_z at_w;
+  }
+
+  -- What the last one is, from the cut that has it.
+  pub last_of_a : (a b : List A) (i j : ℕ) (x : A) → 0 < i → get_elem? a (i - 1) ≡ Some x → IsCut cmp a b i j → IsNextOfA cmp a b (i - 1) j x
+  last_of_a a b i j x some at_x cut =
+    let split : (length b ≤ j) ⊎ (j < length b) = omega in
+    (at_x, elim split [ inl none ↦ inl none | inr more ↦ let y = has_some b j more in inr (y.0, y.1, cut.a_first (i - 1) j x y.0 (omega some) omega at_x y.1) ])
+
+  pub last_of_b : (a b : List A) (i j : ℕ) (y : A) → 0 < j → get_elem? b (j - 1) ≡ Some y → IsCut cmp a b i j → IsNextOfB cmp a b i (j - 1) y
+  last_of_b a b i j y some at_y cut =
+    let split : (length a ≤ i) ⊎ (i < length a) = omega in
+    (at_y, elim split [ inl none ↦ inl none | inr more ↦ let x = has_some a i more in inr (x.0, x.1, cut.b_first i (j - 1) x.0 y omega (omega some) x.1 at_y) ])
+
+  cut_after_a : (a b : List A) (i j : ℕ) (x : A) → IsSorted cmp b → IsNextOfA cmp a b i j x → IsCut cmp a b i j → IsCut cmp a b (i + 1) j
+  cut_after_a a b i j x sorted_b next cut = elim next.1 [
+      inl none ↦ record {
+        in_a = let c = at_bound a i next.0 in omega c; in_b = cut.in_b;
+        a_first = λ p q z w _ past _ at_w. let c = at_bound b q at_w in absurd (omega (c, past, none));
+        b_first = λ p q z w past below at_z at_w. cut.b_first p q z w (omega past) below at_z at_w;
+      }
+    | inr y ↦ cut_a a b i j x y.0 sorted_b next.0 y.1 y.2 cut
+    ]
+
+  cut_after_b : (a b : List A) (i j : ℕ) (y : A) → IsSorted cmp a → IsNextOfB cmp a b i j y → IsCut cmp a b i j → IsCut cmp a b i (j + 1)
+  cut_after_b a b i j y sorted_a next cut = elim next.1 [
+      inl none ↦ record {
+        in_a = cut.in_a; in_b = let c = at_bound b j next.0 in omega c;
+        a_first = λ p q z w below past at_z at_w. cut.a_first p q z w below (omega past) at_z at_w;
+        b_first = λ p q z w past _ at_z _. let c = at_bound a p at_z in absurd (omega (c, past, none));
+      }
+    | inr x ↦ cut_b a b i j x.0 y sorted_a x.1 next.0 x.2 cut
+    ]
+
+  set_itself : (list : List A) (k : ℕ) (x : A) → get_elem? list k ≡ Some x → set list k x ≡ list
+  set_itself list k x at = same_elements (set list k x) list (λ i. elim (which i k) [
+      inl same ↦ ap (get_elem? (set list k x)) same ∙ at_set_same list k x (at_bound list k at) ∙ sym at ∙ ap (get_elem? list) (sym same)
+    | inr other ↦ at_set_other list k i x other
+    ])
+
+  -- With everything in its place, `out` is a merge.
+  pub all_placed : (a b out : List A) → IsSorted cmp a → IsSorted cmp b → length out ≡ length a + length b → ((m : ℕ) → m < length out → IsPlaced cmp a b out m)
+      → (k : ℕ) → k ≤ length out → (i : ℕ) × (j : ℕ) × (i + j ≡ k) × Merging cmp a b i j out × IsCut cmp a b i j
+  all_placed a b out sorted_a sorted_b fits placed zero _ = (0, 0, refl, start order a b out fits, cut_none a b)
+  all_placed a b out sorted_a sorted_b fits placed (suc k) inside =
+    let old = all_placed a b out sorted_a sorted_b fits placed k (omega inside) in let i = old.0 in let j = old.1 in
+    let p = placed k (omega inside) in
+    let same : p.i ≡ i = one_cut a b p.i p.j i j (p.size ∙ sym old.2) p.cut old.4 in
+    let same' : p.j ≡ j = omega (same, p.size, old.2) in
+    let still : set out (i + j) p.item ≡ out = ap (λ k. set out k p.item) old.2 ∙ set_itself out k p.item p.at in
+    elim p.next [
+      inl of_a ↦
+        let n = subst (λ i. IsNextOfA cmp a b i j p.item) same (subst (λ j. IsNextOfA cmp a b p.i j p.item) same' of_a) in
+        (i + 1, j, omega (old.2), subst (Merging cmp a b (i + 1) j) still (take_a order a b out i j p.item n.0 n.1 old.3), cut_after_a a b i j p.item sorted_b n old.4)
+    | inr of_b ↦
+        let n = subst (λ i. IsNextOfB cmp a b i j p.item) same (subst (λ j. IsNextOfB cmp a b p.i j p.item) same' of_b) in
+        (i, j + 1, omega (old.2), subst (Merging cmp a b i (j + 1)) still (take_b order a b out i j p.item n.0 n.1 old.3), cut_after_b a b i j p.item sorted_a n old.4)
+    ]
+
+  -- Then it is what a merge should be.
+  pub merged_whole : (a b out : List A) → IsSorted cmp a → IsSorted cmp b → length out ≡ length a + length b
+      → ((m : ℕ) → m < length out → IsPlaced cmp a b out m)
+      → Perm out (a ++ b) × IsSorted cmp out × IsStable cmp record { old = a ++ b; new = out; }
+  merged_whole a b out sorted_a sorted_b fits placed =
+    let w = all_placed a b out sorted_a sorted_b fits placed (length out) omega in let done : length out ≤ w.0 + w.1 = omega w.2 in
+    ( merged_contents order a b out w.0 w.1 done w.3
+    , merged_sorted order a b out w.0 w.1 done w.3 sorted_a sorted_b
+    , merged_stable order a b out w.0 w.1 done w.3 sorted_a sorted_b )
+
+  pub placed_still : (a b out out' : List A) (m : ℕ) → get_elem? out' m ≡ get_elem? out m → IsPlaced cmp a b out m → IsPlaced cmp a b out' m
+  placed_still a b out out' m same p = record { i = p.i; j = p.j; size = p.size; cut = p.cut; item = p.item; at = same ∙ p.at; next = p.next; }
+
+  -- The step at the front: `v` is the lesser one, and `i'` counts it if it is from `a`.
+  pub front_step : (a b : List A) (i j i' : ℕ) (x y v : A) (is_b : Bool) → IsSorted cmp a → IsSorted cmp b → get_elem? a i ≡ Some x → get_elem? b j ≡ Some y
+      → (is_b ≡ true → (cmp y x ≡ Less) × (v ≡ y) × (i' ≡ i)) → (is_b ≡ false → IsAtMost cmp x y × (v ≡ x) × (i' ≡ i + 1))
+      → IsCut cmp a b i j
+      → IsCut cmp a b i' (i + j + 1 - i') × (i' ≤ i + 1) × (IsNextOfA cmp a b i j v ⊎ IsNextOfB cmp a b i j v)
+  front_step a b i j i' x y v is_b sorted_a sorted_b at_x at_y so not_so cut = by_bool is_b
+    (λ r. let f = so r in
+      ( subst (λ i'. IsCut cmp a b i' (i + j + 1 - i')) (sym f.2) (subst (IsCut cmp a b i) omega (cut_b a b i j x y sorted_a at_x at_y f.0 cut))
+      , omega (f.2)
+      , inr (subst (IsNextOfB cmp a b i j) (sym f.1) (at_y, inr (x, at_x, f.0))) ))
+    (λ r. let f = not_so r in
+      ( subst (λ i'. IsCut cmp a b i' (i + j + 1 - i')) (sym f.2) (subst (IsCut cmp a b (i + 1)) omega (cut_a a b i j x y sorted_b at_x at_y f.0 cut))
+      , omega (f.2)
+      , inl (subst (IsNextOfA cmp a b i j) (sym f.1) (at_x, inr (y, at_y, f.0))) ))
+
+  -- The step at the back: `v` is the greater one, and goes to `m`.
+  pub back_step : (a b out : List A) (i j i' m : ℕ) (x y v : A) (is_a : Bool) → 0 < i → 0 < j → i + j ≡ m + 1 → IsSorted cmp a → IsSorted cmp b
+      → get_elem? a (i - 1) ≡ Some x → get_elem? b (j - 1) ≡ Some y → get_elem? out m ≡ Some v
+      → (is_a ≡ true → (cmp y x ≡ Less) × (v ≡ x) × (i' ≡ i - 1)) → (is_a ≡ false → IsAtMost cmp x y × (v ≡ y) × (i' ≡ i))
+      → IsCut cmp a b i j
+      → IsCut cmp a b i' (m - i') × (i' ≤ i) × (i' ≤ m) × IsPlaced cmp a b out m
+  back_step a b out i j i' m x y v is_a some_i some_j size sorted_a sorted_b at_x at_y at_v so not_so cut = by_bool is_a
+    (λ r. let f = so r in let new = uncut_a a b i j x y some_i some_j sorted_b at_x at_y f.0 cut in
+      ( subst (λ i'. IsCut cmp a b i' (m - i')) (sym f.2) (subst (IsCut cmp a b (i - 1)) (omega (size, some_i)) new)
+      , omega (f.2), omega (f.2, size, some_j)
+      , record { i = i - 1; j = j; size = omega (size, some_i); cut = new; item = v; at = at_v;
+          next = inl (subst (IsNextOfA cmp a b (i - 1) j) (sym f.1) (last_of_a a b i j x some_i at_x cut)); } ))
+    (λ r. let f = not_so r in let new = uncut_b a b i j x y some_i some_j sorted_a at_x at_y f.0 cut in
+      ( subst (λ i'. IsCut cmp a b i' (m - i')) (sym f.2) (subst (IsCut cmp a b i) (omega (size, some_j)) new)
+      , omega (f.2), omega (f.2, size, some_j)
+      , record { i = i; j = j - 1; size = omega (size, some_j); cut = new; item = v; at = at_v;
+          next = inr (subst (IsNextOfB cmp a b i (j - 1)) (sym f.1) (last_of_b a b i j y some_j at_y cut)); } ))
+
+  -- Two sorted parts that are in order already.
+  pub sorted_join : (a b : List A) (x y : A) → IsSorted cmp a → IsSorted cmp b → 0 < length a → get_elem? a (length a - 1) ≡ Some x → get_elem? b 0 ≡ Some y
+      → IsAtMost cmp x y → IsSorted cmp (a ++ b)
+  sorted_join a b x y sorted_a sorted_b some at_x at_y le i j z w below at_z at_w = elim (in_part order a b i at_z) [
+      inl first ↦ elim (in_part order a b j at_w) [
+          inl also ↦ sorted_a i j z w below first.1 also.1
+        | inr second ↦ at_most_trans order z x w (sorted_least order a i (length a - 1) z x sorted_a (omega (first.0)) first.1 at_x)
+            (at_most_trans order x y w le (sorted_least order b 0 (j - length a) y w sorted_b omega at_y second.1))
+        ]
+    | inr second ↦ elim (in_part order a b j at_w) [
+          inl first ↦ absurd (omega (second.0, first.0, below))
+        | inr also ↦ sorted_b (i - length a) (j - length a) z w (omega (second.0, below)) second.1 also.1
+        ]
+    ]

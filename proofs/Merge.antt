@@ -2,11 +2,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod Merge ⦃this_target : ThisTarget⦄ where
 
 use Rattle.rattle_ds.crate.needs as needs
-from RattleGenerated.Prelude use length, ◌-◌, inl, inr, ◌+◌, ◌≡◌, ◌≤◌, ◌++◌, Some
-from Rattle.rattle_ds.specs.Merge use Deduped, Has, Keeps, Pushed, Merging
-from Rattle.rattle_ds.crate.proofs.MergeLaws use among_among, among_equal, agree, dedup_next, differ, found_at, keep_next, none_kept, nothing_yet, pass_next, push_first, push_last, push_none, unwanted_if, wanted_if, in_part, in_union, merged_contents, merged_sorted, merged_stable, start, take_a, take_b
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from native.List use get_elem?, lengths, set
+from RattleGenerated.Prelude use length, ◌-◌, inl, inr, ◌+◌, ◌≡◌, ◌≤◌, ◌<◌, ◌≢◌, ℕ, ◌⊎◌, true, false, ◌++◌, Some
+from Rattle.rattle_ds.specs.Merge use Deduped, Has, Keeps, Pushed, Merging, IsCut, IsNextOfA, IsNextOfB, IsPlaced
+from Rattle.rattle_ds.crate.proofs.MergeLaws use back_step, cut_all, cut_none, front_step, merged_whole, one_cut, placed_still, among_among, among_equal, agree, dedup_next, differ, found_at, keep_next, none_kept, nothing_yet, pass_next, push_first, push_last, push_none, unwanted_if, wanted_if, in_part, in_union, merged_contents, merged_sorted, merged_stable, start, take_a, take_b
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from native.List use get_elem?, length-set, lengths, set
 from std.Path use ap, sym, ◌∙◌, subst, refl
 from Rattle.core.specs.Traits.Cmp use IsAtMost, IsSorted, Perm
 from Rattle.core.specs.Sequences.Sort use IsStable
@@ -181,3 +181,148 @@ merge-push_new-returns g known =
   let at : get_elem? old (length old - 1) ≡ Some known.element-value.value = grind in
   subst (Pushed g.T-Ord.cmp old known.args.x) (sym grind)
     (push_last g.T-Ord.total old known.args.x known.element-value.value at (known.less.ensures.yes known.if-not-less.is))
+
+pub merge-merge_halves-loop-k-init {𝓁} : needs.merge-merge_halves-loop-k-init-goal {𝓁}
+merge-merge_halves-loop-k-init g known =
+  let a = known.args.a.now in let b = known.args.b.now in
+  let half = known.len-half.ensures.value in let count = known.len-count.ensures.value in let fits = known.requires.fits in
+  ( omega, omega, omega (half, count, fits), cut_none g.T-Ord.total a b
+  , cut_all g.T-Ord.total a b known.len-half.result (known.len-count.result - 0 - known.len-half.result) half (omega (half, count, fits))
+  , (λ m none. absurd (omega none)), (λ m from below. absurd (omega (from, below))) )
+
+pub merge-merge_halves-loop-k-preserved {𝓁} : needs.merge-merge_halves-loop-k-preserved-goal {𝓁}
+merge-merge_halves-loop-k-preserved g known =
+  let order = g.T-Ord.total in let cmp = g.T-Ord.cmp in
+  let a = known.args.a.now in let b = known.args.b.now in let out = known.loop-k.out in
+  let i = known.loop-k.i in let k = known.loop-k.k in let end = known.loop-k.end in
+  let half = known.len-half.result in let count = known.len-count.result in
+  let half_is : half ≡ length a = known.len-half.ensures.value in let count_is : count ≡ length known.args.out.old = known.len-count.ensures.value in
+  let fits = known.requires.fits in let halves = known.requires.halves in let test = known.loop-k-test.is in
+  let old = known.loop-k.invariant in let in_i = old.1 in let in_end = old.2 in let keeps = known.loop-k.out-keeps_length in
+  let v = known.pick-out.result in let w = known.pick-out-2.result in let c = (count - 1) - k in
+  let once = set out k v in let new = set once c w in let apart : k < c = omega (half_is, count_is, fits, halves, test) in
+  let k_is : known.k.result ≡ k + 1 = known.k.is in
+  let inside : k < length out = omega (apart, count_is, keeps) in
+  let still : (m : ℕ) → m ≢ k → m ≢ c → get_elem? new m ≡ get_elem? out m
+    = λ m not_k not_c. at_set_other once c m w not_c ∙ at_set_other out k m v not_k in
+  let at_v : get_elem? new k ≡ Some v = at_set_other once c k w (λ e. omega (e, apart)) ∙ at_set_same out k v inside in
+  let at_w : get_elem? new c ≡ Some w = at_set_same once c w (omega (length-set out k v, count_is, keeps, apart)) in
+  let front = front_step order a b i (k - i) known.i.result known.element-a.value known.element-b.value v known.less-is_b.result
+    known.requires.sorted_a known.requires.sorted_b known.element-a.is known.element-b.is
+    (λ r. (known.less-is_b.ensures.yes r, known.pick-out.ensures.yes r, grind)) (λ r. (known.less-is_b.ensures.no r, known.pick-out.ensures.no r, grind))
+    old.3 in
+  let some_end : 0 < end = omega (half_is, count_is, fits, halves, test, in_end, old.4.in_b) in
+  let back = back_step order a b new end (count - k - end) known.end.result c known.element-a-2.value known.element-b-2.value w known.less-is_a.result
+    some_end (omega (half_is, count_is, fits, halves, test, in_end, old.4.in_a)) (omega (in_end, apart)) known.requires.sorted_a known.requires.sorted_b known.element-a-2.is known.element-b-2.is at_w
+    (λ r. (known.less-is_a.ensures.yes r, known.pick-out-2.ensures.yes r, grind)) (λ r. (known.less-is_a.ensures.no r, known.pick-out-2.ensures.no r, grind))
+    old.4 in
+  ( omega (k_is, test), omega (k_is, front.1, in_i), omega (k_is, back.2, back.1, apart)
+  , subst (IsCut cmp a b known.i.result) (omega (k_is, in_i)) front.0
+  , subst (IsCut cmp a b known.end.result) (omega k_is) back.0
+  , (λ m below. elim (which m k) [
+        inl same ↦ subst (IsPlaced cmp a b new) (sym same) record { i = i; j = k - i; size = omega in_i; cut = old.3; item = v; at = at_v; next = front.2; }
+      | inr other ↦ placed_still order a b out new m (still m other (λ e. omega (e, apart, below, k_is))) (old.5 m (omega (below, other, k_is)))
+      ])
+  , (λ m from below. elim (which m c) [
+        inl same ↦ subst (IsPlaced cmp a b new) (sym same) back.3
+      | inr other ↦ placed_still order a b out new m (still m (λ e. omega (e, apart, from, k_is)) other) (old.6 m (omega (from, other, k_is)) below)
+      ]) )
+
+pub merge-merge_halves-returns-then-half-count-clause-contents {𝓁} : needs.merge-merge_halves-returns-then-half-count-clause-contents-goal {𝓁}
+merge-merge_halves-returns-then-half-count-clause-contents g known =
+  let a = known.args.a.now in let b = known.args.b.now in let out = known.loop-k.out in
+  let i = known.loop-k.i in let k = known.loop-k.k in let half = known.len-half.result in let count = known.len-count.result in
+  let half_is : half ≡ length a = known.len-half.ensures.value in let count_is : count ≡ length known.args.out.old = known.len-count.ensures.value in
+  let old = known.loop-k.invariant in let keeps = known.loop-k.out-keeps_length in let fits = known.requires.fits in
+  let whole = merged_whole g.T-Ord.total a b out known.requires.sorted_a known.requires.sorted_b
+    (keeps ∙ fits) (λ m below. let cases : (m < k) ⊎ (count - k ≤ m) = omega (known.if-half-count.is, known.loop-k-test.is, old.0) in elim cases [
+        inl front ↦ old.5 m front
+      | inr back ↦ old.6 m back (omega (below, count_is, keeps))
+      ]) in
+  subst (λ o. Perm o (a ++ b)) (sym known.end-out) whole.0
+
+pub merge-merge_halves-returns-then-half-count-clause-sorted {𝓁} : needs.merge-merge_halves-returns-then-half-count-clause-sorted-goal {𝓁}
+merge-merge_halves-returns-then-half-count-clause-sorted g known =
+  let a = known.args.a.now in let b = known.args.b.now in let out = known.loop-k.out in
+  let i = known.loop-k.i in let k = known.loop-k.k in let half = known.len-half.result in let count = known.len-count.result in
+  let half_is : half ≡ length a = known.len-half.ensures.value in let count_is : count ≡ length known.args.out.old = known.len-count.ensures.value in
+  let old = known.loop-k.invariant in let keeps = known.loop-k.out-keeps_length in let fits = known.requires.fits in
+  let whole = merged_whole g.T-Ord.total a b out known.requires.sorted_a known.requires.sorted_b
+    (keeps ∙ fits) (λ m below. let cases : (m < k) ⊎ (count - k ≤ m) = omega (known.if-half-count.is, known.loop-k-test.is, old.0) in elim cases [
+        inl front ↦ old.5 m front
+      | inr back ↦ old.6 m back (omega (below, count_is, keeps))
+      ]) in
+  subst (IsSorted g.T-Ord.cmp) (sym known.end-out) whole.1
+
+pub merge-merge_halves-returns-then-half-count-clause-stable {𝓁} : needs.merge-merge_halves-returns-then-half-count-clause-stable-goal {𝓁}
+merge-merge_halves-returns-then-half-count-clause-stable g known =
+  let a = known.args.a.now in let b = known.args.b.now in let out = known.loop-k.out in
+  let i = known.loop-k.i in let k = known.loop-k.k in let half = known.len-half.result in let count = known.len-count.result in
+  let half_is : half ≡ length a = known.len-half.ensures.value in let count_is : count ≡ length known.args.out.old = known.len-count.ensures.value in
+  let old = known.loop-k.invariant in let keeps = known.loop-k.out-keeps_length in let fits = known.requires.fits in
+  let whole = merged_whole g.T-Ord.total a b out known.requires.sorted_a known.requires.sorted_b
+    (keeps ∙ fits) (λ m below. let cases : (m < k) ⊎ (count - k ≤ m) = omega (known.if-half-count.is, known.loop-k-test.is, old.0) in elim cases [
+        inl front ↦ old.5 m front
+      | inr back ↦ old.6 m back (omega (below, count_is, keeps))
+      ]) in
+  subst (λ o. IsStable g.T-Ord.cmp record { old = a ++ b; new = o; }) (sym known.end-out) whole.2
+
+pub merge-merge_halves-returns-clause-contents {𝓁} : needs.merge-merge_halves-returns-clause-contents-goal {𝓁}
+merge-merge_halves-returns-clause-contents g known =
+  let a = known.args.a.now in let b = known.args.b.now in let out = known.loop-k.out in
+  let i = known.loop-k.i in let k = known.loop-k.k in let half = known.len-half.result in let count = known.len-count.result in
+  let half_is : half ≡ length a = known.len-half.ensures.value in let count_is : count ≡ length known.args.out.old = known.len-count.ensures.value in
+  let old = known.loop-k.invariant in let keeps = known.loop-k.out-keeps_length in let fits = known.requires.fits in
+  let v = known.next_of-out.result in let new = set out half v in
+  let whole = merged_whole g.T-Ord.total a b new known.requires.sorted_a known.requires.sorted_b
+    (length-set out half v ∙ keeps ∙ fits) (λ m below. elim (which m half) [
+        inl same ↦ subst (IsPlaced g.T-Ord.cmp a b new) (sym same) record { i = i; j = half - i; size = omega (old.0, old.1);
+          cut = subst (λ k. IsCut g.T-Ord.cmp a b i (k - i)) (omega (known.loop-k-test.is, old.0)) old.3;
+          item = v; at = at_set_same out half v (omega (known.if-half-count.is, half_is, count_is, fits, keeps, known.requires.halves)); next = known.next_of-out.ensures.value; }
+      | inr other ↦ placed_still g.T-Ord.total a b out new m (at_set_other out half m v other)
+          (let cases : (m < k) ⊎ (count - k ≤ m) = omega (known.loop-k-test.is, old.0, other, half_is, count_is, fits, known.requires.halves) in elim cases [
+              inl front ↦ old.5 m front
+            | inr back ↦ old.6 m back (omega (below, length-set out half v, count_is, keeps))
+            ])
+      ]) in
+  subst (λ o. Perm o (a ++ b)) (sym known.end-out) whole.0
+
+pub merge-merge_halves-returns-clause-sorted {𝓁} : needs.merge-merge_halves-returns-clause-sorted-goal {𝓁}
+merge-merge_halves-returns-clause-sorted g known =
+  let a = known.args.a.now in let b = known.args.b.now in let out = known.loop-k.out in
+  let i = known.loop-k.i in let k = known.loop-k.k in let half = known.len-half.result in let count = known.len-count.result in
+  let half_is : half ≡ length a = known.len-half.ensures.value in let count_is : count ≡ length known.args.out.old = known.len-count.ensures.value in
+  let old = known.loop-k.invariant in let keeps = known.loop-k.out-keeps_length in let fits = known.requires.fits in
+  let v = known.next_of-out.result in let new = set out half v in
+  let whole = merged_whole g.T-Ord.total a b new known.requires.sorted_a known.requires.sorted_b
+    (length-set out half v ∙ keeps ∙ fits) (λ m below. elim (which m half) [
+        inl same ↦ subst (IsPlaced g.T-Ord.cmp a b new) (sym same) record { i = i; j = half - i; size = omega (old.0, old.1);
+          cut = subst (λ k. IsCut g.T-Ord.cmp a b i (k - i)) (omega (known.loop-k-test.is, old.0)) old.3;
+          item = v; at = at_set_same out half v (omega (known.if-half-count.is, half_is, count_is, fits, keeps, known.requires.halves)); next = known.next_of-out.ensures.value; }
+      | inr other ↦ placed_still g.T-Ord.total a b out new m (at_set_other out half m v other)
+          (let cases : (m < k) ⊎ (count - k ≤ m) = omega (known.loop-k-test.is, old.0, other, half_is, count_is, fits, known.requires.halves) in elim cases [
+              inl front ↦ old.5 m front
+            | inr back ↦ old.6 m back (omega (below, length-set out half v, count_is, keeps))
+            ])
+      ]) in
+  subst (IsSorted g.T-Ord.cmp) (sym known.end-out) whole.1
+
+pub merge-merge_halves-returns-clause-stable {𝓁} : needs.merge-merge_halves-returns-clause-stable-goal {𝓁}
+merge-merge_halves-returns-clause-stable g known =
+  let a = known.args.a.now in let b = known.args.b.now in let out = known.loop-k.out in
+  let i = known.loop-k.i in let k = known.loop-k.k in let half = known.len-half.result in let count = known.len-count.result in
+  let half_is : half ≡ length a = known.len-half.ensures.value in let count_is : count ≡ length known.args.out.old = known.len-count.ensures.value in
+  let old = known.loop-k.invariant in let keeps = known.loop-k.out-keeps_length in let fits = known.requires.fits in
+  let v = known.next_of-out.result in let new = set out half v in
+  let whole = merged_whole g.T-Ord.total a b new known.requires.sorted_a known.requires.sorted_b
+    (length-set out half v ∙ keeps ∙ fits) (λ m below. elim (which m half) [
+        inl same ↦ subst (IsPlaced g.T-Ord.cmp a b new) (sym same) record { i = i; j = half - i; size = omega (old.0, old.1);
+          cut = subst (λ k. IsCut g.T-Ord.cmp a b i (k - i)) (omega (known.loop-k-test.is, old.0)) old.3;
+          item = v; at = at_set_same out half v (omega (known.if-half-count.is, half_is, count_is, fits, keeps, known.requires.halves)); next = known.next_of-out.ensures.value; }
+      | inr other ↦ placed_still g.T-Ord.total a b out new m (at_set_other out half m v other)
+          (let cases : (m < k) ⊎ (count - k ≤ m) = omega (known.loop-k-test.is, old.0, other, half_is, count_is, fits, known.requires.halves) in elim cases [
+              inl front ↦ old.5 m front
+            | inr back ↦ old.6 m back (omega (below, length-set out half v, count_is, keeps))
+            ])
+      ]) in
+  subst (λ o. IsStable g.T-Ord.cmp record { old = a ++ b; new = o; }) (sym known.end-out) whole.2

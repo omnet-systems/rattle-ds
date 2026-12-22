@@ -2,11 +2,12 @@ from RattleGenerated.Prelude use ThisTarget
 mod MergeSort ⦃this_target : ThisTarget⦄ where
 
 use Rattle.rattle_ds.crate.needs as needs
-from RattleGenerated.Prelude use length, drop, take, ◌++◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use length, drop, take, ◌++◌, ◌≡◌, ◌≤◌, ◌-◌, ◌<◌, Some
+from Rattle.rattle_ds.crate.proofs.MergeLaws use sorted_join
 from Rattle.rattle_ds.crate.proofs.SortLaws use stable_join, stable_then
 from Rattle.core.specs.Sequences.Sort use IsStable
-from Rattle.core.specs.Traits.Cmp use Perm
-from native.List use lengths, Perm-length-eq, take-append-drop
+from Rattle.core.specs.Traits.Cmp use IsAtMost, IsSorted, Perm
+from native.List use get_elem?, lengths, Perm-length-eq, length-take_of_le, take-append-drop
 from std.Path use ap, sym, ◌∙◌, subst, refl
 use std.List.Perm
 
@@ -20,7 +21,7 @@ merge_sort-sort_beside-returns-clause-permutes g known =
   let pa = subst (Perm a) low known.sort_beside.ensures.permutes in
   let pb = subst (Perm b) high known.sort_beside-2.ensures.permutes in
   subst (λ o. Perm o l) (sym known.end-items)
-    (Perm.trans known.merge_into.ensures.contents (subst (Perm (a ++ b)) (take-append-drop h l) (Perm.append pa pb)))
+    (Perm.trans known.merge_halves.ensures.contents (subst (Perm (a ++ b)) (take-append-drop h l) (Perm.append pa pb)))
 
 pub merge_sort-sort_beside-returns-clause-stable {𝓁} : needs.merge_sort-sort_beside-returns-clause-stable-goal {𝓁}
 merge_sort-sort_beside-returns-clause-stable g known =
@@ -34,5 +35,49 @@ merge_sort-sort_beside-returns-clause-stable g known =
   let same : length a ≡ length (take h l) = known.borrow-sort_beside-2.length ∙ ap length low in
   let parts = subst (λ o. IsStable g.T-Ord.cmp record { old = o; new = a ++ b; }) (take-append-drop h l) (stable_join (take h l) a (drop h l) b same sa sb) in
   subst (λ o. IsStable g.T-Ord.cmp record { old = l; new = o; }) (sym known.end-items)
-    (stable_then l (a ++ b) known.borrow-merge_into.new parts
-      (known.merge_into.ensures.stable known.sort_beside.ensures.sorted known.sort_beside-2.ensures.sorted))
+    (stable_then l (a ++ b) known.borrow-merge_halves.new parts
+      (known.merge_halves.ensures.stable))
+
+pub merge_sort-sort_beside-returns-then-not-less-clause-permutes {𝓁} : needs.merge_sort-sort_beside-returns-then-not-less-clause-permutes-goal {𝓁}
+merge_sort-sort_beside-returns-then-not-less-clause-permutes g known =
+  let l = known.args.items.old in let h = known.middle.result in
+  let split = known.split_at_mut-spare_low.ensures in
+  let low : known.split_at_mut-spare_low.result.0.old ≡ take h l = split.front ∙ ap (take h) known.requires.same in
+  let high : known.split_at_mut-spare_low.result.1.old ≡ drop h l = split.rest ∙ ap (drop h) known.requires.same in
+  let a = known.borrow-sort_beside-2.new in let b = known.borrow-sort_beside-4.new in
+  let ends : known.args.items.new ≡ a ++ b = known.end-items ∙ known.split_at_mut-low.ensures.writes_back
+    ∙ ap (λ o. o ++ known.split_at_mut-low.result.1.new) (known.end-low ∙ known.copy_from_slice.ensures.value)
+    ∙ ap (λ o. a ++ o) (known.end-high ∙ known.copy_from_slice-then-not-less.ensures.value) in
+  let pa = subst (Perm a) low known.sort_beside.ensures.permutes in
+  let pb = subst (Perm b) high known.sort_beside-2.ensures.permutes in
+  subst (λ o. Perm o l) (sym ends) (subst (Perm (a ++ b)) (take-append-drop h l) (Perm.append pa pb))
+
+pub merge_sort-sort_beside-returns-then-not-less-clause-stable {𝓁} : needs.merge_sort-sort_beside-returns-then-not-less-clause-stable-goal {𝓁}
+merge_sort-sort_beside-returns-then-not-less-clause-stable g known =
+  let l = known.args.items.old in let h = known.middle.result in
+  let split = known.split_at_mut-spare_low.ensures in
+  let low : known.split_at_mut-spare_low.result.0.old ≡ take h l = split.front ∙ ap (take h) known.requires.same in
+  let high : known.split_at_mut-spare_low.result.1.old ≡ drop h l = split.rest ∙ ap (drop h) known.requires.same in
+  let a = known.borrow-sort_beside-2.new in let b = known.borrow-sort_beside-4.new in
+  let ends : known.args.items.new ≡ a ++ b = known.end-items ∙ known.split_at_mut-low.ensures.writes_back
+    ∙ ap (λ o. o ++ known.split_at_mut-low.result.1.new) (known.end-low ∙ known.copy_from_slice.ensures.value)
+    ∙ ap (λ o. a ++ o) (known.end-high ∙ known.copy_from_slice-then-not-less.ensures.value) in
+  let sa = subst (λ o. IsStable g.T-Ord.cmp record { old = o; new = a; }) low known.sort_beside.ensures.stable in
+  let sb = subst (λ o. IsStable g.T-Ord.cmp record { old = o; new = b; }) high known.sort_beside-2.ensures.stable in
+  let same : length a ≡ length (take h l) = known.borrow-sort_beside-2.length ∙ ap length low in
+  let parts = subst (λ o. IsStable g.T-Ord.cmp record { old = o; new = a ++ b; }) (take-append-drop h l) (stable_join (take h l) a (drop h l) b same sa sb) in
+  subst (λ o. IsStable g.T-Ord.cmp record { old = l; new = o; }) (sym ends) parts
+
+pub merge_sort-sort_beside-returns-then-not-less-clause-sorted {𝓁} : needs.merge_sort-sort_beside-returns-then-not-less-clause-sorted-goal {𝓁}
+merge_sort-sort_beside-returns-then-not-less-clause-sorted g known =
+  let a = known.borrow-sort_beside-2.new in let b = known.borrow-sort_beside-4.new in
+  let ends : known.args.items.new ≡ a ++ b = known.end-items ∙ known.split_at_mut-low.ensures.writes_back
+    ∙ ap (λ o. o ++ known.split_at_mut-low.result.1.new) (known.end-low ∙ known.copy_from_slice.ensures.value)
+    ∙ ap (λ o. a ++ o) (known.end-high ∙ known.copy_from_slice-then-not-less.ensures.value) in
+  let x = known.element-spare_low.value in
+  let size : length a ≡ known.middle.result = known.borrow-sort_beside-2.length ∙ ap length known.split_at_mut-spare_low.ensures.front
+    ∙ length-take_of_le known.middle.result known.args.spare.old (omega (known.middle.is, known.len-count.ensures.value, ap length known.requires.same)) in
+  subst (IsSorted g.T-Ord.cmp) (sym ends)
+    (sorted_join g.T-Ord.total a b x known.element-spare_high.value known.sort_beside.ensures.sorted known.sort_beside-2.ensures.sorted
+      (let some : 0 < known.middle.result = grind in omega (size, some)) (subst (λ n. get_elem? a (n - 1) ≡ Some x) (sym size) known.element-spare_low.is) known.element-spare_high.is
+      (known.less.ensures.no known.if-not-less.is))
