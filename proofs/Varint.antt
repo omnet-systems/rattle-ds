@@ -4,14 +4,14 @@ mod Varint ⦃this_target : ThisTarget⦄ where
 use Rattle.rattle_ds.crate.needs as needs
 from Prim.Native.Nat use suc
 from RattleGenerated.Prelude use
-    List, Some, [], inl, inr, length, refl, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+    List, Some, [], inl, inr, length, refl, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌↔◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.rattle_ds.crate.proofs.ListLaws use below_or
 from Rattle.rattle_ds.crate.proofs.VarintLaws use
     Goes, Whole, goes_next, last_goes, last_whole, short, shorter, spells_more, whole_next
 from Rattle.rattle_ds.specs.Varint use Spells
 from native.List use take
-from native.Nat use mul-le-mul, pow-suc
+from native.Nat use mul-le-mul, pow-le-pow_right, pow-suc
 from std.List use append-nil, append_assoc
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -79,7 +79,7 @@ varint-read-loop-i-preserved known =
 
 pub varint-size-loop-rest-preserved {𝓁} : needs.varint-size-loop-rest-preserved-goal {𝓁}
 varint-size-loop-rest-preserved known =
-  let (some, most, less, each) = known.loop-rest.invariant in let big = known.loop-rest-test.is in
+  let (some, most, less, each, full, sizes) = known.loop-rest.invariant in let big = known.loop-rest-test.is in
   let rest = known.loop-rest.rest in let count = known.loop-rest.count in
   let short_of : count ≤ 9 = elim (below_or count 10) [
       inl fine ↦ omega only (fine)
@@ -88,13 +88,35 @@ varint-size-loop-rest-preserved known =
   let up : 128 ^ (10 - count) ≡ 128 ^ m * 128 = ap (λ n. 128 ^ n) (let e : 10 - count ≡ suc m = omega only (short_of) in e) ∙ pow-suc 128 m in
   let down : 128 ^ (10 - known.count.result) ≡ 128 ^ m = ap (λ n. 128 ^ n) (omega only (known.count.is)) in
   subst (λ r. (1 ≤ known.count.result) × (known.count.result ≤ 10) × (r < 2 * 128 ^ (10 - known.count.result))
-      × ((code : List ℕ) → Spells code known.args.value → (left : List ℕ) × Spells left r × (length code + 1 ≡ length left + known.count.result)))
+      × ((code : List ℕ) → Spells code known.args.value → (left : List ℕ) × Spells left r × (length code + 1 ≡ length left + known.count.result))
+      × ((known.count.result ≡ 1) ⊎ (1 ≤ r))
+      × ((j k : ℕ) → k + 1 ≡ known.count.result + j → (known.args.value < 128 ^ k) ↔ (r < 128 ^ j)))
     (sym known.rest.is)
     (omega only (known.count.is), omega only (known.count.is, short_of), omega only (down, up, less), λ code spells.
       let (left, here, size) = each code spells in let (later, there, size') = shorter left rest big here in
-      (later, there, omega only (size, size', known.count.is)))
+      (later, there, omega only (size, size', known.count.is)),
+     inr (omega only (big)),
+     λ j k is.
+       let old = sizes (suc j) k (omega only (is, known.count.is)) in let up = pow-suc 128 j in
+       ((λ small. let l = old.0 small in omega only (l, up)), (λ small. old.1 (omega only (small, up)))))
 
-pub varint-size-returns-clause-unnamed-2 {𝓁} : needs.varint-size-returns-clause-unnamed-2-goal {𝓁}
-varint-size-returns-clause-unnamed-2 known code spells =
+pub varint-size-returns-clause-code {𝓁} : needs.varint-size-returns-clause-code-goal {𝓁}
+varint-size-returns-clause-code known code spells =
   let (left, here, size) = known.loop-rest.invariant.3 code spells in
   let one = short left known.loop-rest.rest known.loop-rest-test.is here in omega only (one, size)
+
+pub varint-size-returns-clause-least {𝓁} : needs.varint-size-returns-clause-least-goal {𝓁}
+varint-size-returns-clause-least known k some =
+  let (one, _, _, _, full, sizes) = known.loop-rest.invariant in let rest = known.loop-rest.rest in let count = known.loop-rest.count in
+  let value = known.args.value in let last = known.loop-rest-test.is in
+  ((λ within.
+     let j = k + 1 - count in let i = j - 1 in
+     let up : 128 ^ j ≡ 128 ^ i * 128 = ap (λ n. 128 ^ n) (let e : j ≡ suc i = omega only (within) in e) ∙ pow-suc 128 i in
+     (sizes j k (omega only (within))).1 (omega only (last, up, (let e : 128 ^ 0 ≤ 128 ^ i = pow-le-pow_right (let e : 0 < 128 = omega in e) {i = 0} {j = i} omega in e)))),
+   (λ small. elim (below_or k count) [
+       inl under ↦
+         let grown : 128 ^ k ≤ 128 ^ (count - 1) = pow-le-pow_right (let e : 0 < 128 = omega in e) (omega only (under)) in
+         let none = (sizes 0 (count - 1) (omega only (one))).0 (omega only (small, grown)) in
+         absurd (elim full [ inl is ↦ omega only (is, under, some) | inr more ↦ omega only (none, more) ])
+     | inr fine ↦ fine ])
+  )

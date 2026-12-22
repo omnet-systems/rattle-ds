@@ -2,6 +2,7 @@ use crate::support::Random;
 use rattle_ds::gcd::{coprime, gcd, lcm};
 
 pub fn test() {
+    assert_eq!((lcm(0, 5), lcm(5, 0), lcm(0, 0)), (Some(0), Some(0), Some(0)));
     for a in 0..40u64 {
         for b in 0..40u64 {
             let plain = (1..=a.max(b)).rev().find(|d| a % d == 0 && b % d == 0).unwrap_or(0);
