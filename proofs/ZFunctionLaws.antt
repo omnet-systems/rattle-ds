@@ -1,0 +1,36 @@
+-- How a run inside a window is known from an earlier one, and how a run goes on where another ends.
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, inl, inr, length, refl, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from Rattle.core.specs.Traits.Cmp use IsEquivalence
+from Rattle.rattle_ds.crate.proofs.KmpLaws use alike_trans, item_of
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or
+from Rattle.rattle_ds.specs.Kmp use Agree, Alike
+from Rattle.rattle_ds.specs.ZFunction use IsLongestRun
+from native.List use get_elem?, get_elem?-eq-none
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} {eq : A → A → Bool} (laws : IsEquivalence eq) (items : List A) where
+  pub itself : IsLongestRun eq items 0 0 (length items)
+  itself = ((λ k inside. let (x, is) = has_some items (0 + k) omega in
+      subst (λ o. Alike eq o o) (sym is) (laws.refl x)),
+    λ other run. elim (below_or (length items) other) [
+      inl less ↦ absurd (subst (λ o. Alike eq o (get_elem? items (0 + length items))) (get_elem?-eq-none items {n = 0 + length items} omega) (run (length items) less))
+    | inr fits ↦ fits ])
+
+  -- The items up to `high` equal those at the start, so a run from the start of the window tells of one inside it.
+  pub in_window : (low high i m k : ℕ) → low ≤ i → k ≤ m → k ≤ high - i
+      → Agree eq items 0 items low (high - low) → Agree eq items 0 items (i - low) m → Agree eq items 0 items i k
+  in_window low high i m k after of_m of_high window run t inside =
+    let s = i - low + t in
+    alike_trans laws _ _ _
+      (item_of laws items 0 items (i - low) m run t (0 + t) s omega refl refl)
+      (item_of laws items 0 items low (high - low) window s s (i + t) omega omega omega)
+
+  pub goes_on : (i k r : ℕ) → Agree eq items 0 items i k → IsLongestRun eq items k (i + k) r → IsLongestRun eq items 0 i (k + r)
+  goes_on i k r first (then, most) = (
+    (λ t inside. elim (below_or t k) [
+        inl less ↦ first t less
+      | inr more ↦ item_of laws items k items (i + k) r then (t - k) (0 + t) (i + t) omega omega omega ]),
+    λ other run. elim (below_or other k) [
+        inl less ↦ omega
+      | inr more ↦ let m = most (other - k) (λ t inside. item_of laws items 0 items i other run (k + t) (k + t) (i + k + t) omega omega omega) in omega ])

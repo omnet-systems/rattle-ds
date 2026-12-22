@@ -18,6 +18,7 @@ mod ring_buffer;
 mod search;
 mod sieve;
 mod union_find;
+mod z_function;
 
 fn main() {
     let only = std::env::args().nth(1);
@@ -39,4 +40,5 @@ fn main() {
     support::run("search", &only, search::test);
     support::run("sieve", &only, sieve::test);
     support::run("union_find", &only, union_find::test);
+    support::run("z_function", &only, z_function::test);
 }

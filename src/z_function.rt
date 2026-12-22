@@ -1,0 +1,76 @@
+//! The Z function: for each index, how many items from there on equal the first items of the list.
+//!
+//! It takes O(n) comparisons, whatever the items are.
+//!
+//! ```text
+//! use rattle_ds::z_function::z_function;
+//!
+//! z_function(b"aabaab")    // [6, 1, 0, 3, 1, 0]
+//! ```
+
+use core::cmp::Eq;
+use std::vec::Vec;
+
+ghost { from native.List use get_elem? as item_at };
+ghost { from Rattle.rattle_ds.specs.Kmp use Agree };
+ghost { from Rattle.rattle_ds.specs.ZFunction use IsLongestRun };
+
+/// For each index `i`, the largest `n` such that the `n` items from `i` on equal the first `n`. At 0 it is
+/// the length.
+///
+/// Proved: there is an entry for each item, the items are equal that far, and no further.
+pub fn z_function<T: Eq>(items: &[T]) -> Vec<usize>
+    ensures size { length result ≡ length items.now }
+    ensures longest {
+        (i : ℕ) → i < length items.now
+          → (n : ℕ) × (item_at result i ≡ Some n) × IsLongestRun T-PartialEq.eq items.now 0 i n
+    }
+{
+    let mut runs = Vec::with_capacity(items.len());
+    if items.len() == 0 {
+        return runs;
+    }
+    runs.push(items.len());
+    // The items from `low` up to `high` equal the first ones, and no run seen so far ends later.
+    let mut low = 0;
+    let mut high = 0;
+    for i in 1..items.len() {
+        let mut known = 0;
+        if i < high {
+            known = least(runs[i - low], high - i);
+        }
+        let run = known + run_from(items, known, i + known);
+        if i + run > high {
+            low = i;
+            high = i + run;
+        }
+        runs.push(run);
+    }
+    runs
+}
+
+/// How many items from `i` on equal those from `j` on.
+fn run_from<T: Eq>(items: &[T], i: usize, j: usize) -> usize
+    requires order { i ≤ j }
+    requires within { j ≤ length items.now }
+    ensures longest { IsLongestRun T-PartialEq.eq items.now i j result }
+    ensures inside { j + result ≤ length items.now }
+{
+    let mut k = 0;
+    loop {
+        if j + k >= items.len() {
+            return k;
+        }
+        if items[i + k] != items[j + k] {
+            return k;
+        }
+        k += 1;
+    }
+}
+
+#[inline]
+fn least(a: usize, b: usize) -> usize
+    ensures value { (result ≤ a) × (result ≤ b) }
+{
+    if a < b { a } else { b }
+}
