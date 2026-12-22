@@ -1,0 +1,66 @@
+//! Checks proofs that large numbers are prime, without trial division.
+//!
+//! For each number the certificate gives a root: a number whose powers don't come back to 1 before the power
+//! `n - 1`. Then these powers are all the numbers below `n`, and so nothing divides `n`. To check it takes the
+//! prime factors of `n - 1`, and these have to be earlier numbers of the certificate. Checking takes
+//! O(k log n) products for each of `k` numbers. For numbers below 2^40 or so `primality` is simpler.
+//!
+//! ```
+//! // 2 is prime, then 3 (3 - 1 = 2), 5 (5 - 1 = 2 * 2), 17 (2^4), 257 (2^8) and 65537 (2^16).
+//! all_prime(&[2, 3, 5, 17, 257, 65537], &[1, 2, 2, 3, 3, 3])            // true
+//! ```
+
+use crate::mod_pow::mod_pow;
+
+ghost { from native.List use get_elem? as item_at };
+ghost { from Rattle.rattle_ds.specs.Sieve use Prime };
+
+/// Whether each root shows that its number is prime, given that the numbers before it are.
+///
+/// Proved: if the result is true, then all of `numbers` are prime. If it is false that says nothing: the
+/// certificate is wrong or incomplete, and the numbers may be prime or not.
+pub fn all_prime(numbers: &[u64], roots: &[u64]) -> bool
+    ensures { result ≡ true → (i n : ℕ) → item_at numbers.now i ≡ Some n → Prime n }
+{
+    if numbers.len() != roots.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < numbers.len() {
+        if !root_shows(numbers[i], roots[i], &numbers[..i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether the powers of `root` come back to 1 at `n - 1` and not before.
+fn root_shows(n: u64, root: u64, primes: &[u64]) -> bool
+    requires { (i q : ℕ) → item_at primes.now i ≡ Some q → Prime q }
+    ensures { result ≡ true → Prime n }
+{
+    if n < 2 {
+        return false;
+    }
+    let last = n - 1;
+    if mod_pow(root, last, n) != 1 {
+        return false;
+    }
+    // What is left of `n - 1` without the prime factors that were tried.
+    let mut rest = last;
+    let mut j = 0;
+    while j < primes.len() {
+        let q = primes[j];
+        if rest % q == 0 {
+            if mod_pow(root, last / q, n) == 1 {
+                return false;
+            }
+            while rest % q == 0 {
+                rest /= q;
+            }
+        }
+        j += 1;
+    }
+    rest == 1
+}

@@ -81,6 +81,7 @@ mod persistent_vector;
 mod polygon;
 mod prefix_sum;
 mod primality;
+mod prime_certificate;
 mod quick_sort;
 mod radix_sort;
 mod rate_limiter;
@@ -194,6 +195,7 @@ fn main() {
     support::run("polygon", &only, polygon::test);
     support::run("prefix_sum", &only, prefix_sum::test);
     support::run("primality", &only, primality::test);
+    support::run("prime_certificate", &only, prime_certificate::test);
     support::run("quick_sort", &only, quick_sort::test);
     support::run("radix_sort", &only, radix_sort::test);
     support::run("rate_limiter", &only, rate_limiter::test);

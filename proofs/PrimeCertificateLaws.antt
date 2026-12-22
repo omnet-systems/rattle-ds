@@ -1,0 +1,147 @@
+-- Why a number is prime when the powers of a root come back to 1 only at n - 1.
+from Prim.Native.Nat use suc, zero, ◌∣◌
+from RattleGenerated.Prelude use List, [], ◌∷◌, Some, None, length, inl, inr, ◌⊎◌, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, refl
+from Rattle.rattle_ds.crate.proofs.PigeonLaws use pigeons
+from Rattle.rattle_ds.crate.proofs.SieveLaws use prime_if
+from Rattle.rattle_ds.crate.proofs.TotalsLaws use times_same
+from Rattle.rattle_ds.specs.Sieve use Composite, Prime
+from native.Gcd use Coprime, Coprime-iff_gcd-eq-one, dvd_of_Coprime, gcd, gcd-dvd_left, gcd-dvd_right
+from native.List use get_elem?
+from native.Nat use div-add-mod, dvd-mod_iff, dvd-mul_left, dvd-mul_right, dvd-mul_right_of_dvd, dvd-one, dvd_of_mod-eq-zero, dvd_refl, dvd_trans, mod-eq-zero_of_dvd, mod-lt, mod-mod, mul-add, mul_assoc, mul_comm, pow-add
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Powers that are 1
+
+one_same : (n x : ℕ) → 1 < n → x % n ≡ 1 → x % n ≡ 1 % n
+one_same n x big is = is ∙ sym (native.Nat.mod-eq_of_lt big)
+
+pub power_again : (a n k t : ℕ) → 1 < n → a ^ k % n ≡ 1 → a ^ (k * t) % n ≡ 1
+power_again a n k zero big one = ap (λ e. a ^ e % n) (let e : k * 0 ≡ 0 = omega in e) ∙ ap (λ x. x % n) (native.Nat.pow-zero a) ∙ native.Nat.mod-eq_of_lt big
+power_again a n k (suc t) big one =
+  ap (λ e. e % n) (ap (λ e. a ^ e) (let e = mul-add k t 1 in let f : k * suc t ≡ k * t + k = omega only (e) in f) ∙ pow-add a (k * t) k)
+  ∙ times_same (a ^ (k * t)) 1 (a ^ k) 1 n (one_same n (a ^ (k * t)) big (power_again a n k t big one)) (one_same n (a ^ k) big one) ∙ native.Nat.mod-eq_of_lt big
+
+-- If a^x and a^(x + y) are 1, so is a^y.
+pub power_rest : (a n x y : ℕ) → 1 < n → a ^ x % n ≡ 1 → a ^ (x + y) % n ≡ 1 → a ^ y % n ≡ 1
+power_rest a n x y big one both =
+  ap (λ e. e % n) (let e : a ^ y ≡ 1 * a ^ y = omega in e) ∙ times_same 1 (a ^ x) (a ^ y) (a ^ y) n (sym (one_same n (a ^ x) big one)) refl ∙ ap (λ e. e % n) (sym (pow-add a x y)) ∙ both
+
+-- ---- The certificate
+
+-- A factor of `h` was tried, and with it left out the power isn't 1.
+abbrev pub Shown : (a n m h : ℕ) → Type 0
+Shown a n m h = (q : ℕ) × (0 < q) × (q ∣ h) × (q ∣ m) × (a ^ (m / q) % n ≢ 1)
+
+-- `rest` is what is left of `m`: each divisor of `m` has a factor that was tried, or divides the rest.
+abbrev pub Sifted : (a n m rest : ℕ) → Type 0
+Sifted a n m rest = (0 < rest) × (rest ∣ m) × ((h : ℕ) → h ∣ m → Shown a n m h ⊎ (h ∣ rest))
+
+pub sifted_more : (a n m rest q : ℕ) → Prime q → rest % q ≡ 0 → a ^ (m / q) % n ≢ 1 → Sifted a n m rest → Sifted a n m (rest / q)
+sifted_more a n m rest q prime goes tried old =
+  let split : q * (rest / q) ≡ rest = (let e = div-add-mod rest q in omega only (e, goes)) in
+  let part : rest / q ∣ rest = subst (λ r. rest / q ∣ r) split (dvd-mul_left (rest / q) q) in
+  let q_in : q ∣ m = dvd_trans q (dvd_of_mod-eq-zero q goes) old.1 in
+  (elim (let c : (rest / q ≡ 0) ⊎ (0 < rest / q) = omega in c) [ inl none ↦ absurd (let e = ap (λ x. q * x) none in omega only (e, split, old.0)) | inr some ↦ some ],
+   dvd_trans (rest / q) part old.1,
+   (λ h in_m. elim (old.2 h in_m) [
+       inl shown ↦ inl shown
+     | inr in_rest ↦ elim (let c : (h % q ≡ 0) ⊎ (h % q ≢ 0) = omega in c) [
+           inl has ↦ inl (q, (let p = prime.0 in omega only (p)), dvd_of_mod-eq-zero q has, q_in, tried)
+         | inr hasnt ↦
+             let one : gcd q h ≡ 1 = elim (prime.1 (gcd q h) (gcd-dvd_left q h)) [
+                 inl is ↦ is
+               | inr all ↦ absurd (hasnt (mod-eq-zero_of_dvd q (subst (λ g. g ∣ h) all (gcd-dvd_right q h)))) ] in
+             inr (dvd_of_Coprime q h (rest / q) ((Coprime-iff_gcd-eq-one q h).1 one) (subst (λ r. h ∣ r) (sym split) in_rest)) ] ]))
+
+-- ---- The root's order is `m`
+
+-- No power before `m` is 1.
+pub none_before : (a n m : ℕ) → 1 < n → a ^ m % n ≡ 1 → ((h : ℕ) → 1 < h → h ∣ m → Shown a n m h) → (bound k : ℕ) → k < bound → 0 < k → k < m → a ^ k % n ≡ 1 → ⊥
+none_before a n m big whole shown zero k below some less one = omega only (below)
+none_before a n m big whole shown (suc bound) k below some less one =
+  let r = m % k in let split : k * (m / k) + r ≡ m = div-add-mod m k in let small : r < k = mod-lt m some in
+  elim (let c : (r ≡ 0) ⊎ (0 < r) = omega in c) [
+    inl none ↦
+      let h = m / k in let is : k * h ≡ m = omega only (split, none) in
+      let more : 1 < h = elim (let c : (h ≡ 0) ⊎ ((h ≡ 1) ⊎ (1 < h)) = omega in c) [
+          inl z ↦ absurd (let e = ap (λ x. k * x) z in omega only (e, is, less)) | inr (inl o) ↦ absurd (let e = ap (λ x. k * x) o in omega only (e, is, less)) | inr (inr m) ↦ m ] in
+      let (q, some_q, in_h, _, not_one) = shown h more (subst (λ m. h ∣ m) is (dvd-mul_left h k)) in
+      let t = h / q in let part : q * t ≡ h = (let e = div-add-mod h q in let z = mod-eq-zero_of_dvd q in_h in omega only (e, z)) in
+      let over : m / q ≡ k * t =
+        ap (λ x. x / q) (sym is ∙ ap (λ h. k * h) (sym part) ∙ (let e : k * (q * t) ≡ q * (k * t) = grind only (mul_assoc, mul_comm) in e)) ∙ native.Nat.mul-div_cancel_left (k * t) some_q in
+      not_one (ap (λ e. a ^ e % n) over ∙ power_again a n k t big one)
+  | inr some_r ↦
+      none_before a n m big whole shown bound r (omega only (small, below)) some_r (omega only (small, less))
+        (power_rest a n (k * (m / k)) r big (power_again a n k (m / k) big one) (ap (λ e. a ^ e % n) split ∙ whole)) ]
+
+-- ---- So its powers are everything below n
+
+-- The powers from a^s on, each less 1.
+abbrev powers : (a n s count : ℕ) → List ℕ
+powers a n s zero = []
+powers a n s (suc count) = (a ^ s % n - 1) ∷ powers a n (suc s) count
+
+powers_long : (a n s count : ℕ) → length (powers a n s count) ≡ count
+powers_long a n s zero = refl
+powers_long a n s (suc count) = ap suc (powers_long a n (suc s) count)
+
+power_at : (a n s count i v : ℕ) → get_elem? (powers a n s count) i ≡ Some v → (i < count) × (v ≡ a ^ (s + i) % n - 1)
+power_at a n s zero i v at = absurd (grind_qf only (at))
+power_at a n s (suc count) zero v at = (omega, (let e : v ≡ a ^ s % n - 1 = grind_qf only (at) in e) ∙ ap (λ e. a ^ e % n - 1) (let e : s ≡ s + 0 = omega in e))
+power_at a n s (suc count) (suc i) v at =
+  let rest = power_at a n (suc s) count i v at in (omega only (rest.0), rest.1 ∙ ap (λ e. a ^ e % n - 1) (let e : suc s + i ≡ s + suc i = omega in e))
+
+pub root_makes_prime : (a n : ℕ) → 1 < n → a ^ (n - 1) % n ≡ 1 → ((h : ℕ) → 1 < h → h ∣ n - 1 → Shown a n (n - 1) h) → Prime n
+root_makes_prime a n big whole shown = prime_if n big none
+ where
+  m : ℕ
+  m = n - 1
+  some : (i : ℕ) → i < m → 0 < a ^ i % n
+  some i less = elim (let c : (a ^ i % n ≡ 0) ⊎ (0 < a ^ i % n) = omega in c) [
+      inr above ↦ above
+    | inl z ↦ absurd (
+        let e : a ^ m % n ≡ 0 = ap (λ e. a ^ e % n) (let e : m ≡ i + (m - i) = omega only (less) in e) ∙ ap (λ x. x % n) (pow-add a i (m - i))
+              ∙ times_same (a ^ i) 0 (a ^ (m - i)) (a ^ (m - i)) n (z ∙ sym (native.Nat.zero-mod n)) refl ∙ ap (λ x. x % n) (native.Nat.zero-mul (a ^ (m - i))) ∙ native.Nat.zero-mod n in
+        omega only (e, whole)) ]
+  -- Two powers that are the same would make an earlier power 1.
+  apart : (i j : ℕ) → i < j → j < m → a ^ i % n ≡ a ^ j % n → ⊥
+  apart i j order less same =
+    let up = m - i in
+    let e : a ^ (m + (j - i)) % n ≡ 1 =
+      ap (λ e. a ^ e % n) (let e : m + (j - i) ≡ j + up = omega only (order, less) in e) ∙ ap (λ x. x % n) (pow-add a j up)
+      ∙ times_same (a ^ j) (a ^ i) (a ^ up) (a ^ up) n (sym same) refl ∙ ap (λ x. x % n) (sym (pow-add a i up)) ∙ ap (λ e. a ^ e % n) (let e : i + up ≡ m = omega only (order, less) in e) ∙ whole in
+    none_before a n m big whole shown (suc (j - i)) (j - i) omega (omega only (order)) (omega only (order, less)) (power_rest a n m (j - i) big whole e)
+  none : Composite n → ⊥
+  none (d, more, less, divides) =
+    let l = (d - 1) ∷ powers a n 0 m in
+    let low : (i v : ℕ) → get_elem? l i ≡ Some v → v < m = λ i v. bounded i v in
+    let (i, j, v, order, at_i, at_j) = pigeons l m low (let e = powers_long a n 0 m in let f : m < suc (length (powers a n 0 m)) = omega only (e) in f) in
+    clash i j v order at_i at_j
+   where
+    bounded : (i v : ℕ) → get_elem? ((d - 1) ∷ powers a n 0 m) i ≡ Some v → v < m
+    bounded zero v at = let e : v ≡ d - 1 = grind_qf only (at) in omega only (e, more, less)
+    bounded (suc i) v at = let p = power_at a n 0 m i v at in let b = mod-lt (a ^ (0 + i)) (let e : 0 < n = omega only (big) in e) in omega only (p.1, b, big)
+    -- `d` can't be a power, since it divides n and a power doesn't share a factor with it.
+    no_power : (i : ℕ) → i < m → d ≡ a ^ i % n → ⊥
+    no_power i inside is =
+      let up = a ^ (m - i) in
+      let one : d * up % n ≡ 1 =
+        times_same d (a ^ i) up up n (ap (λ x. x % n) is ∙ mod-mod (a ^ i) n) refl ∙ ap (λ x. x % n) (sym (pow-add a i (m - i))) ∙ ap (λ e. a ^ e % n) (let e : i + (m - i) ≡ m = omega only (inside) in e) ∙ whole in
+      let in_one : d ∣ 1 = subst (λ x. d ∣ x) one ((dvd-mod_iff d divides).1 (dvd-mul_right d up)) in
+      let e = dvd-one.0 in_one in omega only (e, more)
+    clash : (i j v : ℕ) → i < j → get_elem? ((d - 1) ∷ powers a n 0 m) i ≡ Some v → get_elem? ((d - 1) ∷ powers a n 0 m) j ≡ Some v → ⊥
+    clash i zero v order at_i at_j = omega only (order)
+    clash zero (suc j) v order at_i at_j =
+      let p = power_at a n 0 m j v at_j in let e : v ≡ d - 1 = grind_qf only (at_i) in let f = ap (λ e. a ^ e % n) (let e : 0 + j ≡ j = omega in e) in
+      let s = some j p.0 in no_power j p.0 (omega only (e, p.1, f, s, more))
+    clash (suc i) (suc j) v order at_i at_j =
+      let p = power_at a n 0 m i v at_i in let q = power_at a n 0 m j v at_j in
+      let f = ap (λ e. a ^ e % n) (let e : 0 + i ≡ i = omega in e) in let g = ap (λ e. a ^ e % n) (let e : 0 + j ≡ j = omega in e) in
+      let s = some i p.0 in let t = some j q.0 in apart i j (omega only (order)) q.0 (omega only (p.1, q.1, f, g, s, t))
+
+-- When nothing is left, the certificate is whole.
+pub nothing_left : (a n m : ℕ) → Sifted a n m 1 → (h : ℕ) → 1 < h → h ∣ m → Shown a n m h
+nothing_left a n m sifted h more in_m = elim (sifted.2 h in_m) [ inl shown ↦ shown | inr in_one ↦ absurd (let e = dvd-one.0 in_one in omega only (e, more)) ]
+
+pub sifted_start : (a n m : ℕ) → 0 < m → Sifted a n m m
+sifted_start a n m some = (some, dvd_refl m, λ h in_m. inr in_m)
