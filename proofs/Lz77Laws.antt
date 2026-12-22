@@ -1,0 +1,296 @@
+-- Copies in pieces, and codes that grow by a piece.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, length, refl, ℕ, ⊤, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌^◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, take_next
+from Rattle.rattle_ds.crate.proofs.HuffmanReadLaws use all_dropped, all_taken, next
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_dropped, below_or, or_at
+from Rattle.rattle_ds.specs.Lz77 use Fits, Packs, Piece, Unpacks, Written, again, copied, fresh, grown
+from Rattle.rattle_ds.specs.Varint use Spells
+from native.List use drop, drop-drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, length-append, length-take, take, take-append-drop
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- copies
+
+pub copied_length : (out : List ℕ) (distance count : ℕ) → length (copied out distance count) ≡ length out + count
+copied_length out distance zero = omega
+copied_length out distance (suc count) =
+  copied_length (out ++ [ get_or out (length out - distance) 0 ]) distance count
+    ∙ (let e = length-append out [ get_or out (length out - distance) 0 ] in omega only (e))
+
+take_front : (m : ℕ) (one other : List ℕ) → m ≤ length one → take m (one ++ other) ≡ take m one
+take_front zero one other _ = refl
+take_front (suc m) [] other less = absurd (omega only (less))
+take_front (suc m) (x ∷ one) other less = ap (λ l. x ∷ l) (take_front m one other (omega only (less)))
+
+drop_front : (m : ℕ) (one other : List ℕ) → m ≤ length one → drop m (one ++ other) ≡ drop m one ++ other
+drop_front zero one other _ = refl
+drop_front (suc m) [] other less = absurd (omega only (less))
+drop_front (suc m) (x ∷ one) other less = drop_front m one other (omega only (less))
+
+pub length_drop : (m : ℕ) (list : List ℕ) → length (drop m list) ≡ length list - m
+length_drop zero list = omega
+length_drop (suc m) [] = omega
+length_drop (suc m) (x ∷ list) = length_drop m list ∙ omega
+
+-- As long as it is no longer than the distance, a copy can be made at once.
+pub copied_piece : (out : List ℕ) (distance m count : ℕ) → m ≤ distance → distance ≤ length out
+    → copied out distance (m + count) ≡ copied (out ++ take m (drop (length out - distance) out)) distance count
+copied_piece out distance zero count _ _ =
+  ap (copied out distance) {x = 0 + count} {y = count} omega ∙ ap (λ l. copied l distance count) (sym (append-nil out))
+copied_piece out distance (suc m) count less inside =
+  let from = length out - distance in let x = get_or out from 0 in
+  let long = length-append out [ x ] in
+  let split : drop from out ≡ x ∷ drop (suc from) out = next out from 0 (omega only (less, inside)) in
+  let place : length (out ++ [ x ]) - distance ≡ suc from = omega only (long, inside) in
+  let rest : take m (drop (length (out ++ [ x ]) - distance) (out ++ [ x ])) ≡ take m (drop (suc from) out) =
+    ap (λ n. take m (drop n (out ++ [ x ]))) place ∙ ap (take m) (drop_front (suc from) out [ x ] (omega only (less, inside)))
+      ∙ take_front m (drop (suc from) out) [ x ] (let e = length_drop (suc from) out in omega only (e, less, inside)) in
+  ap (copied out distance) {x = suc m + count} {y = suc (m + count)} omega
+    ∙ copied_piece (out ++ [ x ]) distance m count (omega only (less)) (omega only (inside, long))
+    ∙ ap (λ l. copied l distance count) (ap (λ r. (out ++ [ x ]) ++ r) rest ∙ append_assoc out [ x ] (take m (drop (suc from) out))
+        ∙ ap (λ l. out ++ take (suc m) l) (sym split))
+
+-- Where the bytes is the same as before, a copy goes on with it.
+pub copied_alike : (bytes : List ℕ) (a b distance count : ℕ) → b ≡ a + distance → 1 ≤ distance → b + count ≤ length bytes
+    → ((k : ℕ) → k < count → get_elem? bytes (a + k) ≡ get_elem? bytes (b + k)) → copied (take b bytes) distance count ≡ take (b + count) bytes
+copied_alike bytes a b distance zero _ _ _ _ = ap (λ n. take n bytes) {x = b} {y = b + 0} omega
+copied_alike bytes a b distance (suc count) apart some inside same =
+  let x = get_or bytes b 0 in
+  let here : get_elem? bytes b ≡ Some x = get_elem?-eq-get_or bytes 0 (omega only (inside)) in
+  let there : get_elem? bytes a ≡ Some x =
+    ap (get_elem? bytes) {x = a} {y = a + 0} omega ∙ same 0 omega ∙ ap (get_elem? bytes) {x = b + 0} {y = b} omega ∙ here in
+  let size : length (take b bytes) ≡ b = length-take b bytes ∙ omega only (inside) in
+  let copy : get_or (take b bytes) (length (take b bytes) - distance) 0 ≡ x =
+    ap (λ n. get_or (take b bytes) n 0) {x = length (take b bytes) - distance} {y = a} (omega only (size, apart))
+      ∙ or_at (take b bytes) a x 0 (front b bytes a (omega only (apart, some)) ∙ there) in
+  ap (λ y. copied (take b bytes ++ [ y ]) distance count) copy ∙ ap (λ l. copied l distance count) (sym (take_next bytes b here))
+    ∙ copied_alike bytes (a + 1) (b + 1) distance count (omega only (apart)) some (omega only (inside))
+      (λ k less. ap (get_elem? bytes) {x = a + 1 + k} {y = a + suc k} omega ∙ same (suc k) (omega only (less)) ∙ ap (get_elem? bytes) {x = b + suc k} {y = b + 1 + k} omega)
+    ∙ ap (λ n. take n bytes) {x = b + 1 + count} {y = b + suc count} omega
+  where
+    front : (n : ℕ) (list : List ℕ) (v : ℕ) → v < n → get_elem? (take n list) v ≡ get_elem? list v
+    front zero list v less = absurd (omega only (less))
+    front (suc n) [] v less = refl
+    front (suc n) (x ∷ list) zero less = refl
+    front (suc n) (x ∷ list) (suc v) less = front n list v (omega only (less))
+
+-- ---- making a code
+
+-- Whatever goes on from the first `start` bytes of the bytes, `out` and its code are a code of that.
+abbrev pub Begun : (bytes : List ℕ) (start : ℕ) (out : List ℕ) → Type 0
+Begun bytes start out =
+  (pieces : List Piece) (tail all : List ℕ) → Unpacks (take start bytes) pieces tail all → Packs (out ++ tail) all
+
+pub begins : (bytes : List ℕ) → Begun bytes 0 []
+begins bytes pieces tail all rest = (pieces, rest)
+
+pub begun_more : (bytes : List ℕ) (start end : ℕ) (out one : List ℕ) (piece : Piece) → Begun bytes start out → Written piece one
+    → Fits (take start bytes) piece → grown (take start bytes) piece ≡ take end bytes → Begun bytes end (out ++ one)
+begun_more bytes start end out one piece begun written fits is pieces tail all rest =
+  subst (λ l. Packs l all) (sym (append_assoc out one tail))
+    (begun (piece ∷ pieces) (one ++ tail) all (one, tail, refl, written, fits, subst (λ l. Unpacks l pieces tail all) (sym is) rest))
+
+pub begun_all : (bytes : List ℕ) (out : List ℕ) (start : ℕ) → length bytes ≤ start → Begun bytes start out → Packs out bytes
+begun_all bytes out start all begun =
+  subst (λ l. Packs l bytes) (append-nil out) (begun [] [] bytes (refl, sym (whole start bytes all)))
+  where
+    whole : (n : ℕ) (list : List ℕ) → length list ≤ n → take n list ≡ list
+    whole zero [] _ = refl
+    whole zero (x ∷ list) less = absurd (omega only (less))
+    whole (suc n) [] _ = refl
+    whole (suc n) (x ∷ list) less = ap (λ l. x ∷ l) (whole n list (omega only (less)))
+
+pub begun_fresh : (bytes : List ℕ) (start end : ℕ) (out new : List ℕ) → start ≤ end
+    → ((start ≡ end) × (new ≡ out)) ⊎ ((one : List ℕ) × (new ≡ out ++ one) × Written (fresh (take (end - start) (drop start bytes))) one)
+    → Begun bytes start out → Begun bytes end new
+begun_fresh bytes start end out new order (inl (same, is)) begun = subst (λ l. Begun bytes end l) (sym is) (subst (λ n. Begun bytes n out) same begun)
+begun_fresh bytes start end out new order (inr (one, is, written)) begun =
+  subst (λ l. Begun bytes end l) (sym is) (begun_more bytes start end out one (fresh (take (end - start) (drop start bytes))) begun written _ (joined start end bytes order))
+  where
+    joined : (at next : ℕ) (bits : List ℕ) → at ≤ next → take at bits ++ take (next - at) (drop at bits) ≡ take next bits
+    joined zero next bits order = ap (λ n. take n bits) {x = next - 0} {y = next} omega
+    joined (suc at) zero bits order = absurd (omega only (order))
+    joined (suc at) (suc next) [] order = nothing (suc next - suc at)
+      where
+        nothing : (n : ℕ) → take {A = ℕ} n (drop (suc at) []) ≡ []
+        nothing zero = refl
+        nothing (suc n) = refl
+    joined (suc at) (suc next) (x ∷ bits) order =
+      ap (λ n. x ∷ (take at bits ++ take n (drop at bits))) {x = suc next - suc at} {y = next - at} omega ∙ ap (λ l. x ∷ l) (joined at next bits (omega only (order)))
+
+-- ---- reading a code
+
+-- `out` is what the code before `at` stands for.
+abbrev pub Read : (code : List ℕ) (limit : ℕ) (out : List ℕ) (at : ℕ) → Type 0
+Read code limit out at =
+  (at ≤ length code) × (length out ≤ limit)
+  × ((pieces : List Piece) (all : List ℕ) → Unpacks out pieces (drop at code) all → Packs code all)
+  × ((all : List ℕ) → Packs code all → length all ≤ limit → (pieces : List Piece) × Unpacks out pieces (drop at code) all)
+
+pub read_starts : (code : List ℕ) (limit : ℕ) → Read code limit [] 0
+read_starts code limit = (omega, omega, (λ pieces all it. (pieces, it)), (λ all it _. it))
+
+grown_longer : (out : List ℕ) (piece : Piece) → length out ≤ length (grown out piece)
+grown_longer out (fresh bytes) = let e = length-append out bytes in omega only (e)
+grown_longer out (again distance count) = let e = copied_length out distance count in omega only (e)
+
+grows : (out : List ℕ) (pieces : List Piece) (code all : List ℕ) → Unpacks out pieces code all → length out ≤ length all
+grows out [] code all (_, is) = let e = ap length is in omega only (e)
+grows out (piece ∷ pieces) code all (one, rest, _, _, _, more) =
+  let a = grown_longer out piece in let b = grows (grown out piece) pieces rest all more in omega only (a, b)
+
+pub written_some : (piece : Piece) (one : List ℕ) → Written piece one → 0 < length one
+written_some (fresh bytes) one (head, spells, is) = let a = some head (2 * length bytes) spells in let b = ap length is in let c = length-append head bytes in omega only (a, b, c)
+  where
+    some : (code : List ℕ) (value : ℕ) → Spells code value → 0 < length code
+    some [] value never = absurd never
+    some (byte ∷ code) value _ = omega
+written_some (again distance count) one (head, tail, _, _, spells, _, is) =
+  let a = some head (2 * count + 1) spells in let b = ap length is in let c = length-append head tail in omega only (a, b, c)
+  where
+    some : (code : List ℕ) (value : ℕ) → Spells code value → 0 < length code
+    some [] value never = absurd never
+    some (byte ∷ code) value _ = omega
+
+same_front : (one a b : List ℕ) → one ++ a ≡ one ++ b → a ≡ b
+same_front one a b is = sym (all_dropped one a) ∙ ap (drop (length one)) is ∙ all_dropped one b
+
+-- What `take_piece` says of the next piece, if it is there, and if it isn't.
+abbrev pub Next : (code : List ℕ) (limit : ℕ) (out : List ℕ) (at : ℕ) (found : Option ℕ) (new : List ℕ) → Type 0
+Next code limit out at found new =
+  (piece : Piece) (one rest : List ℕ) → drop at code ≡ one ++ rest → Written piece one → Fits out piece
+    → length (grown out piece) ≤ limit → (found ≡ Some (at + length one)) × (new ≡ grown out piece)
+
+after : (code one rest : List ℕ) (at : ℕ) → drop at code ≡ one ++ rest → drop (at + length one) code ≡ rest
+after code one rest at is = sym (drop-drop (length one) at code) ∙ ap (drop (length one)) is ∙ all_dropped one rest
+
+pub read_more : (code : List ℕ) (limit : ℕ) (out new : List ℕ) (at next : ℕ) → Read code limit out at
+    → next ≤ length code → length new ≤ limit
+    → (piece : Piece) (one : List ℕ) → drop at code ≡ one ++ drop next code → Written piece one → Fits out piece → new ≡ grown out piece
+    → at < length code → Next code limit out at (Some next) new → Read code limit new next
+read_more code limit out new at next (_, _, right, complete) inside small piece one is written fits new_is less only =
+  (inside, small,
+    (λ pieces all it. right (piece ∷ pieces) all (one, drop next code, is, written, fits, subst (λ l. Unpacks l pieces (drop next code) all) new_is it)),
+    λ all packs short. let (pieces, it) = complete all packs short in go pieces all short it)
+  where
+    go : (pieces : List Piece) (all : List ℕ) → length all ≤ limit → Unpacks out pieces (drop at code) all → (pieces : List Piece) × Unpacks new pieces (drop next code) all
+    go [] all short (none, _) = absurd (let e = ap length none in let f = length_drop at code in omega only (e, f, less))
+    go (piece ∷ pieces) all short (one, rest, is, written, fits, more) =
+      let (found, made) = only piece one rest is written fits (let g = grows (grown out piece) pieces rest all more in omega only (g, short)) in
+      let place : next ≡ at + length one = same next (at + length one) found in
+      (pieces, subst (λ l. Unpacks l pieces (drop next code) all) (sym made)
+        (subst (λ r. Unpacks (grown out piece) pieces r all) (sym (ap (λ n. drop n code) place ∙ after code one rest at is)) more))
+      where
+        same : (a b : ℕ) → Some a ≡ Some b → a ≡ b
+        same a b e = grind only (e)
+
+pub read_stops : (code : List ℕ) (limit : ℕ) (out new : List ℕ) (at : ℕ) → Read code limit out at → at < length code
+    → Next code limit out at None new → (all : List ℕ) → Packs code all → length all ≤ limit → ⊥
+read_stops code limit out new at (_, _, _, complete) less only all packs short =
+  let (pieces, it) = complete all packs short in go pieces it
+  where
+    go : (pieces : List Piece) → Unpacks out pieces (drop at code) all → ⊥
+    go [] (none, _) = let e = ap length none in let f = length_drop at code in omega only (e, f, less)
+    go (piece ∷ pieces) (one, rest, is, written, fits, more) =
+      let (found, _) = only piece one rest is written fits (let g = grows (grown out piece) pieces rest all more in omega only (g, short)) in
+      grind only (found)
+
+pub read_ends : (code : List ℕ) (limit : ℕ) (out : List ℕ) (at : ℕ) → Read code limit out at → length code ≤ at
+    → Packs code out × ((all : List ℕ) → Packs code all → length all ≤ limit → out ≡ all)
+read_ends code limit out at (_, _, right, complete) past =
+  (right [] out (empty, refl), λ all packs short. let (pieces, it) = complete all packs short in go pieces all it)
+  where
+    empty : drop at code ≡ []
+    empty = drop_of_length-le code {i = at} past
+
+    go : (pieces : List Piece) (all : List ℕ) → Unpacks out pieces (drop at code) all → out ≡ all
+    go [] all (_, is) = sym is
+    go (piece ∷ pieces) all (one, rest, is, written, _, _) =
+      absurd (let a = written_some piece one written in let b = ap length (sym empty ∙ is) in let c = length-append one rest in omega only (a, b, c))
+
+-- ---- reading a piece
+
+-- The number that a piece starts with.
+abbrev pub header : Piece → ℕ
+header (fresh bytes) = 2 * length bytes
+header (again distance count) = 2 * count + 1
+
+pub grown_length : (out : List ℕ) (piece : Piece) → length (grown out piece) ≡ length out + header piece / 2
+grown_length out (fresh bytes) = length-append out bytes ∙ omega
+grown_length out (again distance count) = copied_length out distance count ∙ omega
+
+-- What `read` promises of its result.
+abbrev pub Reads : (text : List ℕ) (result : Option (ℕ × ℕ)) → Type 0
+Reads text result = (code rest : List ℕ) (value : ℕ) → Spells code value → value < 2 ^ 64 → text ≡ code ++ rest
+  → result ≡ Some (value, length code)
+
+pub unread : (text : List ℕ) (result : Option (ℕ × ℕ)) → Reads text result → length text < 2 ^ 63 → (piece : Piece) (one rest : List ℕ)
+    → text ≡ one ++ rest → Written piece one → result ≢ None
+unread text result reads small (fresh bytes) one rest is (head, spells, one_is) none =
+  let text_is = is ∙ ap (λ l. l ++ rest) one_is ∙ append_assoc head bytes rest in
+  let a = ap length text_is in let b = length-append head (bytes ++ rest) in let c = length-append bytes rest in
+  let some = reads head (bytes ++ rest) (2 * length bytes) spells (omega (a, b, c, small)) text_is in grind only (some, none)
+unread text result reads small (again distance count) one rest is (head, tail, low, far, spells, spells', one_is) none =
+  let some = reads head (tail ++ rest) (2 * count + 1) spells low (is ∙ ap (λ l. l ++ rest) one_is ∙ append_assoc head tail rest) in grind only (some, none)
+
+-- What a piece is after its first number, `h`, of `used` bytes.
+abbrev pub IsFresh : (left : List ℕ) (h used : ℕ) (piece : Piece) (one rest : List ℕ) → Type 0
+IsFresh left h used piece one rest =
+  (bytes : List ℕ) × (piece ≡ fresh bytes) × (h ≡ 2 * length bytes) × (length one ≡ used + length bytes) × (left ≡ bytes ++ rest)
+
+abbrev pub IsAgain : (left : List ℕ) (h used : ℕ) (piece : Piece) (one rest : List ℕ) → Type 0
+IsAgain left h used piece one rest =
+  (distance : ℕ) × (count : ℕ) × (tail : List ℕ) × (piece ≡ again distance count) × (h ≡ 2 * count + 1) × (length one ≡ used + length tail)
+  × Spells tail distance × (distance < 2 ^ 64) × (left ≡ tail ++ rest)
+
+pub viewed : (text : List ℕ) (result : Option (ℕ × ℕ)) (h used : ℕ) → Reads text result → result ≡ Some (h, used) → length text < 2 ^ 63
+    → (piece : Piece) (one rest : List ℕ) → text ≡ one ++ rest → Written piece one
+    → (h ≡ header piece) × (IsFresh (drop used text) h used piece one rest ⊎ IsAgain (drop used text) h used piece one rest)
+viewed text result h used reads found small (fresh bytes) one rest is (head, spells, one_is) =
+  let text_is = is ∙ ap (λ l. l ++ rest) one_is ∙ append_assoc head bytes rest in
+  let a = ap length text_is in let b = length-append head (bytes ++ rest) in let c = length-append bytes rest in
+  let some = reads head (bytes ++ rest) (2 * length bytes) spells (omega (a, b, c, small)) text_is in
+  let same : (h ≡ 2 * length bytes) × (used ≡ length head) = grind only (some, found) in
+  (same.0, inl (bytes, refl, same.0, ap length one_is ∙ length-append head bytes ∙ omega only (same.1),
+    ap (λ n. drop n text) same.1 ∙ ap (drop (length head)) text_is ∙ all_dropped head (bytes ++ rest)))
+viewed text result h used reads found small (again distance count) one rest is (head, tail, low, far, spells, spells', one_is) =
+  let text_is = is ∙ ap (λ l. l ++ rest) one_is ∙ append_assoc head tail rest in
+  let some = reads head (tail ++ rest) (2 * count + 1) spells low text_is in
+  let same : (h ≡ 2 * count + 1) × (used ≡ length head) = grind only (some, found) in
+  (same.0, inr (distance, count, tail, refl, same.0, ap length one_is ∙ length-append head tail ∙ omega only (same.1), spells', far,
+    ap (λ n. drop n text) same.1 ∙ ap (drop (length head)) text_is ∙ all_dropped head (tail ++ rest)))
+
+-- A piece of new bytes that is there, and a copy.
+pub fresh_here : (code : List ℕ) (at used count : ℕ) → at ≤ length code → Spells (take used (drop at code)) (2 * count) → used ≤ length (drop at code)
+    → at + used + count ≤ length code
+    → (drop at code ≡ (take used (drop at code) ++ take count (drop (at + used) code)) ++ drop (at + used + count) code)
+      × Written (fresh (take count (drop (at + used) code))) (take used (drop at code) ++ take count (drop (at + used) code))
+fresh_here code at used count inside spells fits room =
+  let bytes = take count (drop (at + used) code) in
+  let size : length bytes ≡ count = length-take count (drop (at + used) code) ∙ (let e = length_drop (at + used) code in omega only (e, room)) in
+  (sym (take-append-drop used (drop at code)) ∙ ap (λ l. take used (drop at code) ++ l)
+      (drop-drop used at code ∙ sym (take-append-drop count (drop (at + used) code)) ∙ ap (λ l. bytes ++ l) (drop-drop count (at + used) code))
+      ∙ sym (append_assoc (take used (drop at code)) bytes (drop (at + used + count) code)),
+    (take used (drop at code), subst (λ n. Spells (take used (drop at code)) (2 * n)) (sym size) spells, refl))
+
+pub again_here : (code : List ℕ) (at used more : ℕ) (distance count : ℕ) → 2 * count + 1 < 2 ^ 64 → distance < 2 ^ 64
+    → Spells (take used (drop at code)) (2 * count + 1) → Spells (take more (drop (at + used) code)) distance
+    → (drop at code ≡ (take used (drop at code) ++ take more (drop (at + used) code)) ++ drop (at + used + more) code)
+      × Written (again distance count) (take used (drop at code) ++ take more (drop (at + used) code))
+again_here code at used more distance count low far spells spells' =
+  let tail = take more (drop (at + used) code) in
+  (sym (take-append-drop used (drop at code)) ∙ ap (λ l. take used (drop at code) ++ l)
+      (drop-drop used at code ∙ sym (take-append-drop more (drop (at + used) code)) ∙ ap (λ l. tail ++ l) (drop-drop more (at + used) code))
+      ∙ sym (append_assoc (take used (drop at code)) tail (drop (at + used + more) code)),
+    (take used (drop at code), tail, low, far, spells, spells', refl))
+
+pub between_is : {A : Type 0} (list : List A) (start n : ℕ) → drop start (take (start + n) list) ≡ take n (drop start list)
+between_is list zero n = ap (λ n. take n list) {x = 0 + n} {y = n} omega
+between_is {A = A} [] (suc start) n = ap (drop (suc start)) (nothing (suc start + n)) ∙ sym (nothing n)
+  where
+    nothing : (n : ℕ) → take {A = A} n [] ≡ []
+    nothing zero = refl
+    nothing (suc n) = refl
+between_is (x ∷ list) (suc start) n =
+  ap (λ n. drop (suc start) (take n (x ∷ list))) {x = suc start + n} {y = suc (start + n)} omega ∙ between_is list start n

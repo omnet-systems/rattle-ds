@@ -1,6 +1,6 @@
 # Catalog
 
-92 modules with 444 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+93 modules with 446 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -117,6 +117,7 @@
 | [`adler32`](src/adler32.rt) | The Adler-32 checksum of zlib streams, to notice bytes that were damaged by accident. | `adler32`, `extend` |
 | [`run_length`](src/run_length.rt) | Run-length encoding: a list as its runs of equal items, each with its length. | `encode`, `decode` |
 | [`huffman`](src/huffman.rt) | Huffman codes: words of bits for symbols, short for the frequent ones, to make data smaller. | `new`, `len`, `is_empty`, `word`, `encode`, `decode` |
+| [`lz77`](src/lz77.rt) | Compression by pointing back at what came before (LZ77), the idea behind gzip, LZ4 and Zstandard. | `compress`, `decompress` |
 | [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter`, `count_min` and `hyper_log_log`. | `hash_number`, `hash_bytes`, `place` |
 
 ## Numbers

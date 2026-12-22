@@ -1,0 +1,172 @@
+//! Compression by pointing back at what came before (LZ77), the idea behind gzip, LZ4 and Zstandard. For text,
+//! JSON, HTML and logs, where the same pieces come up again and again.
+//!
+//! Compressing takes time proportional to the length of the data, and to clear a table of 4096 numbers. Decompressing
+//! takes time proportional to the length of the code and of what comes out. The format is this library's own: it
+//! isn't that of gzip or LZ4. It is described in `specs/Lz77.antt`.
+//!
+//! ```text
+//! let code = compress(b"abcabcabcabcabcabc");     // 6 bytes
+//! decompress(&code, 1000)                         // Some(b"abcabcabcabcabcabc")
+//! decompress(&code, 10)                           // None: more than 10 bytes come out
+//! ```
+
+use crate::varint::{read, write};
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Lz77 use Fits, Packs, Piece, Written, again, copied, fresh, grown };
+ghost { from native.List use drop, get_elem? as item_at, take };
+
+/// A code of the data, which is shorter if pieces of the data come up again.
+///
+/// Proved: the result is a code of the data, so `decompress` gives the data back. How short it is isn't proved.
+pub fn compress(bytes: &[u8]) -> Vec<u8>
+    ensures { Packs result bytes.now }
+{
+    let mut out = Vec::new();
+    let mut seen = vec![0usize; 4096];
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() && bytes.len() - i >= 4 {
+        let slot = slot(bytes, i);
+        let before = seen[slot];
+        seen[slot] = i + 1;
+        let count = if before > 0 && before <= i { alike(bytes, before - 1, i) } else { 0 };
+        // A shorter copy wouldn't save anything.
+        if count >= 4 {
+            put_fresh(bytes, start, i, &mut out);
+            put_again(i + 1 - before, count, &mut out);
+            i += count;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    put_fresh(bytes, start, bytes.len(), &mut out);
+    out
+}
+
+/// The data that `code` stands for, if that is at most `limit` bytes. `None` if it is more, or if `code` isn't a code.
+///
+/// Proved: an answer is what the code stands for, and there is one whenever the code stands for at most `limit`
+/// bytes. So a code from a stranger does no harm: nothing else comes out, and never more than `limit` bytes.
+pub fn decompress(code: &[u8], limit: usize) -> Option<Vec<u8>>
+    ensures right { (all : List ℕ) → result ≡ Some all → Packs code.now all × (length all ≤ limit) }
+    ensures complete { (all : List ℕ) → Packs code.now all → length all ≤ limit → result ≡ Some all }
+{
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < code.len() {
+        match take_piece(code, at, limit, &mut out) {
+            None => return None,
+            Some(next) => at = next,
+        }
+    }
+    Some(out)
+}
+
+/// Puts what the piece of code at `at` makes at the end of `out`, and gives where the next piece is.
+fn take_piece(code: &[u8], at: usize, limit: usize, out: &mut Vec<u8>) -> Option<usize>
+    requires inside { at ≤ length code.now }
+    requires small { length out.old ≤ limit }
+    ensures right {
+        (next : ℕ) → result ≡ Some next
+        → (next ≤ length code.now) × (length out.new ≤ limit)
+        × (piece : Piece) × (one : List ℕ) × (drop at code.now ≡ one ++ drop next code.now) × Written piece one
+        × Fits out.old piece × (out.new ≡ grown out.old piece)
+    }
+    ensures complete {
+        (piece : Piece) (one rest : List ℕ) → drop at code.now ≡ one ++ rest → Written piece one → Fits out.old piece
+        → length (grown out.old piece) ≤ limit → (result ≡ Some (at + length one)) × (out.new ≡ grown out.old piece)
+    }
+{
+    let (head, used) = match read(&code[at..]) {
+        None => return None,
+        Some(found) => found,
+    };
+    let count = head / 2;
+    if count > (limit - out.len()) as u64 {
+        return None;
+    }
+    let count = count as usize;
+    let from = at + used;
+    if head % 2 == 0 {
+        if count > code.len() - from {
+            return None;
+        }
+        out.extend_from_slice(&code[from..from + count]);
+        return Some(from + count);
+    }
+    match read(&code[from..]) {
+        None => None,
+        Some((distance, more)) => {
+            if distance == 0 || distance > out.len() as u64 {
+                return None;
+            }
+            repeat(out, distance as usize, count);
+            Some(from + more)
+        }
+    }
+}
+
+/// Copies `count` bytes that start `distance` places before the end to the end.
+fn repeat(out: &mut Vec<u8>, distance: usize, count: usize)
+    requires some { 1 ≤ distance }
+    requires inside { distance ≤ length out.old }
+    ensures { out.new ≡ copied out.old distance count }
+{
+    let mut left = count;
+    while left > 0 {
+        let from = out.len() - distance;
+        let size = if left < distance { left } else { distance };
+        out.extend_from_within(from..from + size);
+        left -= size;
+    }
+}
+
+/// Writes the bytes from `start` to `end` as new ones. Nothing if there are none.
+fn put_fresh(bytes: &[u8], start: usize, end: usize, out: &mut Vec<u8>)
+    requires order { start ≤ end }
+    requires inside { end ≤ length bytes.now }
+    ensures {
+        ((start ≡ end) × (out.new ≡ out.old))
+        ⊎ ((one : List ℕ) × (out.new ≡ out.old ++ one) × Written (fresh (take (end - start) (drop start bytes.now))) one)
+    }
+{
+    if start < end {
+        write((end - start) as u64 * 2, out);
+        out.extend_from_slice(&bytes[start..end]);
+    }
+}
+
+/// Writes a copy.
+fn put_again(distance: usize, count: usize, out: &mut Vec<u8>)
+    requires small { 2 * count + 1 < 2 ^ 64 }
+    ensures { (one : List ℕ) × (out.new ≡ out.old ++ one) × Written (again distance count) one }
+{
+    write(count as u64 * 2 + 1, out);
+    write(distance as u64, out);
+}
+
+/// The place in the table for the four bytes at `i`.
+fn slot(bytes: &[u8], i: usize) -> usize
+    requires inside { i + 4 ≤ length bytes.now }
+    ensures { result < 4096 }
+{
+    let four = bytes[i] as u32 | (bytes[i + 1] as u32) << 8 | (bytes[i + 2] as u32) << 16 | (bytes[i + 3] as u32) << 24;
+    (four.wrapping_mul(2_654_435_761) >> 20) as usize % 4096
+}
+
+/// How many bytes from `a` on are the same as those from `b` on.
+fn alike(bytes: &[u8], a: usize, b: usize) -> usize
+    requires order { a < b }
+    requires inside { b ≤ length bytes.now }
+    ensures inside { b + result ≤ length bytes.now }
+    ensures same { (k : ℕ) → k < result → item_at bytes.now (a + k) ≡ item_at bytes.now (b + k) }
+{
+    let mut count = 0;
+    while count < bytes.len() - b && bytes[a + count] == bytes[b + count] {
+        count += 1;
+    }
+    count
+}

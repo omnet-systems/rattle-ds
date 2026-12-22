@@ -1,0 +1,42 @@
+-- Bytes as pieces that are new and pieces that came before, and the code of such pieces.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], length, ℕ, ⊤, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌^◌
+from Rattle.rattle_ds.specs.Varint use Spells
+from native.List use get_or
+
+-- New bytes, or `count` bytes of which each is the one that is `distance` places before it.
+pub data Piece : Type 0 where
+  fresh : (bytes : List ℕ) → Piece
+  again : (distance count : ℕ) → Piece
+
+-- `out` and `count` more bytes, each the same as the one `distance` places before it. So what is copied may
+-- overlap what the copy makes.
+abbrev pub copied : (out : List ℕ) (distance count : ℕ) → List ℕ
+copied out distance zero = out
+copied out distance (suc count) = copied (out ++ [ get_or out (length out - distance) 0 ]) distance count
+
+abbrev pub grown : (out : List ℕ) → Piece → List ℕ
+grown out (fresh bytes) = out ++ bytes
+grown out (again distance count) = copied out distance count
+
+-- A copy starts inside of what is there.
+abbrev pub Fits : (out : List ℕ) → Piece → Type 0
+Fits out (fresh _) = ⊤
+Fits out (again distance _) = (1 ≤ distance) × (distance ≤ length out)
+
+-- New bytes are written as twice their number, then themselves. A copy is written as twice the number of its bytes
+-- and 1, then the distance. Numbers are in the code of the varint module.
+abbrev pub Written : Piece → (code : List ℕ) → Type 0
+Written (fresh bytes) code = (head : List ℕ) × Spells head (2 * length bytes) × (code ≡ head ++ bytes)
+Written (again distance count) code =
+  (head : List ℕ) × (tail : List ℕ) × (2 * count + 1 < 2 ^ 64) × (distance < 2 ^ 64) × Spells head (2 * count + 1) × Spells tail distance × (code ≡ head ++ tail)
+
+-- After `out`, `code` is these pieces, and they make `all` of it.
+abbrev pub Unpacks : (out : List ℕ) (pieces : List Piece) (code all : List ℕ) → Type 0
+Unpacks out [] code all = (code ≡ []) × (all ≡ out)
+Unpacks out (piece ∷ pieces) code all =
+  (one : List ℕ) × (rest : List ℕ) × (code ≡ one ++ rest) × Written piece one × Fits out piece × Unpacks (grown out piece) pieces rest all
+
+-- `code` stands for the bytes `all`.
+abbrev pub Packs : (code all : List ℕ) → Type 0
+Packs code all = (pieces : List Piece) × Unpacks [] pieces code all

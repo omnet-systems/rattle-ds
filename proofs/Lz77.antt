@@ -1,0 +1,282 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Lz77 ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, length, refl, ℕ, ⊤, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌%◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌^◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use with_exact_clones
+from Rattle.rattle_ds.crate.proofs.HuffmanReadLaws use all_dropped, all_taken
+from Rattle.rattle_ds.crate.proofs.Lz77Laws use
+    Begun, IsAgain, IsFresh, Next, Read, Reads, again_here, begins, between_is, begun_all, begun_fresh, begun_more, copied_alike, copied_length, copied_piece, fresh_here, grown_length,
+    header, length_drop, read_ends, read_more, read_starts, read_stops, unread, viewed, written_some
+from Rattle.rattle_ds.specs.Lz77 use Fits, Packs, Piece, Written, again, copied, fresh, grown
+from Rattle.core.specs.Sequences.Slice.Bound use end_index, first_index
+from Rattle.core.specs.Traits.Clone use Appends
+from Rattle.rattle_ds.specs.Varint use Spells
+from native.List use drop, drop-drop, length-append, length-set, length-replicate, length-take, take
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+cut : (list : List ℕ) (start end : ℕ) → start ≤ end → drop start (take end list) ≡ take (end - start) (drop start list)
+cut list start end order = ap (λ e. drop start (take e list)) {x = end} {y = start + (end - start)} (omega (order)) ∙ between_is list start (end - start)
+
+-- ---- compress
+
+pub lz77-compress-loop-i-init {𝓁} : needs.lz77-compress-loop-i-init-goal {𝓁}
+lz77-compress-loop-i-init known =
+  (known.vec!from_zero-seen.ensures.len, omega, omega, subst (Begun known.args.bytes.now 0) (sym known.new-out.ensures.value) (begins known.args.bytes.now))
+
+pub lz77-compress-loop-i-preserved {𝓁} : needs.lz77-compress-loop-i-preserved-goal {𝓁}
+lz77-compress-loop-i-preserved known =
+  let bytes = known.args.bytes.now in let start = known.loop-i.start in let i = known.loop-i.i in let out = known.loop-i.out in
+  let (seen, order, inside, begun) = known.loop-i.invariant in
+  let seen' : length known.borrow-deref_mut.new ≡ 4096 =
+    sym (ap length known.deref_mut.ensures.after) ∙ known.deref_mut.range-last_length ∙ ap length known.deref_mut.ensures.before ∙ seen in
+  elim known.if-count-ge4.branch [
+      inl b ↦
+        let count = known.after-if-before-gt0.count in let before = known.element-value.value in
+        let after = begun_fresh bytes start i out b.borrow-put_fresh.new order b.put_fresh.ensures.value begun in
+        let (one, is, written) = b.put_again.ensures.value in
+        let near : (0 < before) × (before ≤ i) × (i + count ≤ length bytes) × (copied (take i bytes) (i + 1 - before) count ≡ take (i + count) bytes) =
+          elim known.after-if-before-gt0.branch [
+              inl c ↦
+                let end : i + count ≤ length bytes = omega (c.count-is, c.alike-count.ensures.inside) in
+                (c.if-before-gt0.is, c.if-before-i.is, end,
+                  copied_alike bytes (before - 1) i (i + 1 - before) count (omega (c.if-before-gt0.is, c.if-before-i.is)) (omega (c.if-before-i.is)) end
+                    (λ k less. c.alike-count.ensures.same k (omega (less, c.count-is))))
+            | inr c ↦ absurd (omega (c.count-is, b.if-count-ge4.is)) ] in
+        let size : length (take i bytes) ≡ i = length-take i bytes ∙ omega (inside) in
+        let done = begun_more bytes i (i + count) b.borrow-put_fresh.new one (again (i + 1 - before) count) after written
+          (omega (near.1), omega (near.0, size)) near.3 in
+        (seen', omega (b.start-is, b.i-is), omega (b.i-is, b.i.is, near.2),
+          subst (λ n. Begun bytes n known.if-count-ge4.out) (sym (b.start-is ∙ b.i.is)) (subst (Begun bytes (i + count)) (sym (b.out-is ∙ is)) done))
+    | inr b ↦ (seen', omega (b.start-is, b.i-is, b.i.is, order), omega (b.i-is, b.i.is, known.if-i-len.is, known.len.ensures.value),
+          subst (λ n. Begun bytes n known.if-count-ge4.out) (sym b.start-is) (subst (Begun bytes start) (sym b.out-is) begun)) ]
+
+pub lz77-compress-returns {𝓁} : needs.lz77-compress-returns-goal {𝓁}
+lz77-compress-returns known =
+  let bytes = known.args.bytes.now in let size = known.len-2.ensures.value in
+  let (seen, order, inside, begun) = known.loop-i.invariant in
+  begun_all bytes known.borrow-put_fresh-2.new known.len-2.result (omega (size))
+    (begun_fresh bytes known.loop-i.start known.len-2.result known.loop-i.out known.borrow-put_fresh-2.new (omega (size, order, inside)) known.put_fresh-2.ensures.value begun)
+
+pub lz77-put_fresh-returns {𝓁} : needs.lz77-put_fresh-returns-goal {𝓁}
+lz77-put_fresh-returns known =
+  let start = known.args.start in let end = known.args.end in let bytes = known.args.bytes.now in
+  let part = take (end - start) (drop start bytes) in
+  elim known.if-start-end.branch [
+      inl b ↦
+        let (head, is, spells) = b.write.ensures.value in
+        let size : length part ≡ end - start = length-take (end - start) (drop start bytes) ∙ (let e = length_drop start bytes in omega (e, known.requires.inside)) in
+        let put : known.args.out.new ≡ b.borrow-write.new ++ b.index.result.now = grind with_exact_clones in
+        inr (head ++ part, put ∙ ap (λ l. b.borrow-write.new ++ l) (b.index.ensures.value ∙ cut bytes start end known.requires.order) ∙ ap (λ l. l ++ part) is ∙ append_assoc known.args.out.old head part,
+          (head, subst (Spells head) {x = (end - start) * 2} {y = 2 * length part} (omega (size)) spells, refl))
+    | inr b ↦ inl (omega (b.if-start-end.is, known.requires.order), b.end-out) ]
+
+pub lz77-put_again-returns {𝓁} : needs.lz77-put_again-returns-goal {𝓁}
+lz77-put_again-returns known =
+  let (head, is, spells) = known.write.ensures.value in let (tail, is', spells') = known.write-2.ensures.value in
+  (head ++ tail, is' ∙ ap (λ l. l ++ tail) is ∙ append_assoc known.args.out.old head tail,
+    (head, tail, known.requires.small, omega (known.ranges.distance), subst (Spells head) {x = known.args.count * 2 + 1} {y = 2 * known.args.count + 1} omega spells, spells', refl))
+
+-- ---- decompress
+
+pub lz77-decompress-loop-at-preserved {𝓁} : needs.lz77-decompress-loop-at-preserved-goal {𝓁}
+lz77-decompress-loop-at-preserved known =
+  let next = known.in-Some.field-0 in
+  let (inside, small, piece, one, is, written, fits, new) = known.take_piece.ensures.right next known.in-Some.is in
+  read_more known.args.code.now known.args.limit known.loop-at.out known.borrow-take_piece.new known.loop-at.at next known.loop-at.invariant
+    inside small piece one is written fits new (omega (known.loop-at-test.is, known.len.ensures.value))
+    (subst (λ r. Next known.args.code.now known.args.limit known.loop-at.out known.loop-at.at r known.borrow-take_piece.new) known.in-Some.is known.take_piece.ensures.complete)
+
+pub lz77-decompress-loop-at-smaller {𝓁} : needs.lz77-decompress-loop-at-smaller-goal {𝓁}
+lz77-decompress-loop-at-smaller known =
+  let next = known.in-Some.field-0 in let code = known.args.code.now in let at = known.loop-at.at in
+  let (inside, small, piece, one, is, written, fits, new) = known.take_piece.ensures.right next known.in-Some.is in
+  let a = written_some piece one written in let b = ap length is in let c = length-append one (drop next code) in
+  let d = length_drop at code in let e = length_drop next code in
+  omega (a, b, c, d, e, inside, known.loop-at-test.is, known.len.ensures.value)
+
+pub lz77-decompress-returns-in-None-clause-complete {𝓁} : needs.lz77-decompress-returns-in-None-clause-complete-goal {𝓁}
+lz77-decompress-returns-in-None-clause-complete known all packs short =
+  absurd (read_stops known.args.code.now known.args.limit known.loop-at.out known.borrow-take_piece.new known.loop-at.at known.loop-at.invariant
+    (omega (known.loop-at-test.is, known.len.ensures.value))
+    (subst (λ r. Next known.args.code.now known.args.limit known.loop-at.out known.loop-at.at r known.borrow-take_piece.new) known.in-None.is known.take_piece.ensures.complete)
+    all packs short)
+
+pub lz77-decompress-returns-clause-right {𝓁} : needs.lz77-decompress-returns-clause-right-goal {𝓁}
+lz77-decompress-returns-clause-right known all is =
+  let it = read_ends known.args.code.now known.args.limit known.loop-at.out known.loop-at.at known.loop-at.invariant (omega (known.loop-at-test.is, known.len.ensures.value)) in
+  let same : known.loop-at.out ≡ all = grind only (is) in
+  subst (λ all. Packs known.args.code.now all × (length all ≤ known.args.limit)) same (it.0, known.loop-at.invariant.1)
+
+pub lz77-decompress-returns-clause-complete {𝓁} : needs.lz77-decompress-returns-clause-complete-goal {𝓁}
+lz77-decompress-returns-clause-complete known all packs short =
+  let it = read_ends known.args.code.now known.args.limit known.loop-at.out known.loop-at.at known.loop-at.invariant (omega (known.loop-at-test.is, known.len.ensures.value)) in
+  ap Some (it.1 all packs short)
+
+-- ---- repeat
+
+pub lz77-repeat-loop-left-preserved {𝓁} : needs.lz77-repeat-loop-left-preserved-goal {𝓁}
+lz77-repeat-loop-left-preserved known =
+  let out = known.loop-left.out in let distance = known.args.distance in let size = known.if-left-distance.size in let left = known.left.result in
+  let (inside, is) = known.loop-left.invariant in
+  let bounds : (size ≤ distance) × (size ≤ known.loop-left.left) = elim known.if-left-distance.branch [
+      inl b ↦ (omega (b.size-is, b.if-left-distance.is), omega (b.size-is))
+    | inr b ↦ (omega (b.size-is), omega (b.size-is, b.if-left-distance.is)) ] in
+  let put : known.borrow-extend_from_within.new ≡ out ++ take size (drop (length out - distance) out) =
+    (let (first, last, a, b, _, _, pushed) = known.extend_from_within.ensures.value in
+     let exact : known.borrow-extend_from_within.new ≡ out ++ drop known.from.result (take (known.from.result + size) out) =
+       (let clean = subst (λ f. Appends _ out (drop (first_index f) (take (end_index (length out) last) out)) known.borrow-extend_from_within.new) a pushed in
+        let clean' = subst (λ l. Appends _ out (drop known.from.result (take (end_index (length out) l) out)) known.borrow-extend_from_within.new) b clean in
+        grind with_exact_clones) in
+     exact ∙ ap (λ l. out ++ l) (between_is out known.from.result size
+       ∙ ap (λ n. take size (drop n out)) {x = known.from.result} {y = length out - distance} (omega (known.from.is, known.len.ensures.value)))) in
+  (omega (ap length put, length-append out (take size (drop (length out - distance) out)), inside),
+    is ∙ ap (copied out distance) {x = known.loop-left.left} {y = size + left} (omega (known.left.is, bounds)) ∙ copied_piece out distance size left bounds.0 inside
+      ∙ ap (λ l. copied l distance left) (sym put))
+
+-- ---- take_piece
+
+both_of : (one other : ℕ × ℕ) → Some one ≡ Some other → (one.0 ≡ other.0) × (one.1 ≡ other.1)
+both_of one other is = grind only (is)
+
+first_of : (one other : ℕ × ℕ) → Some one ≡ Some other → one.0 ≡ other.0
+first_of one other is = (both_of one other is).0
+
+fresh_put : (out part new code : List ℕ) (from at count : ℕ) → new ≡ out ++ part → part ≡ drop from (take (from + count) code) → from ≡ at
+    → new ≡ out ++ take count (drop at code)
+fresh_put out part new code from at count is cut from_is =
+  is ∙ ap (λ l. out ++ l) (cut ∙ between_is code from count ∙ ap (λ n. take count (drop n code)) from_is)
+
+mod _ (code : List ℕ) (at : ℕ) (text : List ℕ) (is : text ≡ drop at code) (small : length text < 2 ^ 63) (found : Option (ℕ × ℕ)) (reads : Reads text found) where
+  -- There is no piece without a first number.
+  none_here : found ≡ None → (piece : Piece) (one rest : List ℕ) → drop at code ≡ one ++ rest → Written piece one → ⊥
+  none_here none piece one rest here written = unread text found reads small piece one rest (is ∙ here) written none
+
+  view : (h used : ℕ) → found ≡ Some (h, used) → (piece : Piece) (one rest : List ℕ) → drop at code ≡ one ++ rest → Written piece one
+      → (h ≡ header piece) × (IsFresh (drop (at + used) code) h used piece one rest ⊎ IsAgain (drop (at + used) code) h used piece one rest)
+  view h used some piece one rest here written =
+    subst (λ l. (h ≡ header piece) × (IsFresh l h used piece one rest ⊎ IsAgain l h used piece one rest)) (ap (drop used) is ∙ drop-drop used at code)
+      (viewed text found h used reads some small piece one rest (is ∙ here) written)
+
+  spelled : (h used : ℕ) → found ≡ Some (h, used) → elim found [ Some (value, size) ↦ (size ≤ length text) × Spells (take size text) value | None ↦ ⊤ ]
+      → (used ≤ length (drop at code)) × Spells (take used (drop at code)) h
+  spelled h used some right =
+    subst (λ l. (used ≤ length l) × Spells (take used l) h) is
+      (subst (λ r. elim r [ Some (value, size) ↦ (size ≤ length text) × Spells (take size text) value | None ↦ ⊤ ]) some right)
+
+pub lz77-take_piece-returns-in-None-clause-complete {𝓁} : needs.lz77-take_piece-returns-in-None-clause-complete-goal {𝓁}
+lz77-take_piece-returns-in-None-clause-complete known piece one rest here written _ _ =
+  absurd (none_here known.args.code.now known.args.at known.index.result.now known.index.ensures.value (omega (known.index.range-length)) known.read.result known.read.ensures.complete
+    known.in-None.is piece one rest here written)
+
+pub lz77-take_piece-returns-then-count-limit-clause-complete {𝓁} : needs.lz77-take_piece-returns-then-count-limit-clause-complete-goal {𝓁}
+lz77-take_piece-returns-then-count-limit-clause-complete known piece one rest here written _ fits =
+  let (h_is, _) = view known.args.code.now known.args.at known.index.result.now known.index.ensures.value (omega (known.index.range-length)) known.read.result known.read.ensures.complete
+    known.in-Some.field-0.0 known.in-Some.field-0.1 known.in-Some.is piece one rest here written in
+  let size = grown_length known.args.out.old piece in
+  absurd (omega (h_is, size, fits, known.count.is, known.if-count-limit.is, known.len.ensures.value))
+
+pub lz77-take_piece-returns-then-count-len-clause-complete {𝓁} : needs.lz77-take_piece-returns-then-count-len-clause-complete-goal {𝓁}
+lz77-take_piece-returns-then-count-len-clause-complete known piece one rest here written _ _ =
+  let code = known.args.code.now in let at = known.args.at in let h = known.in-Some.field-0.0 in let used = known.in-Some.field-0.1 in
+  let (_, cases) = view code at known.index.result.now known.index.ensures.value (omega (known.index.range-length)) known.read.result known.read.ensures.complete
+    h used known.in-Some.is piece one rest here written in
+  absurd (elim cases [
+      inl (bytes, _, h_is, _, left) ↦
+        let a = ap length left in let b = length-append bytes rest in let c = length_drop (at + used) code in
+        omega (a, b, c, h_is, known.count.is, known.count-2.is, known.if-count-len.is, known.len-then-head-eq0.ensures.value, known.from.is)
+    | inr (distance, count, _, _, h_is, _, _, _, _) ↦ omega (h_is, known.if-head-eq0.is) ])
+
+pub lz77-take_piece-returns-then-head-eq0-clause-right {𝓁} : needs.lz77-take_piece-returns-then-head-eq0-clause-right-goal {𝓁}
+lz77-take_piece-returns-then-head-eq0-clause-right known next is =
+  let code = known.args.code.now in let at = known.args.at in let h = known.in-Some.field-0.0 in let used = known.in-Some.field-0.1 in
+  let out = known.args.out.old in let count = known.count-2.result in
+  let (fits, spells) = spelled code at known.index.result.now known.index.ensures.value (omega (known.index.range-length)) known.read.result known.read.ensures.complete
+    h used known.in-Some.is known.read.ensures.right in
+  let h_is : h ≡ 2 * count = omega (known.count.is, known.count-2.is, known.if-head-eq0.is) in
+  let size = known.len-then-head-eq0.ensures.value in let from = known.from.is in
+  let room : at + used + count ≤ length code = (let e = length_drop at code in omega (size, from, fits, e, known.if-count-len.is)) in
+  let (split, written) = fresh_here code at used count known.requires.inside (subst (Spells (take used (drop at code))) h_is spells) fits room in
+  let part = take count (drop (at + used) code) in
+  let put : known.args.out.new ≡ out ++ part = fresh_put known.args.out.old known.index-then-head-eq0.result.now known.args.out.new code known.from.result (at + used) count
+    (grind with_exact_clones) known.index-then-head-eq0.ensures.value from in
+  let next_is : at + used + count ≡ next = (let e : known.from.result + count ≡ next = grind only (is) in omega (e, from)) in
+  let long = ap length put ∙ length-append out part in let part_long = length-take count (drop (at + used) code) in
+  (omega (next_is, room), omega (long, part_long, known.count-2.is, known.if-count-limit.is, known.len.ensures.value, known.requires.small),
+    fresh part, take used (drop at code) ++ part, subst (λ n. drop at code ≡ (take used (drop at code) ++ part) ++ drop n code) next_is split, written, _, put)
+
+pub lz77-take_piece-returns-then-head-eq0-clause-complete {𝓁} : needs.lz77-take_piece-returns-then-head-eq0-clause-complete-goal {𝓁}
+lz77-take_piece-returns-then-head-eq0-clause-complete known piece one rest here written _ _ =
+  let code = known.args.code.now in let at = known.args.at in let h = known.in-Some.field-0.0 in let used = known.in-Some.field-0.1 in
+  let (_, cases) = view code at known.index.result.now known.index.ensures.value (omega (known.index.range-length)) known.read.result known.read.ensures.complete
+    h used known.in-Some.is piece one rest here written in
+  elim cases [
+      inl (bytes, piece_is, h_is, size, left) ↦
+        let count_is : known.count-2.result ≡ length bytes = omega (h_is, known.count.is, known.count-2.is) in
+        let part : take known.count-2.result (drop (at + used) code) ≡ bytes = ap (λ n. take n (drop (at + used) code)) count_is ∙ ap (take (length bytes)) left ∙ all_taken bytes rest in
+        (ap Some (omega (known.from.is, count_is, size)),
+          fresh_put known.args.out.old known.index-then-head-eq0.result.now known.args.out.new code known.from.result (at + used) known.count-2.result
+            (grind with_exact_clones) known.index-then-head-eq0.ensures.value known.from.is ∙ ap (λ l. known.args.out.old ++ l) part
+            ∙ ap (grown known.args.out.old) (sym piece_is))
+    | inr (distance, count, _, _, h_is, _, _, _, _) ↦ absurd (omega (h_is, known.if-head-eq0.is)) ]
+
+pub lz77-take_piece-returns-then-distance-len-clause-complete {𝓁} : needs.lz77-take_piece-returns-then-distance-len-clause-complete-goal {𝓁}
+lz77-take_piece-returns-then-distance-len-clause-complete known piece one rest here written fits _ =
+  let code = known.args.code.now in let at = known.args.at in let h = known.in-Some.field-0.0 in let used = known.in-Some.field-0.1 in
+  let (_, cases) = view code at known.index.result.now known.index.ensures.value (omega (known.index.range-length)) known.read.result known.read.ensures.complete
+    h used known.in-Some.is piece one rest here written in
+  absurd (elim cases [
+      inl (bytes, _, h_is, _, _) ↦ omega (h_is, known.if-head-eq0.is)
+    | inr (distance, count, tail, piece_is, h_is, _, spells, far, left) ↦
+        let some = known.read-2.ensures.complete tail rest distance spells far
+          (known.index-2.ensures.value ∙ ap (λ n. drop n code) {x = known.from.result} {y = at + used} known.from.is ∙ left) in
+        let d_is : known.in-Some-read.field-0.0 ≡ distance = first_of (known.in-Some-read.field-0) (distance, length tail) (sym known.in-Some-read.is ∙ some) in
+        let inside = subst (Fits known.args.out.old) piece_is fits in
+        elim known.after-if-distance-eq0-in-Some.branch [
+            inl b ↦ omega (b.if-distance-eq0.is, d_is, inside)
+          | inr b ↦ omega (b.if-distance-len.is, b.len-else-distance-eq0.ensures.value, d_is, inside) ] ])
+
+pub lz77-take_piece-returns-clause-right {𝓁} : needs.lz77-take_piece-returns-clause-right-goal {𝓁}
+lz77-take_piece-returns-clause-right known next is =
+  let code = known.args.code.now in let at = known.args.at in let h = known.in-Some.field-0.0 in let used = known.in-Some.field-0.1 in
+  let out = known.args.out.old in let count = known.count-2.result in
+  let (fits, spells) = spelled code at known.index.result.now known.index.ensures.value (omega (known.index.range-length)) known.read.result known.read.ensures.complete
+    h used known.in-Some.is known.read.ensures.right in
+  let h_is : h ≡ 2 * count + 1 = omega (known.count.is, known.count-2.is, known.if-head-eq0.is) in
+  elim known.match-read-2.branch [
+      inl b ↦ absurd (let e = b.value-is in grind only (e, is))
+    | inr b ↦
+        let distance = b.in-Some-read.field-0.0 in let more = b.in-Some-read.field-0.1 in
+        let there : known.index-2.result.now ≡ drop (at + used) code = known.index-2.ensures.value ∙ ap (λ n. drop n code) known.from.is in
+        let right = subst (λ r. elim r [ Some (value, size) ↦ (size ≤ length known.index-2.result.now) × Spells (take size known.index-2.result.now) value | None ↦ ⊤ ]) b.in-Some-read.is known.read-2.ensures.right in
+        let (fits', spells') = subst (λ l. (more ≤ length l) × Spells (take more l) distance) there right in
+        let far : distance < 2 ^ 64 = omega (b.if-distance-len.is, b.len-else-distance-eq0.range) in
+        let low : 2 * count + 1 < 2 ^ 64 = omega (h_is, known.count.is, known.count.range) in
+        let (split, written) = again_here code at used more distance count low far (subst (Spells (take used (drop at code))) h_is spells) spells' in
+        let next_is : at + used + more ≡ next = (let e : known.from.result + more ≡ next = (let f = b.value-is in grind only (f, is)) in omega (e, known.from.is)) in
+        let long = ap length b.repeat.ensures.value ∙ copied_length out distance count in
+        let e = length_drop (at + used) code in let f = length_drop at code in
+        (omega (next_is, e, f, fits, fits', known.requires.inside), omega (long, known.count-2.is, known.if-count-limit.is, known.len.ensures.value, known.requires.small),
+          again distance count, take used (drop at code) ++ take more (drop (at + used) code),
+          subst (λ n. drop at code ≡ (take used (drop at code) ++ take more (drop (at + used) code)) ++ drop n code) next_is split, written,
+          (omega (b.if-distance-eq0.is), omega (b.if-distance-len.is, b.len-else-distance-eq0.ensures.value)), b.repeat.ensures.value) ]
+
+pub lz77-take_piece-returns-clause-complete {𝓁} : needs.lz77-take_piece-returns-clause-complete-goal {𝓁}
+lz77-take_piece-returns-clause-complete known piece one rest here written fits _ =
+  let code = known.args.code.now in let at = known.args.at in let h = known.in-Some.field-0.0 in let used = known.in-Some.field-0.1 in
+  let (_, cases) = view code at known.index.result.now known.index.ensures.value (omega (known.index.range-length)) known.read.result known.read.ensures.complete
+    h used known.in-Some.is piece one rest here written in
+  elim cases [
+      inl (bytes, _, h_is, _, _) ↦ absurd (omega (h_is, known.if-head-eq0.is))
+    | inr (distance, count, tail, piece_is, h_is, size, spells, far, left) ↦
+        let some = known.read-2.ensures.complete tail rest distance spells far
+          (known.index-2.ensures.value ∙ ap (λ n. drop n code) {x = known.from.result} {y = at + used} known.from.is ∙ left) in
+        let count_is : known.count-2.result ≡ count = omega (h_is, known.count.is, known.count-2.is) in
+        elim known.match-read-2.branch [
+            inl b ↦ absurd (let e = b.in-None-read.is in grind only (e, some))
+          | inr b ↦
+              let same : (b.in-Some-read.field-0.0 ≡ distance) × (b.in-Some-read.field-0.1 ≡ length tail) = both_of b.in-Some-read.field-0 (distance, length tail) (sym b.in-Some-read.is ∙ some) in
+              (b.value-is ∙ ap Some (omega (known.from.is, same.1, size)),
+                b.repeat.ensures.value ∙ ap (λ d. copied known.args.out.old d known.count-2.result) same.0 ∙ ap (copied known.args.out.old distance) count_is
+                  ∙ ap (grown known.args.out.old) (sym piece_is)) ] ]
