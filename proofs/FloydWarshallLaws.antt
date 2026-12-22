@@ -1,0 +1,148 @@
+-- Costs over paths that go through more and more nodes.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, min, refl, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, has_some, same_or_not
+from Rattle.rattle_ds.crate.proofs.GraphPaths use at_copies, joined
+from Rattle.rattle_ds.specs.FloydWarshall use Capped, Inner, Nearing, RowOf
+from Rattle.rattle_ds.specs.Graph use Closed, Joins, Leads, Net, cost
+from native.List use get_elem?, length-replicate, length-set, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub cost_joined : (p q : List (ℕ × ℕ)) → cost (p ++ q) ≡ cost p + cost q
+cost_joined [] q = omega
+cost_joined (arc ∷ rest) q = omega (cost_joined rest q)
+
+inner_cons : (k : ℕ) (arc : ℕ × ℕ) (rest : List (ℕ × ℕ)) → arc.0 < k → Inner k rest → Inner k (arc ∷ rest)
+inner_cons k arc [] lt it = tt
+inner_cons k arc (next ∷ rest) lt it = (lt, it)
+
+-- A path through nodes up to `k` avoids `k`, or it falls into a part that leads there and one that leads on.
+mod _ (net : Net) (k : ℕ) where
+  abbrev Halves : (u v total : ℕ) → Type 0
+  Halves u v total = (p q : List (ℕ × ℕ)) × Leads net u p k × Leads net k q v × Inner k p × Inner k q × (cost p + cost q ≤ total)
+
+  halves : (u : ℕ) (path : List (ℕ × ℕ)) (v : ℕ) → Leads net u path v → Inner (k + 1) path → Inner k path ⊎ Halves u v (cost path)
+  halves u [] v is _ = inl tt
+  halves u (arc ∷ []) v leads _ = inl tt
+  halves u (arc ∷ next ∷ rest) v (one, more) (lt, inner) =
+    elim (halves arc.0 (next ∷ rest) v more inner) [
+        inl all ↦ elim (same_or_not arc.0 k) [
+            inr other ↦ inl (inner_cons k arc (next ∷ rest) (omega only (lt, other)) all)
+          | inl is ↦ inr ([ arc ], next ∷ rest, (one, is), subst (λ x. Leads net x (next ∷ rest) v) is more, tt, all, omega)
+          ]
+      | inr parts ↦ let (p, q, to, from, p_in, q_in, le) = parts in elim (same_or_not arc.0 k) [
+            inr other ↦ inr (arc ∷ p, q, (one, to), from, inner_cons k arc p (omega only (lt, other)) p_in, q_in, omega (le))
+          | inl is ↦ inr ([ arc ], q, (one, is), from, tt, q_in, omega (le))
+          ]
+      ]
+
+-- In a graph every path is inside.
+pub inner_all : (net : Net) → Closed net → (u : ℕ) (path : List (ℕ × ℕ)) (v : ℕ) → Leads net u path v → Inner net.size path
+inner_all net closed u [] v _ = tt
+inner_all net closed u (arc ∷ []) v _ = tt
+inner_all net closed u (arc ∷ next ∷ rest) v (one, more) = let (i, at) = one in
+  (closed.inside u i arc at, inner_all net closed arc.0 (next ∷ rest) v more)
+
+mod _ (limit : ℕ) (net : Net) where
+  pub row_next : (k u via : ℕ) (row row' through : List ℕ) → k < net.size → RowOf limit net k u row → RowOf limit net k k through
+      → get_elem? row k ≡ Some via → length row' ≡ length row
+      → ((v a b : ℕ) → get_elem? row v ≡ Some a → get_elem? through v ≡ Some b → get_elem? row' v ≡ Some (min a (min (via + b) limit)))
+      → RowOf limit net (k + 1) u row'
+  row_next k u via row row' through small it over at_k long is = record {
+    wide = long ∙ it.wide;
+    most = λ v c at. let (a, b, at_a, at_b, c_is) = was v c at in omega (c_is, it.most v a at_a);
+    real = λ v c at lt. let (a, b, at_a, at_b, c_is) = was v c at in
+      let cases : (c ≡ a) ⊎ (c ≡ via + b) = omega in elim cases [
+          inl e ↦ let (path, leads, sum) = it.real v a at_a (omega only (e, lt)) in (path, leads, sum ∙ sym e)
+        | inr e ↦ let (p, one, p_sum) = it.real k via at_k (omega only (e, lt)) in let (q, two, q_sum) = over.real v b at_b (omega only (e, lt)) in
+            (p ++ q, joined net u p k q v one two, omega (cost_joined p q, p_sum, q_sum, e))
+        ];
+    least = λ v c at path leads inner. let (a, b, at_a, at_b, c_is) = was v c at in elim (halves net k u path v leads inner) [
+        inl all ↦ omega (c_is, it.least v a at_a path leads all)
+      | inr parts ↦ let (p, q, to, from, p_in, q_in, le) = parts in
+          omega (c_is, it.least k via at_k p to p_in, over.least v b at_b q from q_in, le)
+      ];
+  }
+    where
+      was : (v c : ℕ) → get_elem? row' v ≡ Some c → (a b : ℕ) × (get_elem? row v ≡ Some a) × (get_elem? through v ≡ Some b) × (c ≡ min a (min (via + b) limit))
+      was v c at = let lt = at_bound row' v at in
+        let (a, at_a) = has_some row v (omega (lt, long)) in let (b, at_b) = has_some through v (omega (lt, long, it.wide, over.wide)) in
+        (a, b, at_a, at_b, (let now = is v a b at_a at_b in grind_qf only (now, at)))
+
+  pub capped : (u v c : ℕ) (row : List ℕ) → Closed net → RowOf limit net net.size u row → get_elem? row v ≡ Some c → Capped limit net u v c
+  capped u v c row closed it at = (it.most v c at, (λ path leads. it.least v c at path leads (inner_all net closed u path v leads)), it.real v c at)
+
+  -- ---- Single arcs
+
+  pub nearing_starts : (u : ℕ) → Nearing limit net u 0 (replicate net.size limit)
+  nearing_starts u = record {
+    wide = length-replicate net.size limit;
+    most = λ v c at. omega (at_copies net.size limit v c at);
+    real = λ v c at lt. absurd (omega (at_copies net.size limit v c at, lt));
+    least = λ i c arc lt. absurd (omega only (lt));
+  }
+
+  mod _ (u upto to weight here : ℕ) (row : List ℕ) (it : Nearing limit net u upto row) (at : get_elem? (net.row u) upto ≡ Some (to, weight))
+      (was : get_elem? row to ≡ Some here) where
+    pub nearing_skip : here ≤ weight → Nearing limit net u (upto + 1) row
+    nearing_skip le = record {
+      wide = it.wide; most = it.most; real = it.real;
+      least = λ i c arc lt there now. elim (same_or_not i upto) [
+          inr other ↦ it.least i c arc (omega only (lt, other)) there now
+        | inl is ↦ let e : arc ≡ (to, weight) = (let d = ap (get_elem? (net.row u)) is in grind_qf only (d, there, at)) in
+            let c_is : c ≡ here = (let d = ap (λ a. get_elem? row a.0) e in grind_qf only (d, now, was)) in
+            omega (c_is, le, ap (λ a. a.1) e)
+        ];
+    }
+
+    pub nearing_take : weight < here → Nearing limit net u (upto + 1) (set row to weight)
+    nearing_take less = record {
+      wide = length-set row to weight ∙ it.wide;
+      most = λ v c now. elim (changes v c now) [ inl old ↦ it.most v c old | inr new ↦ omega (new.1, less, it.most to here was) ];
+      real = λ v c now lt. elim (changes v c now) [
+          inl old ↦ it.real v c old lt
+        | inr new ↦ ([ (to, weight) ], ((upto, at), sym new.0), omega (new.1))
+        ];
+      least = λ i c arc lt there now. elim (same_or_not i upto) [
+          inl is ↦ let e : arc ≡ (to, weight) = (let d = ap (get_elem? (net.row u)) is in grind_qf only (d, there, at)) in
+            let c_is : c ≡ weight = (let d = ap (λ a. get_elem? (set row to weight) a.0) e in grind_qf only (d, now, itself)) in
+            omega (c_is, ap (λ a. a.1) e)
+        | inr other ↦ elim (changes arc.0 c now) [
+              inl old ↦ it.least i c arc (omega only (lt, other)) there old
+            | inr new ↦ omega (new.1, less, it.least i here arc (omega only (lt, other)) there (ap (get_elem? row) new.0 ∙ was))
+            ]
+        ];
+    }
+      where
+        itself : get_elem? (set row to weight) to ≡ Some weight
+        itself = at_set_same row to weight (at_bound row to was)
+        changes : (v c : ℕ) → get_elem? (set row to weight) v ≡ Some c → (get_elem? row v ≡ Some c) ⊎ ((v ≡ to) × (c ≡ weight))
+        changes v c now = elim (same_or_not v to) [
+            inr other ↦ inl (sym (at_set_other row to v weight other) ∙ now)
+          | inl is ↦ inr (is, (let d = ap (get_elem? (set row to weight)) is in grind_qf only (d, now, itself)))
+          ]
+
+  pub nearing_ends : (u upto : ℕ) (row : List ℕ) → u < net.size → Nearing limit net u upto row → length (net.row u) ≤ upto
+      → RowOf limit net 0 u (set row u 0)
+  nearing_ends u upto row small it all = record {
+    wide = length-set row u 0 ∙ it.wide;
+    most = λ v c now. elim (changes v c now) [ inl old ↦ it.most v c old.1 | inr new ↦ omega (new.1) ];
+    real = λ v c now lt. elim (changes v c now) [ inl old ↦ it.real v c old.1 lt | inr new ↦ ([], sym new.0, sym new.1) ];
+    least = λ v c now path leads inner. elim (changes v c now) [
+        inr new ↦ omega (new.1)
+      | inl old ↦ short v c path leads inner old.0 old.1
+      ];
+  }
+    where
+      itself : get_elem? (set row u 0) u ≡ Some 0
+      itself = at_set_same row u 0 (omega (small, it.wide))
+      changes : (v c : ℕ) → get_elem? (set row u 0) v ≡ Some c → ((v ≢ u) × (get_elem? row v ≡ Some c)) ⊎ ((v ≡ u) × (c ≡ 0))
+      changes v c now = elim (same_or_not v u) [
+          inr other ↦ inl (other, sym (at_set_other row u v 0 other) ∙ now)
+        | inl is ↦ inr (is, (let d = ap (get_elem? (set row u 0)) is in grind_qf only (d, now, itself)))
+        ]
+      short : (v c : ℕ) (path : List (ℕ × ℕ)) → Leads net u path v → Inner 0 path → v ≢ u → get_elem? row v ≡ Some c → c ≤ cost path
+      short v c [] is _ other _ = absurd (other (sym is))
+      short v c (arc ∷ []) (one, is) _ _ old = let (i, at) = one in
+        omega (it.least i c arc (omega only (at_bound (net.row u) i at, all)) at (ap (get_elem? row) is ∙ old))
+      short v c (arc ∷ next ∷ rest) _ (lt, _) _ _ = absurd (omega only (lt))

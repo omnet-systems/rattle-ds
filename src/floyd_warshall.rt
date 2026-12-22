@@ -1,0 +1,119 @@
+//! Shortest paths by weight between every two nodes, by the algorithm of Floyd and Warshall.
+//!
+//! ```text
+//! let roads = Graph::from_edges(3, &[(0, 1, 4), (0, 2, 1), (2, 1, 2)]);
+//! all_distances(&roads)          // [[0, 3, 1], [u64::MAX, 0, u64::MAX], [u64::MAX, 2, 0]]
+//! ```
+//!
+//! With `n` nodes it takes time proportional to `n * n * n` and memory for `n * n` numbers. In a graph with few arcs,
+//! `dijkstra::distances` from each node is faster.
+
+use crate::graph::Graph;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.FloydWarshall use Capped, RowOf, Table };
+ghost { from native.List use get_elem? as item_at, replicate };
+
+/// The least cost of a path from `u` to `v`, at row `u` and column `v`. Proved over every path: none costs less, and
+/// some path has that very cost, unless it is `u64::MAX`, which stands for no path of lesser cost. Sums never wrap around.
+pub fn all_distances(graph: &Graph) -> Vec<Vec<u64>>
+    ensures size { length result ≡ graph.now.size }
+    ensures sizes { (u : ℕ) (row : List ℕ) → item_at result u ≡ Some row → length row ≡ graph.now.size }
+    ensures costs {
+        (u v c : ℕ) (row : List ℕ) → item_at result u ≡ Some row → item_at row v ≡ Some c → Capped (2 ^ 64 - 1) graph.now u v c
+    }
+{
+    let size = graph.len();
+    let mut table = Vec::with_capacity(size);
+    for u in 0..size {
+        table.push(direct(graph, u));
+    }
+    for k in 0..size {
+        pass(graph, k, table.as_mut_slice());
+    }
+    table
+}
+
+/// What single arcs from `u` cost.
+fn direct(graph: &Graph, u: usize) -> Vec<u64>
+    requires { u < graph.now.size }
+    ensures { RowOf (2 ^ 64 - 1) graph.now 0 u result }
+{
+    let mut row = filled(graph.len(), u64::MAX);
+    lower(graph, u, row.as_mut_slice());
+    row
+}
+
+/// `count` times `value`.
+fn filled(count: usize, value: u64) -> Vec<u64>
+    ensures { result ≡ replicate count value }
+{
+    vec![value; count]
+}
+
+/// Puts the weight of the lightest arc to each node, and nothing for `u` itself.
+fn lower(graph: &Graph, u: usize, row: &mut [u64])
+    requires node { u < graph.now.size }
+    requires row { row.old ≡ replicate graph.now.size (2 ^ 64 - 1) }
+    ensures { RowOf (2 ^ 64 - 1) graph.now 0 u row.new }
+{
+    let _ = graph.len();
+    let arcs = graph.arcs(u);
+    let mut upto = 0;
+    while upto < arcs.len() {
+        let (to, weight) = arcs[upto];
+        upto += 1;
+        if weight >= row[to] {
+            continue;
+        }
+        row[to] = weight;
+    }
+    row[u] = 0;
+}
+
+/// Lets paths go through `k` too.
+fn pass(graph: &Graph, k: usize, table: &mut [Vec<u64>])
+    requires node { k < graph.now.size }
+    requires table { Table (2 ^ 64 - 1) graph.now k table.old }
+    ensures { Table (2 ^ 64 - 1) graph.now (k + 1) table.new }
+{
+    let through = copied(table[k].as_slice());
+    for u in 0..table.len() {
+        let row = table[u].as_mut_slice();
+        let via = row[k];
+        relax(row, via, through.as_slice());
+    }
+}
+
+/// The same numbers again.
+fn copied(row: &[u64]) -> Vec<u64>
+    ensures { result ≡ row.now }
+{
+    row.to_vec()
+}
+
+/// Lowers each number to the sum of `via` and the one of `through`, if that is less.
+fn relax(row: &mut [u64], via: u64, through: &[u64])
+    requires { length through.now ≡ length row.old }
+    ensures size { length row.new ≡ length row.old }
+    ensures least {
+        (v a b : ℕ) → item_at row.old v ≡ Some a → item_at through.now v ≡ Some b
+        → item_at row.new v ≡ Some (min a (min (via + b) (2 ^ 64 - 1)))
+    }
+{
+    for v in 0..row.len() {
+        let other = via.saturating_add(through[v]);
+        let here = row[v];
+        row[v] = lesser(here, other);
+    }
+}
+
+#[inline]
+fn lesser(a: u64, b: u64) -> u64
+    ensures { result ≡ min a b }
+{
+    if b < a {
+        return b;
+    }
+    a
+}

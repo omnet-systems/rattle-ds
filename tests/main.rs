@@ -17,6 +17,7 @@ mod edit_distance;
 mod fenwick;
 mod flat_map;
 mod flat_set;
+mod floyd_warshall;
 mod gap_buffer;
 mod gcd;
 mod graph;
@@ -82,6 +83,7 @@ fn main() {
     support::run("fenwick", &only, fenwick::test);
     support::run("flat_map", &only, flat_map::test);
     support::run("flat_set", &only, flat_set::test);
+    support::run("floyd_warshall", &only, floyd_warshall::test);
     support::run("gap_buffer", &only, gap_buffer::test);
     support::run("gcd", &only, gcd::test);
     support::run("graph", &only, graph::test);

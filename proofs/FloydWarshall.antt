@@ -1,0 +1,115 @@
+from RattleGenerated.Prelude use ThisTarget
+mod FloydWarshall ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use List, Some, [], cond, inl, inr, length, ltb, min, refl, ℕ, ◌%◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌^◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, same_or_not
+from Rattle.rattle_ds.crate.proofs.FloydWarshallLaws use capped, nearing_ends, nearing_skip, nearing_starts, nearing_take, row_next
+from Rattle.rattle_ds.crate.proofs.GraphPaths use next_up
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed
+from Rattle.rattle_ds.specs.FloydWarshall use Nearing, RowOf, Table
+from Rattle.rattle_ds.specs.Graph use Net
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, length-append, length-set, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- relax
+
+pub floyd_warshall-relax-loop-v-preserved {𝓁} : needs.floyd_warshall-relax-loop-v-preserved-goal {𝓁}
+floyd_warshall-relax-loop-v-preserved known =
+  let (long, done, rest) = known.loop-v.invariant in let row = known.loop-v.row in let v = known.loop-v.v in let new = known.lesser-row.result in
+  let next = next_up {t = address_space known.target} v (length known.args.row.old) (omega (known.loop-v-test.is, known.len.ensures.value)) (omega (known.len.ensures.value)) in
+  let small = at_bound row v known.element-row.is in
+  (length-set row v new ∙ long,
+    (λ i a b lt at_a at_b. elim (same_or_not i v) [
+        inr other ↦ at_set_other row v i new other ∙ done i a b (omega only (lt, next, other)) at_a at_b
+      | inl is ↦
+          let a_is : a ≡ known.element-row.value = (let c = ap (get_elem? known.args.row.old) is in let d = rest v omega in let e = known.element-row.is in grind_qf only (c, d, e, at_a)) in
+          let b_is : b ≡ known.element-through.value = (let c = ap (get_elem? known.args.through.now) is in let e = known.element-through.is in grind_qf only (c, e, at_b)) in
+          ap (get_elem? (set row v new)) is ∙ at_set_same row v new small ∙ ap Some
+            (omega (a_is, b_is, known.lesser-row.ensures.value, known.saturating_add-other.ensures.value))
+      ]),
+    (λ i le. at_set_other row v i new (λ is. omega only (is, le, next)) ∙ rest i (omega only (le, next))))
+
+pub floyd_warshall-relax-returns-clause-least {𝓁} : needs.floyd_warshall-relax-returns-clause-least-goal {𝓁}
+floyd_warshall-relax-returns-clause-least known v a b at_a at_b =
+  ap (λ l. get_elem? l v) known.end-row ∙ known.loop-v.invariant.1 v a b
+    (omega (known.loop-v-test.is, known.len.ensures.value, at_bound known.args.row.old v at_a)) at_a at_b
+
+-- ---- lower
+
+pub floyd_warshall-lower-loop-upto-init {𝓁} : needs.floyd_warshall-lower-loop-upto-init-goal {𝓁}
+floyd_warshall-lower-loop-upto-init known = subst (Nearing (2 ^ 64 - 1) known.args.graph.now known.args.u 0) (sym known.requires.row)
+  (nearing_starts (2 ^ 64 - 1) known.args.graph.now known.args.u)
+
+pub floyd_warshall-lower-loop-upto-preserved {𝓁} : needs.floyd_warshall-lower-loop-upto-preserved-goal {𝓁}
+floyd_warshall-lower-loop-upto-preserved known =
+  let net = known.args.graph.now in let u = known.args.u in let upto = known.loop-upto.upto in let arc = known.element-arcs.value in
+  let at = ap (λ r. get_elem? r upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let next : upto + 1 ≡ known.upto.result = omega in
+  subst (λ n. Nearing (2 ^ 64 - 1) net u n known.loop-upto.row) next
+    (nearing_skip (2 ^ 64 - 1) net u upto arc.0 arc.1 known.element-row.value known.loop-upto.row known.loop-upto.invariant at known.element-row.is known.if-weight-row.is)
+
+pub floyd_warshall-lower-loop-upto-preserved-2 {𝓁} : needs.floyd_warshall-lower-loop-upto-preserved-2-goal {𝓁}
+floyd_warshall-lower-loop-upto-preserved-2 known =
+  let net = known.args.graph.now in let u = known.args.u in let upto = known.loop-upto.upto in let arc = known.element-arcs.value in
+  let at = ap (λ r. get_elem? r upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let next : upto + 1 ≡ known.upto.result = omega in
+  subst (λ n. Nearing (2 ^ 64 - 1) net u n (set known.loop-upto.row arc.0 arc.1)) next
+    (nearing_take (2 ^ 64 - 1) net u upto arc.0 arc.1 known.element-row.value known.loop-upto.row known.loop-upto.invariant at known.element-row.is (omega (known.if-weight-row.is)))
+
+pub floyd_warshall-lower-returns {𝓁} : needs.floyd_warshall-lower-returns-goal {𝓁}
+floyd_warshall-lower-returns known = subst (RowOf (2 ^ 64 - 1) known.args.graph.now 0 known.args.u) (sym known.end-row)
+  (nearing_ends (2 ^ 64 - 1) known.args.graph.now known.args.u known.loop-upto.upto known.loop-upto.row known.requires.node known.loop-upto.invariant
+    (omega (known.loop-upto-test.is, ap length known.arcs-arcs.ensures.value, known.len-2.ensures.value)))
+
+-- ---- pass
+
+pub floyd_warshall-pass-loop-u-preserved {𝓁} : needs.floyd_warshall-pass-loop-u-preserved-goal {𝓁}
+floyd_warshall-pass-loop-u-preserved known =
+  let net = known.args.graph.now in let k = known.args.k in let table = known.loop-u.table in let u = known.loop-u.u in
+  let (tall, done, rest) = known.loop-u.invariant in
+  let next = next_up {t = address_space known.target} u net.size (omega (known.loop-u-test.is, known.len.ensures.value, known.requires.table.0)) (omega (known.len.ensures.value, known.requires.table.0)) in
+  let row = known.element-table-2.value in let row' = known.borrow-as_mut_slice.new in
+  let before = known.as_mut_slice-row.ensures.before in
+  let after : row' ≡ known.borrow-relax.new = known.as_mut_slice-row.ensures.after ∙ known.end-row in
+  let was = rest u row omega known.element-table-2.is in
+  let through : known.as_slice-2.result.now ≡ known.element-table.value = known.as_slice-2.ensures.value ∙ known.copied-through.ensures.value ∙ known.as_slice.ensures.value in
+  let over = subst (RowOf (2 ^ 64 - 1) net k k) (sym through) (known.requires.table.1 k known.element-table.value known.element-table.is) in
+  let made = row_next (2 ^ 64 - 1) net k u known.element-row.value row row' known.as_slice-2.result.now known.requires.node was over
+    (ap (λ l. get_elem? l k) (sym before) ∙ known.element-row.is)
+    (ap length after ∙ known.relax.ensures.size ∙ ap length before)
+    (λ v a b at_a at_b. ap (λ l. get_elem? l v) after ∙ known.relax.ensures.least v a b (ap (λ l. get_elem? l v) before ∙ at_a) at_b) in
+  (length-set table u row' ∙ tall,
+    (λ i r lt at. elim (same_or_not i u) [
+        inr other ↦ done i r (omega only (lt, next, other)) (sym (at_set_other table u i row' other) ∙ at)
+      | inl is ↦ let e : r ≡ row' = (let c = ap (get_elem? (set table u row')) is in let d = at_set_same table u row' (at_bound table u known.element-table-2.is) in grind_qf only (c, d, at)) in
+          subst (λ i. RowOf (2 ^ 64 - 1) net (k + 1) i r) (sym is) (subst (RowOf (2 ^ 64 - 1) net (k + 1) u) (sym e) made)
+      ]),
+    (λ i r le at. rest i r (omega only (le, next)) (sym (at_set_other table u i row' (λ is. omega only (is, le, next))) ∙ at)))
+
+pub floyd_warshall-pass-returns {𝓁} : needs.floyd_warshall-pass-returns-goal {𝓁}
+floyd_warshall-pass-returns known =
+  let (tall, done, _) = known.loop-u.invariant in
+  subst (Table (2 ^ 64 - 1) known.args.graph.now (known.args.k + 1)) (sym known.end-table)
+    (tall, (λ u row at. done u row (omega (at_bound known.loop-u.table u at, tall, known.loop-u-test.is, known.len.ensures.value, known.requires.table.0)) at))
+
+-- ---- all_distances
+
+pub floyd_warshall-all_distances-loop-u-preserved {𝓁} : needs.floyd_warshall-all_distances-loop-u-preserved-goal {𝓁}
+floyd_warshall-all_distances-loop-u-preserved known =
+  let (tall, rows) = known.loop-u.invariant in let table = known.loop-u.table in let u = known.loop-u.u in let row = known.direct.result in
+  let next = next_up {t = address_space known.target} u known.len-size.result known.loop-u-test.is omega in
+  (omega (ap length known.push.ensures.value, length-append table [ row ], tall, next),
+    (λ i r at. elim (at_pushed table row i r (subst (λ l. get_elem? l i ≡ Some r) known.push.ensures.value at)) [
+        inl old ↦ rows i r old.1
+      | inr new ↦ subst (λ i. RowOf (2 ^ 64 - 1) known.args.graph.now 0 i r) (sym (new.0 ∙ tall))
+          (subst (RowOf (2 ^ 64 - 1) known.args.graph.now 0 u) (sym new.1) known.direct.ensures.value)
+      ]))
+
+pub floyd_warshall-all_distances-returns-clause-costs {𝓁} : needs.floyd_warshall-all_distances-returns-clause-costs-goal {𝓁}
+floyd_warshall-all_distances-returns-clause-costs known u v c row at_row at =
+  let net = known.args.graph.now in
+  let done : known.loop-k.k ≡ net.size = omega (known.loop-k.is-between, known.loop-k-test.is, known.len-size.ensures.value) in
+  capped (2 ^ 64 - 1) net u v c row known.len-size.ensures.closed
+    (subst (λ k. RowOf (2 ^ 64 - 1) net k u row) done (known.loop-k.invariant.1 u row at_row)) at
