@@ -27,6 +27,7 @@ mod search;
 mod segment_tree;
 mod sieve;
 mod sparse_set;
+mod sparse_table;
 mod union_find;
 mod z_function;
 
@@ -59,6 +60,7 @@ fn main() {
     support::run("segment_tree", &only, segment_tree::test);
     support::run("sieve", &only, sieve::test);
     support::run("sparse_set", &only, sparse_set::test);
+    support::run("sparse_table", &only, sparse_table::test);
     support::run("union_find", &only, union_find::test);
     support::run("z_function", &only, z_function::test);
 }

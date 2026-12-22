@@ -1,0 +1,104 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, refl, Some, None, Option
+from Rattle.rattle_ds.specs.Combine use both, joined
+from Rattle.rattle_ds.specs.SegmentTree use run
+from Rattle.rattle_ds.specs.SparseTable use IsSparse, Rows, window
+from Rattle.rattle_ds.crate.proofs.SegmentTreeLaws use both_none, both_regroup, run_same, run_split
+from native.List use get_elem?, take
+from native.Nat use mul-le-mul_right, one-le-pow, pow-le-pow_right
+from std.Path use ap, sym, ◌∙◌
+
+pub twice : (r : ℕ) → 2 ^ suc r ≡ 2 * 2 ^ r
+twice r = omega
+
+pub positive : (r : ℕ) → 0 < 2 ^ r
+positive r = one-le-pow r 2 omega
+
+-- A power that is at most `n` has a lesser exponent than one that is more.
+pub lower : (a b n : ℕ) → 2 ^ a ≤ n → n < 2 ^ b → a < b
+lower a b n le less = elim (let c : (a < b) ⊎ (b ≤ a) = omega in c) [
+    inl lo ↦ lo
+  | inr hi ↦ absurd (omega only (pow-le-pow_right {n = 2} omega hi, le, less))
+  ]
+
+-- An entry of an earlier row is before the end of the rows.
+pub room : (k rows count i : ℕ) → k < rows → i < count → k * count + i < rows * count
+room k rows count i less inside = omega only (mul-le-mul_right {m = suc k} {n = rows} count less, inside, (let e : suc k * count ≡ k * count + count = omega in e))
+
+mod _ {A : Type 0} {join : A → A → A} (law : (a b c : A) → join (join a b) c ≡ join a (join b c)) where
+  same_twice : ((a : A) → join a a ≡ a) → (a : Option A) → both join a a ≡ a
+  same_twice again None = refl
+  same_twice again (Some a) = ap Some (again a)
+
+  -- Two windows that cover a range give its answer, though they overlap.
+  pub overlap : ((a : A) → join a a ≡ a) → (at : ℕ → Option A) (from n w : ℕ) → w ≤ n → n ≤ 2 * w
+      → both join (run join at from w) (run join at (from + n - w) w) ≡ run join at from n
+  overlap again at from n w le ge =
+    let d = n - w in let m = w - d in
+    let x = run join at from d in let y = run join at (from + d) m in let z = run join at (from + w) d in
+    let a : run join at from w ≡ both join x y = ap (run join at from) (let e : w ≡ d + m = omega in e) ∙ run_split law at from d m in
+    let b : run join at (from + n - w) w ≡ both join y z =
+      ap (λ i. run join at i w) (let e : from + n - w ≡ from + d = omega in e)
+        ∙ ap (run join at (from + d)) (let e : w ≡ m + d = omega in e) ∙ run_split law at (from + d) m d
+        ∙ ap (λ i. both join y (run join at i d)) (let e : from + d + m ≡ from + w = omega in e) in
+    ap (λ p. both join p (run join at (from + n - w) w)) a ∙ ap (both join (both join x y)) b
+      ∙ both_regroup law x y (both join y z)
+      ∙ ap (both join x) (sym (both_regroup law y y z) ∙ ap (λ y. both join y z) (same_twice again y))
+      ∙ sym (both_regroup law x y z)
+      ∙ ap (λ p. both join p z) (sym a)
+      ∙ sym (ap (run join at from) (let e : n ≡ w + d = omega in e) ∙ run_split law at from w d)
+
+  -- A new row whose windows are pairs of windows of the last row.
+  pub deeper : (old new : List A) (count r w : ℕ) → w ≡ 2 ^ r → length old ≡ suc r * count → Rows join old count (suc r)
+      → ((i : ℕ) → i < length old → get_elem? new i ≡ get_elem? old i)
+      → ((i : ℕ) → i + w < count → get_elem? new (length old + i)
+          ≡ both join (get_elem? old (length old - count + i)) (get_elem? old (length old - count + i + w)))
+      → ((i : ℕ) → i < count → count ≤ i + w → get_elem? new (length old + i) ≡ get_elem? old (length old - count + i))
+      → Rows join new count (suc (suc r))
+  deeper old new count r w is size rows keeps pairs ends k i less inside =
+      elim (let c : (k < suc r) ⊎ (k ≡ suc r) = omega in c) [
+        inl lo ↦ keeps (k * count + i) (omega only (room k (suc r) count i lo inside, size)) ∙ rows k i lo inside
+            ∙ same i (window (2 ^ k) count i) (omega only (inside))
+      | inr e ↦
+          ap (λ k. get_elem? new (k * count + i)) e
+            ∙ ap (get_elem? new) (let f : suc r * count + i ≡ length old + i = omega only (size) in f)
+            ∙ top
+            ∙ sym (ap (λ k. run join (get_elem? new) i (window (2 ^ k) count i)) e)
+      ]
+    where
+      start : length old - count ≡ r * count
+      start = omega only (size, (let e : suc r * count ≡ r * count + count = omega in e))
+      whole_row : count ≤ length old
+      whole_row = omega only (size, (let e : suc r * count ≡ r * count + count = omega in e))
+      same : (i n : ℕ) → i + n ≤ count → run join (get_elem? old) i n ≡ run join (get_elem? new) i n
+      same i n fits = run_same (get_elem? old) (get_elem? new) i n (λ j a b. sym (keeps j (omega only (b, fits, whole_row))))
+      last : (i : ℕ) → i < count → get_elem? old (length old - count + i) ≡ run join (get_elem? old) i (window w count i)
+      last i inside = ap (λ s. get_elem? old (s + i)) start ∙ rows r i omega inside
+        ∙ ap (λ w. run join (get_elem? old) i (window w count i)) (sym is)
+      double : 2 ^ suc r ≡ 2 * w
+      double = twice r ∙ ap (λ w. 2 * w) (sym is)
+      top : get_elem? new (length old + i) ≡ run join (get_elem? new) i (window (2 ^ suc r) count i)
+      top = elim (let c : (i + w < count) ⊎ (count ≤ i + w) = omega in c) [
+          inl two ↦
+            let n = window w count (i + w) in
+            pairs i two
+              ∙ ap (both join (get_elem? old (length old - count + i)))
+                  (ap (get_elem? old) (let e : length old - count + i + w ≡ length old - count + (i + w) = omega in e) ∙ last (i + w) two)
+              ∙ ap (λ a. both join a (run join (get_elem? old) (i + w) n))
+                  (last i inside ∙ ap (run join (get_elem? old) i) (let e : window w count i ≡ w = omega only (two) in e))
+              ∙ sym (run_split law (get_elem? old) i w n)
+              ∙ ap (run join (get_elem? old) i) (let e : w + n ≡ window (2 ^ suc r) count i = omega only (two, double) in e)
+              ∙ same i (window (2 ^ suc r) count i) (omega only (inside))
+        | inr one ↦ ends i inside one ∙ last i inside
+              ∙ ap (run join (get_elem? old) i) (let e : window w count i ≡ window (2 ^ suc r) count i = omega only (one, double, inside) in e)
+              ∙ same i (window (2 ^ suc r) count i) (omega only (inside))
+        ]
+
+pub take_same : {A : Type 0} (a b : List A) (n : ℕ) → ((i : ℕ) → i < n → get_elem? a i ≡ get_elem? b i) → take n a ≡ take n b
+take_same a b zero same = refl
+take_same [] [] (suc n) same = refl
+take_same [] (y ∷ b) (suc n) same = absurd (let e = same 0 omega in grind only (e))
+take_same (x ∷ a) [] (suc n) same = absurd (let e = same 0 omega in grind only (e))
+take_same (x ∷ a) (y ∷ b) (suc n) same =
+  let e : x ≡ y = (let e = same 0 omega in grind only (e)) in
+  ap (λ x. x ∷ take n a) e ∙ ap (λ l. y ∷ l) (take_same a b n (λ i less. same (suc i) omega))

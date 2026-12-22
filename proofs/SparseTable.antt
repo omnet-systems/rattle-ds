@@ -1,0 +1,189 @@
+from RattleGenerated.Prelude use ThisTarget
+mod SparseTable ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use List, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, Some, None, Option, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌++◌, ◌∷◌, [], refl
+from RattleLanguage.Target use Target, address_space
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_take
+from Rattle.rattle_ds.specs.Combine use both, joined
+from Rattle.rattle_ds.specs.SegmentTree use run
+from Rattle.rattle_ds.specs.SparseTable use IsSparse, Rows, window
+from Rattle.rattle_ds.specs.Sums use part
+from Rattle.rattle_ds.crate.proofs.SegmentTree use length_items, run_items
+from Rattle.rattle_ds.crate.proofs.SegmentTreeLaws use both_none
+from Rattle.rattle_ds.crate.proofs.SparseTableLaws use deeper, lower, overlap, positive, room, take_same, twice
+from native.List use get_elem?, get_elem?-eq-none, length-append, take, take_of_length-le
+from native.Nat use mul-le-mul_right
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- There is a first row, so the items are all there.
+fits : {A : Type 0} {join : A → A → A} (table : List A) (count : ℕ) → IsSparse join table count → count ≤ length table
+fits table count valid =
+  let some : 1 ≤ valid.rows ⊎ (valid.rows ≡ 0) = omega in
+  elim some [
+    inl a ↦ omega only (mul-le-mul_right {m = 1} {n = valid.rows} count a, valid.size)
+  | inr z ↦ omega only (let e : 2 ^ valid.rows ≡ 1 = ap (λ r. 2 ^ r) z in e, valid.deep)
+  ]
+
+pub sparse_table-add_row-loop-i-preserved {𝓁} : needs.sparse_table-add_row-loop-i-preserved-goal {𝓁}
+sparse_table-add_row-loop-i-preserved g known =
+  let join = g.T-Combine.join in let old = known.loop-i.invariant in let start = known.args.table.old in
+  let table = known.loop-i.table in let i = known.loop-i.i in let count = known.args.count in let w = known.args.width in
+  let v = known.if-i-paired.next in let new = table ++ [ v ] in let push = known.push.ensures.value in
+  let e : known.i.result ≡ suc i = omega only (known.i.is) in
+  let len = known.len.ensures.value in let some = known.requires.some in let less = known.loop-i-test.is in
+  let first : known.start.result ≡ length start - count = omega only (known.start.is, len) in
+  let here = λ (k : ℕ) (in_it : k < length table). ap (λ l. get_elem? l k) push ∙ at_front table [ v ] k in_it in
+  let there : get_elem? known.borrow-push.new (length start + i) ≡ Some v =
+    ap (λ l. get_elem? l (length start + i)) push ∙ ap (get_elem? new) (sym old.1) ∙ at_end table v in
+  let x : get_elem? start (length start - count + i) ≡ Some known.element-value.value =
+    sym (old.2 (length start - count + i) (omega only (some, less))) ∙ ap (λ s. get_elem? table (s + i)) (sym first)
+      ∙ ap (λ l. get_elem? l (known.start.result + i)) (sym known.deref-first.ensures.value) ∙ known.element-value.is in
+  let paired = known.paired.is in
+  (omega only (e, less),
+   ap length push ∙ (let f : length new ≡ length start + known.i.result = omega (length-append table [ v ], old.1, e) in f),
+   (λ k in_it. here k (omega only (in_it, old.1)) ∙ old.2 k in_it),
+   (λ k below two. elim (let c : (k < i) ⊎ (k ≡ i) = omega only (below, e) in c) [
+       inl lo ↦ here (length start + k) (omega only (lo, old.1)) ∙ old.3 k lo two
+     | inr s ↦ ap (λ k. get_elem? known.borrow-push.new (length start + k)) s ∙ there
+         ∙ elim known.if-i-paired.branch [
+             inl way ↦
+               let at_y : length start - count + i + w < length start = omega only (s, two, some) in
+               let y : get_elem? start (length start - count + i + w) ≡ Some way.element-value-2.value =
+                 sym (old.2 (length start - count + i + w) at_y) ∙ ap (λ s. get_elem? table (s + i + w)) (sym first)
+                   ∙ ap (λ l. get_elem? l (known.start.result + i + w)) (sym way.deref.ensures.value) ∙ way.element-value-2.is in
+               ap Some (way.next-is ∙ way.combine-next.ensures.value)
+                 ∙ sym (ap (λ a. both join a (get_elem? start (length start - count + i + w))) x ∙ ap (both join (Some known.element-value.value)) y)
+           | inr way ↦ absurd (omega only (way.if-i-paired.is, paired, s, two))
+           ]
+         ∙ sym (ap (λ k. both join (get_elem? start (length start - count + k)) (get_elem? start (length start - count + k + w))) s)
+     ]),
+   (λ k below one. elim (let c : (k < i) ⊎ (k ≡ i) = omega only (below, e) in c) [
+       inl lo ↦ here (length start + k) (omega only (lo, old.1)) ∙ old.4 k lo one
+     | inr s ↦ ap (λ k. get_elem? known.borrow-push.new (length start + k)) s ∙ there
+         ∙ elim known.if-i-paired.branch [
+             inl way ↦ absurd (omega only (way.if-i-paired.is, paired, s, one, known.requires.fits))
+           | inr way ↦ ap Some way.next-is ∙ sym x
+           ]
+         ∙ sym (ap (λ k. get_elem? start (length start - count + k)) s)
+     ]))
+
+pub sparse_table-impl-SparseTable-T-new-loop-width-init {𝓁} : needs.sparse_table-impl-SparseTable-T-new-loop-width-init-goal {𝓁}
+sparse_table-impl-SparseTable-T-new-loop-width-init g known =
+  let items = known.args.items in let count = known.len-count.result in let n = known.len-count.ensures.value in
+  (0, refl, omega only (n),
+   (λ k i less inside.
+     let z : k ≡ 0 = omega in
+     let one : window (2 ^ k) count i ≡ 1 = ap (λ k. window (2 ^ k) count i) z ∙ omega only (inside) in
+     ap (λ k. get_elem? items (k * count + i)) z ∙ ap (get_elem? items) (let e : 0 * count + i ≡ i = omega in e) ∙ sym (ap (run g.T-Combine.join (get_elem? items) i) one ∙ both_none (get_elem? items i))),
+   take_of_length-le items {i = count} (omega only (n)))
+
+pub sparse_table-impl-SparseTable-T-new-loop-width-preserved {𝓁} : needs.sparse_table-impl-SparseTable-T-new-loop-width-preserved-goal {𝓁}
+sparse_table-impl-SparseTable-T-new-loop-width-preserved g known =
+  let old = known.loop-width.invariant in let r = old.0 in let count = known.len-count.result in
+  let table = known.loop-width.table in let new = known.borrow-add_row.new in let row = known.add_row.ensures in
+  let full : count ≤ length table = omega only (old.2, let e : suc r * count ≡ r * count + count = omega in e) in
+  (suc r,
+   (let e : known.width.result ≡ 2 ^ suc r = omega only (known.width.is, old.1, twice r) in e),
+   omega only (row.size, old.2, let e : suc (suc r) * count ≡ suc r * count + count = omega in e),
+   deeper g.T-Combine.regroup table new count r known.loop-width.width old.1 old.2 old.3 row.keeps row.pairs row.ends,
+   take_same new table count (λ i less. row.keeps i (omega only (less, full))) ∙ old.4)
+
+pub sparse_table-impl-SparseTable-T-get-returns-then-index-count {𝓁} : needs.sparse_table-impl-SparseTable-T-get-returns-then-index-count-goal {𝓁}
+sparse_table-impl-SparseTable-T-get-returns-then-index-count g known =
+  let table = known.fields_of-self.table in let count = known.fields_of-self.count in
+  let n = ap length known.fields_of-self.is ∙ length_items table count (fits table count known.invariant_of-self.valid) in
+  get_elem?-eq-none known.args.self.now (omega only (n, known.if-index-count.is))
+
+pub sparse_table-impl-SparseTable-T-get-returns {𝓁} : needs.sparse_table-impl-SparseTable-T-get-returns-goal {𝓁}
+sparse_table-impl-SparseTable-T-get-returns g known =
+  let table = known.fields_of-self.table in let count = known.fields_of-self.count in let i = known.args.index in
+  ap (λ l. get_elem? l i) known.fields_of-self.is ∙ at_take table count i (omega only (known.if-index-count.is))
+    ∙ ap (λ l. get_elem? l i) (sym known.deref.ensures.value) ∙ known.element-value.is
+
+pub sparse_table-impl-SparseTable-T-query-returns-clause-inside {𝓁} : needs.sparse_table-impl-SparseTable-T-query-returns-clause-inside-goal {𝓁}
+sparse_table-impl-SparseTable-T-query-returns-clause-inside g known order inside =
+  let table = known.fields_of-self.table in let count = known.fields_of-self.count in let join = g.T-Combine.join in
+  let full = fits table count known.invariant_of-self.valid in
+  let n = ap length known.fields_of-self.is ∙ length_items table count full in
+  known.combine_two.ensures.value
+    ∙ ap (λ t. run join (get_elem? t) known.args.from (known.args.to - known.args.from)) known.as_slice.ensures.value
+    ∙ run_items join table count known.args.from known.args.to full order (omega only (n, inside))
+    ∙ sym (ap (λ l. joined join (part l known.args.from known.args.to)) known.fields_of-self.is)
+
+-- ---- The two windows of a question
+
+word_fits : (target : Target) → address_space target ≤ 2 ^ 64
+word_fits target = grind_qf
+
+-- The row that the logarithm names exists, so entries of it are in the table.
+entry : {A : Type 0} {join : A → A → A} (table : List A) (count n level i : ℕ) → IsSparse join table count → n ≤ count
+    → 2 ^ level ≤ n → i < count → level * count + i < length table
+entry table count n level i valid le low inside =
+  omega only (room level valid.rows count i (lower level valid.rows count (omega only (low, le)) valid.deep) inside, valid.size)
+
+pub sparse_table-combine_two-overflow_shl-width {𝓁} : needs.sparse_table-combine_two-overflow_shl-width-goal {𝓁}
+sparse_table-combine_two-overflow_shl-width g known =
+  lower known.ilog2-level.result 64 (known.args.to - known.args.from) known.ilog2-level.ensures.value.1
+    (omega only (known.ranges.to, word_fits known.target))
+
+pub sparse_table-combine_two-overflow_mul-row {𝓁} : needs.sparse_table-combine_two-overflow_mul-row-goal {𝓁}
+sparse_table-combine_two-overflow_mul-row g known =
+  omega only (known.ranges.table-length, known.requires.some, known.requires.inside,
+    entry known.args.table.now known.args.count (known.args.to - known.args.from) known.ilog2-level.result 0 known.requires.valid
+      omega known.ilog2-level.ensures.value.1 (omega only (known.requires.some, known.requires.inside)))
+
+-- The width of the windows.
+width_is : (level n w : ℕ) → 2 ^ level ≤ n → n < 2 ^ 64 → w ≡ 1 * 2 ^ level % 2 ^ 64 → w ≡ 2 ^ level
+width_is level n w le small is = omega only (le, small, is)
+
+pub sparse_table-combine_two-in_bounds-table {𝓁} : needs.sparse_table-combine_two-in_bounds-table-goal {𝓁}
+sparse_table-combine_two-in_bounds-table g known =
+  omega only (known.row.is,
+    entry known.args.table.now known.args.count (known.args.to - known.args.from) known.ilog2-level.result known.args.from known.requires.valid
+      (let a = known.requires.inside in omega only (a)) known.ilog2-level.ensures.value.1 (omega only (known.requires.some, known.requires.inside)))
+
+pub sparse_table-combine_two-overflow_add-row {𝓁} : needs.sparse_table-combine_two-overflow_add-row-goal {𝓁}
+sparse_table-combine_two-overflow_add-row g known =
+  omega only (known.row.is, known.ranges.table-length,
+    entry known.args.table.now known.args.count (known.args.to - known.args.from) known.ilog2-level.result known.args.from known.requires.valid
+      (let a = known.requires.inside in omega only (a)) known.ilog2-level.ensures.value.1 (omega only (known.requires.some, known.requires.inside)))
+
+pub sparse_table-combine_two-in_bounds-table-2 {𝓁} : needs.sparse_table-combine_two-in_bounds-table-2-goal {𝓁}
+sparse_table-combine_two-in_bounds-table-2 g known =
+  let level = known.ilog2-level.result in let log = known.ilog2-level.ensures.value in
+  let some = known.requires.some in let inside = known.requires.inside in
+  let w = width_is level (known.args.to - known.args.from) known.width.result log.1 (omega only (known.ranges.to, word_fits known.target)) known.width.is in
+  omega only (known.row.is,
+    entry known.args.table.now known.args.count (known.args.to - known.args.from) level (known.args.to - known.width.result) known.requires.valid
+      (omega only (inside)) log.1 (omega only (some, inside, w, positive level)))
+
+pub sparse_table-combine_two-overflow_add-row-2 {𝓁} : needs.sparse_table-combine_two-overflow_add-row-2-goal {𝓁}
+sparse_table-combine_two-overflow_add-row-2 g known =
+  let level = known.ilog2-level.result in let log = known.ilog2-level.ensures.value in
+  let some = known.requires.some in let inside = known.requires.inside in
+  let w = width_is level (known.args.to - known.args.from) known.width.result log.1 (omega only (known.ranges.to, word_fits known.target)) known.width.is in
+  omega only (known.row.is, known.ranges.table-length,
+    entry known.args.table.now known.args.count (known.args.to - known.args.from) level (known.args.to - known.width.result) known.requires.valid
+      (omega only (inside)) log.1 (omega only (some, inside, w, positive level)))
+
+pub sparse_table-combine_two-returns {𝓁} : needs.sparse_table-combine_two-returns-goal {𝓁}
+sparse_table-combine_two-returns g known =
+  let join = g.T-Combine.join in let table = known.args.table.now in let at = get_elem? table in let count = known.args.count in
+  let level = known.ilog2-level.result in let log = known.ilog2-level.ensures.value in let valid = known.requires.valid in
+  let from = known.args.from in let to = known.args.to in let n = to - from in let p = 2 ^ level in
+  let some = known.requires.some in let inside = known.requires.inside in
+  let w = width_is level n known.width.result log.1 (omega only (known.ranges.to, word_fits known.target)) known.width.is in
+  let deep : level < valid.rows = lower level valid.rows count (omega only (log.1, inside)) valid.deep in
+  let read = λ (i : ℕ) (fits : i + p ≤ count).
+    valid.each level i deep (omega only (fits, positive level)) ∙ ap (run join at i) (let e : window p count i ≡ p = omega only (fits) in e) in
+  let a : at (known.row.result + from) ≡ run join at from p = ap (λ r. at (r + from)) known.row.is ∙ read from (omega only (log.1, inside, some)) in
+  let b : at (known.row.result + (to - known.width.result)) ≡ run join at (from + n - p) p =
+    ap (λ r. at (r + (to - known.width.result))) known.row.is
+      ∙ ap (λ i. at (level * count + i)) (let e : to - known.width.result ≡ from + n - p = omega only (w, some) in e)
+      ∙ read (from + n - p) (omega only (log.1, inside, some)) in
+  ap Some known.combine.ensures.value
+    ∙ ap (λ x. both join x (Some known.element-table-2.value)) (sym known.element-table.is ∙ a)
+    ∙ ap (both join (run join at from p)) (sym known.element-table-2.is ∙ b)
+    ∙ overlap g.T-Combine.regroup g.T-Repeats.again at from n p log.1 (omega only (log.2))

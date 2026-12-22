@@ -1,0 +1,136 @@
+//! The least or the greatest of any range of a list that doesn't change, in constant time.
+//!
+//! A question takes one or two reads and one comparison, however long the range is. Building a table takes
+//! O(n log n) time and memory: 20 values for each item if there are a million. It works for any type that
+//! implements `Repeats`: `Min`, `Max`, and others where counting an item twice does no harm. For sums, use
+//! `prefix_sum`. If the items change, use `segment_tree`.
+//!
+//! ```text
+//! use rattle_ds::combine::Min;
+//! use rattle_ds::sparse_table::SparseTable;
+//!
+//! let heights = SparseTable::new(vec![Min(5), Min(3), Min(8), Min(6)]);
+//! heights.query(0, 2) // Some(Min(3))
+//! heights.query(2, 4) // Some(Min(6))
+//! heights.query(2, 2) // None, since there is nothing in it
+//! ```
+
+use core::marker::Model;
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+use crate::combine::Repeats;
+
+ghost { from native.List use get_elem?, take };
+ghost { from Rattle.rattle_ds.specs.Sums use part };
+ghost { from Rattle.rattle_ds.specs.Combine use both, joined };
+ghost { from Rattle.rattle_ds.specs.Reads use Reads };
+ghost { from Rattle.rattle_ds.specs.SegmentTree use run };
+ghost { from Rattle.rattle_ds.specs.SparseTable use IsSparse };
+
+/// Contracts see it as the list of its items.
+#[derive(Drop)]
+#[keyed_by(Repeats)]
+pub struct SparseTable<T: Repeats> {
+    // Rows of `count` entries. In row `k`, entry `i` combines the `2^k` items from `i` on, or those up to the
+    // end if there are fewer. So row 0 is the items.
+    table: Vec<T>,
+    count: usize,
+    ghost valid: { IsSparse T-Combine.join table count },
+}
+
+impl<T: Repeats> Model for SparseTable<T> {
+    ghost Value = { List T };
+    ghost SparseTable = { λ table count. take count table };
+}
+
+impl<T: Repeats> SparseTable<T> {
+    /// Proved to hold just these items.
+    pub fn new(items: Vec<T>) -> SparseTable<T>
+        ensures { result ≡ items }
+    {
+        let count = items.len();
+        let mut table = items;
+        let mut width = 1;
+        while width <= count / 2 {
+            add_row(&mut table, count, width);
+            width *= 2;
+        }
+        SparseTable { table, count }
+    }
+
+    /// How many items there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.count
+    }
+
+    /// Whether there are no items.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.count == 0
+    }
+
+    /// The item at `index`, or `None` past the end.
+    pub fn get(&self, index: usize) -> Option<&T>
+        ensures { Reads self.now index result }
+    {
+        if index >= self.count {
+            return None;
+        }
+        Some(&self.table[index])
+    }
+
+    /// The items at `from` and after it but before `to`, combined in their order. It is `None` if there are
+    /// none, if `from` is past `to`, or if `to` is past the end.
+    pub fn query(&self, from: usize, to: usize) -> Option<T>
+        ensures inside { from ≤ to → to ≤ length self.now → result ≡ joined T-Combine.join (part self.now from to) }
+        ensures outside { (to < from) ⊎ (length self.now < to) → result ≡ None }
+    {
+        if from >= to || to > self.count {
+            return None;
+        }
+        Some(combine_two(self.table.as_slice(), self.count, from, to))
+    }
+}
+
+/// Combines the widest window that starts at `from` and fits, and the one as wide that ends at `to`.
+#[inline]
+fn combine_two<T: Repeats>(table: &[T], count: usize, from: usize, to: usize) -> T
+    requires valid { IsSparse T-Combine.join table.now count }
+    requires some { from < to }
+    requires inside { to ≤ count }
+    ensures { Some result ≡ run T-Combine.join (get_elem? table.now) from (to - from) }
+{
+    let level = ((to - from) as u64).ilog2();
+    let width = (1u64 << level) as usize;
+    let row = level as usize * count;
+    table[row + from].combine(&table[row + (to - width)])
+}
+
+/// Adds the row of windows that are twice as wide as those of the last row, whose width is `width`.
+fn add_row<T: Repeats>(table: &mut Vec<T>, count: usize, width: usize)
+    requires some { count ≤ length table.old }
+    requires fits { width ≤ count }
+    ensures size { length table.new ≡ length table.old + count }
+    ensures keeps { (i : ℕ) → i < length table.old → get_elem? table.new i ≡ get_elem? table.old i }
+    ensures pairs {
+        (i : ℕ) → i + width < count → get_elem? table.new (length table.old + i)
+            ≡ both T-Combine.join (get_elem? table.old (length table.old - count + i)) (get_elem? table.old (length table.old - count + i + width))
+    }
+    ensures ends {
+        (i : ℕ) → i < count → count ≤ i + width
+        → get_elem? table.new (length table.old + i) ≡ get_elem? table.old (length table.old - count + i)
+    }
+{
+    let start = table.len() - count;
+    let paired = count - width;
+    let mut i = 0;
+    while i < count {
+        let first = table[start + i];
+        let next = if i < paired { first.combine(&table[start + i + width]) } else { first };
+        table.push(next);
+        i += 1;
+    }
+}

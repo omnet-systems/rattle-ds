@@ -1,6 +1,6 @@
 # Catalog
 
-30 modules with 157 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+31 modules with 162 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -32,6 +32,7 @@
 | [`difference`](src/difference.rt) | A list to whose ranges you add numbers, before you read it. | `new`, `zeros`, `len`, `is_empty`, `add`, `finish` |
 | [`fenwick`](src/fenwick.rt) | Sums of any range of a list whose items change. | `new`, `len`, `is_empty`, `add`, `set`, `get`, `sum` |
 | [`segment_tree`](src/segment_tree.rt) | Combines any range of a list whose items change: the least of them, their sum, or whatever you define. | `new`, `len`, `is_empty`, `get`, `set`, `query`, `query_all` |
+| [`sparse_table`](src/sparse_table.rt) | The least or the greatest of any range of a list that doesn't change, in constant time. | `new`, `len`, `is_empty`, `get`, `query` |
 
 ## Graphs
 
