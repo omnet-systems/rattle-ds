@@ -888,6 +888,62 @@ Every cell, row by row.
     ensures cells { result.now ≡ self.now.cells }
     ensures count { length self.now.cells ≡ self.now.height * self.now.width }
 
+## rattle_ds::persistent_stack
+
+Stacks that never change: a push or a pop gives a new version, and every older one is still there. Use
+it for undo with branches, for a search that backtracks, or for the scopes of a language.
+
+A version is a number, and version 0 is the empty stack. Each function takes constant time. Versions
+share what they have in common, so a push adds one item, whatever the stack's size. Memory is given
+back only by `clear`.
+
+```
+let mut stacks = PersistentStack::new();
+let a = stacks.push(0, 'a').unwrap();      // a
+let ab = stacks.push(a, 'b').unwrap();     // a b
+let ac = stacks.push(a, 'c').unwrap();     // a c, while `ab` is as it was
+stacks.top(ab);                            // Some(&'b')
+stacks.top(ac);                            // Some(&'c')
+stacks.pop(ac);                            // Some(a)
+stacks.len(ab);                            // Some(2)
+```
+
+pub struct PersistentStack<T>
+The item on top of each version but 0, with the version below it and how many items it has.
+
+PersistentStack: pub fn new() -> PersistentStack<T>
+Only the empty stack, which is version 0. A contract sees the list of all versions, each from its top down.
+    ensures { result ≡ [ [] ] }
+
+PersistentStack: pub fn newest(&self) -> usize
+The version that was made last. All the numbers up to it are versions.
+    ensures { result + 1 ≡ length self.now }
+
+PersistentStack: pub fn push(&mut self, version: usize, value: T) -> Option<usize> where T: Drop,
+Makes a version that is `version` with `value` on top, and returns its number. It is `None`, and nothing changes, if there is no such version.
+    ensures known {
+        version < length self.old
+        → (result ≡ Some (length self.old))
+        × (self.new ≡ self.old ++ [ value ∷ get_or self.old version [] ])
+    }
+    ensures unknown { length self.old ≤ version → (result ≡ None) × (self.new ≡ self.old) }
+
+PersistentStack: pub fn top(&self, version: usize) -> Option<&T>
+The item on top of `version`, if there is such a version and it has one.
+    ensures { seen result ≡ top_of (item_at self.now version) }
+
+PersistentStack: pub fn pop(&self, version: usize) -> Option<usize>
+The version that is `version` without its top item, if there is such a version and it has one.
+    ensures { Popped self.now version result }
+
+PersistentStack: pub fn len(&self, version: usize) -> Option<usize>
+How many items `version` has, if there is such a version.
+    ensures { result ≡ size_of (item_at self.now version) }
+
+PersistentStack: pub fn clear(&mut self) where T: Drop,
+Forgets every version but the empty one.
+    ensures { self.new ≡ [ [] ] }
+
 # Put things in order
 
 ## rattle_ds::search

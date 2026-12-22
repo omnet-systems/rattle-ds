@@ -1,0 +1,139 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front
+from Rattle.rattle_ds.specs.PersistentStack use Fits, built
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, length, refl, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-append, get_or-append_right, get_or-eq_default, length-map, lengths
+from std.List use append-nil, append_assoc, map, map-append
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- The links: each is to an older version, whose size is one less.
+
+-- The sizes of all the versions.
+abbrev pub sizes : List ℕ → List (ℕ × ℕ) → List ℕ
+sizes older links = older ++ map (λ (it : ℕ × ℕ). it.1) links
+
+pub fits_more : (older : List ℕ) (links : List (ℕ × ℕ)) (link : ℕ × ℕ) → Fits older links → link.0 < length older + length links
+    → link.1 ≡ suc (get_or (sizes older links) link.0 0) → Fits older (links ++ [ link ])
+fits_more older [] link _ lt is = (omega, is ∙ ap (λ it. suc (get_or it link.0 0)) (append-nil older), tt)
+fits_more older (first ∷ links) link fits lt is =
+    (fits.0, fits.1, fits_more (older ++ [ first.1 ]) links link fits.2 (grind only (lengths, lt))
+      (is ∙ ap (λ it. suc (get_or it link.0 0)) (sym (append_assoc older [ first.1 ] (map (λ (it : ℕ × ℕ). it.1) links)))))
+
+abbrev Small : List ℕ → Type 0
+Small older = (j : ℕ) → get_or older j 0 ≤ j
+
+still_small : (older : List ℕ) (size : ℕ) → Small older → size ≤ length older → Small (older ++ [ size ])
+still_small older size small le j =
+    let cases : (j < length older) ⊎ ((j ≡ length older) ⊎ (length older < j)) = omega in elim cases [
+      inl lt ↦ (let e = get_or-append older [ size ] 0 j lt in let s = small j in omega)
+    | inr (inl is) ↦ (let e = get_or-append_right older [ size ] 0 j omega in let at : j - length older ≡ 0 = omega in let e = e ∙ ap (λ j. get_or [ size ] j 0) at in omega)
+    | inr (inr gt) ↦ (let e = get_or-eq_default (older ++ [ size ]) 0 {n = j} (grind only (lengths, gt)) in omega)
+    ]
+
+-- A version has at most as many items as there are versions before it.
+pub small_size : (older : List ℕ) (links : List (ℕ × ℕ)) → Fits older links → Small older → (i : ℕ) (link : ℕ × ℕ) → get_elem? links i ≡ Some link
+    → link.1 ≤ length older + i
+small_size older [] _ _ i link at = absurd (let b = at_bound [] i at in omega)
+small_size older (first ∷ links) fits small zero link at =
+    let is : first ≡ link = grind_qf only (at) in let same = ap (λ it. it.1) is in
+    let lt = fits.0 in let size = fits.1 in let s = small first.0 in omega
+small_size older (first ∷ links) fits small (suc i) link at =
+    let lt = fits.0 in let size = fits.1 in let s = small first.0 in
+    let more = small_size (older ++ [ first.1 ]) links fits.2 (still_small older first.1 small omega) i link at in
+    let one : length (older ++ [ first.1 ]) ≡ length older + 1 = grind only (lengths) in omega
+
+pub first_small : Small [ 0 ]
+first_small zero = omega
+first_small (suc j) = omega
+
+-- What `push` reads: the size of the version that it adds to.
+pub size_zero : (links : List (ℕ × ℕ)) → get_or (sizes [ 0 ] links) 0 0 ≡ 0
+size_zero links = refl
+
+pub size_at : (links : List (ℕ × ℕ)) (version : ℕ) (link : ℕ × ℕ) → version ≢ 0 → get_elem? links (version - 1) ≡ Some link
+    → get_or (sizes [ 0 ] links) version 0 ≡ link.1
+size_at links zero link some at = absurd omega
+size_at links (suc version) link _ at = by_place links version (ap (get_elem? links) omega ∙ at)
+  where
+    by_place : (links : List (ℕ × ℕ)) (i : ℕ) → get_elem? links i ≡ Some link → get_or (map (λ (it : ℕ × ℕ). it.1) links) i 0 ≡ link.1
+    by_place [] i at = absurd (let b = at_bound [] i at in omega)
+    by_place (first ∷ links) zero at = let is : first ≡ link = grind_qf only (at) in ap (λ it. it.1) is
+    by_place (first ∷ links) (suc i) at = by_place links i at
+
+-- ---- The versions
+mod _ {T : Type 0} where
+  pub built_length : (versions : List (List T)) (items : List T) (links : List (ℕ × ℕ)) → length items ≡ length links
+      → length (built versions items links) ≡ length versions + length items
+  built_length versions [] links same = omega
+  built_length versions (item ∷ items) [] same = absurd omega
+  built_length versions (item ∷ items) (link ∷ links) same =
+      let next = versions ++ [ item ∷ get_or versions link.0 [] ] in
+      let more = built_length next items links omega in let one : length next ≡ length versions + 1 = grind only (lengths) in omega
+
+  pub built_more : (versions : List (List T)) (items : List T) (links : List (ℕ × ℕ)) (item : T) (link : ℕ × ℕ) → length items ≡ length links
+      → built versions (items ++ [ item ]) (links ++ [ link ]) ≡ built versions items links ++ [ item ∷ get_or (built versions items links) link.0 [] ]
+  built_more versions [] [] item link same = refl
+  built_more versions [] (l ∷ links) item link same = absurd omega
+  built_more versions (i ∷ items) [] item link same = absurd omega
+  built_more versions (i ∷ items) (l ∷ links) item link same = built_more (versions ++ [ i ∷ get_or versions l.0 [] ]) items links item link omega
+
+  pub built_front : (versions : List (List T)) (items : List T) (links : List (ℕ × ℕ)) (i : ℕ) → i < length versions
+      → get_elem? (built versions items links) i ≡ get_elem? versions i
+  built_front versions [] links i lt = refl
+  built_front versions (item ∷ items) [] i lt = refl
+  built_front versions (item ∷ items) (link ∷ links) i lt =
+      let next = [ item ∷ get_or versions link.0 [] ] in
+      built_front (versions ++ next) items links i (grind only (lengths, lt)) ∙ at_front versions next i lt
+
+  -- What is known of a version that isn't the empty one.
+  abbrev pub Made : List (List T) → ℕ → T → ℕ × ℕ → Type 0
+  Made all at item link = (rest : List T) × (get_elem? all at ≡ Some (item ∷ rest)) × (get_elem? all link.0 ≡ Some rest) × (link.1 ≡ suc (length rest))
+
+  size_of_older : (versions : List (List T)) (i : ℕ) → get_or (map length versions) i 0 ≡ length (get_or versions i [])
+  size_of_older [] i = refl
+  size_of_older (v ∷ versions) zero = refl
+  size_of_older (v ∷ versions) (suc i) = size_of_older versions i
+
+  made : (versions : List (List T)) (items : List T) (links : List (ℕ × ℕ)) → Fits (map length versions) links
+      → (i : ℕ) (item : T) (link : ℕ × ℕ) → get_elem? items i ≡ Some item → get_elem? links i ≡ Some link
+      → Made (built versions items links) (length versions + i) item link
+  made versions [] links _ i item link at _ = absurd (let b = at_bound [] i at in omega)
+  made versions (x ∷ items) [] _ i item link _ at = absurd (let b = at_bound [] i at in omega)
+  made versions (x ∷ items) (l ∷ links) fits zero item link at at_l =
+      let is : x ≡ item = grind_qf only (at) in let is_l : l ≡ link = grind_qf only (at_l) in
+      let rest = get_or versions l.0 [] in let next = versions ++ [ x ∷ rest ] in
+      let size = length-map versions length in let lt = fits.0 in
+      let inside : l.0 < length versions = omega in
+      let more : length versions < length next = grind only (lengths) in
+      let top : get_elem? (built next items links) (length versions + 0) ≡ Some (x ∷ rest) =
+        ap (get_elem? (built next items links)) omega ∙ built_front next items links (length versions) more ∙ at_end versions (x ∷ rest) in
+      let below : get_elem? (built next items links) l.0 ≡ Some rest =
+        built_front next items links l.0 omega ∙ at_front versions [ x ∷ rest ] l.0 inside ∙ get_elem?-eq-get_or versions [] inside in
+      subst (λ x_. Made (built next items links) (length versions + 0) x_ link) is
+        (subst (λ l_. Made (built next items links) (length versions + 0) x l_) is_l
+          (rest, top, below, fits.1 ∙ ap suc (size_of_older versions l.0)))
+  made versions (x ∷ items) (l ∷ links) fits (suc i) item link at at_l =
+      let rest = get_or versions l.0 [] in let next = versions ++ [ x ∷ rest ] in
+      let size : l.1 ≡ length (x ∷ rest) = fits.1 ∙ ap suc (size_of_older versions l.0) in
+      let same : map length versions ++ [ l.1 ] ≡ map length next = ap (λ it. map length versions ++ [ it ]) size ∙ sym (map-append length versions [ x ∷ rest ]) in
+      let place : length next + i ≡ length versions + suc i = (let e : length next ≡ length versions + 1 = grind only (lengths) in omega) in
+      subst (λ at. Made (built next items links) at item link) place
+        (made next items links (subst (λ it. Fits it links) same fits.2) i item link at at_l)
+
+  -- The same for all the versions from the empty one on.
+  pub made_at : (items : List T) (links : List (ℕ × ℕ)) → Fits [ 0 ] links → (version : ℕ) → version ≢ 0 → (item : T) (link : ℕ × ℕ)
+      → get_elem? items (version - 1) ≡ Some item → get_elem? links (version - 1) ≡ Some link → Made (built [ [] ] items links) version item link
+  made_at items links fits version some item link at at_l =
+      subst (λ v. Made (built [ [] ] items links) v item link) omega (made [ [] ] items links fits (version - 1) item link at at_l)
+
+  pub empty_first : (items : List T) (links : List (ℕ × ℕ)) → get_elem? (built [ [] ] items links) 0 ≡ Some []
+  empty_first items links = built_front [ [] ] items links 0 omega
+
+  pub none_past : (items : List T) (links : List (ℕ × ℕ)) → length items ≡ length links → (version : ℕ) → length items < version
+      → get_elem? (built [ [] ] items links) version ≡ None
+  none_past items links same version past = let e = built_length [ [] ] items links same in get_elem?-eq-none (built [ [] ] items links) omega
+
+pub item_there : {A : Type 0} (xs : List A) (i : ℕ) → i < length xs → (x : A) × (get_elem? xs i ≡ Some x)
+item_there [] i lt = absurd omega
+item_there (x ∷ xs) zero _ = (x, refl)
+item_there (x ∷ xs) (suc i) lt = item_there xs i omega

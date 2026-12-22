@@ -1,0 +1,126 @@
+//! Stacks that never change: a push or a pop gives a new version, and every older one is still there. Use
+//! it for undo with branches, for a search that backtracks, or for the scopes of a language.
+//!
+//! A version is a number, and version 0 is the empty stack. Each function takes constant time. Versions
+//! share what they have in common, so a push adds one item, whatever the stack's size. Memory is given
+//! back only by `clear`.
+//!
+//! ```
+//! let mut stacks = PersistentStack::new();
+//! let a = stacks.push(0, 'a').unwrap();      // a
+//! let ab = stacks.push(a, 'b').unwrap();     // a b
+//! let ac = stacks.push(a, 'c').unwrap();     // a c, while `ab` is as it was
+//! stacks.top(ab);                            // Some(&'b')
+//! stacks.top(ac);                            // Some(&'c')
+//! stacks.pop(ac);                            // Some(a)
+//! stacks.len(ab);                            // Some(2)
+//! ```
+
+use core::marker::Model;
+use std::vec::Vec;
+
+ghost { from Rattle.std.specs.Collections.BTree use seen };
+ghost { from Rattle.rattle_ds.specs.PersistentStack use Fits, Popped, built, size_of, top_of };
+ghost { from native.List use get_elem? as item_at, get_or };
+
+/// The item on top of each version but 0, with the version below it and how many items it has.
+#[derive(Drop)]
+pub struct PersistentStack<T> {
+    items: Vec<T>,
+    links: Vec<(usize, usize)>,
+    ghost same: { length items ≡ length links },
+    ghost fits: { Fits [ 0 ] links },
+}
+
+impl<T> Model for PersistentStack<T> {
+    ghost Value = { List (List T) };
+    ghost PersistentStack = { λ items links. built [ [] ] items links };
+}
+
+impl<T> PersistentStack<T> {
+    /// Only the empty stack, which is version 0. A contract sees the list of all versions, each from its
+    /// top down.
+    pub fn new() -> PersistentStack<T>
+        ensures { result ≡ [ [] ] }
+    {
+        PersistentStack { items: Vec::new(), links: Vec::new() }
+    }
+
+    /// The version that was made last. All the numbers up to it are versions.
+    pub fn newest(&self) -> usize
+        ensures { result + 1 ≡ length self.now }
+    {
+        self.items.len()
+    }
+
+    /// Makes a version that is `version` with `value` on top, and returns its number. It is `None`, and
+    /// nothing changes, if there is no such version.
+    pub fn push(&mut self, version: usize, value: T) -> Option<usize>
+    where
+        T: Drop,
+        ensures known {
+            version < length self.old
+                → (result ≡ Some (length self.old))
+                    × (self.new ≡ self.old ++ [ value ∷ get_or self.old version [] ])
+        }
+        ensures unknown { length self.old ≤ version → (result ≡ None) × (self.new ≡ self.old) }
+    {
+        let count = self.items.len();
+        if version > count {
+            return None;
+        }
+        let size = if version == 0 { 0 } else { self.links.as_slice()[version - 1].1 };
+        self.items.push(value);
+        self.links.push((version, size + 1));
+        Some(count + 1)
+    }
+
+    /// The item on top of `version`, if there is such a version and it has one.
+    pub fn top(&self, version: usize) -> Option<&T>
+        ensures { seen result ≡ top_of (item_at self.now version) }
+    {
+        let items = self.items.as_slice();
+        if version == 0 {
+            return None;
+        }
+        items.get(version - 1)
+    }
+
+    /// The version that is `version` without its top item, if there is such a version and it has one.
+    pub fn pop(&self, version: usize) -> Option<usize>
+        ensures { Popped self.now version result }
+    {
+        let links = self.links.as_slice();
+        if version == 0 {
+            return None;
+        }
+        if version > links.len() {
+            return None;
+        }
+        Some(links[version - 1].0)
+    }
+
+    /// How many items `version` has, if there is such a version.
+    pub fn len(&self, version: usize) -> Option<usize>
+        ensures { result ≡ size_of (item_at self.now version) }
+    {
+        let links = self.links.as_slice();
+        if version == 0 {
+            return Some(0);
+        }
+        if version > links.len() {
+            return None;
+        }
+        Some(links[version - 1].1)
+    }
+
+    /// Forgets every version but the empty one.
+    pub fn clear(&mut self)
+    where
+        T: Drop,
+        ensures { self.new ≡ [ [] ] }
+    {
+        self.items.clear();
+        self.links.clear();
+    }
+}

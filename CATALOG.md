@@ -1,6 +1,6 @@
 # Catalog
 
-56 modules with 265 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+57 modules with 272 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -18,6 +18,7 @@
 | [`min_stack`](src/min_stack.rt) | A stack that always knows its least item. | `new`, `len`, `is_empty`, `push`, `pop`, `top`, `get`, `min` |
 | [`min_queue`](src/min_queue.rt) | A queue that always knows its least item, such as for the least of the last hundred readings. | `new`, `len`, `is_empty`, `push`, `pop`, `oldest`, `newest`, `min` |
 | [`grid`](src/grid.rt) | A table of rows and columns in one block of memory: for boards, images, matrices and the tables of dynamic programming. | `new`, `from_vec`, `height`, `width`, `get`, `get_mut`, `set`, `row`, `as_slice` |
+| [`persistent_stack`](src/persistent_stack.rt) | Stacks that never change: a push or a pop gives a new version, and every older one is still there. | `new`, `newest`, `push`, `top`, `pop`, `len`, `clear` |
 
 ## Put things in order
 
