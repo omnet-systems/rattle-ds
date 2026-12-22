@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Makes a small project of your own that uses this library.
+#
+#   scripts/new FOLDER
+#
+# It has a program with a contract of its own, and two commands: ./run builds and runs it without proofs, and ./prove
+# proves the program and the modules that it uses, and builds it from the proved code.
+set -euo pipefail
+library=$(cd "$(dirname "$0")/.." && pwd)
+folder=$(realpath -m "${1:?name a new folder, such as ../shop}")
+if [ -e "$folder" ] && [ -n "$(ls -A "$folder" 2>&1)" ]; then
+  echo "$folder is there already, and isn't empty" >&2
+  exit 1
+fi
+. "$library/scripts/tools.sh"
+mkdir -p "$folder"/{src,proofs}
+name=$(basename "$folder")
+
+cat > "$folder/src/main.rt" <<'END'
+//! What a shop sold on its last days.
+
+#![targets("x86_64-linux")]
+
+use rattle_ds::prefix_sum::PrefixSum;
+
+// Names for the contracts below. They come from the library's specs/, and none of this runs.
+ghost { from Rattle.rattle_ds.specs.Sums use part, sum };
+
+/// What was sold on the last `count` days, or on all of them if there are fewer, modulo 2^64.
+///
+/// `ensures` says it exactly. `sales.now` is the list of days, `part list from to` is its items from one position up
+/// to another, and `-` stops at 0. `total` says that it never panics and always finishes.
+#[total]
+fn sold_lately(sales: &PrefixSum, count: usize) -> u64
+    ensures { result ≡ sum (part sales.now (length sales.now - count) (length sales.now)) % 2 ^ 64 }
+{
+    let days = sales.len();
+    // Try just `days - count` here: ./prove refuses it, and names the subtraction that can overflow.
+    let first = if count < days { days - count } else { 0 };
+    match sales.sum(first, days) {
+        Some(total) => total,
+        None => 0,
+    }
+}
+
+#[unconfined]
+fn main() {
+    let sales = PrefixSum::new(&[120, 80, 0, 200, 150]);
+    for count in [1, 3, 99] {
+        println!("sold on the last {count} days: {}", sold_lately(&sales, count));
+    }
+}
+END
+
+cat > "$folder/proofs/Lib.antt" <<'END'
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+-- This tactic tries every goal. If it leaves one, ./prove prints the goal, and how to begin a proof of it here.
+pub from Rattle.core.specs.Lemmas.Auto use with_elements as default_tactic
+END
+
+cat > "$folder/README.md" <<END
+# $name
+
+    ./run      builds the program without proofs, and runs it
+    ./prove    proves it with the modules that it uses, and builds build/program from the proved code
+
+The program is \`src/main.rt\`. If a contract needs definitions, put them in \`specs/Lib.antt\`. Proofs that the
+tactic doesn't find go in \`proofs/Lib.antt\`. \`CATALOG.md\` in the library lists all that you can use, and
+\`COOKBOOK.md\` has recipes.
+
+For a program without contracts, plain Rust in \`src/main.rs\` works too: change the name in \`run\` and \`prove\`.
+END
+echo "build/" > "$folder/.gitignore"
+
+for command in run prove; do
+  {
+    echo '#!/usr/bin/env bash'
+    echo 'set -euo pipefail'
+    echo 'here=$(cd "$(dirname "$0")" && pwd)'
+    printf 'library=${RATTLE_DS:-%q}\n' "$library"
+    printf 'export RATTLE_HOME=${RATTLE_HOME:-%q}\n' "$home"
+    if [ $command = run ]; then
+      echo 'exec "$library/scripts/run" "$here/src/main.rt" "$@"'
+    else
+      echo 'exec "$library/scripts/prove" --used "$here/src/main.rt" "$here/build/program"'
+    fi
+  } > "$folder/$command"
+  chmod +x "$folder/$command"
+done
+echo "made $folder. Next: cd $(printf %q "$folder") && ./run && ./prove"

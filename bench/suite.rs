@@ -141,10 +141,8 @@ fn bit_set() {
             set.insert(place);
         }
         let mut sum = set.count() as u64;
-        let mut from = 0;
-        while let Some(place) = set.next(from) {
+        for place in set.members() {
             sum = mix(sum, place as u64);
-            from = place + 1;
         }
         for &place in places.iter() {
             sum = mix(sum, set.contains(BITS - 1 - place) as u64);
@@ -297,6 +295,7 @@ fn main() {
         ("ordered_map", ordered_map),
         ("small_map", small_map),
         ("lru_cache", lru_cache),
+        ("lru_cache_ordered", lru_cache),
         ("bfs", bfs),
         ("dijkstra", dijkstra),
         ("spanning_tree", spanning),

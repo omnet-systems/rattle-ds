@@ -298,15 +298,34 @@ struct Entry {
     older: usize,
 }
 
-/// A hash map into a list whose links are places in a vector.
-struct Cache {
-    places: HashMap<u64, usize>,
+/// What a cache wants of the map from its keys to their places.
+trait Places: Default {
+    fn place(&self, key: u64) -> Option<usize>;
+    fn keep(&mut self, key: u64, place: usize);
+    fn forget(&mut self, key: u64);
+}
+
+macro_rules! places {
+    ($map:ident) => {
+        impl Places for $map<u64, usize> {
+            fn place(&self, key: u64) -> Option<usize> { self.get(&key).copied() }
+            fn keep(&mut self, key: u64, place: usize) { self.insert(key, place); }
+            fn forget(&mut self, key: u64) { self.remove(&key); }
+        }
+    };
+}
+places!(HashMap);
+places!(BTreeMap);
+
+/// A map into a list whose links are places in a vector.
+struct Cache<M> {
+    places: M,
     entries: Vec<Entry>,
     newest: usize,
     oldest: usize,
 }
 
-impl Cache {
+impl<M: Places> Cache<M> {
     fn unlink(&mut self, place: usize) {
         let (newer, older) = (self.entries[place].newer, self.entries[place].older);
         if newer == NOBODY { self.newest = older } else { self.entries[newer].older = older }
@@ -321,7 +340,7 @@ impl Cache {
     }
 
     fn get(&mut self, key: u64) -> Option<u64> {
-        let place = *self.places.get(&key)?;
+        let place = self.places.place(key)?;
         if place != self.newest {
             self.unlink(place);
             self.link(place);
@@ -337,19 +356,19 @@ impl Cache {
         } else {
             let place = self.oldest;
             self.unlink(place);
-            self.places.remove(&self.entries[place].key);
+            self.places.forget(self.entries[place].key);
             self.entries[place].key = key;
             self.entries[place].value = value;
             place
         };
         self.link(place);
-        self.places.insert(key, place);
+        self.places.keep(key, place);
     }
 }
 
-fn lru_cache() {
+fn cache_with<M: Places>() {
     measure(cache_keys, |keys| {
-        let mut cache = Cache { places: HashMap::new(), entries: Vec::new(), newest: NOBODY, oldest: NOBODY };
+        let mut cache = Cache { places: M::default(), entries: Vec::new(), newest: NOBODY, oldest: NOBODY };
         let mut sum = 0;
         for &key in keys.iter() {
             let found = cache.get(key).unwrap_or(0);
@@ -360,6 +379,14 @@ fn lru_cache() {
         }
         sum
     });
+}
+
+fn lru_cache() {
+    cache_with::<HashMap<u64, usize>>();
+}
+
+fn lru_cache_ordered() {
+    cache_with::<BTreeMap<u64, usize>>();
 }
 
 struct Graph {
@@ -570,6 +597,7 @@ fn main() {
         ("ordered_map", ordered_map),
         ("small_map", small_map),
         ("lru_cache", lru_cache),
+        ("lru_cache_ordered", lru_cache_ordered),
         ("bfs", bfs),
         ("dijkstra", dijkstra),
         ("spanning_tree", spanning),

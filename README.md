@@ -50,7 +50,8 @@ curl -fsSL https://raw.githubusercontent.com/mikamika06/rattleup/main/install.sh
 git clone https://github.com/omnet-systems/rattle-ds && cd rattle-ds
 
 scripts/run examples/demo/src/main.rs            # build and run, in under a second
-scripts/run --proved examples/demo/src/main.rs   # prove the library and the program, then run it
+scripts/run --proved examples/demo/src/main.rs   # prove it with the modules that it uses, then run it
+scripts/new ../my-project                        # start a project of your own
 ```
 
 `scripts/run` takes any `.rs` file of yours that says `use rattle_ds::..`.
@@ -90,7 +91,7 @@ The first clause says what it returns. The second says that the shortcuts it lea
 
 ## What is and isn't proved
 
-- **Proved:** each contract, for the code as Rattle's compiler sees it. `scripts/prove` then gives a verdict for a whole program, which covers the executable. There are no axioms and no skipped proofs. Run it yourself: the first time takes a minute or two, and later runs only redo what changed.
+- **Proved:** each contract, for the code as Rattle's compiler sees it. `scripts/prove` proves the whole library, in parts that each hold all that they rest on, and then gives a verdict for a whole program, which covers the executable. `scripts/prove --whole` proves the library as one piece. There are no axioms and no skipped proofs. Run it yourself: a small program and what it uses take about ten seconds, and the whole library a few minutes the first time. Later runs only redo what changed.
 - **Contracts can say too little.** A proof shows that code meets its contract, not that the contract says all that the comment does. So we have an outside reviewer look for just that in every new module. The first rounds found 18 gaps, one of them hiding a real bug, and we closed them. If you find another, please open an issue.
 - **Tested too:** each structure is compared with a plain model on random inputs, to check that the contracts describe what really runs.
 - **Speed is measured, not proved.** `scripts/bench` compares the library with Rust's and C++'s on your machine, and shows where it loses too. The costs in the comments, such as "about log n steps", are ordinary claims.

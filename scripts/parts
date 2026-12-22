@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Finds what modules rest on, so that scripts/prove can prove the library in parts.
+
+    scripts/parts used PROGRAM.rs        prints the modules that a program names
+    scripts/parts copy FOLDER [NAME]...  copies these modules or files, and all that they rest on, or everything
+    scripts/parts split FILE             prints parts that hold every file between them, a line for each
+
+A copy is a library with the same name and files, only fewer. If this misses a file that one needs, the copy is
+refused, as it names something that isn't there.
+
+FILE keeps what `split` answered. A new module gets a part of its own, so that the others stay as they were.
+"""
+import functools
+import pathlib
+import re
+import shutil
+import sys
+
+root = pathlib.Path(__file__).resolve().parent.parent
+LISTS = {"src/lib.rt", "specs/Lib.antt", "proofs/Lib.antt", "proofs/Invariants.antt"}  # scripts/index writes these.
+FOLDERS = {"specs": "specs", "crate.proofs": "proofs", "crate.invariants": "proofs/Invariants"}
+
+everything = {str(f.relative_to(root)) for f in [*(root / "src").rglob("*.rt"), *(root / "specs").rglob("*.antt"),
+                                                 *(root / "proofs").rglob("*.antt")]} - LISTS
+texts = {f: (root / f).read_text() for f in everything}
+modules = {f[4:-3] for f in everything if re.fullmatch(r"src/\w+\.rt", f)}
+PARTS = max(1, len(modules) // 12)
+
+
+def camel(module):
+    return "".join(w[:1].upper() + w[1:] for w in module.split("_"))
+
+
+module_of = {camel(m): m for m in modules}
+
+
+def files_of(module):
+    return {f"src/{module}.rt", *(f"{d}/{camel(module)}.antt" for d in FOLDERS.values())} & everything
+
+
+@functools.cache
+def next_to(path):
+    """The files that one names."""
+    found = set()
+    if path.endswith(".rt"):
+        named = re.findall(r"\b(?:crate|super)::(\w+|\{[^;]*\})", texts[path])
+        for m in modules & set(re.findall(r"\w+", " ".join(named))):
+            found |= files_of(m)
+    for folder, name in re.findall(r"\brattle_ds\.(specs|crate\.proofs|crate\.invariants)\.(\w+)", texts[path]):
+        found.add(f"{FOLDERS[folder]}/{name}.antt")
+    # Types and goals that are made from the code are called after its module, like `json-Json`.
+    if path.endswith(".antt") and re.search(r"\brattle_ds\.(types|crate\.(needs|given|contracts))\b", texts[path]):
+        for m in modules & set(re.findall(r"(?<![\w-])(\w+)-(?=[A-Za-z])", texts[path])):
+            found |= files_of(m)
+    # The proofs and invariants with a module's name are about its code.
+    if path.startswith("proofs/") and pathlib.Path(path).stem in module_of:
+        found |= files_of(module_of[pathlib.Path(path).stem])
+    return found & everything
+
+
+def closure(names):
+    todo = [f for n in names for f in (files_of(n) if n in modules else {n} & everything)]
+    chosen = set()
+    while todo:
+        f = todo.pop()
+        if f not in chosen:
+            chosen.add(f)
+            todo += next_to(f)
+    return chosen
+
+
+def size(files):
+    return sum(len(texts[f]) for f in files)
+
+
+def used(program):
+    """The modules whose names are words in the program or in the files of its own modules."""
+    todo, seen, found = [(program, program.parent)], set(), set()
+    while todo:
+        file, folder = todo.pop()
+        if file in seen or not file.is_file():
+            continue
+        seen.add(file)
+        text = file.read_text()
+        found |= modules & set(re.findall(r"\w+", text))
+        for m in re.findall(r"\bmod\s+(\w+)\s*;", text):
+            todo += [(p, folder / m) for end in ("rs", "rt") for p in (folder / f"{m}.{end}", folder / m / f"mod.{end}")]
+    return found
+
+
+def split(kept):
+    needs = {n: closure([n]) for n in modules}
+    # The modules that no other rests on, and then whatever files those leave out.
+    tops = []
+    for m in sorted(modules, key=lambda m: (-size(needs[m]), m)):
+        if not any(needs[m] <= needs[t] for t in tops):
+            tops.append(m)
+    for f in sorted(everything - set().union(*needs.values())):
+        needs[f] = closure([f])
+        tops.append(f)
+    old = [line.split() for line in kept.read_text().splitlines()] if kept.exists() else []
+    old = [names for line in old if (names := [n for n in line if n in needs])]
+    if old and len(old) < 3 * PARTS:
+        held = set().union(*(closure(names) for names in old))
+        parts = old + [[t] for t in tops if not needs[t] <= held]
+    else:
+        # Each goes where it adds least, unless that part is full.
+        full = 1.2 * size(everything) / PARTS
+        groups = [(set(), []) for _ in range(PARTS)]
+        for t in tops:
+            files, names = min(groups, key=lambda g: size(needs[t] - g[0]) + 3 * max(0, size(g[0] | needs[t]) - full))
+            files |= needs[t]
+            names.append(t)
+        parts = [sorted(names) for _, names in groups if names]
+    missed = everything - set().union(*(closure(names) for names in parts))
+    if missed:
+        sys.exit(f"parts: no part has {' '.join(sorted(missed))}")
+    parts.sort(key=lambda names: -size(closure(names)))
+    lines = "".join(" ".join(p) + "\n" for p in parts)
+    kept.write_text(lines)
+    print(lines, end="")
+
+
+def copy(out, names):
+    unknown = [n for n in names if n not in modules and n not in everything]
+    if unknown:
+        sys.exit(f"parts: the library has no {' '.join(unknown)}")
+    chosen = closure(names) if names else everything
+    for f in [*chosen, "src/lib.head", "specs/Lib.head", "scripts/index", "scripts/parts"]:
+        (out / f).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(root / f, out / f)
+    (out / "proofs/Invariants").mkdir(parents=True, exist_ok=True)
+
+
+match sys.argv[1:]:
+    case ["used", program]:
+        print(" ".join(sorted(used(pathlib.Path(program).resolve()))))
+    case ["copy", out, *names]:
+        copy(pathlib.Path(out), names)
+    case ["split", kept]:
+        split(pathlib.Path(kept))
+    case _:
+        sys.exit(__doc__)

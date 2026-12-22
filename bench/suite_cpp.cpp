@@ -79,30 +79,30 @@ template <typename SetUp, typename Answer> void measure(SetUp set_up, Answer ans
 vector<u64> wide_numbers() {
     Random random(1);
     vector<u64> all;
-    all.reserve(500'000);
-    for (int k = 0; k < 500'000; k++) all.push_back(random.next());
+    all.reserve(250'000);
+    for (int k = 0; k < 250'000; k++) all.push_back(random.next());
     return all;
 }
 
-vector<u64> small_numbers() { return Random(2).numbers(500'000, 1ull << 32); }
+vector<u64> small_numbers() { return Random(2).numbers(250'000, 1ull << 32); }
 
 pair<vector<u64>, vector<u64>> searches() {
     Random random(3);
     auto items = random.numbers(100'000, 1ull << 32);
     std::sort(items.begin(), items.end());
-    auto keys = random.numbers(300'000, 1ull << 32);
+    auto keys = random.numbers(200'000, 1ull << 32);
     return {items, keys};
 }
 
-vector<u64> heap_numbers() { return Random(4).numbers(200'000, 1ull << 32); }
+vector<u64> heap_numbers() { return Random(4).numbers(100'000, 1ull << 32); }
 
-const usize SETS = 300'000;
-vector<pair<usize, usize>> unions() { return Random(5).pairs(400'000, SETS); }
+const usize SETS = 150'000;
+vector<pair<usize, usize>> unions() { return Random(5).pairs(200'000, SETS); }
 
 pair<vector<u64>, vector<pair<usize, usize>>> ranges() {
     Random random(6);
-    auto items = random.numbers(200'000, 1ull << 32);
-    auto ranges = random.pairs(200'000, 200'001);
+    auto items = random.numbers(100'000, 1ull << 32);
+    auto ranges = random.pairs(100'000, 100'001);
     for (auto &range : ranges)
         if (range.first > range.second) std::swap(range.first, range.second);
     return {items, ranges};
@@ -111,20 +111,20 @@ pair<vector<u64>, vector<pair<usize, usize>>> ranges() {
 const usize BITS = 4'000'000;
 vector<usize> bits() { return Random(7).numbers<usize>(500'000, BITS); }
 
-vector<u64> map_keys() { return Random(8).numbers(100'000, 1ull << 32); }
+vector<u64> map_keys() { return Random(8).numbers(50'000, 1ull << 32); }
 
 pair<vector<u64>, vector<u64>> flat_keys() {
     Random random(9);
     auto keys = random.numbers(4'000, 10'000);
-    auto asked = random.numbers(400'000, 10'000);
+    auto asked = random.numbers(200'000, 10'000);
     return {keys, asked};
 }
 
 vector<u64> cache_keys() {
     Random random(10);
     vector<u64> all;
-    all.reserve(400'000);
-    for (int k = 0; k < 400'000; k++) {
+    all.reserve(200'000);
+    for (int k = 0; k < 200'000; k++) {
         u64 bound = 1 + random.below(40'000);
         all.push_back(random.below(bound));
     }
@@ -132,7 +132,7 @@ vector<u64> cache_keys() {
 }
 
 const usize CACHE = 5'000;
-const usize NODES = 50'000;
+const usize NODES = 25'000;
 
 struct Edge {
     usize from, to;
@@ -142,8 +142,8 @@ struct Edge {
 vector<Edge> edges() {
     Random random(11);
     vector<Edge> all;
-    all.reserve(400'000);
-    for (int k = 0; k < 400'000; k++) {
+    all.reserve(200'000);
+    for (int k = 0; k < 200'000; k++) {
         usize from = random.below(NODES);
         usize to = random.below(NODES);
         all.push_back({from, to, 1 + random.below(1'000'000)});
@@ -156,15 +156,15 @@ using Text = vector<unsigned char>;
 pair<Text, Text> text() {
     Random random(12);
     Text text;
-    text.reserve(4'000'000);
-    for (int k = 0; k < 4'000'000; k++) text.push_back('a' + random.below(2));
-    return {text, Text(text.begin() + 2'000'000, text.begin() + 2'000'024)};
+    text.reserve(2'000'000);
+    for (int k = 0; k < 2'000'000; k++) text.push_back('a' + random.below(2));
+    return {text, Text(text.begin() + 1'000'000, text.begin() + 1'000'024)};
 }
 
 pair<Text, Text> even_text() {
     Text word(200, 'a');
     word[199] = 'b';
-    return {Text(200'000, 'a'), word};
+    return {Text(100'000, 'a'), word};
 }
 
 pair<Text, Text> words() {
@@ -182,7 +182,7 @@ const usize CAPACITY = 20'000;
 vector<pair<usize, u64>> goods() {
     Random random(14);
     vector<pair<usize, u64>> all;
-    for (int k = 0; k < 500; k++) {
+    for (int k = 0; k < 250; k++) {
         usize weight = 1 + random.below(400);
         all.emplace_back(weight, random.below(1'000'000));
     }
@@ -406,10 +406,13 @@ void small_map() {
     });
 }
 
-void lru_cache() {
+using Entries = std::list<pair<u64, u64>>;
+
+template <typename Places>
+void cache_with() {
     measure(cache_keys, [](auto &keys) {
-        std::list<pair<u64, u64>> entries;
-        std::unordered_map<u64, std::list<pair<u64, u64>>::iterator> places;
+        Entries entries;
+        Places places;
         u64 sum = 0;
         for (u64 key : keys) {
             u64 found = 0;
@@ -430,6 +433,10 @@ void lru_cache() {
         return sum;
     });
 }
+
+void lru_cache() { cache_with<std::unordered_map<u64, Entries::iterator>>(); }
+
+void lru_cache_ordered() { cache_with<std::map<u64, Entries::iterator>>(); }
 
 struct Graph {
     vector<usize> start;
@@ -603,6 +610,7 @@ int main(int count, char **words) {
         {"ordered_map", ordered_map},
         {"small_map", small_map},
         {"lru_cache", lru_cache},
+        {"lru_cache_ordered", lru_cache_ordered},
         {"bfs", bfs},
         {"dijkstra", dijkstra},
         {"spanning_tree", spanning_tree},

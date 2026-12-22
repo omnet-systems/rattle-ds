@@ -90,15 +90,15 @@ pub fn run(tasks: &[(&str, fn())]) {
 
 pub fn wide_numbers() -> Vec<u64> {
     let mut random = Random::new(1);
-    let mut all = Vec::with_capacity(500_000);
-    for _ in 0..500_000 {
+    let mut all = Vec::with_capacity(250_000);
+    for _ in 0..250_000 {
         all.push(random.next());
     }
     all
 }
 
 pub fn small_numbers() -> Vec<u64> {
-    Random::new(2).numbers(500_000, 1 << 32)
+    Random::new(2).numbers(250_000, 1 << 32)
 }
 
 /// Sorted numbers, and what to look for.
@@ -106,24 +106,24 @@ pub fn searches() -> (Vec<u64>, Vec<u64>) {
     let mut random = Random::new(3);
     let mut items = random.numbers(100_000, 1 << 32);
     items.sort_unstable();
-    (items, random.numbers(300_000, 1 << 32))
+    (items, random.numbers(200_000, 1 << 32))
 }
 
 pub fn heap_numbers() -> Vec<u64> {
-    Random::new(4).numbers(200_000, 1 << 32)
+    Random::new(4).numbers(100_000, 1 << 32)
 }
 
-pub const SETS: usize = 300_000;
+pub const SETS: usize = 150_000;
 
 pub fn unions() -> Vec<(usize, usize)> {
-    Random::new(5).pairs(400_000, SETS)
+    Random::new(5).pairs(200_000, SETS)
 }
 
 /// Numbers, and ranges of them.
 pub fn ranges() -> (Vec<u64>, Vec<(usize, usize)>) {
     let mut random = Random::new(6);
-    let items = random.numbers(200_000, 1 << 32);
-    let mut ranges = random.pairs(200_000, 200_001);
+    let items = random.numbers(100_000, 1 << 32);
+    let mut ranges = random.pairs(100_000, 100_001);
     for range in ranges.iter_mut() {
         if range.0 > range.1 {
             *range = (range.1, range.0);
@@ -139,20 +139,20 @@ pub fn bits() -> Vec<usize> {
 }
 
 pub fn map_keys() -> Vec<u64> {
-    Random::new(8).numbers(100_000, 1 << 32)
+    Random::new(8).numbers(50_000, 1 << 32)
 }
 
 /// Few keys, and many that are asked for.
 pub fn flat_keys() -> (Vec<u64>, Vec<u64>) {
     let mut random = Random::new(9);
-    (random.numbers(4_000, 10_000), random.numbers(400_000, 10_000))
+    (random.numbers(4_000, 10_000), random.numbers(200_000, 10_000))
 }
 
 /// Keys of which some are common and most are rare.
 pub fn cache_keys() -> Vec<u64> {
     let mut random = Random::new(10);
-    let mut all = Vec::with_capacity(400_000);
-    for _ in 0..400_000 {
+    let mut all = Vec::with_capacity(200_000);
+    for _ in 0..200_000 {
         let bound = 1 + random.below(40_000);
         all.push(random.below(bound));
     }
@@ -160,12 +160,12 @@ pub fn cache_keys() -> Vec<u64> {
 }
 
 pub const CACHE: usize = 5_000;
-pub const NODES: usize = 50_000;
+pub const NODES: usize = 25_000;
 
 pub fn edges() -> Vec<(usize, usize, u64)> {
     let mut random = Random::new(11);
-    let mut all = Vec::with_capacity(400_000);
-    for _ in 0..400_000 {
+    let mut all = Vec::with_capacity(200_000);
+    for _ in 0..200_000 {
         let from = random.below(NODES as u64) as usize;
         let to = random.below(NODES as u64) as usize;
         all.push((from, to, 1 + random.below(1_000_000)));
@@ -176,13 +176,13 @@ pub fn edges() -> Vec<(usize, usize, u64)> {
 /// A text of two letters, and a word of 24.
 pub fn text() -> (Vec<u8>, Vec<u8>) {
     let mut random = Random::new(12);
-    let mut text = Vec::with_capacity(4_000_000);
-    for _ in 0..4_000_000 {
+    let mut text = Vec::with_capacity(2_000_000);
+    for _ in 0..2_000_000 {
         text.push(b'a' + random.below(2) as u8);
     }
     let mut word = Vec::new();
     for k in 0..24 {
-        word.push(text[2_000_000 + k]);
+        word.push(text[1_000_000 + k]);
     }
     (text, word)
 }
@@ -191,7 +191,7 @@ pub fn text() -> (Vec<u8>, Vec<u8>) {
 pub fn even_text() -> (Vec<u8>, Vec<u8>) {
     let mut word = vec![b'a'; 200];
     word[199] = b'b';
-    (vec![b'a'; 200_000], word)
+    (vec![b'a'; 100_000], word)
 }
 
 pub fn words() -> (Vec<u8>, Vec<u8>) {
@@ -211,7 +211,7 @@ pub const CAPACITY: usize = 20_000;
 pub fn goods() -> Vec<(usize, u64)> {
     let mut random = Random::new(14);
     let mut all = Vec::new();
-    for _ in 0..500 {
+    for _ in 0..250 {
         let weight = 1 + random.below(400) as usize;
         all.push((weight, random.below(1_000_000)));
     }

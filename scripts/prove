@@ -1,55 +1,191 @@
 #!/usr/bin/env bash
 # Proves the library and a program that uses it, and builds the program from the proved code.
 #
-#   scripts/prove [PROGRAM.rs [OUTPUT]]
+#   scripts/prove [PROGRAM [OUTPUT]]             the whole library in parts, and the program
+#   scripts/prove --used PROGRAM [OUTPUT]        only the modules that the program uses, which is much faster
+#   scripts/prove --whole [PROGRAM [OUTPUT]]     the whole library as one crate, and the program
 #
 # The default program is examples/demo/src/main.rs, built as build/proved-demo. A program may be ordinary Rust
-# and needs no proofs of its own. Its verdict says that the executable has no undefined behavior.
+# and needs no proofs of its own. Its verdict says that the executable has no undefined behavior. A program in
+# a .rt file can have contracts, and then this fails unless they are proved. If they need more, definitions go
+# in specs/ beside its src/, and proofs in proofs/.
+#
+# A part is a library of the same name with fewer files: some modules and all that those rest on. scripts/parts
+# picks them, so that every file is in one. Every proof in a part is checked, and a program is built from a part with
+# the modules that it names. So after an edit, only the parts with that file are proved again. The last message
+# comes only if every part passed.
 #
 # This trusts the installation's proofs of the logic and the standard library, which it reads but doesn't check
-# again. It fails if a proof of ours is missing, and lists any axiom; there are none.
+# again. It fails if a proof of ours is missing, or rests on an axiom.
+#
+# All steps read one copy of the sources, so an edit during a run can't mix with it, and each starts with no cache of
+# its own. A result is used again only if all that its step read is the same, by SHA-256: the sources with their
+# names, these scripts, the compiler, and the results of earlier steps. The installation's other files count by
+# size and time.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-. "$(dirname "$0")/tools.sh"
+. "$here/scripts/tools.sh"
+mode=parts
+case ${1:-} in --used|--whole) mode=${1#--}; shift;; esac
 program=$(realpath "${1:-$here/examples/demo/src/main.rs}")
 result=$(realpath -m "${2:-$here/build/proved-demo}")
-work=$here/build/proof
-mkdir -p "$work" "$(dirname "$result")"
-exec 9> "$work/lock"
-flock 9
+all=$here/build/proof
+mkdir -p "$all" "$(dirname "$result")"
 say() { echo "prove: $*" >&2; }
 
-# The library, unless nothing it is made from has changed.
-key=$(cat "$home/bin/rattle" "$here"/src/*.rt "$here"/{specs,proofs}/**/*.antt | sha256sum)
-ds=$work/rattle_ds
-if [ "$(cat "$work/key" 2>/dev/null)" != "$key" ]; then
-  rm -rf "$work"/rattle_ds.* "$work/key"
-  mapfile -t specs < <(files --antt specs)
-  mapfile -t proofs < <(files --antt proofs)
-  say "the library's code"
-  rattle interface --crate-name rattle_ds "${interfaces[@]}" "${codegen[@]}" --output "$ds.rti" --codegen-output "$ds.rtc" "$here/src/lib.rt"
-  rattle bodies --crate-name rattle_ds "${interfaces[@]}" "${codegen[@]}" --output "$ds.rtb" --export-output "$ds.rtg" "$here/src/lib.rt"
-  say "the library's contracts"
+# Each job has a process group, so that a failure or Ctrl-C stops all that runs.
+set -m
+stop() { local j; for j in $(jobs -p); do kill -- "-$j" 2>/dev/null || true; done; rm -rf "$sources"; }
+sources=$(mktemp -d "$all/sources.XXXXXX")
+trap stop EXIT
+trap 'exit 130' INT TERM
+"$here/scripts/parts" copy "$sources"
+
+# The hashes of all files in these folders, and of files given by name.
+hashes() { find "$@" -type f -print0 | sort -z | xargs -0 -r -P 4 -n 200 sha256sum | sort -k2; }
+
+tools_key=$(
+  sha256sum "$home/bin/rattle" "$here"/scripts/{prove,parts,index,tools.sh}
+  find -L "$home/bin" "$home/toolchain" -type f -printf '%p %s %T@ %C@\n' | sort
+)
+
+# step NAME OUTPUTS INPUTS COMMAND...: runs the command, unless the inputs and what it wrote are as they were.
+# OUTPUTS are the ends of its files' names. INPUTS is text that differs if an input does.
+step() {
+  local name=$1 outputs=$2 key wrote=() f
+  key=$(sha256sum <<< "$tools_key $3")
+  shift 3
+  for f in $outputs; do wrote+=("$ds.$f" "$ds.$f".*); done
+  if [ "$(cat "$work/$name.key" 2>/dev/null)" = "$key" ] && [ "$(hashes "${wrote[@]}" 2>/dev/null)" = "$(cat "$work/$name.wrote")" ]; then
+    return
+  fi
+  rm -rf "$work/$name".{key,wrote} "${wrote[@]}"
+  # Messages name the files that were copied.
+  "$@" 2>&1 | sed -u "s|$work/ds/||g" >&2
+  wrote=()
+  for f in $outputs; do wrote+=("$ds.$f" "$ds.$f".*); done
+  hashes "${wrote[@]}" > "$work/$name.wrote"
+  echo "$key" > "$work/$name.key"
+}
+
+interface() {
+  rattle interface --crate-name rattle_ds "${interfaces[@]}" "${codegen[@]}" --output "$ds.rti" --codegen-output "$ds.rtc" "$root"
+}
+bodies() {
+  rattle bodies --crate-name rattle_ds "${interfaces[@]}" "${codegen[@]}" --output "$ds.rtb" --export-output "$ds.rtg" "$root"
+}
+contracts() {
   rattle contracts --crate-name rattle_ds --library-crates "$libraries" --threads "$threads" --untracked "${logic[@]}" \
-    "${interfaces[@]}" "${contracts[@]}" "${specs[@]}" --output "$ds.contracts" "$here/src/lib.rt"
-  say "the library's proofs"
+    "${interfaces[@]}" "${contracts[@]}" "${specs[@]}" --output "$ds.contracts" "$root"
+}
+theorem() {
   rattle theorem --crate-name rattle_ds --threads "$threads" --untracked --sliced "${logic[@]}" "${interfaces[@]}" "${contracts[@]}" \
-    --contracts "$ds.contracts" "${proofs[@]}" --output "$ds.theorem" "$here/src/lib.rt"
+    --contracts "$ds.contracts" "${proofs[@]}" --output "$ds.theorem" "$root"
+}
+typing() {
   rattle typing --crate-name rattle_ds --threads "$threads" --sliced "${logic[@]}" "${contracts[@]}" --output "$ds.typing" "$ds.theorem"
-  echo "$key" > "$work/key"
+}
+
+# take KIND [NAME]...: copies the part with these modules and files, or the whole library, into a folder of its own,
+# and sets the variables that the steps above use.
+take() {
+  work=$all/$1-$(sha256sum <<< "${*:2}" | cut -c1-16) ds=$work/rattle_ds root=$work/ds/src/lib.rt
+  shift
+  mkdir -p "$work"
+  exec 9> "$work/lock"
+  flock 9
+  rm -rf "$work/ds"
+  "$sources/scripts/parts" copy "$work/ds" "$@"
+  "$work/ds/scripts/index"
+  mapfile -t specs < <(here=$work/ds; files --antt specs)
+  mapfile -t proofs < <(here=$work/ds; files --antt proofs)
+  code=$(hashes "$work/ds/src")
+}
+
+prepare() {
+  step interface "rti rtc" "$code" interface
+  step bodies "rtb rtg" "$code" bodies
+  # This step isn't given proofs/, so a new proof doesn't repeat it.
+  step contracts contracts "$code $(hashes "$work/ds/specs")" contracts
+}
+
+# A library isn't proved until the code in its theorem is type checked, too.
+prove_library() {
+  step theorem theorem "$(cat "$work/contracts.wrote") $code $(hashes "$work/ds/specs" "$work/ds/proofs")" theorem
+  step typing typing "$(cat "$work/theorem.wrote")" typing
+}
+
+# A part that no program is built from leaves only the key of what was proved.
+prove_part() {
+  local key
+  key=$(sha256sum <<< "$tools_key $code $(hashes "$work/ds/specs" "$work/ds/proofs")")
+  [ "$(cat "$work/proved" 2>/dev/null)" != "$key" ] || return 0
+  rm -rf "$work/proved" "$work"/*.{key,wrote} "$ds".*
+  prepare
+  prove_library
+  rm -rf "$work/ds" "$work"/*.{key,wrote} "$ds".*
+  echo "$key" > "$work/proved"
+  say "proved a part: $names"
+}
+
+prove_program() {
+  local own=$work/program with=("${interfaces[@]}" --interface "$ds.rti") mine=() c theorems=() below_bodies
+  rm -rf "$own" "$own".*
+  mapfile -t mine < <(here=$(dirname "$(dirname "$program")"); files --spec specs; files --antt proofs)
+  rattle bodies --crate-name program "${with[@]}" "${codegen[@]}" --codegen-interface "$ds.rtc" --output "$own.rtb" \
+    --export-output "$own.rtg" "$program"
+  # Its proof needs the library's contracts but not its proofs, so the two run at once.
+  prove_library &
+  local library=$!
+  # With no --untracked, the verdict refuses a program that was edited since.
+  rattle theorem --crate-name program --threads "$threads" "${logic[@]}" "${with[@]}" "${contracts[@]}" \
+    --contracts "$ds.contracts" "${mine[@]}" --output "$own.theorem" "$program" &
+  wait -n
+  wait -n
+  wait "$library"
+  mapfile -t below_bodies < <(each --bodies rtb)
+  for c in "${below[@]}"; do theorems+=("$made/library/$c/$c.theorem"); done
+  rattle verdict --crate-name program --threads "$threads" "${linux_logic[@]}" -O3 --whole-program "${below_bodies[@]}" \
+    --bodies "$ds.rtb" --bodies "$own.rtb" "${theorems[@]}" "$ds.theorem" "$own.theorem" --output "$own.verdict"
+  cp "$own.verdict" "$sources/result"
+}
+
+if [ $mode = parts ]; then
+  exec 8> "$all/lock"
+  flock 8
+  cp "$all/parts" "$sources/split" 2>/dev/null || true
+  "$sources/scripts/parts" split "$sources/split" > "$sources/lines"
+  mapfile -t parts < "$sources/lines"
+  say "the library, in ${#parts[@]} parts"
+  # Several at once, as some of the work in each has one thread. Each needs up to 2 GB.
+  jobs=$((threads / 3)) room=$(($(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo) / 3000000))
+  [ $jobs -le $room ] || jobs=$room
+  [ $jobs -ge 1 ] || jobs=1
+  running=0
+  for names in "${parts[@]}"; do
+    if [ $running = $jobs ]; then wait -n; running=$((running - 1)); fi
+    (threads=$(((threads + 1) / 2)); take part $names; prove_part) &
+    running=$((running + 1))
+  done
+  while [ $running != 0 ]; do wait -n; running=$((running - 1)); done
+  cp "$sources/split" "$all/parts"
+  # Parts that are no longer in use.
+  for old in "$all"/part-*; do
+    for names in "${parts[@]}"; do [ "$old" != "$all/part-$(sha256sum <<< "$names" | cut -c1-16)" ] || continue 2; done
+    rm -rf "$old"
+  done
+  say "all ${#parts[@]} parts are proved"
 fi
 
-say "the program"
-own=$work/program
-rm -rf "$own".*
-with=("${interfaces[@]}" --interface "$ds.rti")
-rattle bodies --crate-name program "${with[@]}" "${codegen[@]}" --codegen-interface "$ds.rtc" --output "$own.rtb" --export-output "$own.rtg" "$program"
-rattle theorem --crate-name program --threads "$threads" --untracked "${logic[@]}" "${with[@]}" "${contracts[@]}" \
-  --contracts "$ds.contracts" --output "$own.theorem" "$program"
-mapfile -t bodies < <(each --bodies rtb)
-theorems=()
-for c in "${below[@]}"; do theorems+=("$made/library/$c/$c.theorem"); done
-rattle verdict --crate-name program --threads "$threads" "${linux_logic[@]}" -O3 --whole-program "${bodies[@]}" --bodies "$ds.rtb" \
-  --bodies "$own.rtb" "${theorems[@]}" "$ds.theorem" "$own.theorem" --output "$own.verdict"
-cp "$own.verdict" "$result"
+modules=
+if [ $mode != whole ]; then
+  modules=$("$sources/scripts/parts" used "$program")
+  [ -n "$modules" ] || { say "$program names no module of rattle_ds"; exit 1; }
+  say "the program, with these modules: $modules"
+else
+  say "the library as one crate, and the program"
+fi
+(take program $modules; prepare; prove_program) &
+wait $!
+mv "$sources/result" "$result"
 say "proved, and built $result"
