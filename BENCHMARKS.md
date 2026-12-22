@@ -38,9 +38,9 @@ This library's proved code against Rust and C++, on the same data, with one thre
 
 ## Read this with care
 
-- **What it is compared with.** Rust and C++ use their standard libraries where those have the thing, such as `sort_unstable`, `BTreeMap` and `std::map`. Where they don't, it is plain code that we wrote ourselves, as for `union_find`, `segment_tree`, `bfs` and `knapsack`. A specialised library, or someone who tunes one of them for days, could be faster. `scripts/bench` says which is which.
+- **What it is compared with.** Rust and C++ use their standard libraries where those have the thing, such as `sort_unstable`, `BTreeMap` and `std::map`. Where they don't, it is plain code that we wrote ourselves. That is so for `radix_sort`, `union_find`, `prefix_sums`, `fenwick`, `segment_tree`, `bit_set`, `bfs`, `dijkstra`, `spanning_tree`, `edit_distance`, `knapsack`, `sieve`, `mod_pow`, and in Rust also for `text_search`, `text_search_worst`. A specialised library, or someone who tunes one of them for days, could be faster.
 - **`text_search_worst`** is an input chosen to be bad for a simple search. It shows what the KMP algorithm guards against, and not a usual text: that is `text_search`.
-- **`lru_cache` is slower on purpose.** The caches that it is compared with find keys by a hash. Ours goes by their order, so that nobody can slow it down by choosing keys that collide. `lru_cache_ordered` compares it with caches that go by order too.
+- **`lru_cache` is slower on purpose.** The caches that it is compared with find keys by a hash. Ours goes by their order, so it has no slow case for anyone to look for: `std::unordered_map` can be slowed down with chosen keys, and Rust's `HashMap` guards against that with a random seed. If you need the fastest cache, use a hash. `lru_cache_ordered` compares it with caches that go by order too.
 - **`small_map`** compares a sorted array with trees: it is quick to read but slow to change when it is large.
 - **It is one laptop**, and one size for each task. Other sizes and processors will give other results.
 
