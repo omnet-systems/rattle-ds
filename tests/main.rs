@@ -27,6 +27,7 @@ mod convex_hull;
 mod convolution;
 mod count_min;
 mod counting_sort;
+mod coverage;
 mod crc32;
 mod dfs;
 mod difference;
@@ -139,6 +140,7 @@ fn main() {
     support::run("convolution", &only, convolution::test);
     support::run("count_min", &only, count_min::test);
     support::run("counting_sort", &only, counting_sort::test);
+    support::run("coverage", &only, coverage::test);
     support::run("crc32", &only, crc32::test);
     support::run("dfs", &only, dfs::test);
     support::run("difference", &only, difference::test);

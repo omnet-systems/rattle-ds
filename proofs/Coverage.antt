@@ -1,0 +1,339 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Coverage ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], false, inl, inr, length, not, refl, true, ℕ, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, drop_next, has_some, is_nil
+from Rattle.rattle_ds.crate.proofs.ConvexHullLaws use in_other, one_value
+from Rattle.rattle_ds.crate.proofs.CoverageLaws use
+    Open, all_of_it, all_seen, can_switch, closed, far, fits_count, fits_half, is_switched, not_past, nothing_on, none_seen, nothing_seen, one_step,
+    open_count, opens_part, opens_whole, ready_left, ready_right, same_off, set_is, sum_of, switched_past, switched_same,
+    tree_size
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, below_or
+from Rattle.rattle_ds.crate.proofs.MergeLaws use agree, differ
+from Rattle.rattle_ds.specs.Coverage use CanSwitch, Covered, InOrder, IsCoverage, IsMark, Range, Seen, Tree, all_off, holds_all, is_on, switched, with_
+from Rattle.rattle_ds.specs.Size use IsSize
+from RattleLanguage.Target use PointerSize, bits32, bits64
+from native.List use drop, get_elem?, length-append, length-drop, set, take
+from std.List use Perm, append-nil, append_assoc
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+space_fits : (size : PointerSize) → 256 ^ elim size [ bits32 ↦ 4 | bits64 ↦ 8 ] ≤ 2 ^ 64
+space_fits bits32 = omega auto
+space_fits bits64 = omega auto
+
+no_more : {A : Type 0} (l : List A) (i : ℕ) → length l ≤ i → drop i l ≡ []
+no_more l i past = is_nil (drop i l) (let f = length-drop i l in omega only (f, past))
+
+nothing_at : {A : Type 0} (l : List A) (i : ℕ) → length l ≤ i → get_elem? l i ≡ None
+nothing_at [] i past = refl
+nothing_at (x ∷ l) zero past = absurd (omega only (past))
+nothing_at (x ∷ l) (suc i) past = nothing_at l i (omega only (past))
+
+-- ---- place_of
+
+pub coverage-place_of-loop-low-init {𝓁} : needs.coverage-place_of-loop-low-init-goal {𝓁}
+coverage-place_of-loop-low-init known =
+  let marks = known.args.marks.now in let size = known.len-high.ensures.value in
+  (omega, omega only (size), λ order k x at. (λ l. absurd (omega only (l)), λ h. let b = at_bound marks k at in absurd (omega only (b, h, size))))
+
+pub coverage-place_of-returns {𝓁} : needs.coverage-place_of-returns-goal {𝓁}
+coverage-place_of-returns known order k at =
+  let marks = known.args.marks.now in let mark = known.args.mark in let low = known.loop-low.low in let (a, b, seen) = known.loop-low.invariant in
+  let is : low ≡ known.loop-low.high = omega only (a, known.loop-low-test.is) in
+  let before : low ≤ k = elim (below_or k low) [ inl l ↦ (let f = (seen order k mark at).0 l in omega only (f)) | inr r ↦ r ] in
+  let (x, at_x) = has_some marks low (let c = at_bound marks k at in omega only (c, before)) in
+  let f = (seen order low x at_x).1 (omega only (is)) in
+  let e : x ≡ mark = elim (below_or low k) [
+      inl l ↦ (let g = order low k x mark l at_x at in omega only (f, g))
+    | inr r ↦ (let same : low ≡ k = omega only (before, r) in one_value (get_elem? marks k) x mark (ap (get_elem? marks) (sym same) ∙ at_x) at) ] in
+  at_x ∙ ap Some e
+
+-- ---- marks_of
+
+pub coverage-marks_of-loop-i-preserved {𝓁} : needs.coverage-marks_of-loop-i-preserved-goal {𝓁}
+coverage-marks_of-loop-i-preserved known =
+  let ranges = known.args.ranges.now in let i = known.loop-i.i in let marks = known.loop-i.marks in let r = known.element-ranges.value in
+  let (size, inside, seen) = known.loop-i.invariant in let at_r = known.element-ranges.is in
+  let e : known.i.result ≡ i + 1 = omega only (known.i.is) in
+  let one = known.push.ensures.value in let two = known.push-2.ensures.value in
+  let l1 = ap length one ∙ length-append marks (r.0 ∷ []) in let l2 = ap length two ∙ length-append known.borrow-push.new (r.1 ∷ []) in
+  let b = at_bound ranges i at_r in
+  let keep : (x k : ℕ) → get_elem? marks k ≡ Some x → get_elem? known.borrow-push-2.new k ≡ Some x = λ x k at. let c = at_bound marks k at in
+    ap (λ l. get_elem? l k) two ∙ at_front known.borrow-push.new (r.1 ∷ []) k (omega only (c, l1)) ∙ ap (λ l. get_elem? l k) one ∙ at_front marks (r.0 ∷ []) k c ∙ at in
+  (omega only (l1, l2, size, e), omega only (b, e), λ j q less at. elim (below_or j i) [
+      inl l ↦ (let ((k, at_k), (m, at_m)) = seen j q l at in ((k, keep q.0 k at_k), (m, keep q.1 m at_m)))
+    | inr h ↦ (let same : j ≡ i = omega only (h, less, e) in let v : r ≡ q = one_value (get_elem? ranges i) r q at_r (ap (get_elem? ranges) (sym same) ∙ at) in
+        ((length marks, ap (λ l. get_elem? l (length marks)) two ∙ at_front known.borrow-push.new (r.1 ∷ []) (length marks) (omega only (l1))
+            ∙ ap (λ l. get_elem? l (length marks)) one ∙ at_end marks r.0 ∙ ap (λ (q : ℕ × ℕ). Some q.0) v),
+         (length known.borrow-push.new, ap (λ l. get_elem? l (length known.borrow-push.new)) two ∙ at_end known.borrow-push.new r.1 ∙ ap (λ (q : ℕ × ℕ). Some q.1) v))) ])
+
+pub coverage-marks_of-returns-clause-ends {𝓁} : needs.coverage-marks_of-returns-clause-ends-goal {𝓁}
+coverage-marks_of-returns-clause-ends known i r at =
+  let marks = known.loop-i.marks in let (size, inside, seen) = known.loop-i.invariant in
+  let new = known.borrow-as_mut_slice.new in
+  let after : new ≡ known.borrow.new = known.as_mut_slice.ensures.after ∙ known.end-value in
+  let b = at_bound known.args.ranges.now i at in
+  let ((k, at_k), (m, at_m)) = seen i r (omega only (b, known.loop-i-test.is, known.len.ensures.value)) at in
+  let moved : (x k : ℕ) → get_elem? marks k ≡ Some x → (k : ℕ) × (get_elem? new k ≡ Some x) = λ x k at.
+    let (j, at_j) = in_other known.as_mut_slice.result.old known.borrow.new k x (Perm.symm known.radix_sort.ensures.permutes) (ap (λ l. get_elem? l k) known.as_mut_slice.ensures.before ∙ at) in
+    (j, ap (λ l. get_elem? l j) after ∙ at_j) in
+  (moved r.0 k at_k, moved r.1 m at_m)
+
+-- ---- build
+
+pub coverage-build-returns {𝓁} : needs.coverage-build-returns-goal {𝓁}
+coverage-build-returns known = elim known.if-width-gt1.branch [
+    inl way ↦
+      let half = way.half.result in let wide = way.if-width-gt1.is in
+      let half_is : half ≡ known.args.width / 2 = omega only (way.half.is) in
+      let (left, e, a) = way.build.ensures.value in let (right, f, b) = way.build-then-width-gt1.ensures.value in
+      ((0, 0) ∷ (left ++ right),
+       f ∙ ap (λ l. l ++ right) (e ∙ ap (λ l. l ++ left) known.push.ensures.value) ∙ append_assoc (known.args.nodes.old ++ ((0, 0) ∷ [])) left right
+         ∙ append_assoc known.args.nodes.old ((0, 0) ∷ []) (left ++ right),
+       λ places marks on start off.
+         let below : (i : ℕ) → (on i && not (holds_all places start known.args.width i)) ≡ false = λ i. ap (λ c. c && not (holds_all places start known.args.width i)) (off i) in
+         Tree.fork on start known.args.width (0, 0) left right (omega only (wide))
+           (nothing_on places marks on (holds_all places start known.args.width) off) (nothing_seen places marks on start known.args.width off)
+           (subst (λ h. Tree places marks (λ i. on i && not (holds_all places start known.args.width i)) start h left) half_is (a places marks _ start below))
+           (subst (λ h. Tree places marks (λ i. on i && not (holds_all places start known.args.width i)) (start + h) (known.args.width - h) right) half_is
+             (b places marks _ (start + half) below)))
+  | inr way ↦
+      let one : 1 ≡ known.args.width = omega only (known.requires, way.if-width-gt1.is) in
+      ((0, 0) ∷ [], way.end-nodes ∙ known.push.ensures.value, λ places marks on start off.
+        subst (λ w. Tree places marks on start w ((0, 0) ∷ [])) one
+          (Tree.leaf on start (0, 0) (nothing_on places marks on (holds_all places start 1) off) (nothing_seen places marks on start 1 off))) ]
+
+-- ---- change
+
+pub coverage-change-returns-then-start-low {𝓁} : needs.coverage-change-returns-then-start-low-goal {𝓁}
+coverage-change-returns-then-start-low known places now i ready =
+  subst (Tree places known.args.marks.now (with_ now i known.args.on) known.args.start known.args.width) (sym known.end-nodes)
+    (far ready (elim known.after-if-high-start-2.branch [ inl way ↦ inl way.if-high-start.is | inr way ↦ inr way.if-start-low.is ]))
+
+pub coverage-change-overflow_add-count {𝓁} : needs.coverage-change-overflow_add-count-goal {𝓁}
+coverage-change-overflow_add-count known =
+  let (_, _, _, ready) = known.requires in fits_count ready known.if-on.is known.element-nodes.value known.element-nodes.is known.if-low-start.is known.if-start-high.is
+
+pub coverage-change-split_at_mut-left-requires {𝓁} : needs.coverage-change-split_at_mut-left-requires-goal {𝓁}
+coverage-change-split_at_mut-left-requires known =
+  let (_, _, _, ready) = known.requires in
+  let out : (known.args.start < known.args.low) ⊎ (known.args.high < known.args.start + known.args.width) =
+    elim known.not-then-low-start.branch [ inl way ↦ inl way.if-low-start.is | inr way ↦ inr way.if-start-high.is ] in
+  let two : 2 ≤ known.args.width = omega only (out, known.if-high-start.is, known.if-start-low.is) in
+  let half_is : known.half.result ≡ known.args.width / 2 = omega only (known.half.is) in
+  fits_half ready two out known.half.result half_is _ known.split_at_mut.result.1.old _ _ refl known.split_at_mut.ensures.rest refl refl
+
+pub coverage-change-change-requires {𝓁} : needs.coverage-change-change-requires-goal {𝓁}
+coverage-change-change-requires known =
+  let (places, now, i, ready) = known.requires in
+  let out : (known.args.start < known.args.low) ⊎ (known.args.high < known.args.start + known.args.width) =
+    elim known.not-then-low-start.branch [ inl way ↦ inl way.if-low-start.is | inr way ↦ inr way.if-start-high.is ] in
+  let two : 2 ≤ known.args.width = omega only (out, known.if-high-start.is, known.if-start-low.is) in
+  let half_is : known.half.result ≡ known.args.width / 2 = omega only (known.half.is) in
+  (places, _, i, ready_left ready two out known.half.result half_is _ known.split_at_mut.result.1.old _ _ refl known.split_at_mut.ensures.rest known.split_at_mut-left.ensures.front refl)
+
+pub coverage-change-change-else-low-start-requires {𝓁} : needs.coverage-change-change-else-low-start-requires-goal {𝓁}
+coverage-change-change-else-low-start-requires known =
+  let (places, now, i, ready) = known.requires in
+  let out : (known.args.start < known.args.low) ⊎ (known.args.high < known.args.start + known.args.width) =
+    elim known.not-then-low-start.branch [ inl way ↦ inl way.if-low-start.is | inr way ↦ inr way.if-start-high.is ] in
+  let two : 2 ≤ known.args.width = omega only (out, known.if-high-start.is, known.if-start-low.is) in
+  let half_is : known.half.result ≡ known.args.width / 2 = omega only (known.half.is) in
+  (places, _, i, ready_right ready two out known.half.result half_is _ known.split_at_mut.result.1.old _ _ refl known.split_at_mut.ensures.rest refl known.split_at_mut-left.ensures.rest)
+
+pub coverage-change-in_bounds-nodes-3 {𝓁} : needs.coverage-change-in_bounds-nodes-3-goal {𝓁}
+coverage-change-in_bounds-nodes-3 known =
+  let (_, _, _, ready) = known.requires in let (size, some) = tree_size _ _ ready.tree in
+  let l = known.after-if-low-start.nodes-keeps_length in omega only (size, some, l, known.if-width-eq1.is)
+
+pub coverage-change-overflow_add-covered {𝓁} : needs.coverage-change-overflow_add-covered-goal {𝓁}
+coverage-change-overflow_add-covered known =
+  let (places, now, i, ready) = known.requires in let marks = known.args.marks.now in
+  let node = known.element-nodes.value in
+  let state : Open places marks (with_ now i known.args.on) known.args.start known.args.width known.after-if-low-start.count known.after-if-low-start.nodes =
+    elim known.after-if-low-start.branch [
+      inl way ↦ subst (Open places marks (with_ now i known.args.on) known.args.start known.args.width known.after-if-low-start.count) (sym way.nodes-is)
+        (opens_whole ready way.if-low-start.is way.if-start-high.is node known.element-nodes.is known.after-if-low-start.count
+          (elim way.if-on.branch [ inl yes_ ↦ inl (yes_.if-on.is, way.count-is ∙ yes_.value-is) | inr off ↦ inr (off.if-on.is, way.count-is ∙ off.value-is) ]))
+    | inr way ↦
+        let out : (known.args.start < known.args.low) ⊎ (known.args.high < known.args.start + known.args.width) =
+          elim way.not-then-low-start.branch [ inl part ↦ inl part.if-low-start.is | inr part ↦ inr part.if-start-high.is ] in
+        let two : 2 ≤ known.args.width = omega only (out, known.if-high-start.is, known.if-start-low.is) in
+        let half_is : way.half.result ≡ known.args.width / 2 = omega only (way.half.is) in
+        let cut = way.split_at_mut.ensures in let parts = way.split_at_mut-left.ensures in
+        let rest = way.split_at_mut.result.1.old in let left = way.split_at_mut-left.result.0.old in let right = way.split_at_mut-left.result.1.old in
+        let ready_l = ready_left ready two out way.half.result half_is way.split_at_mut.result.0.old rest left right cut.front cut.rest parts.front parts.rest in
+        let ready_r = ready_right ready two out way.half.result half_is way.split_at_mut.result.0.old rest left right cut.front cut.rest parts.front parts.rest in
+        let e : known.after-if-low-start.nodes ≡ way.split_at_mut.result.0.old ++ (way.borrow-change.new ++ way.borrow-change-else-low-start.new) =
+          way.nodes-is ∙ cut.writes_back ∙ ap (λ l. l ++ way.split_at_mut.result.1.new) way.end-value-field-0
+          ∙ ap (λ l. way.split_at_mut.result.0.old ++ l) (way.end-value-field-1 ∙ parts.writes_back ∙ ap (λ l. l ++ way.split_at_mut-left.result.1.new) way.end-left
+              ∙ ap (λ l. way.borrow-change.new ++ l) way.end-right) in
+        subst (λ c. Open places marks (with_ now i known.args.on) known.args.start known.args.width c known.after-if-low-start.nodes) (sym way.count-is)
+          (subst (Open places marks (with_ now i known.args.on) known.args.start known.args.width node.0) (sym e)
+            (opens_part ready two out way.half.result half_is way.split_at_mut.result.0.old rest left right cut.front cut.rest parts.front parts.rest node known.element-nodes.is
+              way.borrow-change.new way.borrow-change-else-low-start.new (way.change.ensures.value places _ i ready_l) (way.change-else-low-start.ensures.value places _ i ready_r))) ] in
+  let none : known.after-if-low-start.count ≡ 0 = omega only (known.if-count-gt0.is) in
+  let sum = sum_of ready.in_order state ready.inside ready.fits none known.if-width-eq1.is known.element-nodes-2.value known.element-nodes-3.value known.element-nodes-2.is known.element-nodes-3.is in
+  let (b, at_b) = has_some marks (known.args.start + known.args.width) ready.inside in
+  let f = not_past b at_b sum in let g = known.ranges.marks-items (known.args.start + known.args.width) b at_b in omega only (f, g)
+
+pub coverage-change-returns {𝓁} : needs.coverage-change-returns-goal {𝓁}
+coverage-change-returns known places now i ready =
+  let marks = known.args.marks.now in let on = with_ now i known.args.on in let (_, some) = tree_size _ _ ready.tree in
+  let node = known.element-nodes.value in
+  let state : Open places marks (with_ now i known.args.on) known.args.start known.args.width known.after-if-low-start.count known.after-if-low-start.nodes =
+    elim known.after-if-low-start.branch [
+      inl way ↦ subst (Open places marks (with_ now i known.args.on) known.args.start known.args.width known.after-if-low-start.count) (sym way.nodes-is)
+        (opens_whole ready way.if-low-start.is way.if-start-high.is node known.element-nodes.is known.after-if-low-start.count
+          (elim way.if-on.branch [ inl yes_ ↦ inl (yes_.if-on.is, way.count-is ∙ yes_.value-is) | inr off ↦ inr (off.if-on.is, way.count-is ∙ off.value-is) ]))
+    | inr way ↦
+        let out : (known.args.start < known.args.low) ⊎ (known.args.high < known.args.start + known.args.width) =
+          elim way.not-then-low-start.branch [ inl part ↦ inl part.if-low-start.is | inr part ↦ inr part.if-start-high.is ] in
+        let two : 2 ≤ known.args.width = omega only (out, known.if-high-start.is, known.if-start-low.is) in
+        let half_is : way.half.result ≡ known.args.width / 2 = omega only (way.half.is) in
+        let cut = way.split_at_mut.ensures in let parts = way.split_at_mut-left.ensures in
+        let rest = way.split_at_mut.result.1.old in let left = way.split_at_mut-left.result.0.old in let right = way.split_at_mut-left.result.1.old in
+        let ready_l = ready_left ready two out way.half.result half_is way.split_at_mut.result.0.old rest left right cut.front cut.rest parts.front parts.rest in
+        let ready_r = ready_right ready two out way.half.result half_is way.split_at_mut.result.0.old rest left right cut.front cut.rest parts.front parts.rest in
+        let e : known.after-if-low-start.nodes ≡ way.split_at_mut.result.0.old ++ (way.borrow-change.new ++ way.borrow-change-else-low-start.new) =
+          way.nodes-is ∙ cut.writes_back ∙ ap (λ l. l ++ way.split_at_mut.result.1.new) way.end-value-field-0
+          ∙ ap (λ l. way.split_at_mut.result.0.old ++ l) (way.end-value-field-1 ∙ parts.writes_back ∙ ap (λ l. l ++ way.split_at_mut-left.result.1.new) way.end-left
+              ∙ ap (λ l. way.borrow-change.new ++ l) way.end-right) in
+        subst (λ c. Open places marks (with_ now i known.args.on) known.args.start known.args.width c known.after-if-low-start.nodes) (sym way.count-is)
+          (subst (Open places marks (with_ now i known.args.on) known.args.start known.args.width node.0) (sym e)
+            (opens_part ready two out way.half.result half_is way.split_at_mut.result.0.old rest left right cut.front cut.rest parts.front parts.rest node known.element-nodes.is
+              way.borrow-change.new way.borrow-change-else-low-start.new (way.change.ensures.value places _ i ready_l) (way.change-else-low-start.ensures.value places _ i ready_r))) ] in
+  let seen : IsSize (Seen places marks on known.args.start known.args.width) known.if-count-gt0.covered = elim known.if-count-gt0.branch [
+      inl way ↦ subst (IsSize (Seen places marks on known.args.start known.args.width)) (sym (way.covered-is ∙ way.covered.is))
+        (all_of_it places marks ready.in_order on known.args.start known.args.width known.after-if-low-start.count ready.inside some ready.fits (open_count state)
+          way.if-count-gt0.is way.element-marks-2.value way.element-marks.value way.element-marks-2.is way.element-marks.is)
+    | inr way ↦
+        let none : known.after-if-low-start.count ≡ 0 = omega only (way.if-count-gt0.is) in elim way.if-width-eq1.branch [
+            inl one ↦ subst (IsSize (Seen places marks on known.args.start known.args.width)) (sym (way.covered-is ∙ one.covered-is))
+              (one_step places marks ready.in_order on known.args.start known.args.width known.after-if-low-start.count ready.inside some ready.fits (open_count state) none one.if-width-eq1.is)
+          | inr more ↦ subst (IsSize (Seen places marks on known.args.start known.args.width)) (sym (way.covered-is ∙ more.covered-is ∙ more.covered.is))
+              (sum_of ready.in_order state ready.inside ready.fits none more.if-width-eq1.is more.element-nodes-2.value more.element-nodes-3.value more.element-nodes-2.is more.element-nodes-3.is) ] ] in
+  subst (Tree places marks on known.args.start known.args.width) (sym known.end-nodes) (closed known.if-count-gt0.covered state seen)
+
+-- ---- new
+
+pub coverage-impl-Coverage-new-loop-i-preserved {𝓁} : needs.coverage-impl-Coverage-new-loop-i-preserved-goal {𝓁}
+coverage-impl-Coverage-new-loop-i-preserved known =
+  let ranges = known.args.ranges.now in let i = known.loop-i.i in let r = known.element-ranges.value in let at_r = known.element-ranges.is in
+  let kept = known.loop-i.kept in let places = known.loop-i.places in let marks = known.marks_of-marks.result in let given = known.marks_of-marks.ensures in
+  let (size, count, inside, all, ends) = known.loop-i.invariant in
+  let e : known.i.result ≡ i + 1 = omega only (known.i.is) in let b = at_bound ranges i at_r in
+  let one = known.push.ensures.value in let two = known.push-2.ensures.value in
+  let l1 = ap length one ∙ length-append kept ((r.0, r.1, false) ∷ []) in let l2 = ap length two ∙ length-append places ((known.place_of.result, known.place_of-2.result) ∷ []) in
+  let ((k, at_k), (m, at_m)) = given.ends i r at_r in
+  let same = known.as_slice.ensures.value in let same-2 = known.as_slice-2.ensures.value in
+  let from_at : IsMark marks known.place_of.result r.0 = ap (λ l. get_elem? l known.place_of.result) (sym same)
+    ∙ known.place_of.ensures.value (subst InOrder (sym same) given.in_order) k (ap (λ l. get_elem? l k) same ∙ at_k) in
+  let to_at : IsMark marks known.place_of-2.result r.1 = ap (λ l. get_elem? l known.place_of-2.result) (sym same-2)
+    ∙ known.place_of-2.ensures.value (subst InOrder (sym same-2) given.in_order) m (ap (λ l. get_elem? l m) same-2 ∙ at_m) in
+  (omega only (l1, size, e), omega only (l2, count, e), omega only (b, e),
+   ap (λ n. known.borrow-push.new ++ all_off (drop n ranges)) e ∙ ap (λ l. l ++ all_off (drop (i + 1) ranges)) one
+     ∙ append_assoc kept ((r.0, r.1, false) ∷ []) (all_off (drop (i + 1) ranges)) ∙ ap (λ l. kept ++ all_off l) (sym (drop_next ranges i at_r)) ∙ all,
+   λ j q p at_q at_p.
+     elim (at_pushed kept (r.0, r.1, false) j q (ap (λ l. get_elem? l j) (sym one) ∙ at_q)) [
+         inl (l, old) ↦ elim (at_pushed places (known.place_of.result, known.place_of-2.result) j p (ap (λ l. get_elem? l j) (sym two) ∙ at_p)) [
+             inl (_, was) ↦ ends j q p old was
+           | inr (at_last, _) ↦ absurd (omega only (at_last, l, size, count)) ]
+       | inr (at_last, is) ↦ elim (at_pushed places (known.place_of.result, known.place_of-2.result) j p (ap (λ l. get_elem? l j) (sym two) ∙ at_p)) [
+             inl (l, _) ↦ absurd (omega only (at_last, l, size, count))
+           | inr (_, is_p) ↦ (ap (λ (p : ℕ × ℕ). get_elem? marks p.0) is_p ∙ from_at ∙ ap (λ (q : Range). Some q.0) (sym is),
+               ap (λ (p : ℕ × ℕ). get_elem? marks p.1) is_p ∙ to_at ∙ ap (λ (q : Range). Some q.1) (sym is)) ] ])
+
+pub coverage-impl-Coverage-new-invariant_of-result {𝓁} : needs.coverage-impl-Coverage-new-invariant_of-result-goal {𝓁}
+coverage-impl-Coverage-new-invariant_of-result known =
+  let ranges = known.args.ranges.now in let i = known.loop-i.i in let kept = known.loop-i.kept in let given = known.marks_of-marks.ensures in
+  let (size, count, inside, all, ends) = known.loop-i.invariant in
+  let past : length ranges ≤ i = omega only (known.loop-i-test.is, known.len-3.ensures.value) in
+  let full = known.len-4.ensures.value in
+  let is : kept ≡ all_off ranges = sym (append-nil kept) ∙ ap (λ l. kept ++ all_off l) (sym (no_more ranges i past)) ∙ all in
+  record { valid = record {
+    in_order = given.in_order;
+    are_places = (omega only (size, count), ends);
+    none = λ e. elim known.if-len-gt0.branch [
+        inl way ↦ absurd (let f = way.if-len-gt0.is in omega only (f, e, full, size, inside, past))
+      | inr way ↦ way.nodes-is ∙ known.new-nodes.ensures.value ];
+    some = λ some. let long : 2 ≤ length known.marks_of-marks.result = (let s = given.size in omega only (s, some, size, inside)) in (long, elim known.if-len-gt0.branch [
+        inl way ↦ (let (added, e, tree) = way.build.ensures.value in
+          let w : way.len-then-len-gt0.result - 1 ≡ length known.marks_of-marks.result - 1 = ap (λ n. n - 1) way.len-then-len-gt0.ensures.value in
+          subst (Tree known.loop-i.places known.marks_of-marks.result (is_on kept) 0 (length known.marks_of-marks.result - 1))
+            (sym (way.nodes-is ∙ e ∙ ap (λ l. l ++ added) known.new-nodes.ensures.value))
+            (subst (λ w. Tree known.loop-i.places known.marks_of-marks.result (is_on kept) 0 w added) w
+              (tree known.loop-i.places known.marks_of-marks.result (is_on kept) 0 (λ j. ap (λ l. is_on l j) is ∙ same_off ranges j))))
+      | inr way ↦ absurd (let f = way.if-len-gt0.is in omega only (f, some, full, size, inside, past)) ]) } }
+
+pub coverage-impl-Coverage-new-returns {𝓁} : needs.coverage-impl-Coverage-new-returns-goal {𝓁}
+coverage-impl-Coverage-new-returns known =
+  let ranges = known.args.ranges.now in let i = known.loop-i.i in let kept = known.loop-i.kept in
+  let (size, count, inside, all, ends) = known.loop-i.invariant in
+  sym (append-nil kept) ∙ ap (λ l. kept ++ all_off l) (sym (no_more ranges i (omega only (known.loop-i-test.is, known.len-3.ensures.value)))) ∙ all
+
+-- ---- get, switch, covered
+
+pub coverage-impl-Coverage-get-returns {𝓁} : needs.coverage-impl-Coverage-get-returns-goal {𝓁}
+coverage-impl-Coverage-get-returns known =
+  let ranges = known.fields_of-self.ranges in let index = known.args.index in
+  let same = ap (λ (l : List Range). get_elem? l index) known.fields_of-self.is in elim known.if-index-len.branch [
+      inl way ↦ way.value-is ∙ sym way.element-value.is ∙ ap (λ l. get_elem? l index) way.deref.ensures.value ∙ sym same
+    | inr way ↦ way.value-is ∙ sym (nothing_at ranges index (omega only (way.if-index-len.is, known.len.ensures.value))) ∙ sym same ]
+
+pub coverage-impl-Coverage-switch-returns-then-index-len-clause-changes {𝓁} : needs.coverage-impl-Coverage-switch-returns-then-index-len-clause-changes-goal {𝓁}
+coverage-impl-Coverage-switch-returns-then-index-len-clause-changes known =
+  known.end-self ∙ sym (switched_past known.args.self.old known.args.index known.args.on
+    (let l = ap length known.fields_of-self.is in omega only (l, known.if-index-len.is, known.len.ensures.value)))
+
+pub coverage-impl-Coverage-switch-change-requires {𝓁} : needs.coverage-impl-Coverage-switch-change-requires-goal {𝓁}
+coverage-impl-Coverage-switch-change-requires known =
+  let index = known.args.index in let places = known.fields_of-self.places in
+  (places, is_on known.fields_of-self.ranges, index,
+   can_switch known.invariant_of-self.valid index known.element-value.value known.element-value-2.value known.args.on
+     (ap (λ l. get_elem? l index) (sym known.deref-from.ensures.value) ∙ known.element-value.is) (differ known.element-value.value.2 known.args.on known.if-was-on.is)
+     (ap (λ l. get_elem? l index) (sym known.deref-low.ensures.value) ∙ known.element-value-2.is)
+     (let a = known.deref-low.range-length in let s = space_fits known.target.pointer_size in let l = ap length known.deref-low.ensures.value in omega only (auto, a, s, l))
+     known.as_slice.ensures.value refl (ap (λ n. n - 1) known.len-then-was-on.ensures.value) known.as_mut_slice.ensures.before)
+
+pub coverage-impl-Coverage-switch-invariant_of-self {𝓁} : needs.coverage-impl-Coverage-switch-invariant_of-self-goal {𝓁}
+coverage-impl-Coverage-switch-invariant_of-self known =
+  let index = known.args.index in let on = known.args.on in let ranges = known.fields_of-self.ranges in let places = known.fields_of-self.places in let marks = known.fields_of-self.marks in
+  let r = known.element-value.value in let at_r : get_elem? ranges index ≡ Some r = ap (λ l. get_elem? l index) (sym known.deref-from.ensures.value) ∙ known.element-value.is in
+  record { valid = elim known.if-was-on.branch [
+      inl way ↦
+        let w = ap (λ n. n - 1) way.len-then-was-on.ensures.value in
+        let new = way.change.ensures.value places (is_on ranges) index
+          (can_switch known.invariant_of-self.valid index r way.element-value-2.value on at_r (differ r.2 on way.if-was-on.is)
+            (ap (λ l. get_elem? l index) (sym way.deref-low.ensures.value) ∙ way.element-value-2.is) (let a = way.deref-low.range-length in let s = space_fits known.target.pointer_size in let l = ap length way.deref-low.ensures.value in omega only (auto, a, s, l)) way.as_slice.ensures.value refl w way.as_mut_slice.ensures.before) in
+        let e : known.if-was-on.self-ranges ≡ switched ranges index on = way.self-ranges-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value-2
+          ∙ ap (λ l. set l index (r.0, r.1, on)) way.deref_mut.ensures.before ∙ set_is ranges index r on at_r in
+        subst (λ l. IsCoverage l marks places known.if-was-on.self-nodes) (sym e)
+          (subst (IsCoverage (switched ranges index on) marks places) (sym (way.self-nodes-is ∙ way.as_mut_slice.ensures.after ∙ way.end-value))
+            (is_switched known.invariant_of-self.valid index r on at_r way.as_slice.ensures.value refl w new))
+    | inr way ↦ subst (λ l. IsCoverage l marks places known.if-was-on.self-nodes) (sym way.self-ranges-is)
+        (subst (IsCoverage ranges marks places) (sym way.self-nodes-is) known.invariant_of-self.valid) ] }
+
+pub coverage-impl-Coverage-switch-returns-clause-changes {𝓁} : needs.coverage-impl-Coverage-switch-returns-clause-changes-goal {𝓁}
+coverage-impl-Coverage-switch-returns-clause-changes known =
+  let index = known.args.index in let on = known.args.on in let ranges = known.fields_of-self.ranges in
+  let r = known.element-value.value in let at_r : get_elem? ranges index ≡ Some r = ap (λ l. get_elem? l index) (sym known.deref-from.ensures.value) ∙ known.element-value.is in
+  known.end-self ∙ elim known.if-was-on.branch [
+      inl way ↦ way.self-ranges-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value-2
+          ∙ ap (λ l. set l index (r.0, r.1, on)) way.deref_mut.ensures.before ∙ set_is ranges index r on at_r
+    | inr way ↦ way.self-ranges-is ∙ sym (switched_same ranges index r on at_r (agree r.2 on way.if-was-on.is)) ]
+    ∙ ap (λ l. switched l index on) (sym known.fields_of-self.is)
+
+pub coverage-impl-Coverage-covered-returns {𝓁} : needs.coverage-impl-Coverage-covered-returns-goal {𝓁}
+coverage-impl-Coverage-covered-returns known =
+  let ranges = known.fields_of-self.ranges in let nodes = known.fields_of-self.nodes in let valid = known.invariant_of-self.valid in
+  subst (λ l. IsSize (Covered l) known.if-len-eq0.value) (sym known.fields_of-self.is) (elim known.if-len-eq0.branch [
+      inl way ↦ subst (IsSize (Covered ranges)) (sym way.value-is) (none_seen ranges known.fields_of-self.marks known.fields_of-self.places nodes valid
+        (sym known.len.ensures.value ∙ way.if-len-eq0.is))
+    | inr way ↦ subst (IsSize (Covered ranges)) (sym way.value-is) (all_seen ranges known.fields_of-self.marks known.fields_of-self.places nodes way.element-value.value valid
+        (ap (λ l. get_elem? l 0) (sym way.deref.ensures.value) ∙ way.element-value.is)) ])

@@ -1,8 +1,8 @@
 //! The area that rectangles cover together, where what lies under several counts once.
 //!
 //! The sides are along the axes, and coordinates are `i32`, so the answer is a whole number. For n rectangles
-//! it takes O(n²) steps, one look at each of them for each of the 2n edges, and memory for O(n). That is fast
-//! up to some thousands of them.
+//! it takes O(n log n) steps and memory for O(n): a line moves from left to right, and a
+//! [`Coverage`](crate::coverage) knows how much of it is inside a rectangle.
 //!
 //! ```text
 //! use rattle_ds::rectangles::union_area;
@@ -12,10 +12,12 @@
 
 use std::vec::Vec;
 
+use crate::coverage::Coverage;
 use crate::radix_sort::radix_sort;
 
 ghost { from native.List use get_elem? as item_at };
-ghost { from Rattle.rattle_ds.specs.Rectangles use Box, Covered, IsSize, Reached, Rectangle, Rising, box_of, lift };
+ghost { from Rattle.rattle_ds.specs.Rectangles use AreEnds, Box, Covered, Line, Rectangle, Rising, Upright, box_of, lift };
+ghost { from Rattle.rattle_ds.specs.Size use IsSize };
 
 /// The area of all points that are in at least one of the rectangles. A rectangle is given by two corners that
 /// are across from each other, in either order.
@@ -24,53 +26,104 @@ ghost { from Rattle.rattle_ds.specs.Rectangles use Box, Covered, IsSize, Reached
 pub fn union_area(rectangles: &[((i32, i32), (i32, i32))]) -> u64
     ensures { IsSize (Covered rectangles.now) result }
 {
-    let boxes = by_low(rectangles);
+    let boxes = by_left(rectangles);
     let edges = edges_of(boxes.as_slice());
+    let ends = ends_of(boxes.as_slice());
+    let mut line = line_of(boxes.as_slice());
     let mut area = 0;
+    let mut begun = 0;
+    let mut ended = 0;
     let mut k = 1;
     while k < edges.len() {
         // No rectangle begins or ends between two edges, so the same ones cover all of the strip.
         let (from, to) = (edges[k - 1], edges[k]);
         if from < to {
-            area += (to - from) * height(boxes.as_slice(), from);
+            begun = begin(&mut line, boxes.as_slice(), begun, from);
+            ended = finish(&mut line, ends.as_slice(), ended, from);
+            area += (to - from) * line.covered();
         }
         k += 1;
     }
     area
 }
 
-/// How much of the line at `x` is covered.
-fn height(boxes: &[(u32, u32, u32, u32)], x: u64) -> u64
-    requires rising { Rising boxes.now }
-    requires upright { (i : ℕ) (b : Box) → item_at boxes.now i ≡ Some b → b.0 ≤ b.1 }
-    ensures size { IsSize (λ y. Reached boxes.now (length boxes.now) x y) result }
-    ensures small { result ≤ 4294967295 }
+/// Puts the boxes on the line that begin at `x` or before, from `begun` on, and gives the first that begins later.
+fn begin(line: &mut Coverage, boxes: &[(u32, u32, u32, u32)], begun: usize, x: u64) -> usize
+    ensures state {
+        (ends : List (ℕ × ℕ)) (ended : ℕ) → Line boxes.now ends begun ended line.old → Line boxes.now ends result ended line.new
+    }
+    ensures these { (t : ℕ) (b : Box) → begun ≤ t → t < result → item_at boxes.now t ≡ Some b → b.0 ≤ x }
+    ensures later { Rising boxes.now → (t : ℕ) (b : Box) → result ≤ t → item_at boxes.now t ≡ Some b → x < b.0 }
 {
-    let mut sum = 0u64;
-    let mut top = 0u32;
-    let mut i = 0;
-    while i < boxes.len() {
-        let (low, high, left, right) = boxes[i];
-        if high > top && left as u64 <= x && x < right as u64 {
-            sum += (high - if low > top { low } else { top }) as u64;
-            top = high;
-        }
+    let mut i = begun;
+    while i < boxes.len() && boxes[i].0 as u64 <= x {
+        line.switch(i, true);
         i += 1;
     }
-    sum
+    i
+}
+
+/// Takes the boxes off the line that end at `x` or before, from `ended` on, and gives the first that ends later.
+fn finish(line: &mut Coverage, ends: &[(u32, usize)], ended: usize, x: u64) -> usize
+    ensures state {
+        (boxes : List Box) (begun : ℕ) → AreEnds boxes ends.now → Upright boxes
+        → ((t : ℕ) (b : Box) → begun ≤ t → item_at boxes t ≡ Some b → x < b.0)
+        → Line boxes ends.now begun ended line.old → Line boxes ends.now begun result line.new
+    }
+    ensures these { (m : ℕ) (e : ℕ × ℕ) → ended ≤ m → m < result → item_at ends.now m ≡ Some e → e.0 ≤ x }
+    ensures later {
+        ((i j : ℕ) (a b : ℕ × ℕ) → i < j → item_at ends.now i ≡ Some a → item_at ends.now j ≡ Some b → a.0 ≤ b.0)
+        → (m : ℕ) (e : ℕ × ℕ) → result ≤ m → item_at ends.now m ≡ Some e → x < e.0
+    }
+{
+    let mut j = ended;
+    while j < ends.len() && ends[j].0 as u64 <= x {
+        line.switch(ends[j].1, false);
+        j += 1;
+    }
+    j
+}
+
+/// The line with no box on it yet.
+fn line_of(boxes: &[(u32, u32, u32, u32)]) -> Coverage
+    ensures { (ends : List (ℕ × ℕ)) → Line boxes.now ends 0 0 result }
+{
+    let mut ranges = Vec::with_capacity(boxes.len());
+    let mut i = 0;
+    while i < boxes.len() {
+        ranges.push((boxes[i].2 as u64, boxes[i].3 as u64));
+        i += 1;
+    }
+    Coverage::new(ranges.as_slice())
+}
+
+/// Where each box ends, and which it is, from left to right.
+fn ends_of(boxes: &[(u32, u32, u32, u32)]) -> Vec<(u32, usize)>
+    ensures rising { (i j : ℕ) (a b : ℕ × ℕ) → i < j → item_at result i ≡ Some a → item_at result j ≡ Some b → a.0 ≤ b.0 }
+    ensures some { (m : ℕ) (e : ℕ × ℕ) → item_at result m ≡ Some e → (b : Box) × (item_at boxes.now e.1 ≡ Some b) × (b.1 ≡ e.0) }
+    ensures all { (t : ℕ) (b : Box) → item_at boxes.now t ≡ Some b → (m : ℕ) × (item_at result m ≡ Some (b.1, t)) }
+{
+    let mut ends = Vec::with_capacity(boxes.len());
+    let mut i = 0;
+    while i < boxes.len() {
+        ends.push((boxes[i].1, i));
+        i += 1;
+    }
+    ends.as_mut_slice().sort_unstable();
+    ends
 }
 
 /// Where the boxes begin and end from left to right, in order.
 fn edges_of(boxes: &[(u32, u32, u32, u32)]) -> Vec<u64>
     ensures sorted { (i j x y : ℕ) → i < j → item_at result i ≡ Some x → item_at result j ≡ Some y → x ≤ y }
     ensures small { (i x : ℕ) → item_at result i ≡ Some x → x ≤ 4294967295 }
-    ensures left { (i : ℕ) (b : Box) → item_at boxes.now i ≡ Some b → (k : ℕ) × (item_at result k ≡ Some b.2) }
-    ensures right { (i : ℕ) (b : Box) → item_at boxes.now i ≡ Some b → (k : ℕ) × (item_at result k ≡ Some b.3) }
+    ensures left { (i : ℕ) (b : Box) → item_at boxes.now i ≡ Some b → (k : ℕ) × (item_at result k ≡ Some b.0) }
+    ensures right { (i : ℕ) (b : Box) → item_at boxes.now i ≡ Some b → (k : ℕ) × (item_at result k ≡ Some b.1) }
 {
     let mut edges = Vec::new();
     let mut i = 0;
     while i < boxes.len() {
-        let (_, _, left, right) = boxes[i];
+        let (left, right, _, _) = boxes[i];
         edges.push(left as u64);
         edges.push(right as u64);
         i += 1;
@@ -79,8 +132,8 @@ fn edges_of(boxes: &[(u32, u32, u32, u32)]) -> Vec<u64>
     edges
 }
 
-/// The rectangles as their least y, greatest y, least x and greatest x, all from 0 up, by the least y.
-fn by_low(rectangles: &[((i32, i32), (i32, i32))]) -> Vec<(u32, u32, u32, u32)>
+/// The rectangles as their least x, greatest x, least y and greatest y, all from 0 up, by the least x.
+fn by_left(rectangles: &[((i32, i32), (i32, i32))]) -> Vec<(u32, u32, u32, u32)>
     ensures rising { Rising result }
     ensures some { (k : ℕ) (b : Box) → item_at result k ≡ Some b → (j : ℕ) × (r : Rectangle) × (item_at rectangles.now j ≡ Some r) × (box_of r ≡ b) }
     ensures all { (j : ℕ) (r : Rectangle) → item_at rectangles.now j ≡ Some r → (k : ℕ) × (item_at result k ≡ Some (box_of r)) }
@@ -91,7 +144,7 @@ fn by_low(rectangles: &[((i32, i32), (i32, i32))]) -> Vec<(u32, u32, u32, u32)>
         let (a, b) = rectangles[i];
         let (left, right) = in_order(a.0, b.0);
         let (low, high) = in_order(a.1, b.1);
-        boxes.push((low, high, left, right));
+        boxes.push((left, right, low, high));
         i += 1;
     }
     boxes.as_mut_slice().sort_unstable();

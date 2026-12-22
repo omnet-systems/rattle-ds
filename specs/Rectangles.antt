@@ -1,6 +1,8 @@
 -- The area that some rectangles cover together, as the number of unit squares.
-from RattleGenerated.Prelude use List, Some, [], length, max, min, pos, ℕ, ℤ, ◌+ℤ◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌<ℤ◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌
+from RattleGenerated.Prelude use List, Some, length, max, min, pos, true, ℕ, ℤ, ◌+ℤ◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌<ℤ◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Coverage use Range
 from Rattle.rattle_ds.specs.Orientation use Point
+from Rattle.rattle_ds.specs.Size use IsSize
 from RattleIntegers.Integer use positive_part
 from native.List use get_elem?
 
@@ -16,41 +18,52 @@ Within a b x = (a ≤ℤ x × x <ℤ b) ⊎ (b ≤ℤ x × x <ℤ a)
 abbrev pub Covered : (rectangles : List Rectangle) (c : Point) → Type 0
 Covered rectangles c = (i : ℕ) × (r : Rectangle) × (get_elem? rectangles i ≡ Some r) × Within r.0.0 r.1.0 c.0 × Within r.0.1 r.1.1 c.1
 
--- There are `n` things with `P`: a list of that length has each of them once, and nothing else.
-pub record IsSize {A : Type 0} (P : A → Type 0) (n : ℕ) : Type 0 where
-  pub list : List A
-  pub size : length list ≡ n
-  pub once : (i j : ℕ) (c : A) → get_elem? list i ≡ Some c → get_elem? list j ≡ Some c → i ≡ j
-  pub only_these : (i : ℕ) (c : A) → get_elem? list i ≡ Some c → P c
-  pub all : (c : A) → P c → (i : ℕ) × (get_elem? list i ≡ Some c)
-
 -- ---- What the program holds while it runs.
 
 -- Coordinates from 0 up.
 abbrev pub lift : ℤ → ℕ
 lift x = positive_part (x +ℤ pos 2147483648)
 
--- The least y, the greatest, the least x and the greatest.
+-- The least x, the greatest, the least y and the greatest.
 abbrev pub Box : Type 0
 Box = ℕ × ℕ × ℕ × ℕ
 
 abbrev pub box_of : Rectangle → Box
-box_of r = (min (lift r.0.1) (lift r.1.1), max (lift r.0.1) (lift r.1.1), min (lift r.0.0) (lift r.1.0), max (lift r.0.0) (lift r.1.0))
+box_of r = (min (lift r.0.0) (lift r.1.0), max (lift r.0.0) (lift r.1.0), min (lift r.0.1) (lift r.1.1), max (lift r.0.1) (lift r.1.1))
 
--- One of the first `i` boxes has x and y in it.
-abbrev pub Reached : (boxes : List Box) (i x y : ℕ) → Type 0
-Reached boxes i x y = (j : ℕ) × (b : Box) × (j < i) × (get_elem? boxes j ≡ Some b) × (b.2 ≤ x) × (x < b.3) × (b.0 ≤ y) × (y < b.1)
+-- One of the boxes has x and y in it.
+abbrev pub Reached : (boxes : List Box) (x y : ℕ) → Type 0
+Reached boxes x y = (j : ℕ) × (b : Box) × (get_elem? boxes j ≡ Some b) × (b.0 ≤ x) × (x < b.1) × (b.2 ≤ y) × (y < b.3)
 
 abbrev pub Rising : List Box → Type 0
 Rising boxes = (i j : ℕ) (a b : Box) → i < j → get_elem? boxes i ≡ Some a → get_elem? boxes j ≡ Some b → a.0 ≤ b.0
 
--- The first `i` boxes at `x` cover `sum` of the y's, and nothing from `top` on.
-abbrev pub Stacked : (boxes : List Box) (x i top sum : ℕ) → Type 0
-Stacked boxes x i top sum = IsSize (λ y. Reached boxes i x y) sum × (sum ≤ top)
-  × ((j : ℕ) (b : Box) → j < i → get_elem? boxes j ≡ Some b → b.2 ≤ x → x < b.3 → b.1 ≤ top)
-  × ((top ≡ 0) ⊎ ((j : ℕ) × (b : Box) × (j < i) × (get_elem? boxes j ≡ Some b) × (b.2 ≤ x) × (x < b.3) × (b.1 ≡ top)))
+abbrev pub Upright : List Box → Type 0
+Upright boxes = (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → b.0 ≤ b.1
+
+-- Each box once, as where it ends and which it is, by where it ends.
+abbrev pub AreEnds : (boxes : List Box) (ends : List (ℕ × ℕ)) → Type 0
+AreEnds boxes ends = ((i j : ℕ) (a b : ℕ × ℕ) → i < j → get_elem? ends i ≡ Some a → get_elem? ends j ≡ Some b → a.0 ≤ b.0)
+  × ((m : ℕ) (e : ℕ × ℕ) → get_elem? ends m ≡ Some e → (b : Box) × (get_elem? boxes e.1 ≡ Some b) × (b.1 ≡ e.0))
+  × ((t : ℕ) (b : Box) → get_elem? boxes t ≡ Some b → (m : ℕ) × (get_elem? ends m ≡ Some (b.1, t)))
+
+-- Box `t` is not among the first `ended` ends.
+abbrev pub Stays : (ends : List (ℕ × ℕ)) (ended t : ℕ) → Type 0
+Stays ends ended t = (m : ℕ) (e : ℕ × ℕ) → m < ended → get_elem? ends m ≡ Some e → e.1 ≢ t
+
+-- The ranges are the sides of the boxes. On are the first `begun` boxes without the first `ended` ends.
+abbrev pub Line : (boxes : List Box) (ends : List (ℕ × ℕ)) (begun ended : ℕ) (ranges : List Range) → Type 0
+Line boxes ends begun ended ranges = (length ranges ≡ length boxes)
+  × ((t : ℕ) (b : Box) (r : Range) → get_elem? boxes t ≡ Some b → get_elem? ranges t ≡ Some r
+      → (r.0 ≡ b.2) × (r.1 ≡ b.3) × (r.2 ≡ true → (t < begun) × Stays ends ended t) × (t < begun → Stays ends ended t → r.2 ≡ true))
+  × ((m : ℕ) (e : ℕ × ℕ) → m < ended → get_elem? ends m ≡ Some e → e.1 < begun)
 
 -- `area` is what is covered to the left of the edge before `k`.
 abbrev pub Swept : (boxes : List Box) (edges : List ℕ) (k area : ℕ) → Type 0
 Swept boxes edges k area = (0 < k) × (length edges ≡ 0 → area ≡ 0) × (0 < length edges → k ≤ length edges)
-  × ((e : ℕ) → get_elem? edges (k - 1) ≡ Some e → IsSize (λ (c : ℕ × ℕ). (c.0 < e) × Reached boxes (length boxes) c.0 c.1) area × (area ≤ e * 4294967296))
+  × ((e : ℕ) → get_elem? edges (k - 1) ≡ Some e → IsSize (λ (c : ℕ × ℕ). (c.0 < e) × Reached boxes c.0 c.1) area × (area ≤ e * 4294967296))
+
+-- What has begun or ended did so at the edge before `k` or to the left of it.
+abbrev pub Before : (boxes : List Box) (ends : List (ℕ × ℕ)) (edges : List ℕ) (k begun ended : ℕ) → Type 0
+Before boxes ends edges k begun ended = (x : ℕ) → get_elem? edges (k - 1) ≡ Some x
+  → ((t : ℕ) (b : Box) → t < begun → get_elem? boxes t ≡ Some b → b.0 ≤ x) × ((m : ℕ) (e : ℕ × ℕ) → m < ended → get_elem? ends m ≡ Some e → e.0 ≤ x)

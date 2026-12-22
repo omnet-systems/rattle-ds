@@ -1,6 +1,6 @@
 # Catalog
 
-116 modules with 540 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+117 modules with 545 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -179,6 +179,7 @@
 
 | Module | What it does | Functions |
 |---|---|---|
+| [`coverage`](src/coverage.rt) | How much of a line is covered by ranges that are switched on and off, where what lies under several counts once. | `new`, `len`, `get`, `switch`, `covered` |
 | [`field`](src/field.rt) | Numbers modulo the prime 2^64 - 2^32 + 1, where the remainder of a product takes only a few additions. |  |
 | [`linear`](src/linear.rt) | Sums of rows of numbers modulo a number. |  |
 | [`recurrence`](src/recurrence.rt) | Far terms of sequences like Fibonacci's, in which each term is a sum of the terms before it, each times a constant. | `nth_term`, `fibonacci` |

@@ -1,0 +1,194 @@
+//! How much of a line is covered by ranges that are switched on and off, where what lies under several counts
+//! once.
+//!
+//! All ranges are given at the start, and are off. Switching one takes O(log n) steps for n ranges, and asking
+//! how much is covered takes constant time. Building it takes O(n log n) steps, and memory for O(n) numbers. If
+//! ranges are only added and are to be asked for by place, use `interval_set`.
+//!
+//! ```text
+//! use rattle_ds::coverage::Coverage;
+//!
+//! let mut busy = Coverage::new(&[(9, 12), (11, 14), (20, 21)]);
+//! busy.switch(0, true);
+//! busy.switch(1, true);
+//! busy.covered()              // 5: from 9 to 14
+//! busy.switch(0, false);
+//! busy.covered()              // 3
+//! ```
+
+use core::marker::Model;
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+
+use crate::radix_sort::radix_sort;
+
+ghost { from native.List use get_elem? as item_at };
+ghost {
+    from Rattle.rattle_ds.specs.Coverage use Covered, InOrder, IsCoverage, Range, CanSwitch, Tree, all_off, switched, with_
+};
+ghost { from Rattle.rattle_ds.specs.Size use IsSize };
+
+/// Ranges of `u64`, from a start up to but not including an end. If the end isn't after the start, the range
+/// covers nothing.
+///
+/// Contracts see it as the list of the ranges: the start, the end, and whether it is on.
+#[derive(Drop)]
+pub struct Coverage {
+    ranges: Vec<(u64, u64, bool)>,
+    marks: Vec<u64>,
+    places: Vec<(usize, usize)>,
+    // For a node, how many ranges have all of it but not all of the node above, and how much of it is covered. A
+    // node comes before those of its first half, and they come before those of its second.
+    nodes: Vec<(u64, u64)>,
+    ghost valid: { IsCoverage ranges marks places nodes },
+}
+
+impl Model for Coverage {
+    ghost Value = { List Range };
+    ghost Coverage = { λ ranges marks places nodes. ranges };
+}
+
+impl Coverage {
+    /// Proved to have these ranges in this order, all off.
+    pub fn new(ranges: &[(u64, u64)]) -> Coverage
+        ensures { result ≡ all_off ranges.now }
+    {
+        let marks = marks_of(ranges);
+        let mut kept = Vec::with_capacity(ranges.len());
+        let mut places = Vec::with_capacity(ranges.len());
+        let mut i = 0;
+        while i < ranges.len() {
+            let (from, to) = ranges[i];
+            kept.push((from, to, false));
+            places.push((place_of(marks.as_slice(), from), place_of(marks.as_slice(), to)));
+            i += 1;
+        }
+        let mut nodes = Vec::new();
+        if ranges.len() > 0 {
+            build(marks.len() - 1, &mut nodes);
+        }
+        Coverage { ranges: kept, marks, places, nodes }
+    }
+
+    /// How many ranges there are, on or off.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.ranges.len()
+    }
+
+    /// The range at `index`: its start, its end, and whether it is on. It is `None` past the end.
+    pub fn get(&self, index: usize) -> Option<(u64, u64, bool)>
+        ensures { result ≡ item_at self.now index }
+    {
+        if index < self.ranges.len() { Some(self.ranges[index]) } else { None }
+    }
+
+    /// Switches the range at `index` on or off. Past the end it is false, and nothing changes. Switching
+    /// a range on twice is the same as once.
+    pub fn switch(&mut self, index: usize, on: bool) -> bool
+        ensures value { result ≡ ltb index (length self.old) }
+        ensures changes { self.new ≡ switched self.old index on }
+    {
+        if index >= self.ranges.len() {
+            return false;
+        }
+        let (from, to, was) = self.ranges[index];
+        if was != on {
+            let (low, high) = self.places[index];
+            change(self.nodes.as_mut_slice(), self.marks.as_slice(), 0, self.marks.len() - 1, low, high, on);
+            self.ranges[index] = (from, to, on);
+        }
+        true
+    }
+
+    /// How many numbers are in at least one range that is on.
+    pub fn covered(&self) -> u64
+        ensures { IsSize (Covered self.now) result }
+    {
+        if self.nodes.len() == 0 { 0 } else { self.nodes[0].1 }
+    }
+}
+
+/// Adds the nodes of `width` steps at the end, with nothing on.
+fn build(width: usize, nodes: &mut Vec<(u64, u64)>)
+    requires { 0 < width }
+    ensures {
+        (added : List (ℕ × ℕ)) × (nodes.new ≡ nodes.old ++ added)
+        × ((places : List (ℕ × ℕ)) (marks : List ℕ) (on : ℕ → Bool) (start : ℕ) → ((i : ℕ) → on i ≡ false) → Tree places marks on start width added)
+    }
+{
+    nodes.push((0, 0));
+    if width > 1 {
+        let half = width / 2;
+        build(half, nodes);
+        build(width - half, nodes);
+    }
+}
+
+/// Switches a range that goes from mark `low` to mark `high`, at the node of the `width` steps from `start`.
+fn change(nodes: &mut [(u64, u64)], marks: &[u64], start: usize, width: usize, low: usize, high: usize, on: bool)
+    requires { (places : List (ℕ × ℕ)) × (now : ℕ → Bool) × (i : ℕ) × CanSwitch places marks.now now i low high on start width nodes.old }
+    ensures {
+        (places : List (ℕ × ℕ)) (now : ℕ → Bool) (i : ℕ) → CanSwitch places marks.now now i low high on start width nodes.old
+        → Tree places marks.now (with_ now i on) start width nodes.new
+    }
+{
+    if high <= start || start + width <= low {
+        return;
+    }
+    let mut count = nodes[0].0;
+    if low <= start && start + width <= high {
+        count = if on { count + 1 } else { count - 1 };
+    } else {
+        let half = width / 2;
+        let (left, right) = nodes.split_at_mut(1).1.split_at_mut(2 * half - 1);
+        change(left, marks, start, half, low, high, on);
+        change(right, marks, start + half, width - half, low, high, on);
+    }
+    let covered = if count > 0 {
+        marks[start + width] - marks[start]
+    } else if width == 1 {
+        0
+    } else {
+        nodes[1].1 + nodes[2 * (width / 2)].1
+    };
+    nodes[0] = (count, covered);
+}
+
+/// Both ends of each range, in order.
+fn marks_of(ranges: &[(u64, u64)]) -> Vec<u64>
+    ensures in_order { InOrder result }
+    ensures size { length result ≡ 2 * length ranges.now }
+    ensures ends {
+        (i : ℕ) (r : ℕ × ℕ) → item_at ranges.now i ≡ Some r
+        → ((k : ℕ) × (item_at result k ≡ Some r.0)) × ((k : ℕ) × (item_at result k ≡ Some r.1))
+    }
+{
+    let mut marks = Vec::new();
+    let mut i = 0;
+    while i < ranges.len() {
+        marks.push(ranges[i].0);
+        marks.push(ranges[i].1);
+        i += 1;
+    }
+    radix_sort(marks.as_mut_slice());
+    marks
+}
+
+/// Where `mark` is.
+fn place_of(marks: &[u64], mark: u64) -> usize
+    ensures { InOrder marks.now → (k : ℕ) → item_at marks.now k ≡ Some mark → item_at marks.now result ≡ Some mark }
+{
+    let mut low = 0;
+    let mut high = marks.len();
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if marks[middle] < mark {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}

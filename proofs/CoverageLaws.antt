@@ -1,0 +1,514 @@
+-- What a node covers follows from its count and the two nodes below it, and a range that is switched changes few nodes.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, leb, length, not, refl, true, ℕ,
+    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, has_some
+from Rattle.rattle_ds.crate.proofs.ConvexHullLaws use one_value
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or, same_or
+from Rattle.rattle_ds.crate.proofs.SizeLaws use at_most, joins, none_of, one_of, run_of, same_size, without
+from Rattle.rattle_ds.specs.Coverage use
+    CanSwitch, Covered, InOrder, IsCoverage, IsMark, Range, Seen, Tree, all_off, holds_all, is_on, switched, with_
+from Rattle.rattle_ds.specs.Size use IsSize
+from native.List use drop, drop_left, get_elem?, length-append, length-drop, set, take, take_left
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- True and false.
+
+pub both_true : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both_true true true is = (refl, refl)
+both_true true false is = absurd (grind only (is))
+both_true false b is = absurd (grind only (is))
+
+pub on_same : (on : ℕ → Bool) (i : ℕ) (now : Bool) → with_ on i now i ≡ now
+on_same on i now = let e : eqb i i ≡ true = grind in ap (λ c. cond c now (on i)) e
+
+pub on_other : (on : ℕ → Bool) (i : ℕ) (now : Bool) (j : ℕ) → j ≢ i → with_ on i now j ≡ on j
+on_other on i now j other = let e : eqb j i ≡ false = grind only (other) in ap (λ c. cond c now (on j)) e
+
+true_or : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+true_or true = inl refl
+true_or false = inr refl
+
+not_both : (b : Bool) → b ≡ true → b ≡ false → ⊥
+not_both b one other = grind only (one, other)
+
+mod _ (places : List (ℕ × ℕ)) (marks : List ℕ) where
+  pub same_tree : {on other : ℕ → Bool} {start width : ℕ} {nodes : List (ℕ × ℕ)} → ((j : ℕ) → on j ≡ other j) → Tree places marks on start width nodes → Tree places marks other start width nodes
+  same_tree {start = start} {width = width} {nodes = nodes} same tree = subst (λ on. Tree places marks on start width nodes) (λ i j. same j i) tree
+
+  pub tree_size : {on : ℕ → Bool} {start width : ℕ} {nodes : List (ℕ × ℕ)} → Tree places marks on start width nodes → (length nodes ≡ 2 * width - 1) × (0 < width)
+  tree_size (Tree.leaf on start node a b) = (refl, omega)
+  tree_size (Tree.fork on start width node left right two a b one other) =
+    let (x, _) = tree_size one in let (y, _) = tree_size other in let l = length-append left right in (omega only (x, y, l, two), omega only (two))
+
+  pub root : {on : ℕ → Bool} {start width : ℕ} {nodes : List (ℕ × ℕ)} (node : ℕ × ℕ) → Tree places marks on start width nodes → get_elem? nodes 0 ≡ Some node
+      → IsSize (λ i. (on i && holds_all places start width i) ≡ true) node.0 × IsSize (Seen places marks on start width) node.1
+  root node (Tree.leaf on start top a b) at = let e = one_value (Some top) top node refl at in
+    (subst (λ (n : ℕ × ℕ). IsSize (λ i. (on i && holds_all places start 1 i) ≡ true) n.0) e a, subst (λ (n : ℕ × ℕ). IsSize (Seen places marks on start 1) n.1) e b)
+  root node (Tree.fork on start width top left right two a b one other) at = let e = one_value (Some top) top node refl at in
+    (subst (λ (n : ℕ × ℕ). IsSize (λ i. (on i && holds_all places start width i) ≡ true) n.0) e a, subst (λ (n : ℕ × ℕ). IsSize (Seen places marks on start width) n.1) e b)
+
+  pub whole_is : (start width i : ℕ) (p : ℕ × ℕ) → get_elem? places i ≡ Some p → holds_all places start width i ≡ (leb p.0 start && leb (start + width) p.1)
+  whole_is start width i p at = ap (λ (o : Option (ℕ × ℕ)). elim o [ Some p ↦ leb p.0 start && leb (start + width) p.1 | None ↦ false ]) at
+
+  pub is_whole : (start width i : ℕ) (p : ℕ × ℕ) → get_elem? places i ≡ Some p → p.0 ≤ start → start + width ≤ p.1 → holds_all places start width i ≡ true
+  is_whole start width i p at low high =
+    whole_is start width i p at ∙ (let e : leb p.0 start ≡ true = grind only (low) in let f : leb (start + width) p.1 ≡ true = grind only (high) in grind_qf only (e, f))
+
+  not_whole : (start width i : ℕ) (p : ℕ × ℕ) → get_elem? places i ≡ Some p → (start < p.0) ⊎ (p.1 < start + width) → holds_all places start width i ≡ false
+  not_whole start width i p at out = whole_is start width i p at ∙ elim out [
+      inl more ↦ (let e : leb p.0 start ≡ false = grind only (more) in grind_qf only (e))
+    | inr less ↦ (let e : leb (start + width) p.1 ≡ false = grind only (less) in and_false (leb p.0 start) (leb (start + width) p.1) e) ]
+    where
+      and_false : (a b : Bool) → b ≡ false → (a && b) ≡ false
+      and_false true b is = is
+      and_false false b is = refl
+
+  whose : (start width i : ℕ) → holds_all places start width i ≡ true → (p : ℕ × ℕ) × (get_elem? places i ≡ Some p) × (p.0 ≤ start) × (start + width ≤ p.1)
+  whose start width i is = known (get_elem? places i) refl is
+    where
+      known : (o : Option (ℕ × ℕ)) → get_elem? places i ≡ o → elim o [ Some p ↦ leb p.0 start && leb (start + width) p.1 | None ↦ false ] ≡ true
+          → (p : ℕ × ℕ) × (get_elem? places i ≡ Some p) × (p.0 ≤ start) × (start + width ≤ p.1)
+      known None at is = absurd (not_both false is refl)
+      known (Some p) at is = let (a, b) = both_true (leb p.0 start) (leb (start + width) p.1) is in (p, at, grind only (a), grind only (b))
+
+  -- ---- Nothing is on.
+
+  pub nothing_on : (on : ℕ → Bool) (whole : ℕ → Bool) → ((i : ℕ) → on i ≡ false) → IsSize (λ i. (on i && whole i) ≡ true) 0
+  nothing_on on whole off = none_of (λ i is. not_both (on i) (both_true (on i) (whole i) is).0 (off i))
+
+  pub nothing_seen : (on : ℕ → Bool) (start width : ℕ) → ((i : ℕ) → on i ≡ false) → IsSize (Seen places marks on start width) 0
+  nothing_seen on start width off = none_of (λ y (_, (i, p, a, b, is, _, _, _, _, _)). not_both (on i) is (off i))
+
+  mod _ (order : InOrder marks) where
+    up_to : (i j x y : ℕ) → i ≤ j → IsMark marks i x → IsMark marks j y → x ≤ y
+    up_to i j x y le at_i at_j = let cases : (i < j) ⊎ (i ≡ j) = omega only (le) in elim cases [
+        inl less ↦ order i j x y less at_i at_j
+      | inr is ↦ let e = one_value (get_elem? marks j) x y (ap (get_elem? marks) (sym is) ∙ at_i) at_j in omega only (e) ]
+
+    -- A number before a mark comes from a step before it.
+    before : (i j x y z : ℕ) → IsMark marks i x → IsMark marks j y → x ≤ z → z < y → i < j
+    before i j x y z at_i at_j low high = elim (below_or i j) [
+        inl less ↦ less
+      | inr more ↦ let f = up_to j i y x more at_j at_i in absurd (omega only (f, low, high)) ]
+
+    mod _ (on : ℕ → Bool) (start width count : ℕ) (inside : start + width < length marks) (some : 0 < width)
+        (fits : (j : ℕ) (p : ℕ × ℕ) → get_elem? places j ≡ Some p → (p.0 < length marks) × (p.1 < length marks))
+        (counted : IsSize (λ i. (on i && holds_all places start width i) ≡ true) count) where
+
+      pub all_of_it : 0 < count → (a b : ℕ) → IsMark marks start a → IsMark marks (start + width) b → IsSize (Seen places marks on start width) (b - a)
+      all_of_it many a b at_a at_b =
+        let le = up_to start (start + width) a b omega at_a at_b in
+        let (i, at_i) = has_some counted.list 0 (let e = counted.size in omega only (many, e)) in
+        let (yes_, whole) = both_true (on i) (holds_all places start width i) (counted.only_these 0 i at_i) in
+        let (p, at_p, low, high) = whose start width i whole in let (in0, in1) = fits i p at_p in
+        let (c, at_c) = has_some marks p.0 in0 in let (d, at_d) = has_some marks p.1 in1 in
+        let f = up_to p.0 start c a low at_c at_a in let g = up_to (start + width) p.1 b d high at_b at_d in
+        same_size
+          (λ y (l, h). ((a, b, at_a, at_b, l, omega only (h, le)), (i, p, c, d, yes_, at_p, at_c, at_d, omega only (f, l), omega only (g, h, le))))
+          (λ y ((a', b', at_a', at_b', l, h), _).
+            let e = one_value (get_elem? marks start) a' a at_a' at_a in let e' = one_value (get_elem? marks (start + width)) b' b at_b' at_b in
+            (omega only (l, e), omega only (h, e', le)))
+          (run_of a (b - a))
+
+      none_whole : count ≡ 0 → (i : ℕ) → on i ≡ true → holds_all places start width i ≡ true → ⊥
+      none_whole none i yes_ whole =
+        let (k, at) = counted.all i (grind_qf only (yes_, whole)) in let b = at_bound counted.list k at in let e = counted.size in omega only (b, e, none)
+
+      pub one_step : count ≡ 0 → width ≡ 1 → IsSize (Seen places marks on start width) 0
+      one_step none one = none_of (λ y ((a, b, at_a, at_b, l, h), (i, p, c, d, yes_, at_p, at_c, at_d, l', h')).
+        let f = before p.0 (start + width) c b y at_c at_b l' h in let g = before start p.1 a d y at_a at_d l h' in
+        none_whole none i yes_ (is_whole start width i p at_p (omega only (f, one)) (omega only (g, one))))
+
+      pub from_halves : (half l r : ℕ) → half < width → count ≡ 0
+          → IsSize (Seen places marks (λ i. on i && not (holds_all places start width i)) start half) l
+          → IsSize (Seen places marks (λ i. on i && not (holds_all places start width i)) (start + half) (width - half)) r
+          → IsSize (Seen places marks on start width) (l + r)
+      from_halves half l r less none one two =
+        let (m, at_m) = has_some marks (start + half) (omega only (less, inside)) in
+        let (a, at_a) = has_some marks start (omega only (less, inside)) in
+        let (b, at_b) = has_some marks (start + width) inside in
+        let whole_end : start + half + (width - half) ≡ start + width = omega only (less) in
+        let am = up_to start (start + half) a m omega at_a at_m in let mb = up_to (start + half) (start + width) m b (omega only (less)) at_m at_b in
+        let keeps : (i : ℕ) → on i ≡ true → (on i && not (holds_all places start width i)) ≡ true = λ i yes_. elim (true_or (holds_all places start width i)) [
+            inl whole ↦ absurd (none_whole none i yes_ whole)
+          | inr part ↦ grind_qf only (yes_, part) ] in
+        let ends : (y a' b' : ℕ) → IsMark marks (start + half) a' → a' ≤ y → m ≤ y = λ y a' _ at l. let e = one_value (get_elem? marks (start + half)) a' m at at_m in omega only (e, l) in
+        same_size
+          (λ y is. elim is [
+              inl ((a', m', at_a', at_m', l, h), (i, p, c, d, yes_, r1, r2, r3, r4, r5)) ↦
+                let e = one_value (get_elem? marks (start + half)) m' m at_m' at_m in
+                ((a', b, at_a', at_b, l, omega only (h, e, mb)), (i, p, c, d, (both_true (on i) _ yes_).0, r1, r2, r3, r4, r5))
+            | inr ((m', b', at_m', at_b', l, h), (i, p, c, d, yes_, r1, r2, r3, r4, r5)) ↦
+                let e = one_value (get_elem? marks (start + half)) m' m at_m' at_m in
+                ((a, b', at_a, subst (λ k. IsMark marks k b') whole_end at_b', omega only (l, e, am), h), (i, p, c, d, (both_true (on i) _ yes_).0, r1, r2, r3, r4, r5)) ])
+          (λ y ((a', b', at_a', at_b', l, h), (i, p, c, d, yes_, r1, r2, r3, r4, r5)). elim (below_or y m) [
+              inl low ↦ inl ((a', m, at_a', at_m, l, low), (i, p, c, d, keeps i yes_, r1, r2, r3, r4, r5))
+            | inr high ↦ inr ((m, b', at_m, subst (λ k. IsMark marks k b') (sym whole_end) at_b', high, h), (i, p, c, d, keeps i yes_, r1, r2, r3, r4, r5)) ])
+          (joins (λ y ((_, m', _, at_m', _, h), _) ((m'', _, at_m'', _, l, _), _).
+              let e = one_value (get_elem? marks (start + half)) m' m'' at_m' at_m'' in omega only (h, l, e)) one two)
+
+    -- ---- Switching.
+
+    mod _ (i low high : ℕ) (at : get_elem? places i ≡ Some (low, high)) (now : Bool) where
+      children : (on : ℕ → Bool) (start width : ℕ) → holds_all places start width i ≡ false
+          → (j : ℕ) → with_ (λ j. on j && not (holds_all places start width j)) i now j ≡ (with_ on i now j && not (holds_all places start width j))
+      children on start width part j = elim (same_or j i) [
+          inl is ↦ subst (λ j. with_ (λ j. on j && not (holds_all places start width j)) i now j ≡ (with_ on i now j && not (holds_all places start width j))) (sym is)
+            (on_same (λ j. on j && not (holds_all places start width j)) i now ∙ sym (ap (λ b. b && not (holds_all places start width i)) (on_same on i now) ∙ ap (λ b. now && not b) part ∙ and_true now))
+        | inr other ↦ on_other (λ j. on j && not (holds_all places start width j)) i now j other ∙ ap (λ b. b && not (holds_all places start width j)) (sym (on_other on i now j other)) ]
+        where
+          and_true : (b : Bool) → (b && true) ≡ b
+          and_true true = refl
+          and_true false = refl
+
+      count_same : (on : ℕ → Bool) (start width : ℕ) → holds_all places start width i ≡ false
+          → (j : ℕ) → (on j && holds_all places start width j) ≡ (with_ on i now j && holds_all places start width j)
+      count_same on start width part j = elim (same_or j i) [
+          inl is ↦ (let f = ap (holds_all places start width) is ∙ part in off (on j) (with_ on i now j) (holds_all places start width j) f)
+        | inr other ↦ ap (λ b. b && holds_all places start width j) (sym (on_other on i now j other)) ]
+        where
+          off : (a b c : Bool) → c ≡ false → (a && c) ≡ (b && c)
+          off true true c is = refl
+          off true false c is = is
+          off false true c is = sym is
+          off false false c is = refl
+
+      pub count_part : (on : ℕ → Bool) (start width c : ℕ) → (start < low) ⊎ (high < start + width) → IsSize (λ j. (on j && holds_all places start width j) ≡ true) c
+          → IsSize (λ j. (with_ on i now j && holds_all places start width j) ≡ true) c
+      count_part on start width c out it = let part = not_whole start width i (low, high) at out in
+        same_size (λ j is. sym (count_same on start width part j) ∙ is) (λ j is. count_same on start width part j ∙ is) it
+
+      pub child_part : (on : ℕ → Bool) (start width s w : ℕ) (nodes : List (ℕ × ℕ)) → (start < low) ⊎ (high < start + width)
+          → Tree places marks (with_ (λ j. on j && not (holds_all places start width j)) i now) s w nodes
+          → Tree places marks (λ j. with_ on i now j && not (holds_all places start width j)) s w nodes
+      child_part on start width s w nodes out tree = same_tree (children on start width (not_whole start width i (low, high) at out)) tree
+
+      far_seen : (on : ℕ → Bool) (start width n : ℕ) → (high ≤ start) ⊎ (start + width ≤ low) → IsSize (Seen places marks on start width) n → IsSize (Seen places marks (with_ on i now) start width) n
+      far_seen on start width n out it = same_size
+        (λ y (here, (j, p, c, d, yes_, at_p, at_c, at_d, l, h)). (here, (j, p, c, d, on_other on i now j (not_i y here j p c d at_p at_c at_d l h) ∙ yes_, at_p, at_c, at_d, l, h)))
+        (λ y (here, (j, p, c, d, yes_, at_p, at_c, at_d, l, h)). (here, (j, p, c, d, sym (on_other on i now j (not_i y here j p c d at_p at_c at_d l h)) ∙ yes_, at_p, at_c, at_d, l, h)))
+        it
+        where
+          not_i : (y : ℕ) → ((a b : ℕ) × IsMark marks start a × IsMark marks (start + width) b × (a ≤ y) × (y < b)) → (j : ℕ) (p : ℕ × ℕ) (c d : ℕ)
+              → get_elem? places j ≡ Some p → IsMark marks p.0 c → IsMark marks p.1 d → c ≤ y → y < d → j ≢ i
+          not_i y (a, b, at_a, at_b, l', h') j p c d at_p at_c at_d l h is =
+            let e = one_value (get_elem? places i) p (low, high) (ap (get_elem? places) (sym is) ∙ at_p) at in
+            let f = before p.0 (start + width) c b y at_c at_b l h' in let g = before start p.1 a d y at_a at_d l' h in
+            let e0 = ap (λ (p : ℕ × ℕ). p.0) e in let e1 = ap (λ (p : ℕ × ℕ). p.1) e in
+            elim out [ inl o ↦ omega only (o, g, e1) | inr o ↦ omega only (o, f, e0) ]
+
+      -- What has nothing in common with a node changes nothing there.
+      pub far_off : {on : ℕ → Bool} {start width : ℕ} {nodes : List (ℕ × ℕ)} → (high ≤ start) ⊎ (start + width ≤ low) → Tree places marks on start width nodes
+          → Tree places marks (with_ on i now) start width nodes
+      far_off out (Tree.leaf on start node a b) = Tree.leaf (with_ on i now) start node
+        (count_part on start 1 node.0 (elim out [ inl l ↦ inr (omega only (l)) | inr l ↦ inl (omega only (l)) ]) a)
+        (far_seen on start 1 node.1 out b)
+      far_off out (Tree.fork on start width node left right two a b one other) =
+        let part : (start < low) ⊎ (high < start + width) = elim out [ inl l ↦ inr (omega only (l, two)) | inr l ↦ inl (omega only (l, two)) ] in
+        Tree.fork (with_ on i now) start width node left right two (count_part on start width node.0 part a) (far_seen on start width node.1 out b)
+          (child_part on start width start (width / 2) left part (far_off (elim out [ inl l ↦ inl l | inr l ↦ inr (omega only (l, two)) ]) one))
+          (child_part on start width (start + width / 2) (width - width / 2) right part (far_off (elim out [ inl l ↦ inl (omega only (l)) | inr l ↦ inr (omega only (l, two)) ]) other))
+
+      -- A range that has all of a node is counted there, and changes nothing below.
+      pub same_below : (on : ℕ → Bool) (start width : ℕ) → low ≤ start → start + width ≤ high
+          → (j : ℕ) → (on j && not (holds_all places start width j)) ≡ (with_ on i now j && not (holds_all places start width j))
+      same_below on start width l h j = elim (same_or j i) [
+          inl is ↦ (let f = ap (holds_all places start width) is ∙ is_whole start width i (low, high) at l h in off (on j) (with_ on i now j) (holds_all places start width j) f)
+        | inr other ↦ ap (λ b. b && not (holds_all places start width j)) (sym (on_other on i now j other)) ]
+        where
+          off : (a b c : Bool) → c ≡ true → (a && not c) ≡ (b && not c)
+          off a b true is = none_left a ∙ sym (none_left b)
+            where
+              none_left : (a : Bool) → (a && false) ≡ false
+              none_left true = refl
+              none_left false = refl
+          off a b false is = absurd (not_both false is refl)
+
+    mod _ (i low high : ℕ) (at : get_elem? places i ≡ Some (low, high)) (on : ℕ → Bool) (start width c : ℕ) (l : low ≤ start) (h : start + width ≤ high)
+        (it : IsSize (λ j. (on j && holds_all places start width j) ≡ true) c) where
+      whole : holds_all places start width i ≡ true
+      whole = is_whole start width i (low, high) at l h
+
+      pub count_more : on i ≡ false → IsSize (λ j. (with_ on i true j && holds_all places start width j) ≡ true) (c + 1)
+      count_more off = same_size
+        (λ j is. elim is [
+            inl old ↦ (let other : j ≢ i = (λ e. not_both (on j) (both_true (on j) (holds_all places start width j) old).0 (ap on e ∙ off)) in
+              ap (λ b. b && holds_all places start width j) (on_other on i true j other) ∙ old)
+          | inr e ↦ subst (λ j. (with_ on i true j && holds_all places start width j) ≡ true) (sym e)
+              (ap (λ b. b && holds_all places start width i) (on_same on i true) ∙ whole) ])
+        (λ j is. elim (same_or j i) [ inl e ↦ inr e | inr other ↦ inl (ap (λ b. b && holds_all places start width j) (sym (on_other on i true j other)) ∙ is) ])
+        (joins (λ j old e. not_both (on j) (both_true (on j) (holds_all places start width j) old).0 (ap on e ∙ off)) it (one_of i))
+
+      pub count_less : on i ≡ true → (0 < c) × IsSize (λ j. (with_ on i false j && holds_all places start width j) ≡ true) (c - 1)
+      count_less yes_ =
+        let here : (on i && holds_all places start width i) ≡ true = ap (λ b. b && holds_all places start width i) yes_ ∙ whole in
+        let (k, at_k) = it.all i here in let some : 0 < c = (let b = at_bound it.list k at_k in let e = it.size in omega only (b, e)) in
+        (some, same_size
+          (λ j (old, other). ap (λ b. b && holds_all places start width j) (on_other on i false j other) ∙ old)
+          (λ j is. let other : j ≢ i = (λ e. not_both (with_ on i false j) (both_true (with_ on i false j) (holds_all places start width j) is).0
+              (ap (with_ on i false) e ∙ on_same on i false)) in (ap (λ b. b && holds_all places start width j) (sym (on_other on i false j other)) ∙ is, other))
+          (without i here (subst (IsSize (λ j. (on j && holds_all places start width j) ≡ true)) (let e : c ≡ suc (c - 1) = omega only (some) in e) it)))
+
+-- ---- A node that is being changed.
+
+pub halves : {places : List (ℕ × ℕ)} {marks : List ℕ} {on : ℕ → Bool} {start width : ℕ} {nodes : List (ℕ × ℕ)} → Tree places marks on start width nodes → 2 ≤ width
+    → (node : ℕ × ℕ) × (left right : List (ℕ × ℕ)) × (nodes ≡ node ∷ (left ++ right))
+        × Tree places marks (λ i. on i && not (holds_all places start width i)) start (width / 2) left
+        × Tree places marks (λ i. on i && not (holds_all places start width i)) (start + width / 2) (width - width / 2) right
+halves (Tree.leaf on start node a b) two = absurd (omega only (two))
+halves (Tree.fork on start width node left right _ a b low_part high_part) two = (node, left, right, refl, low_part, high_part)
+
+-- All is new but what the node covers.
+pub data Open (places : List (ℕ × ℕ)) (marks : List ℕ) (on : ℕ → Bool) (start : ℕ) : (width count : ℕ) (nodes : List (ℕ × ℕ)) → Type 0 where
+  one : (count : ℕ) (node : ℕ × ℕ) → IsSize (λ i. (on i && holds_all places start 1 i) ≡ true) count → Open places marks on start 1 count (node ∷ [])
+  more : (width count : ℕ) (node : ℕ × ℕ) (left right : List (ℕ × ℕ)) → 2 ≤ width → IsSize (λ i. (on i && holds_all places start width i) ≡ true) count
+      → Tree places marks (λ i. on i && not (holds_all places start width i)) start (width / 2) left
+      → Tree places marks (λ i. on i && not (holds_all places start width i)) (start + width / 2) (width - width / 2) right
+      → Open places marks on start width count (node ∷ (left ++ right))
+
+pub open_count : {places : List (ℕ × ℕ)} {marks : List ℕ} {on : ℕ → Bool} {start width count : ℕ} {nodes : List (ℕ × ℕ)} → Open places marks on start width count nodes
+    → IsSize (λ i. (on i && holds_all places start width i) ≡ true) count
+open_count (Open.one count node a) = a
+open_count (Open.more width count node left right two a b c) = a
+
+pub closed : {places : List (ℕ × ℕ)} {marks : List ℕ} {on : ℕ → Bool} {start width count : ℕ} {nodes : List (ℕ × ℕ)} (covered : ℕ) → Open places marks on start width count nodes
+    → IsSize (Seen places marks on start width) covered → Tree places marks on start width (set nodes 0 (count, covered))
+closed covered (Open.one count node a) seen = Tree.leaf _ _ (count, covered) a seen
+closed covered (Open.more width count node left right two a b c) seen = Tree.fork _ _ width (count, covered) left right two a seen b c
+
+at_root : {places : List (ℕ × ℕ)} {marks : List ℕ} {on : ℕ → Bool} {start width : ℕ} {nodes : List (ℕ × ℕ)} → Tree places marks on start width nodes
+    → (node : ℕ × ℕ) × (get_elem? nodes 0 ≡ Some node)
+at_root (Tree.leaf on start node a b) = (node, refl)
+at_root (Tree.fork on start width node left right two a b low_part high_part) = (node, refl)
+
+-- The two halves' parts, by the places at which the program reads them.
+pub sum_of : {places : List (ℕ × ℕ)} {marks : List ℕ} {on : ℕ → Bool} {start width count : ℕ} {nodes : List (ℕ × ℕ)} → InOrder marks → Open places marks on start width count nodes
+    → start + width < length marks → ((j : ℕ) (p : ℕ × ℕ) → get_elem? places j ≡ Some p → (p.0 < length marks) × (p.1 < length marks))
+    → count ≡ 0 → width ≢ 1 → (l r : ℕ × ℕ) → get_elem? nodes 1 ≡ Some l → get_elem? nodes (2 * (width / 2)) ≡ Some r → IsSize (Seen places marks on start width) (l.1 + r.1)
+sum_of order (Open.one count node a) inside fits none wide l r at_l at_r = absurd (wide refl)
+sum_of {places} {marks} {on} {start} order (Open.more width count node left right two a b c) inside fits none _ l r at_l at_r =
+  let (size, some) = tree_size places marks b in
+  let front : get_elem? left 0 ≡ Some l = sym (at_front left right 0 (omega only (size, some))) ∙ at_l in
+  let k : 2 * (width / 2) ≡ suc (length left + 0) = omega only (size, some) in
+  let rear : get_elem? right 0 ≡ Some r = sym (at_back left right (length left + 0) 0 refl) ∙ ap (get_elem? (node ∷ (left ++ right))) (sym k) ∙ at_r in
+  from_halves places marks order on start width count inside (omega only (two)) fits a (width / 2) l.1 r.1 (omega only (two)) none
+    (root places marks l b front).1 (root places marks r c rear).1
+
+-- What a node covers is below its last mark.
+pub not_past : {places : List (ℕ × ℕ)} {marks : List ℕ} {on : ℕ → Bool} {start width n : ℕ} (b : ℕ) → IsMark marks (start + width) b → IsSize (Seen places marks on start width) n → n ≤ b
+not_past {marks = marks} {start = start} {width = width} b at it =
+  at_most b (λ y ((_, b', _, at', _, h), _). let e = one_value (get_elem? marks (start + width)) b' b at' at in omega only (h, e)) it
+
+mod _ {places : List (ℕ × ℕ)} {marks : List ℕ} {now : ℕ → Bool} {i low high : ℕ} {on : Bool} {start width : ℕ} {nodes : List (ℕ × ℕ)}
+    (ready : CanSwitch places marks now i low high on start width nodes) where
+  -- The range has all of the node.
+  pub opens_whole : low ≤ start → start + width ≤ high → (node : ℕ × ℕ) → get_elem? nodes 0 ≡ Some node → (count : ℕ)
+      → ((on ≡ true) × (count ≡ node.0 + 1)) ⊎ ((on ≡ false) × (count ≡ node.0 - 1)) → Open places marks (with_ now i on) start width count nodes
+  opens_whole l h node at count which = go ready.tree (same_below places marks ready.in_order i low high ready.place on now start width l h) (elim which [
+        inl (yes_, e) ↦ subst (λ c. IsSize (λ j. (with_ now i on j && holds_all places start width j) ≡ true) c) (sym e)
+          (subst (λ on. IsSize (λ j. (with_ now i on j && holds_all places start width j) ≡ true) (node.0 + 1)) (sym yes_)
+            (count_more places marks ready.in_order i low high ready.place now start width node.0 l h counted (ready.other ∙ ap not yes_)))
+      | inr (off, e) ↦ subst (λ c. IsSize (λ j. (with_ now i on j && holds_all places start width j) ≡ true) c) (sym e)
+          (subst (λ on. IsSize (λ j. (with_ now i on j && holds_all places start width j) ≡ true) (node.0 - 1)) (sym off)
+            (count_less places marks ready.in_order i low high ready.place now start width node.0 l h counted (ready.other ∙ ap not off)).1) ])
+    where
+      counted : IsSize (λ j. (now j && holds_all places start width j) ≡ true) node.0
+      counted = (root places marks node ready.tree at).0
+      go : {now other : ℕ → Bool} {start width : ℕ} {nodes : List (ℕ × ℕ)} → Tree places marks now start width nodes
+          → ((j : ℕ) → (now j && not (holds_all places start width j)) ≡ (other j && not (holds_all places start width j)))
+          → IsSize (λ j. (other j && holds_all places start width j) ≡ true) count → Open places marks other start width count nodes
+      go (Tree.leaf _ start node _ _) same size = Open.one count node size
+      go (Tree.fork _ start width node left right two _ _ low_part high_part) same size =
+        Open.more width count node left right two size (same_tree places marks same low_part) (same_tree places marks same high_part)
+
+  pub fits_count : on ≡ true → (node : ℕ × ℕ) → get_elem? nodes 0 ≡ Some node → low ≤ start → start + width ≤ high → node.0 + 1 < 2 ^ 64
+  fits_count yes_ node at l h =
+    let counted = count_more places marks ready.in_order i low high ready.place now start width node.0 l h (root places marks node ready.tree at).0 (ready.other ∙ ap not yes_) in
+    let f = at_most (length places) (λ j is. elim (same_or j i) [
+        inl e ↦ (let b = at_bound places i ready.place in omega only (b, e))
+      | inr other ↦ ready.known j (sym (on_other now i true j other) ∙ (both_true (with_ now i true j) (holds_all places start width j) is).0) ]) counted in
+    let g = ready.few in omega only (f, g)
+
+  pub far : (high ≤ start) ⊎ (start + width ≤ low) → Tree places marks (with_ now i on) start width nodes
+  far out = far_off places marks ready.in_order i low high ready.place on out ready.tree
+
+  -- The range has a part of it.
+  mod _ (two : 2 ≤ width) (out : (start < low) ⊎ (high < start + width)) (half : ℕ) (half_is : half ≡ width / 2) (top rest left right : List (ℕ × ℕ))
+      (top_is : top ≡ take 1 nodes) (rest_is : rest ≡ drop 1 nodes) (left_is : left ≡ take (2 * half - 1) rest) (right_is : right ≡ drop (2 * half - 1) rest) where
+    pub fits_half : 2 * half - 1 ≤ length rest
+    fits_half = let (size, some) = tree_size places marks ready.tree in let l = ap length rest_is ∙ length-drop 1 nodes in omega only (size, l, half_is, two)
+
+    parts : (l r : List (ℕ × ℕ)) × (rest ≡ l ++ r) × Tree places marks (λ j. now j && not (holds_all places start width j)) start (width / 2) l
+        × Tree places marks (λ j. now j && not (holds_all places start width j)) (start + width / 2) (width - width / 2) r
+    parts = let (node, l, r, e, a, b) = halves ready.tree two in (l, r, rest_is ∙ ap (drop 1) e, a, b)
+
+    pub on_left : Tree places marks (λ j. now j && not (holds_all places start width j)) start half left
+    on_left = let (l, r, e, a, b) = parts in let (size, _) = tree_size places marks a in
+      subst (λ w. Tree places marks (λ j. now j && not (holds_all places start width j)) start w left) (sym half_is)
+        (subst (Tree places marks (λ j. now j && not (holds_all places start width j)) start (width / 2))
+          (sym (left_is ∙ ap (take (2 * half - 1)) e ∙ ap (λ n. take n (l ++ r)) (let f : 2 * half - 1 ≡ length l = omega only (size, half_is) in f) ∙ take_left l r)) a)
+
+    pub on_right : Tree places marks (λ j. now j && not (holds_all places start width j)) (start + half) (width - half) right
+    on_right = let (l, r, e, a, b) = parts in let (size, _) = tree_size places marks a in
+      subst (λ h. Tree places marks (λ j. now j && not (holds_all places start width j)) (start + h) (width - h) right) (sym half_is)
+        (subst (Tree places marks (λ j. now j && not (holds_all places start width j)) (start + width / 2) (width - width / 2))
+          (sym (right_is ∙ ap (drop (2 * half - 1)) e ∙ ap (λ n. drop n (l ++ r)) (let f : 2 * half - 1 ≡ length l = omega only (size, half_is) in f) ∙ drop_left l r)) b)
+
+    still : (now i && not (holds_all places start width i)) ≡ not on
+    still = ap (λ b. now i && not b) (not_whole places marks start width i (low, high) ready.place out) ∙ and_true (now i) ∙ ready.other
+      where
+        and_true : (b : Bool) → (b && true) ≡ b
+        and_true true = refl
+        and_true false = refl
+
+    pub ready_left : CanSwitch places marks (λ j. now j && not (holds_all places start width j)) i low high on start half left
+    ready_left = record { place = ready.place; other = still; tree = on_left; in_order = ready.in_order;
+      inside = (let f = ready.inside in omega only (f, half_is));
+      known = λ j is. ready.known j (both_true (now j) _ is).0; fits = ready.fits; few = ready.few }
+
+    pub ready_right : CanSwitch places marks (λ j. now j && not (holds_all places start width j)) i low high on (start + half) (width - half) right
+    ready_right = record { place = ready.place; other = still; tree = on_right; in_order = ready.in_order;
+      inside = (let f = ready.inside in omega only (f, half_is));
+      known = λ j is. ready.known j (both_true (now j) _ is).0; fits = ready.fits; few = ready.few }
+
+    pub opens_part : (node : ℕ × ℕ) → get_elem? nodes 0 ≡ Some node → (new_left new_right : List (ℕ × ℕ))
+        → Tree places marks (with_ (λ j. now j && not (holds_all places start width j)) i on) start half new_left
+        → Tree places marks (with_ (λ j. now j && not (holds_all places start width j)) i on) (start + half) (width - half) new_right
+        → Open places marks (with_ now i on) start width node.0 (top ++ (new_left ++ new_right))
+    opens_part node at new_left new_right low_part high_part =
+      let head : top ≡ node ∷ [] = top_is ∙ (let (n, l, r, e, _, _) = halves ready.tree two in
+        ap (take 1) e ∙ ap (λ n. n ∷ []) (one_value (get_elem? nodes 0) n node (ap (λ l. get_elem? l 0) e) at)) in
+      subst (λ t. Open places marks (with_ now i on) start width node.0 (t ++ (new_left ++ new_right))) (sym head)
+        (Open.more width node.0 node new_left new_right two
+          (count_part places marks ready.in_order i low high ready.place on now start width node.0 out (root places marks node ready.tree at).0)
+          (child_part places marks ready.in_order i low high ready.place on now start width start (width / 2) new_left out
+            (subst (λ h. Tree places marks (with_ (λ j. now j && not (holds_all places start width j)) i on) start h new_left) half_is low_part))
+          (child_part places marks ready.in_order i low high ready.place on now start width (start + width / 2) (width - width / 2) new_right out
+            (subst (λ h. Tree places marks (with_ (λ j. now j && not (holds_all places start width j)) i on) (start + h) (width - h) new_right) half_is high_part)))
+
+-- ---- All of the line.
+
+pub same_off : (ranges : List (ℕ × ℕ)) (i : ℕ) → is_on (all_off ranges) i ≡ false
+same_off [] i = refl
+same_off (r ∷ ranges) zero = refl
+same_off (r ∷ ranges) (suc i) = same_off ranges i
+
+pub set_is : (ranges : List Range) (i : ℕ) (r : Range) (on : Bool) → get_elem? ranges i ≡ Some r → set ranges i (r.0, r.1, on) ≡ switched ranges i on
+set_is [] i r on at = refl
+set_is (x ∷ ranges) zero r on at = ap (λ (r : Range). (r.0, r.1, on) ∷ ranges) (sym (one_value (Some x) x r refl at))
+set_is (x ∷ ranges) (suc i) r on at = ap (λ l. x ∷ l) (set_is ranges i r on at)
+
+pub switched_past : (ranges : List Range) (i : ℕ) (on : Bool) → length ranges ≤ i → switched ranges i on ≡ ranges
+switched_past [] i on past = refl
+switched_past (x ∷ ranges) zero on past = absurd (omega only (past))
+switched_past (x ∷ ranges) (suc i) on past = ap (λ l. x ∷ l) (switched_past ranges i on (omega only (past)))
+
+pub switched_same : (ranges : List Range) (i : ℕ) (r : Range) (on : Bool) → get_elem? ranges i ≡ Some r → r.2 ≡ on → switched ranges i on ≡ ranges
+switched_same [] i r on at same = refl
+switched_same (x ∷ ranges) zero r on at same = let e = one_value (Some x) x r refl at in ap (λ b. (x.0, x.1, b) ∷ ranges) (sym (ap (λ (r : Range). r.2) e ∙ same))
+switched_same (x ∷ ranges) (suc i) r on at same = ap (λ l. x ∷ l) (switched_same ranges i r on at same)
+
+pub switched_size : (ranges : List Range) (i : ℕ) (on : Bool) → length (switched ranges i on) ≡ length ranges
+switched_size [] i on = refl
+switched_size (x ∷ ranges) zero on = refl
+switched_size (x ∷ ranges) (suc i) on = ap suc (switched_size ranges i on)
+
+pub is_on_after : (ranges : List Range) (i : ℕ) (r : Range) (on : Bool) → get_elem? ranges i ≡ Some r → (j : ℕ) → with_ (is_on ranges) i on j ≡ is_on (switched ranges i on) j
+is_on_after ranges i r on at j = elim (same_or j i) [
+    inl is ↦ subst (λ j. with_ (is_on ranges) i on j ≡ is_on (switched ranges i on) j) (sym is) (on_same (is_on ranges) i on ∙ sym (here ranges i r at))
+  | inr other ↦ on_other (is_on ranges) i on j other ∙ there ranges i j other ]
+  where
+    here : (ranges : List Range) (i : ℕ) (r : Range) → get_elem? ranges i ≡ Some r → is_on (switched ranges i on) i ≡ on
+    here [] i r at = let b = at_bound [] i at in absurd (omega only (b))
+    here (x ∷ ranges) zero r at = refl
+    here (x ∷ ranges) (suc i) r at = here ranges i r at
+    there : (ranges : List Range) (i j : ℕ) → j ≢ i → is_on ranges j ≡ is_on (switched ranges i on) j
+    there [] i j other = refl
+    there (x ∷ ranges) zero zero other = absurd (other refl)
+    there (x ∷ ranges) zero (suc j) other = refl
+    there (x ∷ ranges) (suc i) zero other = refl
+    there (x ∷ ranges) (suc i) (suc j) other = there ranges i j (λ e. other (ap suc e))
+
+-- The ends stay as they are.
+pub same_ends : (ranges : List Range) (i : ℕ) (on : Bool) (j : ℕ) (r : Range) → get_elem? (switched ranges i on) j ≡ Some r
+    → (q : Range) × (get_elem? ranges j ≡ Some q) × (q.0 ≡ r.0) × (q.1 ≡ r.1)
+same_ends [] i on j r at = (r, at, refl, refl)
+same_ends (x ∷ ranges) zero on zero r at = let e = one_value (Some (x.0, x.1, on)) (x.0, x.1, on) r refl at in (x, refl, ap (λ (r : Range). r.0) e, ap (λ (r : Range). r.1) e)
+same_ends (x ∷ ranges) zero on (suc j) r at = (r, at, refl, refl)
+same_ends (x ∷ ranges) (suc i) on zero r at = (r, at, refl, refl)
+same_ends (x ∷ ranges) (suc i) on (suc j) r at = same_ends ranges i on j r at
+
+pub on_known : (ranges : List Range) (j : ℕ) → is_on ranges j ≡ true → (r : Range) × (get_elem? ranges j ≡ Some r) × (r.2 ≡ true)
+on_known [] j is = absurd (not_both false is refl)
+on_known (x ∷ ranges) zero is = (x, refl, is)
+on_known (x ∷ ranges) (suc j) is = on_known ranges j is
+
+pub known_on : (ranges : List Range) (j : ℕ) (r : Range) → get_elem? ranges j ≡ Some r → is_on ranges j ≡ r.2
+known_on ranges j r at = ap (λ (o : Option Range). elim o [ Some r ↦ r.2 | None ↦ false ]) at
+
+-- The first node is all of the line.
+pub all_seen : (ranges : List Range) (marks : List ℕ) (places nodes : List (ℕ × ℕ)) (node : ℕ × ℕ) → IsCoverage ranges marks places nodes → get_elem? nodes 0 ≡ Some node
+    → IsSize (Covered ranges) node.1
+all_seen ranges marks places nodes node it at =
+  let some : 0 < length ranges = elim (below_or 0 (length ranges)) [
+      inl have ↦ have
+    | inr none ↦ (let e = it.none (omega only (none)) in let b = at_bound nodes 0 at in let l = ap length e in absurd (omega only (b, l))) ] in
+  let (two, tree) = it.some some in let (sizes, ends) = it.are_places in let order = it.in_order in
+  let top = (root places marks node tree at).1 in
+  same_size
+    (λ y (_, (i, p, a, b, yes_, at_p, at_a, at_b, l, h)). let (r, at_r, on) = on_known ranges i yes_ in let (e, f) = ends i r p at_r at_p in
+      let x = one_value (get_elem? marks p.0) a r.0 at_a e in let y' = one_value (get_elem? marks p.1) b r.1 at_b f in
+      (i, r, at_r, on, omega only (l, x), omega only (h, y')))
+    (λ y (i, r, at_r, on, l, h).
+      let (p, at_p) = has_some places i (let b = at_bound ranges i at_r in omega only (b, sizes)) in let (e, f) = ends i r p at_r at_p in
+      let (a, at_a) = has_some marks 0 (omega only (two)) in let (b, at_b) = has_some marks (0 + (length marks - 1)) (omega only (two)) in
+      let first = up_to places marks order 0 p.0 a r.0 omega at_a e in
+      let last = up_to places marks order p.1 (0 + (length marks - 1)) r.1 b (let b = at_bound marks p.1 f in omega only (b)) f at_b in
+      ((a, b, at_a, at_b, omega only (first, l), omega only (last, h)), (i, p, r.0, r.1, known_on ranges i r at_r ∙ on, at_p, e, f, l, h)))
+    top
+
+-- ---- Switching a range.
+
+against : (a b : Bool) → a ≢ b → a ≡ not b
+against true true other = absurd (other refl)
+against true false other = refl
+against false true other = refl
+against false false other = absurd (other refl)
+
+pub can_switch : {ranges : List Range} {marks : List ℕ} {places nodes : List (ℕ × ℕ)} → IsCoverage ranges marks places nodes
+    → (i : ℕ) (r : Range) (p : ℕ × ℕ) (on : Bool) → get_elem? ranges i ≡ Some r → r.2 ≢ on → get_elem? places i ≡ Some p → length places < 2 ^ 64
+    → {line all : List ℕ} {tree : List (ℕ × ℕ)} {width : ℕ} → line ≡ marks → all ≡ marks → width ≡ length all - 1 → tree ≡ nodes
+    → CanSwitch places line (is_on ranges) i p.0 p.1 on 0 width tree
+can_switch {ranges} {marks} {places} {nodes} it i r p on at_r other at_p few {line} {all} {tree} {width} same_line same_all wide same_tree_ =
+  let some : 0 < length ranges = (let b = at_bound ranges i at_r in omega only (b)) in
+  let (two, whole) = it.some some in let (sizes, ends) = it.are_places in
+  let w : length marks - 1 ≡ width = (let l = ap length same_all in omega only (l, wide)) in
+  subst (λ line. CanSwitch places line (is_on ranges) i p.0 p.1 on 0 width tree) (sym same_line)
+    (subst (CanSwitch places marks (is_on ranges) i p.0 p.1 on 0 width) (sym same_tree_)
+      (record { place = at_p; other = known_on ranges i r at_r ∙ against r.2 on other; tree = subst (λ w. Tree places marks (is_on ranges) 0 w nodes) w whole; in_order = it.in_order;
+        inside = omega only (two, w);
+        known = (λ j is. let (q, at, _) = on_known ranges j is in let b = at_bound ranges j at in omega only (b, sizes));
+        fits = (λ j q at. let (q', at') = has_some ranges j (let b = at_bound places j at in omega only (b, sizes)) in let (e, f) = ends j q' q at' at in
+          (at_bound marks q.0 e, at_bound marks q.1 f));
+        few = few }))
+
+pub is_switched : {ranges : List Range} {marks : List ℕ} {places nodes : List (ℕ × ℕ)} → IsCoverage ranges marks places nodes
+    → (i : ℕ) (r : Range) (on : Bool) → get_elem? ranges i ≡ Some r → {line all : List ℕ} {width : ℕ} {tree : List (ℕ × ℕ)} → line ≡ marks → all ≡ marks → width ≡ length all - 1
+    → Tree places line (with_ (is_on ranges) i on) 0 width tree → IsCoverage (switched ranges i on) marks places tree
+is_switched {ranges} {marks} {places} {nodes} it i r on at_r {line} {all} {width} {tree} same_line same_all wide new =
+  let some : 0 < length ranges = (let b = at_bound ranges i at_r in omega only (b)) in let size = switched_size ranges i on in
+  let (two, _) = it.some some in let (sizes, ends) = it.are_places in
+  let w : width ≡ length marks - 1 = (let l = ap length same_all in omega only (l, wide)) in
+  record {
+    in_order = it.in_order;
+    are_places = (sizes ∙ sym size, λ j q p at at_p. let (q', at', e, f) = same_ends ranges i on j q at in let (g, h) = ends j q' p at' at_p in (g ∙ ap Some e, h ∙ ap Some f));
+    none = (λ e. absurd (omega only (e, size, some)));
+    some = (λ _. (two, subst (λ w. Tree places marks (is_on (switched ranges i on)) 0 w tree) w
+      (subst (λ m. Tree places m (is_on (switched ranges i on)) 0 width tree) same_line (same_tree places line (is_on_after ranges i r on at_r) new)))) }
+
+pub none_seen : (ranges : List Range) (marks : List ℕ) (places nodes : List (ℕ × ℕ)) → IsCoverage ranges marks places nodes → length nodes ≡ 0 → IsSize (Covered ranges) 0
+none_seen ranges marks places nodes it none = elim (below_or 0 (length ranges)) [
+    inl some ↦ (let (size, wide) = tree_size places marks (it.some some).1 in absurd (omega only (size, wide, none)))
+  | inr empty ↦ none_of (λ y (i, r, at, _, _, _). let b = at_bound ranges i at in omega only (b, empty)) ]

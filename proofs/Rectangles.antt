@@ -6,10 +6,14 @@ from RattleGenerated.Prelude use List, Some, [], inl, inr, length, max, min, pos
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some
 from Rattle.rattle_ds.crate.proofs.ConvexHullLaws use in_other, one_value
-from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed
-from Rattle.rattle_ds.crate.proofs.RectanglesLaws use AllFit, added, all_swept, as_given, fits, hidden, no_strip, nothing_yet, starts, strip
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, below_or
+from Rattle.rattle_ds.crate.proofs.RectanglesLaws use
+    AllFit, all_swept, as_given, empty_line, fits, moves, no_strip, not_high, one_begins, one_ends, renamed_line, renamed_past, starts, strip,
+    upright
 from Rattle.rattle_ds.crate.proofs.SchedulingLaws use moved
-from Rattle.rattle_ds.specs.Rectangles use Box, IsSize, Reached, Rectangle, Stacked, Swept, box_of, lift
+from Rattle.rattle_ds.specs.Coverage use Range, all_off
+from Rattle.rattle_ds.specs.Rectangles use AreEnds, Before, Box, Line, Reached, Rectangle, Rising, Swept, Upright, box_of, lift
+from Rattle.rattle_ds.specs.Size use IsSize
 from native.List use get_elem?, length-append
 from std.List use Perm, Permᴰ
 use std.List.Perm
@@ -18,89 +22,243 @@ from std.Path use ap, subst, sym, ◌∙◌
 
 -- ---- union_area
 
-pub rectangles-union_area-height-requires-clause-upright {𝓁} : needs.rectangles-union_area-height-requires-clause-upright-goal {𝓁}
-rectangles-union_area-height-requires-clause-upright known i b at =
-  let (_, r, _, e) = known.by_low-boxes.ensures.some i b (ap (λ l. get_elem? l i) (sym known.as_slice-then-from-to.ensures.value) ∙ at) in
-  let f = ap (λ (b : Box). b.0) e in let g = ap (λ (b : Box). b.1) e in grind only (f, g)
-
 pub rectangles-union_area-loop-k-init {𝓁} : needs.rectangles-union_area-loop-k-init-goal {𝓁}
 rectangles-union_area-loop-k-init known =
-  let boxes = known.by_low-boxes.result in let given = known.edges_of-edges.ensures in let same = known.as_slice.ensures.value in
-  starts boxes known.edges_of-edges.result given.sorted (λ i b at. given.left i b (ap (λ l. get_elem? l i) same ∙ at)) (λ i b at. given.right i b (ap (λ l. get_elem? l i) same ∙ at))
+  let rectangles = known.args.rectangles.now in let boxes = known.by_left-boxes.result in let by = known.by_left-boxes.ensures in
+  let edges = known.edges_of-edges.result in let given = known.edges_of-edges.ensures in let same = known.as_slice.ensures.value in
+  let left : (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → (k : ℕ) × (get_elem? edges k ≡ Some b.0) = λ i b at. given.left i b (ap (λ l. get_elem? l i) same ∙ at) in
+  let right : (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → (k : ℕ) × (get_elem? edges k ≡ Some b.1) = λ i b at. given.right i b (ap (λ l. get_elem? l i) same ∙ at) in
+  let ends = known.ends_of-ends.result in
+  (starts boxes edges given.sorted left right, subst (λ l. Line l ends 0 0 known.line_of-line.result) known.as_slice-3.ensures.value (known.line_of-line.ensures.value ends),
+   λ x at. ((λ t b less. absurd (omega only (less))), (λ m e less. absurd (omega only (less)))))
 
-pub rectangles-union_area-overflow_add-area {𝓁} : needs.rectangles-union_area-overflow_add-area-goal {𝓁}
-rectangles-union_area-overflow_add-area known =
-  let boxes = known.by_low-boxes.result in let given = known.edges_of-edges.ensures in let same = known.as_slice.ensures.value in
-  let at_from = ap (λ l. get_elem? l (known.loop-k.k - 1)) (sym known.deref.ensures.value) ∙ known.element-value.is in
-  let at_to = ap (λ l. get_elem? l known.loop-k.k) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
-  let f = fits boxes known.edges_of-edges.result given.sorted (λ i b at. given.left i b (ap (λ l. get_elem? l i) same ∙ at)) (λ i b at. given.right i b (ap (λ l. get_elem? l i) same ∙ at))
-    known.loop-k.k known.loop-k.area known.element-value.value known.element-value-2.value known.loop-k.invariant
-    (at_bound known.edges_of-edges.result known.loop-k.k at_to) at_from at_to known.height.result known.if-from-to.is known.height.ensures.small in
-  let g = given.small known.loop-k.k known.element-value-2.value at_to in omega only (auto, f, g)
-
-pub rectangles-union_area-loop-k-preserved {𝓁} : needs.rectangles-union_area-loop-k-preserved-goal {𝓁}
-rectangles-union_area-loop-k-preserved known =
-  let boxes = known.by_low-boxes.result in let given = known.edges_of-edges.ensures in let same = known.as_slice.ensures.value in
-  let edges = known.edges_of-edges.result in let k = known.loop-k.k in let from = known.element-value.value in let to = known.element-value-2.value in
+pub rectangles-union_area-overflow_mul-area {𝓁} : needs.rectangles-union_area-overflow_mul-area-goal {𝓁}
+rectangles-union_area-overflow_mul-area known =
+  let rectangles = known.args.rectangles.now in let boxes = known.by_left-boxes.result in let by = known.by_left-boxes.ensures in
+  let edges = known.edges_of-edges.result in let given = known.edges_of-edges.ensures in let same = known.as_slice.ensures.value in
+  let left : (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → (k : ℕ) × (get_elem? edges k ≡ Some b.0) = λ i b at. given.left i b (ap (λ l. get_elem? l i) same ∙ at) in
+  let right : (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → (k : ℕ) × (get_elem? edges k ≡ Some b.1) = λ i b at. given.right i b (ap (λ l. get_elem? l i) same ∙ at) in
+  let ends = known.ends_of-ends.result in let same-2 = known.as_slice-2.ensures.value in
+  let are : AreEnds boxes ends = (known.ends_of-ends.ensures.rising,
+    (λ m e at. let (b, at_b, is) = known.ends_of-ends.ensures.some m e at in (b, ap (λ l. get_elem? l e.1) (sym same-2) ∙ at_b, is)),
+    (λ t b at. known.ends_of-ends.ensures.all t b (ap (λ l. get_elem? l t) same-2 ∙ at))) in
+  let k = known.loop-k.k in let from = known.element-value.value in let to = known.element-value-2.value in
   let at_from = ap (λ l. get_elem? l (k - 1)) (sym known.deref.ensures.value) ∙ known.element-value.is in
   let at_to = ap (λ l. get_elem? l k) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
-  let left : (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → (k : ℕ) × (get_elem? edges k ≡ Some b.2) = λ i b at. given.left i b (ap (λ l. get_elem? l i) same ∙ at) in
-  let right : (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → (k : ℕ) × (get_elem? edges k ≡ Some b.3) = λ i b at. given.right i b (ap (λ l. get_elem? l i) same ∙ at) in
-  let next : known.k.result ≡ k + 1 = omega only (known.k.is) in
-  subst (λ n. Swept boxes edges n known.if-from-to.area) (sym next) (elim known.if-from-to.branch [
-      inl way ↦
-        let line = subst (λ l. IsSize (λ y. Reached l (length l) from y) way.height.result) way.as_slice-then-from-to.ensures.value way.height.ensures.size in
-        subst (Swept boxes edges (k + 1)) (sym (way.area-is ∙ way.area.is))
-          (strip boxes edges given.sorted left right k known.loop-k.area from to known.loop-k.invariant (at_bound edges k at_to) at_from at_to way.height.result
-            way.if-from-to.is way.height.ensures.small line)
-    | inr way ↦ subst (Swept boxes edges (k + 1)) (sym way.area-is)
-        (no_strip boxes edges given.sorted left right k known.loop-k.area from to known.loop-k.invariant (at_bound edges k at_to) at_from at_to way.if-from-to.is) ])
-
-pub rectangles-union_area-returns {𝓁} : needs.rectangles-union_area-returns-goal {𝓁}
-rectangles-union_area-returns known =
-  let rectangles = known.args.rectangles.now in
-  let boxes = known.by_low-boxes.result in let given = known.edges_of-edges.ensures in let same = known.as_slice.ensures.value in
   let fit : AllFit rectangles = λ i r at.
     let r0 = known.ranges.rectangles-items-field-0-field-0 i r at in let r1 = known.ranges.rectangles-items-field-0-field-1 i r at in
     let r2 = known.ranges.rectangles-items-field-1-field-0 i r at in let r3 = known.ranges.rectangles-items-field-1-field-1 i r at in
     ((omega only (auto, r0), omega only (auto, r0)), (omega only (auto, r1), omega only (auto, r1)), (omega only (auto, r2), omega only (auto, r2)), (omega only (auto, r3), omega only (auto, r3))) in
-  as_given rectangles boxes known.loop-k.area fit known.by_low-boxes.ensures.some known.by_low-boxes.ensures.all
-    (all_swept boxes known.edges_of-edges.result given.sorted (λ i b at. given.left i b (ap (λ l. get_elem? l i) same ∙ at)) (λ i b at. given.right i b (ap (λ l. get_elem? l i) same ∙ at))
-      known.loop-k.k known.loop-k.area (omega only (known.loop-k-test.is, known.len.ensures.value)) known.loop-k.invariant)
+  let up = upright rectangles boxes by.some in let (swept, line, before) = known.loop-k.invariant in
+  let (old_b, old_e) = before from at_from in
+  let (new_line, past, size) = moves boxes ends known.loop-k.begun known.loop-k.ended known.begin-begun.result known.finish-ended.result from known.covered.result
+    known.loop-k.line known.borrow-begin.new known.borrow-finish.new by.rising up are line (old_b, old_e)
+    (subst (λ l. Line l ends known.loop-k.begun known.loop-k.ended known.loop-k.line → Line l ends known.begin-begun.result known.loop-k.ended known.borrow-begin.new) known.as_slice-then-from-to.ensures.value
+      (known.begin-begun.ensures.state ends known.loop-k.ended))
+    (λ t b l m at. known.begin-begun.ensures.these t b l m (ap (λ l. get_elem? l t) known.as_slice-then-from-to.ensures.value ∙ at))
+    (λ rises t b l at. known.begin-begun.ensures.later (subst Rising (sym known.as_slice-then-from-to.ensures.value) rises) t b l (ap (λ l. get_elem? l t) known.as_slice-then-from-to.ensures.value ∙ at))
+    (subst (λ l. AreEnds boxes l → Upright boxes → ((t : ℕ) (b : Box) → known.begin-begun.result ≤ t → get_elem? boxes t ≡ Some b → from < b.0)
+        → Line boxes l known.begin-begun.result known.loop-k.ended known.borrow-begin.new → Line boxes l known.begin-begun.result known.finish-ended.result known.borrow-finish.new)
+      known.as_slice-then-from-to-2.ensures.value (known.finish-ended.ensures.state boxes known.begin-begun.result))
+    (λ m e l k at. known.finish-ended.ensures.these m e l k (ap (λ l. get_elem? l m) known.as_slice-then-from-to-2.ensures.value ∙ at))
+    (λ rises m e l at. known.finish-ended.ensures.later
+      (λ i j a b l at_i at_j. rises i j a b l (ap (λ l. get_elem? l i) (sym known.as_slice-then-from-to-2.ensures.value) ∙ at_i) (ap (λ l. get_elem? l j) (sym known.as_slice-then-from-to-2.ensures.value) ∙ at_j))
+      m e l (ap (λ l. get_elem? l m) known.as_slice-then-from-to-2.ensures.value ∙ at))
+    known.covered.ensures.value in
+  let low = not_high rectangles boxes from known.covered.result fit by.some size in
+  let f = fits boxes edges given.sorted left right k known.loop-k.area from to swept (at_bound edges k at_to) at_from at_to known.covered.result known.if-from-to.is low in
+  let g = given.small k to at_to in omega only (auto, f, g)
 
--- ---- height
+pub rectangles-union_area-overflow_add-area {𝓁} : needs.rectangles-union_area-overflow_add-area-goal {𝓁}
+rectangles-union_area-overflow_add-area known =
+  let rectangles = known.args.rectangles.now in let boxes = known.by_left-boxes.result in let by = known.by_left-boxes.ensures in
+  let edges = known.edges_of-edges.result in let given = known.edges_of-edges.ensures in let same = known.as_slice.ensures.value in
+  let left : (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → (k : ℕ) × (get_elem? edges k ≡ Some b.0) = λ i b at. given.left i b (ap (λ l. get_elem? l i) same ∙ at) in
+  let right : (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → (k : ℕ) × (get_elem? edges k ≡ Some b.1) = λ i b at. given.right i b (ap (λ l. get_elem? l i) same ∙ at) in
+  let ends = known.ends_of-ends.result in let same-2 = known.as_slice-2.ensures.value in
+  let are : AreEnds boxes ends = (known.ends_of-ends.ensures.rising,
+    (λ m e at. let (b, at_b, is) = known.ends_of-ends.ensures.some m e at in (b, ap (λ l. get_elem? l e.1) (sym same-2) ∙ at_b, is)),
+    (λ t b at. known.ends_of-ends.ensures.all t b (ap (λ l. get_elem? l t) same-2 ∙ at))) in
+  let k = known.loop-k.k in let from = known.element-value.value in let to = known.element-value-2.value in
+  let at_from = ap (λ l. get_elem? l (k - 1)) (sym known.deref.ensures.value) ∙ known.element-value.is in
+  let at_to = ap (λ l. get_elem? l k) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+  let fit : AllFit rectangles = λ i r at.
+    let r0 = known.ranges.rectangles-items-field-0-field-0 i r at in let r1 = known.ranges.rectangles-items-field-0-field-1 i r at in
+    let r2 = known.ranges.rectangles-items-field-1-field-0 i r at in let r3 = known.ranges.rectangles-items-field-1-field-1 i r at in
+    ((omega only (auto, r0), omega only (auto, r0)), (omega only (auto, r1), omega only (auto, r1)), (omega only (auto, r2), omega only (auto, r2)), (omega only (auto, r3), omega only (auto, r3))) in
+  let up = upright rectangles boxes by.some in let (swept, line, before) = known.loop-k.invariant in
+  let (old_b, old_e) = before from at_from in
+  let (new_line, past, size) = moves boxes ends known.loop-k.begun known.loop-k.ended known.begin-begun.result known.finish-ended.result from known.covered.result
+    known.loop-k.line known.borrow-begin.new known.borrow-finish.new by.rising up are line (old_b, old_e)
+    (subst (λ l. Line l ends known.loop-k.begun known.loop-k.ended known.loop-k.line → Line l ends known.begin-begun.result known.loop-k.ended known.borrow-begin.new) known.as_slice-then-from-to.ensures.value
+      (known.begin-begun.ensures.state ends known.loop-k.ended))
+    (λ t b l m at. known.begin-begun.ensures.these t b l m (ap (λ l. get_elem? l t) known.as_slice-then-from-to.ensures.value ∙ at))
+    (λ rises t b l at. known.begin-begun.ensures.later (subst Rising (sym known.as_slice-then-from-to.ensures.value) rises) t b l (ap (λ l. get_elem? l t) known.as_slice-then-from-to.ensures.value ∙ at))
+    (subst (λ l. AreEnds boxes l → Upright boxes → ((t : ℕ) (b : Box) → known.begin-begun.result ≤ t → get_elem? boxes t ≡ Some b → from < b.0)
+        → Line boxes l known.begin-begun.result known.loop-k.ended known.borrow-begin.new → Line boxes l known.begin-begun.result known.finish-ended.result known.borrow-finish.new)
+      known.as_slice-then-from-to-2.ensures.value (known.finish-ended.ensures.state boxes known.begin-begun.result))
+    (λ m e l k at. known.finish-ended.ensures.these m e l k (ap (λ l. get_elem? l m) known.as_slice-then-from-to-2.ensures.value ∙ at))
+    (λ rises m e l at. known.finish-ended.ensures.later
+      (λ i j a b l at_i at_j. rises i j a b l (ap (λ l. get_elem? l i) (sym known.as_slice-then-from-to-2.ensures.value) ∙ at_i) (ap (λ l. get_elem? l j) (sym known.as_slice-then-from-to-2.ensures.value) ∙ at_j))
+      m e l (ap (λ l. get_elem? l m) known.as_slice-then-from-to-2.ensures.value ∙ at))
+    known.covered.ensures.value in
+  let low = not_high rectangles boxes from known.covered.result fit by.some size in
+  let f = fits boxes edges given.sorted left right k known.loop-k.area from to swept (at_bound edges k at_to) at_from at_to known.covered.result known.if-from-to.is low in
+  let g = given.small k to at_to in omega only (auto, f, g)
 
-pub rectangles-height-loop-i-init {𝓁} : needs.rectangles-height-loop-i-init-goal {𝓁}
-rectangles-height-loop-i-init known = (omega, nothing_yet known.args.boxes.now known.args.x)
-
-pub rectangles-height-overflow_sub-sum {𝓁} : needs.rectangles-height-overflow_sub-sum-goal {𝓁}
-rectangles-height-overflow_sub-sum known =
-  let u = known.requires.upright known.loop-i.i known.element-boxes.value known.element-boxes.is in elim known.if-low-top.branch [
-      inl way ↦ omega only (way.value-is, u)
-    | inr way ↦ omega only (way.value-is, known.if-high-top.is) ]
-
-pub rectangles-height-loop-i-preserved {𝓁} : needs.rectangles-height-loop-i-preserved-goal {𝓁}
-rectangles-height-loop-i-preserved known =
-  let boxes = known.args.boxes.now in let x = known.args.x in let i = known.loop-i.i in let b = known.element-boxes.value in let at = known.element-boxes.is in
-  let top = known.loop-i.top in let sum = known.loop-i.sum in let old = known.loop-i.invariant.1 in
-  let next : known.i.result ≡ i + 1 = omega only (known.i.is) in let bound = at_bound boxes i at in
-  let rises = known.requires.rising in
-  (omega only (next, bound), subst (λ n. Stacked boxes x n known.after-if-high-top.top known.after-if-high-top.sum) (sym next) (elim known.after-if-high-top.branch [
+pub rectangles-union_area-loop-k-preserved {𝓁} : needs.rectangles-union_area-loop-k-preserved-goal {𝓁}
+rectangles-union_area-loop-k-preserved known =
+  let rectangles = known.args.rectangles.now in let boxes = known.by_left-boxes.result in let by = known.by_left-boxes.ensures in
+  let edges = known.edges_of-edges.result in let given = known.edges_of-edges.ensures in let same = known.as_slice.ensures.value in
+  let left : (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → (k : ℕ) × (get_elem? edges k ≡ Some b.0) = λ i b at. given.left i b (ap (λ l. get_elem? l i) same ∙ at) in
+  let right : (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → (k : ℕ) × (get_elem? edges k ≡ Some b.1) = λ i b at. given.right i b (ap (λ l. get_elem? l i) same ∙ at) in
+  let ends = known.ends_of-ends.result in let same-2 = known.as_slice-2.ensures.value in
+  let are : AreEnds boxes ends = (known.ends_of-ends.ensures.rising,
+    (λ m e at. let (b, at_b, is) = known.ends_of-ends.ensures.some m e at in (b, ap (λ l. get_elem? l e.1) (sym same-2) ∙ at_b, is)),
+    (λ t b at. known.ends_of-ends.ensures.all t b (ap (λ l. get_elem? l t) same-2 ∙ at))) in
+  let k = known.loop-k.k in let from = known.element-value.value in let to = known.element-value-2.value in
+  let at_from = ap (λ l. get_elem? l (k - 1)) (sym known.deref.ensures.value) ∙ known.element-value.is in
+  let at_to = ap (λ l. get_elem? l k) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+  let next : known.k.result ≡ k + 1 = omega only (known.k.is) in let inside = at_bound edges k at_to in
+  let goal : (n area begun ended : ℕ) (line : List Range) → Type 0 = λ n area begun ended line. Swept boxes edges n area × Line boxes ends begun ended line × Before boxes ends edges n begun ended in
+  let there : (x : ℕ) → get_elem? edges (k + 1 - 1) ≡ Some x → to ≡ x = λ x at. one_value (get_elem? edges k) to x at_to (ap (get_elem? edges) (let f : k ≡ k + 1 - 1 = omega in f) ∙ at) in
+  subst (λ n. goal n known.if-from-to.area known.if-from-to.begun known.if-from-to.ended known.if-from-to.line) (sym next) (elim known.if-from-to.branch [
       inl way ↦
-        subst (λ t. Stacked boxes x (i + 1) t known.after-if-high-top.sum) (sym way.top-is) (subst (Stacked boxes x (i + 1) b.1) (sym (way.sum-is ∙ way.sum.is))
-          (added boxes x rises i top sum b at old way.if-high-top.is way.if-left-x.is way.if-x-right.is (known.requires.upright i b at) way.if-low-top.value
-            (elim way.if-low-top.branch [ inl it ↦ inl (it.if-low-top.is, it.value-is) | inr it ↦ inr (it.if-low-top.is, it.value-is) ])))
-    | inr way ↦
-        subst (λ t. Stacked boxes x (i + 1) t known.after-if-high-top.sum) (sym way.top-is) (subst (Stacked boxes x (i + 1) top) (sym way.sum-is)
-          (hidden boxes x rises i top sum b at old (elim way.not-then-high-top.branch [
-              inl it ↦ inl it.if-high-top.is
-            | inr (inl it) ↦ inr (inl it.if-left-x.is)
-            | inr (inr it) ↦ inr (inr it.if-x-right.is) ]))) ]))
+      let fit : AllFit rectangles = λ i r at.
+            let r0 = known.ranges.rectangles-items-field-0-field-0 i r at in let r1 = known.ranges.rectangles-items-field-0-field-1 i r at in
+            let r2 = known.ranges.rectangles-items-field-1-field-0 i r at in let r3 = known.ranges.rectangles-items-field-1-field-1 i r at in
+            ((omega only (auto, r0), omega only (auto, r0)), (omega only (auto, r1), omega only (auto, r1)), (omega only (auto, r2), omega only (auto, r2)), (omega only (auto, r3), omega only (auto, r3))) in
+          let up = upright rectangles boxes by.some in let (swept, line, before) = known.loop-k.invariant in
+          let (old_b, old_e) = before from at_from in
+          let (new_line, past, size) = moves boxes ends known.loop-k.begun known.loop-k.ended way.begin-begun.result way.finish-ended.result from way.covered.result
+            known.loop-k.line way.borrow-begin.new way.borrow-finish.new by.rising up are line (old_b, old_e)
+            (subst (λ l. Line l ends known.loop-k.begun known.loop-k.ended known.loop-k.line → Line l ends way.begin-begun.result known.loop-k.ended way.borrow-begin.new) way.as_slice-then-from-to.ensures.value
+              (way.begin-begun.ensures.state ends known.loop-k.ended))
+            (λ t b l m at. way.begin-begun.ensures.these t b l m (ap (λ l. get_elem? l t) way.as_slice-then-from-to.ensures.value ∙ at))
+            (λ rises t b l at. way.begin-begun.ensures.later (subst Rising (sym way.as_slice-then-from-to.ensures.value) rises) t b l (ap (λ l. get_elem? l t) way.as_slice-then-from-to.ensures.value ∙ at))
+            (subst (λ l. AreEnds boxes l → Upright boxes → ((t : ℕ) (b : Box) → way.begin-begun.result ≤ t → get_elem? boxes t ≡ Some b → from < b.0)
+                → Line boxes l way.begin-begun.result known.loop-k.ended way.borrow-begin.new → Line boxes l way.begin-begun.result way.finish-ended.result way.borrow-finish.new)
+              way.as_slice-then-from-to-2.ensures.value (way.finish-ended.ensures.state boxes way.begin-begun.result))
+            (λ m e l k at. way.finish-ended.ensures.these m e l k (ap (λ l. get_elem? l m) way.as_slice-then-from-to-2.ensures.value ∙ at))
+            (λ rises m e l at. way.finish-ended.ensures.later
+              (λ i j a b l at_i at_j. rises i j a b l (ap (λ l. get_elem? l i) (sym way.as_slice-then-from-to-2.ensures.value) ∙ at_i) (ap (λ l. get_elem? l j) (sym way.as_slice-then-from-to-2.ensures.value) ∙ at_j))
+              m e l (ap (λ l. get_elem? l m) way.as_slice-then-from-to-2.ensures.value ∙ at))
+            way.covered.ensures.value in
+          let low = not_high rectangles boxes from way.covered.result fit by.some size in
+        (subst (Swept boxes edges (k + 1)) (sym (way.area-is ∙ way.area.is)) (strip boxes edges given.sorted left right k known.loop-k.area from to swept inside at_from at_to way.covered.result way.if-from-to.is low size),
+         renamed_line way.begun-is way.ended-is way.line-is new_line,
+         λ x at. let e = there x at in renamed_past way.begun-is way.ended-is (let l = way.if-from-to.is in omega only (e, l)) past)
+    | inr way ↦ let (swept, line, before) = known.loop-k.invariant in
+        (subst (Swept boxes edges (k + 1)) (sym way.area-is) (no_strip boxes edges given.sorted left right k known.loop-k.area from to swept inside at_from at_to way.if-from-to.is),
+         renamed_line way.begun-is way.ended-is way.line-is line,
+         λ x at. let e = there x at in renamed_past way.begun-is way.ended-is
+           (let cases : (k - 1 < k) = (let s = swept.0 in omega only (s)) in let f = given.sorted (k - 1) k from to cases at_from at_to in omega only (e, f)) (before from at_from)) ])
 
-pub rectangles-height-returns-clause-size {𝓁} : needs.rectangles-height-returns-clause-size-goal {𝓁}
-rectangles-height-returns-clause-size known =
-  let boxes = known.args.boxes.now in let (le, old) = known.loop-i.invariant in
-  subst (λ n. IsSize (λ y. Reached boxes n known.args.x y) known.loop-i.sum) (let e : known.loop-i.i ≡ length boxes = omega only (le, known.loop-i-test.is, known.len.ensures.value) in e) old.0
+pub rectangles-union_area-returns {𝓁} : needs.rectangles-union_area-returns-goal {𝓁}
+rectangles-union_area-returns known =
+  let rectangles = known.args.rectangles.now in let boxes = known.by_left-boxes.result in let by = known.by_left-boxes.ensures in
+  let edges = known.edges_of-edges.result in let given = known.edges_of-edges.ensures in let same = known.as_slice.ensures.value in
+  let left : (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → (k : ℕ) × (get_elem? edges k ≡ Some b.0) = λ i b at. given.left i b (ap (λ l. get_elem? l i) same ∙ at) in
+  let right : (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → (k : ℕ) × (get_elem? edges k ≡ Some b.1) = λ i b at. given.right i b (ap (λ l. get_elem? l i) same ∙ at) in
+  let fit : AllFit rectangles = λ i r at.
+    let r0 = known.ranges.rectangles-items-field-0-field-0 i r at in let r1 = known.ranges.rectangles-items-field-0-field-1 i r at in
+    let r2 = known.ranges.rectangles-items-field-1-field-0 i r at in let r3 = known.ranges.rectangles-items-field-1-field-1 i r at in
+    ((omega only (auto, r0), omega only (auto, r0)), (omega only (auto, r1), omega only (auto, r1)), (omega only (auto, r2), omega only (auto, r2)), (omega only (auto, r3), omega only (auto, r3))) in
+  as_given rectangles boxes known.loop-k.area fit by.some by.all
+    (all_swept boxes edges given.sorted left right known.loop-k.k known.loop-k.area (omega only (known.loop-k-test.is, known.len.ensures.value)) known.loop-k.invariant.0)
+
+-- ---- begin and finish
+
+pub rectangles-begin-loop-i-preserved {𝓁} : needs.rectangles-begin-loop-i-preserved-goal {𝓁}
+rectangles-begin-loop-i-preserved known =
+  let boxes = known.args.boxes.now in let i = known.loop-i.i in let (state, these) = known.loop-i.invariant in
+  let next : known.i.result ≡ i + 1 = omega only (known.i.is) in
+  ((λ ends ended line. renamed_line next refl known.switch.ensures.changes (one_begins boxes ends i ended known.loop-i.line (state ends ended line))),
+   (λ t b l less at. elim (below_or t i) [
+       inl before ↦ these t b l before at
+     | inr after ↦ let is : t ≡ i = omega only (after, less, next) in
+         let e = ap (λ (b : Box). b.0) (one_value (get_elem? boxes i) known.element-boxes.value b known.element-boxes.is (ap (get_elem? boxes) (sym is) ∙ at)) in
+         let f = known.if-boxes-x.is in omega only (e, f) ]))
+
+pub rectangles-begin-returns-clause-later {𝓁} : needs.rectangles-begin-returns-clause-later-goal {𝓁}
+rectangles-begin-returns-clause-later known =
+  λ rises t b l at. let boxes = known.args.boxes.now in elim known.not-then-i-len.branch [
+      inl way ↦ (let m = at_bound boxes t at in let f = way.if-i-len.is in let g = known.len.ensures.value in absurd (omega only (m, f, g, l)))
+    | inr way ↦ let f = way.if-boxes-x.is in elim (below_or known.loop-i.i t) [
+          inl less ↦ (let g = rises known.loop-i.i t way.element-boxes.value b less way.element-boxes.is at in omega only (f, g))
+        | inr le ↦ (let is : t ≡ known.loop-i.i = omega only (l, le) in
+            let e = ap (λ (b : Box). b.0) (one_value (get_elem? boxes known.loop-i.i) way.element-boxes.value b way.element-boxes.is (ap (get_elem? boxes) (sym is) ∙ at)) in omega only (e, f)) ] ]
+
+pub rectangles-finish-loop-j-preserved {𝓁} : needs.rectangles-finish-loop-j-preserved-goal {𝓁}
+rectangles-finish-loop-j-preserved known =
+  let ends = known.args.ends.now in let j = known.loop-j.j in let (state, these) = known.loop-j.invariant in let d = known.element-ends.value in
+  let next : known.j.result ≡ j + 1 = omega only (known.j.is) in let small = known.if-ends-x.is in
+  ((λ boxes begun are up later line. renamed_line refl next known.switch.ensures.changes
+      (one_ends boxes ends begun j known.loop-j.line d known.element-ends.is
+        (let (b, at_b, is) = are.1 j d known.element-ends.is in elim (below_or d.1 begun) [
+            inl l ↦ l
+          | inr l ↦ (let f = later d.1 b l at_b in let g = up d.1 b at_b in absurd (omega only (f, g, is, small))) ])
+        (state boxes begun are up later line))),
+   (λ t b l less at. elim (below_or t j) [
+       inl before ↦ these t b l before at
+     | inr after ↦ let is : t ≡ j = omega only (after, less, next) in
+         let e = ap (λ (b : ℕ × ℕ). b.0) (one_value (get_elem? ends j) d b known.element-ends.is (ap (get_elem? ends) (sym is) ∙ at)) in omega only (e, small) ]))
+
+pub rectangles-finish-returns-clause-later {𝓁} : needs.rectangles-finish-returns-clause-later-goal {𝓁}
+rectangles-finish-returns-clause-later known =
+  λ rises t b l at. let ends = known.args.ends.now in elim known.not-then-j-len.branch [
+      inl way ↦ (let m = at_bound ends t at in let f = way.if-j-len.is in let g = known.len.ensures.value in absurd (omega only (m, f, g, l)))
+    | inr way ↦ let f = way.if-ends-x.is in elim (below_or known.loop-j.j t) [
+          inl less ↦ (let g = rises known.loop-j.j t way.element-ends.value b less way.element-ends.is at in omega only (f, g))
+        | inr le ↦ (let is : t ≡ known.loop-j.j = omega only (l, le) in
+            let e = ap (λ (b : ℕ × ℕ). b.0) (one_value (get_elem? ends known.loop-j.j) way.element-ends.value b way.element-ends.is (ap (get_elem? ends) (sym is) ∙ at)) in omega only (e, f)) ] ]
+
+-- ---- line_of and ends_of
+
+pub rectangles-line_of-loop-i-preserved {𝓁} : needs.rectangles-line_of-loop-i-preserved-goal {𝓁}
+rectangles-line_of-loop-i-preserved known =
+  let boxes = known.args.boxes.now in let i = known.loop-i.i in let b = known.element-boxes.value in let made = known.loop-i.ranges in
+  let (size, _, old) = known.loop-i.invariant in let next : known.i.result ≡ i + 1 = omega only (known.i.is) in
+  let push = known.push.ensures.value in let bound = at_bound boxes i known.element-boxes.is in
+  (ap length push ∙ length-append made ((b.2, b.3) ∷ []) ∙ (let e : length made + 1 ≡ known.i.result = omega only (size, next) in e), omega only (next, bound),
+   λ j c less at. ap (λ l. get_elem? l j) push ∙ elim (below_or j i) [
+       inl before ↦ at_front made ((b.2, b.3) ∷ []) j (omega only (before, size)) ∙ old j c before at
+     | inr after ↦ let here : j ≡ i = omega only (after, less, next) in let e = one_value (get_elem? boxes i) b c known.element-boxes.is (ap (get_elem? boxes) (sym here) ∙ at) in
+         ap (get_elem? (made ++ ((b.2, b.3) ∷ []))) (let f : j ≡ length made = omega only (here, size) in f) ∙ at_end made (b.2, b.3) ∙ ap (λ (b : Box). Some (b.2, b.3)) e ])
+
+pub rectangles-line_of-returns {𝓁} : needs.rectangles-line_of-returns-goal {𝓁}
+rectangles-line_of-returns known =
+  λ ends. let boxes = known.args.boxes.now in let (size, inside, old) = known.loop-i.invariant in let past = known.loop-i-test.is in let full = known.len-2.ensures.value in
+  subst (Line boxes ends 0 0) (sym known.new.ensures.value) (subst (λ l. Line boxes ends 0 0 (all_off l)) (sym known.as_slice.ensures.value)
+    (empty_line boxes ends known.loop-i.ranges (omega only (size, inside, past, full)) (λ t b at. old t b (let l = at_bound boxes t at in omega only (l, past, full)) at)))
+
+pub rectangles-ends_of-loop-i-preserved {𝓁} : needs.rectangles-ends_of-loop-i-preserved-goal {𝓁}
+rectangles-ends_of-loop-i-preserved known =
+  let boxes = known.args.boxes.now in let i = known.loop-i.i in let b = known.element-boxes.value in let made = known.loop-i.ends in
+  let (size, _, old) = known.loop-i.invariant in let next : known.i.result ≡ i + 1 = omega only (known.i.is) in
+  let push = known.push.ensures.value in let bound = at_bound boxes i known.element-boxes.is in
+  (ap length push ∙ length-append made ((b.1, i) ∷ []) ∙ (let e : length made + 1 ≡ known.i.result = omega only (size, next) in e), omega only (next, bound),
+   λ j c less at. ap (λ l. get_elem? l j) push ∙ elim (below_or j i) [
+       inl before ↦ at_front made ((b.1, i) ∷ []) j (omega only (before, size)) ∙ old j c before at
+     | inr after ↦ let here : j ≡ i = omega only (after, less, next) in let e = one_value (get_elem? boxes i) b c known.element-boxes.is (ap (get_elem? boxes) (sym here) ∙ at) in
+         ap (get_elem? (made ++ ((b.1, i) ∷ []))) (let f : j ≡ length made = omega only (here, size) in f) ∙ at_end made (b.1, i) ∙ (λ n. Some ((e n).1, sym here n)) ])
+
+pub rectangles-ends_of-returns-clause-some {𝓁} : needs.rectangles-ends_of-returns-clause-some-goal {𝓁}
+rectangles-ends_of-returns-clause-some known =
+  λ m e at. let boxes = known.args.boxes.now in let made = known.loop-i.ends in let (size, _, old) = known.loop-i.invariant in
+  let (j, there) = moved (Permᴰ.symm known.sort_unstable.ensures.moves) m e (sym (ap (λ l. get_elem? l m) (known.as_mut_slice.ensures.after ∙ known.end-value)) ∙ at) in
+  let at_j : get_elem? made j ≡ Some e = ap (λ l. get_elem? l j) (sym known.as_mut_slice.ensures.before) ∙ there in
+  let l = at_bound made j at_j in let less : j < known.loop-i.i = omega only (l, size) in
+  let (b, at_b) = has_some boxes j (omega only (less, known.loop-i.invariant.1)) in
+  let is = one_value (get_elem? made j) (b.1, j) e (old j b less at_b) at_j in
+  (b, ap (get_elem? boxes) (sym (ap (λ (e : ℕ × ℕ). e.1) is)) ∙ at_b, ap (λ (e : ℕ × ℕ). e.0) is)
+
+pub rectangles-ends_of-returns-clause-all {𝓁} : needs.rectangles-ends_of-returns-clause-all-goal {𝓁}
+rectangles-ends_of-returns-clause-all known =
+  λ t b at. let boxes = known.args.boxes.now in let (_, _, old) = known.loop-i.invariant in
+  let at_t = old t b (let l = at_bound boxes t at in omega only (l, known.loop-i-test.is, known.len-2.ensures.value)) at in
+  let (k, there) = moved known.sort_unstable.ensures.moves t (b.1, t) (ap (λ l. get_elem? l t) known.as_mut_slice.ensures.before ∙ at_t) in
+  (k, ap (λ l. get_elem? l k) (known.as_mut_slice.ensures.after ∙ known.end-value) ∙ there)
 
 -- ---- edges_of
 
@@ -111,19 +269,19 @@ rectangles-edges_of-loop-i-preserved known =
   let one = known.push.ensures.value in let two = known.push-2.ensures.value in
   let r2 = known.ranges-left.left in let r3 = known.ranges-right.right in
   let keeps : (k x : ℕ) → get_elem? edges k ≡ Some x → get_elem? known.borrow-push-2.new k ≡ Some x = λ k x at.
-    let l = at_bound edges k at in let m : k < length (edges ++ [ b.2 ]) = (let s = length-append edges [ b.2 ] in omega only (s, l)) in
-    ap (λ l. get_elem? l k) (two ∙ ap (λ l. l ++ [ b.3 ]) one) ∙ at_front (edges ++ [ b.2 ]) [ b.3 ] k m ∙ at_front edges [ b.2 ] k l ∙ at in
-  ((λ k x at. elim (at_pushed known.borrow-push.new b.3 k x (sym (ap (λ l. get_elem? l k) two) ∙ at)) [
-        inl (_, a) ↦ elim (at_pushed edges b.2 k x (sym (ap (λ l. get_elem? l k) one) ∙ a)) [
+    let l = at_bound edges k at in let m : k < length (edges ++ [ b.0 ]) = (let s = length-append edges [ b.0 ] in omega only (s, l)) in
+    ap (λ l. get_elem? l k) (two ∙ ap (λ l. l ++ [ b.1 ]) one) ∙ at_front (edges ++ [ b.0 ]) [ b.1 ] k m ∙ at_front edges [ b.0 ] k l ∙ at in
+  ((λ k x at. elim (at_pushed known.borrow-push.new b.1 k x (sym (ap (λ l. get_elem? l k) two) ∙ at)) [
+        inl (_, a) ↦ elim (at_pushed edges b.0 k x (sym (ap (λ l. get_elem? l k) one) ∙ a)) [
             inl (_, a) ↦ small k x a
           | inr (_, e) ↦ omega only (auto, e, r2) ]
       | inr (_, e) ↦ omega only (auto, e, r3) ]),
    λ j c less at. let cases : (j < i) ⊎ (j ≡ i) = omega only (less, next) in elim cases [
-       inl before ↦ let ((k, a), (l, a')) = old j c before at in ((k, keeps k c.2 a), (l, keeps l c.3 a'))
+       inl before ↦ let ((k, a), (l, a')) = old j c before at in ((k, keeps k c.0 a), (l, keeps l c.1 a'))
      | inr is ↦ let e = one_value (get_elem? boxes i) b c known.element-boxes.is (ap (get_elem? boxes) (sym is) ∙ at) in
-         ((length edges, ap (λ l. get_elem? l (length edges)) (two ∙ ap (λ l. l ++ [ b.3 ]) one)
-             ∙ at_front (edges ++ [ b.2 ]) [ b.3 ] (length edges) (let s = length-append edges [ b.2 ] in omega only (s)) ∙ at_end edges b.2 ∙ ap (λ (b : Box). Some b.2) e),
-          (length known.borrow-push.new, ap (λ l. get_elem? l (length known.borrow-push.new)) two ∙ at_end known.borrow-push.new b.3 ∙ ap (λ (b : Box). Some b.3) e)) ])
+         ((length edges, ap (λ l. get_elem? l (length edges)) (two ∙ ap (λ l. l ++ [ b.1 ]) one)
+             ∙ at_front (edges ++ [ b.0 ]) [ b.1 ] (length edges) (let s = length-append edges [ b.0 ] in omega only (s)) ∙ at_end edges b.0 ∙ ap (λ (b : Box). Some b.0) e),
+          (length known.borrow-push.new, ap (λ l. get_elem? l (length known.borrow-push.new)) two ∙ at_end known.borrow-push.new b.1 ∙ ap (λ (b : Box). Some b.1) e)) ])
 
 pub rectangles-edges_of-returns-clause-small {𝓁} : needs.rectangles-edges_of-returns-clause-small-goal {𝓁}
 rectangles-edges_of-returns-clause-small known i x at =
@@ -138,7 +296,7 @@ rectangles-edges_of-returns-clause-left known i b at =
   let perm : Perm edges made = subst (λ l. Perm l made) (sym (known.as_mut_slice.ensures.after ∙ known.end-value))
     (subst (Perm known.borrow.new) known.as_mut_slice.ensures.before known.radix_sort.ensures.permutes) in
   let ((k, at_k), _) = known.loop-i.invariant.1 i b (let l = at_bound known.args.boxes.now i at in omega only (l, known.loop-i-test.is, known.len.ensures.value)) at in
-  in_other made edges k b.2 (Perm.symm perm) at_k
+  in_other made edges k b.0 (Perm.symm perm) at_k
 
 pub rectangles-edges_of-returns-clause-right {𝓁} : needs.rectangles-edges_of-returns-clause-right-goal {𝓁}
 rectangles-edges_of-returns-clause-right known i b at =
@@ -146,17 +304,17 @@ rectangles-edges_of-returns-clause-right known i b at =
   let perm : Perm edges made = subst (λ l. Perm l made) (sym (known.as_mut_slice.ensures.after ∙ known.end-value))
     (subst (Perm known.borrow.new) known.as_mut_slice.ensures.before known.radix_sort.ensures.permutes) in
   let (_, (k, at_k)) = known.loop-i.invariant.1 i b (let l = at_bound known.args.boxes.now i at in omega only (l, known.loop-i-test.is, known.len.ensures.value)) at in
-  in_other made edges k b.3 (Perm.symm perm) at_k
+  in_other made edges k b.1 (Perm.symm perm) at_k
 
--- ---- by_low
+-- ---- by_left
 
-pub rectangles-by_low-loop-i-preserved {𝓁} : needs.rectangles-by_low-loop-i-preserved-goal {𝓁}
-rectangles-by_low-loop-i-preserved known =
+pub rectangles-by_left-loop-i-preserved {𝓁} : needs.rectangles-by_left-loop-i-preserved-goal {𝓁}
+rectangles-by_left-loop-i-preserved known =
   let rectangles = known.args.rectangles.now in let i = known.loop-i.i in let r = known.element-rectangles.value in let boxes = known.loop-i.boxes in
   let (size, _, old) = known.loop-i.invariant in let next : known.i.result ≡ i + 1 = omega only (known.i.is) in
-  let new : Box = (known.in_order-low.result.0, known.in_order-low.result.1, known.in_order-left.result.0, known.in_order-left.result.1) in
+  let new : Box = (known.in_order-left.result.0, known.in_order-left.result.1, known.in_order-low.result.0, known.in_order-low.result.1) in
   let push : known.borrow-push.new ≡ boxes ++ [ new ] = known.push.ensures.value in
-  let y = known.in_order-low.ensures.value in let x = known.in_order-left.ensures.value in let is : new ≡ box_of r = λ j. ((y j).0, (y j).1, (x j).0, (x j).1) in
+  let y = known.in_order-low.ensures.value in let x = known.in_order-left.ensures.value in let is : new ≡ box_of r = λ j. ((x j).0, (x j).1, (y j).0, (y j).1) in
   let bound = at_bound rectangles i known.element-rectangles.is in
   (ap length push ∙ length-append boxes [ new ] ∙ (let e : length boxes + 1 ≡ known.i.result = omega only (size, next) in e),
    omega only (next, bound),
@@ -165,8 +323,8 @@ rectangles-by_low-loop-i-preserved known =
     | inr here ↦ ap (get_elem? (boxes ++ [ new ])) (let e : j ≡ length boxes = omega only (here, size) in e) ∙ at_end boxes new
         ∙ ap Some (is ∙ ap box_of (one_value (get_elem? rectangles i) r c known.element-rectangles.is (ap (get_elem? rectangles) (sym here) ∙ at))) ]))
 
-pub rectangles-by_low-returns-clause-some {𝓁} : needs.rectangles-by_low-returns-clause-some-goal {𝓁}
-rectangles-by_low-returns-clause-some known k b at =
+pub rectangles-by_left-returns-clause-some {𝓁} : needs.rectangles-by_left-returns-clause-some-goal {𝓁}
+rectangles-by_left-returns-clause-some known k b at =
   let rectangles = known.args.rectangles.now in let made = known.loop-i.boxes in let (size, _, old) = known.loop-i.invariant in
   let (j, there) = moved (Permᴰ.symm known.sort_unstable.ensures.moves) k b (sym (ap (λ l. get_elem? l k) (known.as_mut_slice.ensures.after ∙ known.end-value)) ∙ at) in
   let at_j : get_elem? made j ≡ Some b = ap (λ l. get_elem? l j) (sym known.as_mut_slice.ensures.before) ∙ there in
@@ -174,8 +332,8 @@ rectangles-by_low-returns-clause-some known k b at =
   let (r, at_r) = has_some rectangles j (omega only (less, known.loop-i.invariant.1)) in
   (j, r, at_r, one_value (get_elem? made j) (box_of r) b (old j r less at_r) at_j)
 
-pub rectangles-by_low-returns-clause-all {𝓁} : needs.rectangles-by_low-returns-clause-all-goal {𝓁}
-rectangles-by_low-returns-clause-all known j r at =
+pub rectangles-by_left-returns-clause-all {𝓁} : needs.rectangles-by_left-returns-clause-all-goal {𝓁}
+rectangles-by_left-returns-clause-all known j r at =
   let made = known.loop-i.boxes in let (_, _, old) = known.loop-i.invariant in
   let at_j = old j r (let l = at_bound known.args.rectangles.now j at in omega only (l, known.loop-i-test.is, known.len-2.ensures.value)) at in
   let (k, there) = moved known.sort_unstable.ensures.moves j (box_of r) (ap (λ l. get_elem? l j) known.as_mut_slice.ensures.before ∙ at_j) in

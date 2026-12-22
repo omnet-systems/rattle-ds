@@ -1,0 +1,85 @@
+-- How much of a line some ranges cover together, and the tree that knows it while they come and go.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, not, true, ℕ, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌^◌
+from Rattle.rattle_ds.specs.Size use IsSize
+from native.List use get_elem?, set
+
+-- From, to, and whether it counts.
+abbrev pub Range : Type 0
+Range = ℕ × ℕ × Bool
+
+-- A range that is on has `y` in it, from its start up to but not including its end.
+abbrev pub Covered : (ranges : List Range) (y : ℕ) → Type 0
+Covered ranges y = (i : ℕ) × (r : Range) × (get_elem? ranges i ≡ Some r) × (r.2 ≡ true) × (r.0 ≤ y) × (y < r.1)
+
+-- The range at `index` is on or off, and nothing else changes.
+abbrev pub switched : (ranges : List Range) (index : ℕ) (on : Bool) → List Range
+switched [] index on = []
+switched (r ∷ ranges) zero on = (r.0, r.1, on) ∷ ranges
+switched (r ∷ ranges) (suc index) on = r ∷ switched ranges index on
+
+abbrev pub all_off : List (ℕ × ℕ) → List Range
+all_off [] = []
+all_off (r ∷ ranges) = (r.0, r.1, false) ∷ all_off ranges
+
+-- ---- The tree.
+
+-- `marks` are all the ends in order. `places` says for each range at which marks it starts and ends. A node stands for
+-- `width` steps from one mark to the next, from the mark at `start`.
+
+-- Range `i` has all of the node.
+abbrev pub holds_all : (places : List (ℕ × ℕ)) (start width i : ℕ) → Bool
+holds_all places start width i = elim (get_elem? places i) [ Some p ↦ leb p.0 start && leb (start + width) p.1 | None ↦ false ]
+
+abbrev pub IsMark : (marks : List ℕ) (k x : ℕ) → Type 0
+IsMark marks k x = get_elem? marks k ≡ Some x
+
+-- One of the ranges in `on` has `y` in it, and so does the node.
+abbrev pub Seen : (places : List (ℕ × ℕ)) (marks : List ℕ) (on : ℕ → Bool) (start width y : ℕ) → Type 0
+Seen places marks on start width y =
+  ((a b : ℕ) × IsMark marks start a × IsMark marks (start + width) b × (a ≤ y) × (y < b))
+  × ((i : ℕ) × (p : ℕ × ℕ) × (a b : ℕ) × (on i ≡ true) × (get_elem? places i ≡ Some p) × IsMark marks p.0 a × IsMark marks p.1 b × (a ≤ y) × (y < b))
+
+-- A node counts the ranges that have all of it, but not all of a node above it. So those are left out below it. It also
+-- knows how much of it all those in `on` cover.
+pub data Tree (places : List (ℕ × ℕ)) (marks : List ℕ) : (on : ℕ → Bool) (start width : ℕ) (nodes : List (ℕ × ℕ)) → Type 0 where
+  leaf : (on : ℕ → Bool) (start : ℕ) (node : ℕ × ℕ)
+      → IsSize (λ i. (on i && holds_all places start 1 i) ≡ true) node.0 → IsSize (Seen places marks on start 1) node.1
+      → Tree places marks on start 1 (node ∷ [])
+  fork : (on : ℕ → Bool) (start width : ℕ) (node : ℕ × ℕ) (left right : List (ℕ × ℕ)) → 2 ≤ width
+      → IsSize (λ i. (on i && holds_all places start width i) ≡ true) node.0 → IsSize (Seen places marks on start width) node.1
+      → Tree places marks (λ i. on i && not (holds_all places start width i)) start (width / 2) left
+      → Tree places marks (λ i. on i && not (holds_all places start width i)) (start + width / 2) (width - width / 2) right
+      → Tree places marks on start width (node ∷ (left ++ right))
+
+abbrev pub with_ : (on : ℕ → Bool) (i : ℕ) (now : Bool) → ℕ → Bool
+with_ on i now j = cond (eqb j i) now (on j)
+
+abbrev pub is_on : (ranges : List Range) (i : ℕ) → Bool
+is_on ranges i = elim (get_elem? ranges i) [ Some r ↦ r.2 | None ↦ false ]
+
+abbrev pub InOrder : List ℕ → Type 0
+InOrder marks = (i j x y : ℕ) → i < j → get_elem? marks i ≡ Some x → get_elem? marks j ≡ Some y → x ≤ y
+
+-- Each range has its two ends among the marks.
+abbrev pub ArePlaces : (ranges : List Range) (marks : List ℕ) (places : List (ℕ × ℕ)) → Type 0
+ArePlaces ranges marks places = (length places ≡ length ranges)
+  × ((i : ℕ) (r : Range) (p : ℕ × ℕ) → get_elem? ranges i ≡ Some r → get_elem? places i ≡ Some p → IsMark marks p.0 r.0 × IsMark marks p.1 r.1)
+
+pub record IsCoverage (ranges : List Range) (marks : List ℕ) (places : List (ℕ × ℕ)) (nodes : List (ℕ × ℕ)) : Type 0 where
+  pub in_order : InOrder marks
+  pub are_places : ArePlaces ranges marks places
+  pub none : length ranges ≡ 0 → nodes ≡ []
+  pub some : 0 < length ranges → (2 ≤ length marks) × Tree places marks (is_on ranges) 0 (length marks - 1) nodes
+
+-- What switching range `i`, from mark `low` to mark `high`, needs at a node.
+pub record CanSwitch (places : List (ℕ × ℕ)) (marks : List ℕ) (now : ℕ → Bool) (i low high : ℕ) (on : Bool) (start width : ℕ) (nodes : List (ℕ × ℕ)) : Type 0 where
+  pub place : get_elem? places i ≡ Some (low, high)
+  pub other : now i ≡ not on
+  pub tree : Tree places marks now start width nodes
+  pub in_order : InOrder marks
+  pub inside : start + width < length marks
+  pub known : (j : ℕ) → now j ≡ true → j < length places
+  pub fits : (j : ℕ) (p : ℕ × ℕ) → get_elem? places j ≡ Some p → (p.0 < length marks) × (p.1 < length marks)
+  pub few : length places < 2 ^ 64

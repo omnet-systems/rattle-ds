@@ -1,0 +1,177 @@
+-- How many there are of something, by taking it apart.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, ℕ, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_take, has_some
+from Rattle.rattle_ds.crate.proofs.ConvexHullLaws use one_value
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_dropped, below_or, same_or
+from Rattle.rattle_ds.specs.Size use IsSize
+from native.List use drop, get_elem?, length-append, length-drop, length-take, take
+from std.List use map
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Sizes.
+
+pub none_of : {A : Type 0} {P : A → Type 0} → ((c : A) → P c → ⊥) → IsSize P 0
+none_of never = record {
+  list = [];
+  size = refl;
+  once = λ i j c at _. let b = at_bound [] i at in absurd (omega only (b));
+  only_these = λ i c at. let b = at_bound [] i at in absurd (omega only (b));
+  all = λ c is. absurd (never c is) }
+
+pub same_size : {A : Type 0} {P Q : A → Type 0} {n : ℕ} → ((c : A) → P c → Q c) → ((c : A) → Q c → P c) → IsSize P n → IsSize Q n
+same_size to from it = record {
+  list = it.list;
+  size = it.size;
+  once = it.once;
+  only_these = λ i c at. to c (it.only_these i c at);
+  all = λ c is. it.all c (from c is) }
+
+half : {A : Type 0} (low high : List A) (k : ℕ) (c : A) → get_elem? (low ++ high) k ≡ Some c
+    → ((k < length low) × (get_elem? low k ≡ Some c)) ⊎ ((n : ℕ) × (k ≡ length low + n) × (get_elem? high n ≡ Some c))
+half low high k c at = elim (below_or k (length low)) [
+    inl less ↦ inl (less, sym (at_front low high k less) ∙ at)
+  | inr more ↦ let e : k ≡ length low + (k - length low) = omega only (more) in
+      inr (k - length low, e, sym (at_back low high k (k - length low) e) ∙ at) ]
+
+-- Two parts with nothing in common.
+pub joins : {A : Type 0} {P Q : A → Type 0} {m n : ℕ} → ((c : A) → P c → Q c → ⊥) → IsSize P m → IsSize Q n → IsSize (λ c. P c ⊎ Q c) (m + n)
+joins apart one two = record {
+  list = one.list ++ two.list;
+  size = length-append one.list two.list ∙ ap (λ m. m + length two.list) one.size ∙ ap (λ n. _ + n) two.size;
+  once = λ i j c at_i at_j. elim (half one.list two.list i c at_i) [
+      inl (_, a) ↦ elim (half one.list two.list j c at_j) [
+          inl (_, b) ↦ one.once i j c a b
+        | inr (l, _, b) ↦ absurd (apart c (one.only_these i c a) (two.only_these l c b)) ]
+    | inr (k, is, a) ↦ elim (half one.list two.list j c at_j) [
+          inl (_, b) ↦ absurd (apart c (one.only_these j c b) (two.only_these k c a))
+        | inr (l, is', b) ↦ is ∙ ap (λ n. length one.list + n) (two.once k l c a b) ∙ sym is' ] ];
+  only_these = λ i c at. elim (half one.list two.list i c at) [ inl (_, a) ↦ inl (one.only_these i c a) | inr (k, _, a) ↦ inr (two.only_these k c a) ];
+  all = λ c is. elim is [
+      inl p ↦ let (i, at) = one.all c p in (i, at_front one.list two.list i (at_bound one.list i at) ∙ at)
+    | inr q ↦ let (i, at) = two.all c q in (length one.list + i, at_back one.list two.list (length one.list + i) i refl ∙ at) ] }
+
+map_size : {A B : Type 0} (f : A → B) (l : List A) → length (map f l) ≡ length l
+map_size f [] = refl
+map_size f (x ∷ l) = ap suc (map_size f l)
+
+mapped_at : {A B : Type 0} (f : A → B) (l : List A) (i : ℕ) (a : A) → get_elem? l i ≡ Some a → get_elem? (map f l) i ≡ Some (f a)
+mapped_at f [] i a at = let b = at_bound [] i at in absurd (omega only (b))
+mapped_at f (x ∷ l) zero a at = ap Some (ap f (one_value (Some x) x a refl at))
+mapped_at f (x ∷ l) (suc i) a at = mapped_at f l i a at
+
+mapped_from : {A B : Type 0} (f : A → B) (l : List A) (i : ℕ) (b : B) → get_elem? (map f l) i ≡ Some b → (a : A) × (get_elem? l i ≡ Some a) × (f a ≡ b)
+mapped_from f l i b at =
+  let bound = at_bound (map f l) i at in let (a, at_a) = has_some l i (let e = map_size f l in omega only (bound, e)) in
+  (a, at_a, one_value (get_elem? (map f l) i) (f a) b (mapped_at f l i a at_a) at)
+
+-- As many as before under other names.
+pub renamed : {A B : Type 0} {P : A → Type 0} {n : ℕ} (f : A → B) → ((a b : A) → f a ≡ f b → a ≡ b) → IsSize P n → IsSize (λ b. (a : A) × P a × (f a ≡ b)) n
+renamed f apart it = record {
+  list = map f it.list;
+  size = map_size f it.list ∙ it.size;
+  once = λ i j c at_i at_j. let (a, at_a, is) = mapped_from f it.list i c at_i in let (b, at_b, is') = mapped_from f it.list j c at_j in
+    it.once i j a at_a (at_b ∙ ap Some (apart b a (is' ∙ sym is)));
+  only_these = λ i c at. let (a, at_a, is) = mapped_from f it.list i c at in (a, it.only_these i a at_a, is);
+  all = λ c (a, p, is). let (i, at) = it.all a p in (i, mapped_at f it.list i a at ∙ ap Some is) }
+
+pub one_of : {A : Type 0} (a : A) → IsSize (λ c. c ≡ a) 1
+one_of a = record {
+  list = a ∷ [];
+  size = refl;
+  once = λ i j c at_i at_j. let x = at_bound (a ∷ []) i at_i in let y = at_bound (a ∷ []) j at_j in at_most_one i j x y;
+  only_these = λ i c at. is_it i c at;
+  all = λ c is. (0, ap Some (sym is)) }
+  where
+    at_most_one : (i j : ℕ) → i < 1 → j < 1 → i ≡ j
+    at_most_one i j x y = omega only (x, y)
+    is_it : (i : ℕ) (c : _) → get_elem? (a ∷ []) i ≡ Some c → c ≡ a
+    is_it zero c at = sym (one_value (Some a) a c refl at)
+    is_it (suc i) c at = let b = at_bound (a ∷ []) (suc i) at in absurd (omega only (b))
+
+pub run_of : (a n : ℕ) → IsSize (λ y. (a ≤ y) × (y < a + n)) n
+run_of a zero = none_of (λ c (x, y). omega only (x, y))
+run_of a (suc n) = subst (IsSize (λ y. (a ≤ y) × (y < a + suc n))) (let e : n + 1 ≡ suc n = omega in e)
+  (same_size (λ c is. elim is [ inl (x, y) ↦ (x, omega only (y)) | inr e ↦ (omega only (e), omega only (e)) ])
+    (λ c (x, y). let cases : (c < a + n) ⊎ (c ≡ a + n) = omega only (y) in elim cases [ inl less ↦ inl (x, less) | inr e ↦ inr e ])
+    (joins (λ c (_, y) e. omega only (y, e)) (run_of a n) (one_of (a + n))))
+
+-- The same in each of `w` columns.
+pub columns : (Q : ℕ → Type 0) (h a w : ℕ) → IsSize Q h → IsSize (λ (c : ℕ × ℕ). (a ≤ c.0) × (c.0 < a + w) × Q c.1) (w * h)
+columns Q h a zero it = subst (IsSize _) (let e : 0 ≡ 0 * h = omega in e) (none_of (λ c (x, y, _). omega only (x, y)))
+columns Q h a (suc w) it = subst (IsSize (λ (c : ℕ × ℕ). (a ≤ c.0) × (c.0 < a + suc w) × Q c.1)) (grows w h)
+  (same_size
+    (λ c is. elim is [ inl (x, y, q) ↦ (x, omega only (y), q)
+      | inr (b, q, e) ↦ let f = ap (λ (c : ℕ × ℕ). c.0) e in (omega only (f), omega only (f), subst Q (ap (λ (c : ℕ × ℕ). c.1) e) q) ])
+    (λ c (x, y, q). let cases : (c.0 < a + w) ⊎ (a + w ≡ c.0) = omega only (y) in elim cases [
+        inl less ↦ inl (x, less, q) | inr e ↦ inr (c.1, q, λ i. (e i, c.1)) ])
+    (joins (λ c (_, y, _) (b, _, e). let f = ap (λ (c : ℕ × ℕ). c.0) e in omega only (y, f))
+      (columns Q h a w it) (renamed (λ (b : ℕ). (a + w, b)) (λ b b' e. ap (λ (c : ℕ × ℕ). c.1) e) it)))
+  where
+    grows : (w h : ℕ) → w * h + h ≡ suc w * h
+    grows w h = grind
+
+-- One less.
+pub without : {A : Type 0} {P : A → Type 0} {n : ℕ} (a : A) → P a → IsSize P (suc n) → IsSize (λ c. P c × (c ≡ a → ⊥)) n
+without {A} {P} {n} a here it = record {
+  list = front ++ rear;
+  size = length-append front rear ∙ (let x = length-take k it.list in let y = length-drop (k + 1) it.list in let z = it.size in
+    let e : length front + length rear ≡ n = omega only (x, y, z, inside) in e);
+  once = λ i j c at_i at_j. elim (from i c at_i) [
+      inl (l, a) ↦ elim (from j c at_j) [
+          inl (m, b) ↦ it.once i j c a b
+        | inr (m, b) ↦ let e = it.once i (suc j) c a b in absurd (omega only (e, l, m)) ]
+    | inr (l, a) ↦ elim (from j c at_j) [
+          inl (m, b) ↦ let e = it.once (suc i) j c a b in absurd (omega only (e, l, m))
+        | inr (m, b) ↦ let e = it.once (suc i) (suc j) c a b in omega only (e) ] ];
+  only_these = λ i c at. elim (from i c at) [
+      inl (l, b) ↦ (it.only_these i c b, λ e. let f = it.once i k a (b ∙ ap Some e) at_k in omega only (f, l))
+    | inr (l, b) ↦ (it.only_these (suc i) c b, λ e. let f = it.once (suc i) k a (b ∙ ap Some e) at_k in omega only (f, l)) ];
+  all = λ c (p, other). let (i, at) = it.all c p in elim (below_or i k) [
+      inl less ↦ (i, at_front front rear i (let x = length-take k it.list in omega only (x, less, inside)) ∙ sym (at_take_lower i less) ∙ at)
+    | inr more ↦
+        let not_k : i ≢ k = (λ e. other (one_value (get_elem? it.list i) c a at (ap (get_elem? it.list) e ∙ at_k))) in
+        let x = length-take k it.list in
+        (i - 1, at_back front rear (i - 1) (i - 1 - k) (omega only (x, more, not_k, inside)) ∙ at_dropped it.list (k + 1) (i - 1 - k)
+          ∙ ap (get_elem? it.list) (let e : k + 1 + (i - 1 - k) ≡ i = omega only (more, not_k) in e) ∙ at) ] }
+  where
+    k : ℕ
+    k = (it.all a here).0
+    at_k : get_elem? it.list k ≡ Some a
+    at_k = (it.all a here).1
+    inside : k < length it.list
+    inside = at_bound it.list k at_k
+    front : List A
+    front = take k it.list
+    rear : List A
+    rear = drop (k + 1) it.list
+    at_take_lower : (i : ℕ) → i < k → get_elem? it.list i ≡ get_elem? front i
+    at_take_lower i less = sym (at_take it.list k i less)
+    from : (i : ℕ) (c : A) → get_elem? (front ++ rear) i ≡ Some c → ((i < k) × (get_elem? it.list i ≡ Some c)) ⊎ ((k ≤ i) × (get_elem? it.list (suc i) ≡ Some c))
+    from i c at = let x = length-take k it.list in elim (half front rear i c at) [
+        inl (l, b) ↦ let l' : i < k = omega only (l, x, inside) in inl (l', at_take_lower i l' ∙ b)
+      | inr (m, e, b) ↦ inr (omega only (e, x, inside),
+          ap (get_elem? it.list) (let f : suc i ≡ k + 1 + m = omega only (e, x, inside) in f) ∙ sym (at_dropped it.list (k + 1) m) ∙ b) ]
+
+-- There aren't more than there are numbers.
+pub at_most : (k : ℕ) {P : ℕ → Type 0} {n : ℕ} → ((i : ℕ) → P i → i < k) → IsSize P n → n ≤ k
+at_most zero below it = elim (below_or 0 _) [
+    inr none ↦ none
+  | inl some ↦ let (c, at) = has_some it.list 0 (let e = it.size in omega only (e, some)) in let f = below c (it.only_these 0 c at) in absurd (omega only (f)) ]
+at_most (suc k) {P} {n} below it = elim (find it.list k) [
+    inr never ↦ let f = at_most k (λ i p. let g = below i p in let h : i ≢ k = (λ e. let (j, at) = it.all i p in never j (at ∙ ap Some e)) in omega only (g, h)) it in omega only (f)
+  | inl (j, at) ↦ smaller n it (it.only_these j k at)
+      (λ n less_one. at_most k (λ i (q, other). let g = below i q in omega only (g, other)) less_one) ]
+  where
+    find : (l : List ℕ) (x : ℕ) → ((j : ℕ) × (get_elem? l j ≡ Some x)) ⊎ ((j : ℕ) → get_elem? l j ≡ Some x → ⊥)
+    find [] x = inr (λ j at. let b = at_bound [] j at in omega only (b))
+    find (y ∷ l) x = elim (same_or y x) [
+        inl e ↦ inl (0, ap Some e)
+      | inr other ↦ elim (find l x) [ inl (j, at) ↦ inl (suc j, at) | inr never ↦ inr (λ j at. not_in j at other never) ] ]
+      where
+        not_in : (j : ℕ) → get_elem? (y ∷ l) j ≡ Some x → (y ≡ x → ⊥) → ((j : ℕ) → get_elem? l j ≡ Some x → ⊥) → ⊥
+        not_in zero at other never = other (one_value (Some y) y x refl at)
+        not_in (suc j) at other never = never j at
+    smaller : (n : ℕ) → IsSize P n → P k → ((n : ℕ) → IsSize (λ c. P c × (c ≡ k → ⊥)) n → n ≤ k) → n ≤ suc k
+    smaller zero it p rest = omega
+    smaller (suc n) it p rest = let f = rest n (without k p it) in omega only (f)

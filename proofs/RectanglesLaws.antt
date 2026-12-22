@@ -1,202 +1,109 @@
--- How many there are of something, by taking it apart, and the area to the left of a line that moves right.
+-- The area to the left of a line that moves right.
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    List, Option, Some, [], inl, inr, length, max, min, pos, refl, ℕ, ℤ, ◌*◌, ◌++◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌<◌, ◌<ℤ◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌
+    Bool, List, Some, [], false, inl, inr, length, max, min, pos, refl, true, ℕ, ℤ, ◌*◌, ◌++◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌<◌, ◌<ℤ◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, has_some
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
 from Rattle.rattle_ds.crate.proofs.ConvexHullLaws use one_value
+from Rattle.rattle_ds.crate.proofs.CoverageLaws use switched_size
 from Rattle.rattle_ds.crate.proofs.ListLaws use below_or
+from Rattle.rattle_ds.crate.proofs.SizeLaws use at_most, columns, joins, none_of, renamed, run_of, same_size
+use Rattle.rattle_ds.specs.Coverage as coverage
+from Rattle.rattle_ds.specs.Coverage use Range, all_off, switched
 from Rattle.rattle_ds.specs.Orientation use Point
-from Rattle.rattle_ds.specs.Rectangles use Box, Covered, IsSize, Reached, Rectangle, Rising, Stacked, Swept, Within, box_of, lift
-from native.List use get_elem?, length-append
+from Rattle.rattle_ds.specs.Rectangles use AreEnds, Box, Covered, Line, Reached, Rectangle, Rising, Stays, Swept, Upright, Within, box_of, lift
+from Rattle.rattle_ds.specs.Size use IsSize
+from native.List use get_elem?
 from native.Nat use mul-le-mul
 from std.List use map
 from std.Path use ap, subst, sym, ◌∙◌
 
--- ---- Sizes.
+-- ---- What is on the line.
 
-pub none_of : {A : Type 0} {P : A → Type 0} → ((c : A) → P c → ⊥) → IsSize P 0
-none_of never = record {
-  list = [];
-  size = refl;
-  once = λ i j c at _. let b = at_bound [] i at in absurd (omega only (b));
-  only_these = λ i c at. let b = at_bound [] i at in absurd (omega only (b));
-  all = λ c is. absurd (never c is) }
+pub at_first : (l : List (ℕ × ℕ)) (t : ℕ) (r : Range) → get_elem? (all_off l) t ≡ Some r → (q : ℕ × ℕ) × (get_elem? l t ≡ Some q) × ((q.0, q.1, false) ≡ r)
+at_first [] t r at = let b = at_bound [] t at in absurd (omega only (b))
+at_first (q ∷ l) zero r at = (q, refl, one_value (Some (q.0, q.1, false)) (q.0, q.1, false) r refl at)
+at_first (q ∷ l) (suc t) r at = at_first l t r at
 
-pub same_size : {A : Type 0} {P Q : A → Type 0} {n : ℕ} → ((c : A) → P c → Q c) → ((c : A) → Q c → P c) → IsSize P n → IsSize Q n
-same_size to from it = record {
-  list = it.list;
-  size = it.size;
-  once = it.once;
-  only_these = λ i c at. to c (it.only_these i c at);
-  all = λ c is. it.all c (from c is) }
+off_size : (l : List (ℕ × ℕ)) → length (all_off l) ≡ length l
+off_size [] = refl
+off_size (q ∷ l) = ap suc (off_size l)
 
-half : {A : Type 0} (low high : List A) (k : ℕ) (c : A) → get_elem? (low ++ high) k ≡ Some c
-    → ((k < length low) × (get_elem? low k ≡ Some c)) ⊎ ((n : ℕ) × (k ≡ length low + n) × (get_elem? high n ≡ Some c))
-half low high k c at = elim (below_or k (length low)) [
-    inl less ↦ inl (less, sym (at_front low high k less) ∙ at)
-  | inr more ↦ let e : k ≡ length low + (k - length low) = omega only (more) in
-      inr (k - length low, e, sym (at_back low high k (k - length low) e) ∙ at) ]
-
--- Two parts with nothing in common.
-pub joins : {A : Type 0} {P Q : A → Type 0} {m n : ℕ} → ((c : A) → P c → Q c → ⊥) → IsSize P m → IsSize Q n → IsSize (λ c. P c ⊎ Q c) (m + n)
-joins apart one two = record {
-  list = one.list ++ two.list;
-  size = length-append one.list two.list ∙ ap (λ m. m + length two.list) one.size ∙ ap (λ n. _ + n) two.size;
-  once = λ i j c at_i at_j. elim (half one.list two.list i c at_i) [
-      inl (_, a) ↦ elim (half one.list two.list j c at_j) [
-          inl (_, b) ↦ one.once i j c a b
-        | inr (l, _, b) ↦ absurd (apart c (one.only_these i c a) (two.only_these l c b)) ]
-    | inr (k, is, a) ↦ elim (half one.list two.list j c at_j) [
-          inl (_, b) ↦ absurd (apart c (one.only_these j c b) (two.only_these k c a))
-        | inr (l, is', b) ↦ is ∙ ap (λ n. length one.list + n) (two.once k l c a b) ∙ sym is' ] ];
-  only_these = λ i c at. elim (half one.list two.list i c at) [ inl (_, a) ↦ inl (one.only_these i c a) | inr (k, _, a) ↦ inr (two.only_these k c a) ];
-  all = λ c is. elim is [
-      inl p ↦ let (i, at) = one.all c p in (i, at_front one.list two.list i (at_bound one.list i at) ∙ at)
-    | inr q ↦ let (i, at) = two.all c q in (length one.list + i, at_back one.list two.list (length one.list + i) i refl ∙ at) ] }
-
-map_size : {A B : Type 0} (f : A → B) (l : List A) → length (map f l) ≡ length l
-map_size f [] = refl
-map_size f (x ∷ l) = ap suc (map_size f l)
-
-mapped_at : {A B : Type 0} (f : A → B) (l : List A) (i : ℕ) (a : A) → get_elem? l i ≡ Some a → get_elem? (map f l) i ≡ Some (f a)
-mapped_at f [] i a at = let b = at_bound [] i at in absurd (omega only (b))
-mapped_at f (x ∷ l) zero a at = ap Some (ap f (one_value (Some x) x a refl at))
-mapped_at f (x ∷ l) (suc i) a at = mapped_at f l i a at
-
-mapped_from : {A B : Type 0} (f : A → B) (l : List A) (i : ℕ) (b : B) → get_elem? (map f l) i ≡ Some b → (a : A) × (get_elem? l i ≡ Some a) × (f a ≡ b)
-mapped_from f l i b at =
-  let bound = at_bound (map f l) i at in let (a, at_a) = has_some l i (let e = map_size f l in omega only (bound, e)) in
-  (a, at_a, one_value (get_elem? (map f l) i) (f a) b (mapped_at f l i a at_a) at)
-
--- As many as before under other names.
-pub renamed : {A B : Type 0} {P : A → Type 0} {n : ℕ} (f : A → B) → ((a b : A) → f a ≡ f b → a ≡ b) → IsSize P n → IsSize (λ b. (a : A) × P a × (f a ≡ b)) n
-renamed f apart it = record {
-  list = map f it.list;
-  size = map_size f it.list ∙ it.size;
-  once = λ i j c at_i at_j. let (a, at_a, is) = mapped_from f it.list i c at_i in let (b, at_b, is') = mapped_from f it.list j c at_j in
-    it.once i j a at_a (at_b ∙ ap Some (apart b a (is' ∙ sym is)));
-  only_these = λ i c at. let (a, at_a, is) = mapped_from f it.list i c at in (a, it.only_these i a at_a, is);
-  all = λ c (a, p, is). let (i, at) = it.all a p in (i, mapped_at f it.list i a at ∙ ap Some is) }
-
-one_of : {A : Type 0} (a : A) → IsSize (λ c. c ≡ a) 1
-one_of a = record {
-  list = a ∷ [];
-  size = refl;
-  once = λ i j c at_i at_j. let x = at_bound (a ∷ []) i at_i in let y = at_bound (a ∷ []) j at_j in at_most_one i j x y;
-  only_these = λ i c at. is_it i c at;
-  all = λ c is. (0, ap Some (sym is)) }
+pub empty_line : (boxes : List Box) (ends sides : List (ℕ × ℕ)) → length sides ≡ length boxes
+    → ((t : ℕ) (b : Box) → get_elem? boxes t ≡ Some b → get_elem? sides t ≡ Some (b.2, b.3)) → Line boxes ends 0 0 (all_off sides)
+empty_line boxes ends sides size are = (off_size sides ∙ size,
+  (λ t b r at_b at_r. let (q, at_q, e) = at_first sides t r at_r in let f = one_value (get_elem? sides t) q (b.2, b.3) at_q (are t b at_b) in
+    (sym (ap (λ (r : Range). r.0) e) ∙ ap (λ (q : ℕ × ℕ). q.0) f, sym (ap (λ (r : Range). r.1) e) ∙ ap (λ (q : ℕ × ℕ). q.1) f,
+     (λ on. absurd (never (ap (λ (r : Range). r.2) e ∙ on))), (λ less. absurd (omega only (less))))),
+  (λ m e less. absurd (omega only (less))))
   where
-    at_most_one : (i j : ℕ) → i < 1 → j < 1 → i ≡ j
-    at_most_one i j x y = omega only (x, y)
-    is_it : (i : ℕ) (c : _) → get_elem? (a ∷ []) i ≡ Some c → c ≡ a
-    is_it zero c at = sym (one_value (Some a) a c refl at)
-    is_it (suc i) c at = let b = at_bound (a ∷ []) (suc i) at in absurd (omega only (b))
+    never : false ≡ true → ⊥
+    never e = grind only (e)
 
-pub run_of : (a n : ℕ) → IsSize (λ y. (a ≤ y) × (y < a + n)) n
-run_of a zero = none_of (λ c (x, y). omega only (x, y))
-run_of a (suc n) = subst (IsSize (λ y. (a ≤ y) × (y < a + suc n))) (let e : n + 1 ≡ suc n = omega in e)
-  (same_size (λ c is. elim is [ inl (x, y) ↦ (x, omega only (y)) | inr e ↦ (omega only (e), omega only (e)) ])
-    (λ c (x, y). let cases : (c < a + n) ⊎ (c ≡ a + n) = omega only (y) in elim cases [ inl less ↦ inl (x, less) | inr e ↦ inr e ])
-    (joins (λ c (_, y) e. omega only (y, e)) (run_of a n) (one_of (a + n))))
+at_switched : (ranges : List Range) (i : ℕ) (on : Bool) (t : ℕ) (r : Range) → get_elem? (switched ranges i on) t ≡ Some r
+    → ((t ≡ i) × (q : Range) × (get_elem? ranges t ≡ Some q) × ((q.0, q.1, on) ≡ r)) ⊎ ((t ≢ i) × (get_elem? ranges t ≡ Some r))
+at_switched [] i on t r at = let b = at_bound [] t at in absurd (omega only (b))
+at_switched (x ∷ ranges) zero on zero r at = inl (refl, x, refl, one_value (Some (x.0, x.1, on)) (x.0, x.1, on) r refl at)
+at_switched (x ∷ ranges) zero on (suc t) r at = inr ((λ e. omega only (e)), at)
+at_switched (x ∷ ranges) (suc i) on zero r at = inr ((λ e. omega only (e)), at)
+at_switched (x ∷ ranges) (suc i) on (suc t) r at = elim (at_switched ranges i on t r at) [
+    inl (e, q, at_q, is) ↦ inl (ap suc e, q, at_q, is)
+  | inr (other, at') ↦ inr ((λ e. other (omega only (e))), at') ]
 
--- The same in each of `w` columns.
-pub columns : (Q : ℕ → Type 0) (h a w : ℕ) → IsSize Q h → IsSize (λ (c : ℕ × ℕ). (a ≤ c.0) × (c.0 < a + w) × Q c.1) (w * h)
-columns Q h a zero it = subst (IsSize _) (let e : 0 ≡ 0 * h = omega in e) (none_of (λ c (x, y, _). omega only (x, y)))
-columns Q h a (suc w) it = subst (IsSize (λ (c : ℕ × ℕ). (a ≤ c.0) × (c.0 < a + suc w) × Q c.1)) (grows w h)
-  (same_size
-    (λ c is. elim is [ inl (x, y, q) ↦ (x, omega only (y), q)
-      | inr (b, q, e) ↦ let f = ap (λ (c : ℕ × ℕ). c.0) e in (omega only (f), omega only (f), subst Q (ap (λ (c : ℕ × ℕ). c.1) e) q) ])
-    (λ c (x, y, q). let cases : (c.0 < a + w) ⊎ (a + w ≡ c.0) = omega only (y) in elim cases [
-        inl less ↦ inl (x, less, q) | inr e ↦ inr (c.1, q, λ i. (e i, c.1)) ])
-    (joins (λ c (_, y, _) (b, _, e). let f = ap (λ (c : ℕ × ℕ). c.0) e in omega only (y, f))
-      (columns Q h a w it) (renamed (λ (b : ℕ). (a + w, b)) (λ b b' e. ap (λ (c : ℕ × ℕ). c.1) e) it)))
+pub one_begins : (boxes : List Box) (ends : List (ℕ × ℕ)) (i ended : ℕ) (ranges : List Range) → Line boxes ends i ended ranges → Line boxes ends (i + 1) ended (switched ranges i true)
+one_begins boxes ends i ended ranges (size, are, early) = (switched_size ranges i true ∙ size,
+  (λ t b r at_b at_r. elim (at_switched ranges i true t r at_r) [
+      inl (is, q, at_q, e) ↦ let (low, high, _, _) = are t b q at_b at_q in let on : r.2 ≡ true = sym (ap (λ (r : Range). r.2) e) in
+        (sym (ap (λ (r : Range). r.0) e) ∙ low, sym (ap (λ (r : Range). r.1) e) ∙ high,
+         (λ _. (omega only (is), λ m e' less at same. let f = early m e' less at in omega only (f, same, is))), (λ _ _. on))
+    | inr (other, at_q) ↦ let (low, high, to, back) = are t b r at_b at_q in
+        (low, high, (λ on. let (less, stays) = to on in (omega only (less), stays)), (λ less. back (omega only (less, other)))) ]),
+  (λ m e less at. let f = early m e less at in omega only (f)))
+
+pub one_ends : (boxes : List Box) (ends : List (ℕ × ℕ)) (begun j : ℕ) (ranges : List Range) (e : ℕ × ℕ) → get_elem? ends j ≡ Some e → e.1 < begun
+    → Line boxes ends begun j ranges → Line boxes ends begun (j + 1) (switched ranges e.1 false)
+one_ends boxes ends begun j ranges e at_e early_e (size, are, early) = (switched_size ranges e.1 false ∙ size,
+  (λ t b r at_b at_r. elim (at_switched ranges e.1 false t r at_r) [
+      inl (is, q, at_q, same) ↦ let (low, high, _, _) = are t b q at_b at_q in let off : false ≡ r.2 = ap (λ (r : Range). r.2) same in
+        (sym (ap (λ (r : Range). r.0) same) ∙ low, sym (ap (λ (r : Range). r.1) same) ∙ high,
+         (λ on. absurd (never (off ∙ on))), (λ _ stays. absurd (stays j e omega at_e (sym is))))
+    | inr (other, at_q) ↦ let (low, high, to, back) = are t b r at_b at_q in
+        (low, high, (λ on. let (less, stays) = to on in (less, λ m d before at_d. elim (last m before) [
+             inl l ↦ stays m d l at_d
+           | inr l ↦ λ same. other (sym (ap (λ (e : ℕ × ℕ). e.1) (one_value (get_elem? ends j) e d at_e (ap (get_elem? ends) (sym l) ∙ at_d)) ∙ same)) ])),
+         (λ less stays. back less (λ m d before. stays m d (omega only (before))))) ]),
+  (λ m d before at_d. elim (last m before) [
+      inl l ↦ early m d l at_d
+    | inr l ↦ (let f = ap (λ (e : ℕ × ℕ). e.1) (one_value (get_elem? ends j) e d at_e (ap (get_elem? ends) (sym l) ∙ at_d)) in omega only (f, early_e)) ]))
   where
-    grows : (w h : ℕ) → w * h + h ≡ suc w * h
-    grows w h = grind
+    never : false ≡ true → ⊥
+    never e = grind only (e)
+    last : (m : ℕ) → m < j + 1 → (m < j) ⊎ (m ≡ j)
+    last m less = omega only (less)
 
--- ---- One line.
-
-mod _ (boxes : List Box) (x : ℕ) where
-  pub nothing_yet : Stacked boxes x 0 0 0
-  nothing_yet = (none_of (λ y (j, b, less, _, _, _, _, _). omega only (less)), omega, (λ j b less. absurd (omega only (less))), inl refl)
-
-  -- A box that adds nothing.
-  pub hidden : (rises : Rising boxes) (i top sum : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → Stacked boxes x i top sum
-      → (b.1 ≤ top) ⊎ ((x < b.2) ⊎ (b.3 ≤ x)) → Stacked boxes x (i + 1) top sum
-  hidden rises i top sum b at (size, small, high, some) out =
-    (same_size (λ y (j, c, less, a1, a2, a3, a4, a5). (j, c, omega only (less), a1, a2, a3, a4, a5)) back size, small,
-     (λ j c less at_c left right. elim (last j less) [
-          inl before ↦ high j c before at_c left right
-        | inr is ↦ let e = same j c is at_c in elim out [
-              inl low ↦ let f = ap (λ (b : Box). b.1) e in omega only (f, low)
-            | inr side ↦ absurd (beside c e left right side) ] ]),
-     elim some [ inl none ↦ inl none | inr (j, c, less, a1, a2, a3, a4) ↦ inr (j, c, omega only (less), a1, a2, a3, a4) ])
-    where
-      last : (j : ℕ) → j < i + 1 → (j < i) ⊎ (j ≡ i)
-      last j less = omega only (less)
-      same : (j : ℕ) (c : Box) → j ≡ i → get_elem? boxes j ≡ Some c → b ≡ c
-      same j c is at_c = one_value (get_elem? boxes i) b c at (ap (get_elem? boxes) (sym is) ∙ at_c)
-      beside : (c : Box) → b ≡ c → c.2 ≤ x → x < c.3 → (x < b.2) ⊎ (b.3 ≤ x) → ⊥
-      beside c e left right side = let f = ap (λ (b : Box). b.2) e in let g = ap (λ (b : Box). b.3) e in
-        elim side [ inl l ↦ omega only (f, l, left) | inr l ↦ omega only (g, l, right) ]
-      back : (y : ℕ) → Reached boxes (i + 1) x y → Reached boxes i x y
-      back y (j, c, less, at_c, left, right, low, up) = elim (last j less) [
-          inl before ↦ (j, c, before, at_c, left, right, low, up)
-        | inr is ↦ let e = same j c is at_c in elim out [
-              inr side ↦ absurd (beside c e left right side)
-            | inl under ↦ let f = ap (λ (b : Box). b.1) e in elim some [
-                  inl none ↦ absurd (omega only (none, f, under, up))
-                | inr (k, d, before, at_d, left', right', is_top) ↦
-                    let g = rises k i d b before at_d at in let h = ap (λ (b : Box). b.0) e in
-                    (k, d, before, at_d, left', right', omega only (g, h, low), omega only (is_top, f, under, up)) ] ] ]
-
-  -- A box that goes on above the others, from `from`.
-  pub added : (rises : Rising boxes) (i top sum : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → Stacked boxes x i top sum
-      → top < b.1 → b.2 ≤ x → x < b.3 → b.0 ≤ b.1 → (from : ℕ) → ((top < b.0) × (from ≡ b.0)) ⊎ ((b.0 ≤ top) × (from ≡ top))
-      → Stacked boxes x (i + 1) b.1 (sum + (b.1 - from))
-  added rises i top sum b at (size, small, high, some) above left right upright from which =
-    (same_size to back (joins apart size (run_of from (b.1 - from))),
-     omega only (small, bounds),
-     (λ j c less at_c left' right'. elim (last j less) [
-          inl before ↦ let f = high j c before at_c left' right' in omega only (f, above)
-        | inr is ↦ let f = ap (λ (b : Box). b.1) (same j c is at_c) in omega only (f) ]),
-     inr (i, b, omega, at, left, right, refl))
-    where
-      last : (j : ℕ) → j < i + 1 → (j < i) ⊎ (j ≡ i)
-      last j less = omega only (less)
-      same : (j : ℕ) (c : Box) → j ≡ i → get_elem? boxes j ≡ Some c → b ≡ c
-      same j c is at_c = one_value (get_elem? boxes i) b c at (ap (get_elem? boxes) (sym is) ∙ at_c)
-      bounds : (top ≤ from) × (from ≤ b.1) × (b.0 ≤ from)
-      bounds = elim which [
-          inl (l, e) ↦ (omega only (l, e), omega only (e, upright), omega only (e))
-        | inr (l, e) ↦ (omega only (e), omega only (e, above), omega only (l, e)) ]
-      apart : (y : ℕ) → Reached boxes i x y → (from ≤ y) × (y < from + (b.1 - from)) → ⊥
-      apart y (j, c, less, at_c, left', right', _, up) (low, _) = let f = high j c less at_c left' right' in omega only (f, up, low, bounds)
-      to : (y : ℕ) → Reached boxes i x y ⊎ ((from ≤ y) × (y < from + (b.1 - from))) → Reached boxes (i + 1) x y
-      to y is = elim is [
-          inl (j, c, less, a1, a2, a3, a4, a5) ↦ (j, c, omega only (less), a1, a2, a3, a4, a5)
-        | inr (low, up) ↦ (i, b, omega, at, left, right, omega only (low, bounds), omega only (up, bounds)) ]
-      -- What the box covers below `from` is covered by the one that goes up to `top`.
-      under : (y : ℕ) → b.0 ≤ y → y < from → Reached boxes i x y
-      under y low less = elim which [
-          inl (_, e) ↦ absurd (omega only (low, less, e))
-        | inr (_, e) ↦ elim some [
-              inl none ↦ absurd (omega only (less, e, none))
-            | inr (k, d, before, at_d, left', right', is_top) ↦ let g = rises k i d b before at_d at in
-                (k, d, before, at_d, left', right', omega only (g, low), omega only (is_top, less, e)) ] ]
-      back : (y : ℕ) → Reached boxes (i + 1) x y → Reached boxes i x y ⊎ ((from ≤ y) × (y < from + (b.1 - from)))
-      back y (j, c, less, at_c, left', right', low, up) = elim (last j less) [
-          inl before ↦ inl (j, c, before, at_c, left', right', low, up)
-        | inr is ↦ let e = same j c is at_c in let f = ap (λ (b : Box). b.1) e in let h = ap (λ (b : Box). b.0) e in elim (below_or y from) [
-              inl less' ↦ inl (under y (omega only (h, low)) less')
-            | inr more ↦ inr (more, omega only (up, f, bounds)) ] ]
+-- All that begin or end up to `x` have done so. So what is on is what is reached at `x`.
+pub on_line : (boxes : List Box) (ends : List (ℕ × ℕ)) (begun ended : ℕ) (ranges : List Range) (x n : ℕ) → AreEnds boxes ends → Line boxes ends begun ended ranges
+    → ((t : ℕ) (b : Box) → t < begun → get_elem? boxes t ≡ Some b → b.0 ≤ x) → ((t : ℕ) (b : Box) → begun ≤ t → get_elem? boxes t ≡ Some b → x < b.0)
+    → ((m : ℕ) (e : ℕ × ℕ) → m < ended → get_elem? ends m ≡ Some e → e.0 ≤ x) → ((m : ℕ) (e : ℕ × ℕ) → ended ≤ m → get_elem? ends m ≡ Some e → x < e.0)
+    → IsSize (coverage.Covered ranges) n → IsSize (λ y. Reached boxes x y) n
+on_line boxes ends begun ended ranges x n (_, sound, all) (size, are, _) begins later finishes stays it = same_size
+  (λ y (t, r, at_r, on, low, high). let (b, at_b) = has_some boxes t (let l = at_bound ranges t at_r in omega only (l, size)) in
+    let (e, f, to, _) = are t b r at_b at_r in let (less, stay) = to on in let (m, at_m) = all t b at_b in
+    (t, b, at_b, begins t b less at_b, (elim (below_or m ended) [
+        inl l ↦ absurd (stay m (b.1, t) l at_m refl) | inr l ↦ stays m (b.1, t) l at_m ]), omega only (e, low), omega only (f, high)))
+  (λ y (t, b, at_b, left, right, low, high). let (r, at_r) = has_some ranges t (let l = at_bound boxes t at_b in omega only (l, size)) in
+    let (e, f, _, back) = are t b r at_b at_r in
+    (t, r, at_r, back (elim (below_or t begun) [ inl l ↦ l | inr l ↦ (let g = later t b l at_b in absurd (omega only (g, left))) ])
+      (λ m d l at_d same. let (c, at_c, is) = sound m d at_d in let g = finishes m d l at_d in
+        let h = ap (λ (b : Box). b.1) (one_value (get_elem? boxes t) c b (ap (get_elem? boxes) (sym same) ∙ at_c) at_b) in omega only (g, is, h, right)),
+     omega only (e, low), omega only (f, high)))
+  it
 
 -- ---- The line moves right.
 
 mod _ (boxes : List Box) (edges : List ℕ) (sorted : (i j x y : ℕ) → i < j → get_elem? edges i ≡ Some x → get_elem? edges j ≡ Some y → x ≤ y)
-    (lefts : (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → (k : ℕ) × (get_elem? edges k ≡ Some b.2))
-    (rights : (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → (k : ℕ) × (get_elem? edges k ≡ Some b.3)) where
+    (lefts : (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → (k : ℕ) × (get_elem? edges k ≡ Some b.0))
+    (rights : (i : ℕ) (b : Box) → get_elem? boxes i ≡ Some b → (k : ℕ) × (get_elem? edges k ≡ Some b.1)) where
 
   up_to : (i j x y : ℕ) → i ≤ j → get_elem? edges i ≡ Some x → get_elem? edges j ≡ Some y → x ≤ y
   up_to i j x y le at_i at_j = let cases : (i < j) ⊎ (i ≡ j) = omega only (le) in elim cases [
@@ -205,10 +112,10 @@ mod _ (boxes : List Box) (edges : List ℕ) (sorted : (i j x y : ℕ) → i < j 
 
   pub starts : Swept boxes edges 1 0
   starts = (omega, (λ _. refl), (λ some. some),
-    λ e at. (none_of (λ c (less, (i, b, _, at_b, left, _, _, _)). let (k, at_k) = lefts i b at_b in let f = up_to 0 k e b.2 omega at at_k in omega only (f, less, left)), omega))
+    λ e at. (none_of (λ c (less, (i, b, at_b, left, _, _, _)). let (k, at_k) = lefts i b at_b in let f = up_to 0 k e b.0 omega at at_k in omega only (f, less, left)), omega))
 
   Left : ℕ → ℕ × ℕ → Type 0
-  Left e c = (c.0 < e) × Reached boxes (length boxes) c.0 c.1
+  Left e c = (c.0 < e) × Reached boxes c.0 c.1
 
   mod _ (k area from to : ℕ) (old : Swept boxes edges k area) (inside : k < length edges) (at_from : get_elem? edges (k - 1) ≡ Some from) (at_to : get_elem? edges k ≡ Some to) where
     -- No edge is between the two.
@@ -217,50 +124,50 @@ mod _ (boxes : List Box) (edges : List ℕ) (sorted : (i j x y : ℕ) → i < j 
         inl before ↦ inl (up_to j (k - 1) e from (omega only (before)) at at_from)
       | inr after ↦ inr (up_to k j to e after at_to at) ]
 
-    goes_on : (new : ℕ) → IsSize (λ (c : ℕ × ℕ). (c.0 < to) × Reached boxes (length boxes) c.0 c.1) new → new ≤ to * 4294967296 → Swept boxes edges (k + 1) new
+    goes_on : (new : ℕ) → IsSize (λ (c : ℕ × ℕ). (c.0 < to) × Reached boxes c.0 c.1) new → new ≤ to * 4294967296 → Swept boxes edges (k + 1) new
     goes_on new size small = (omega, (λ none. absurd (omega only (none, inside))), (λ _. omega only (inside)),
       λ e at. let is : to ≡ e = one_value (get_elem? edges k) to e at_to (ap (get_elem? edges) (let f : k ≡ k + 1 - 1 = omega in f) ∙ at) in
-        (subst (λ e. IsSize (λ (c : ℕ × ℕ). (c.0 < e) × Reached boxes (length boxes) c.0 c.1) new) is size, subst (λ e. new ≤ e * 4294967296) is small))
+        (subst (λ e. IsSize (λ (c : ℕ × ℕ). (c.0 < e) × Reached boxes c.0 c.1) new) is size, subst (λ e. new ≤ e * 4294967296) is small))
 
     pub no_strip : to ≤ from → Swept boxes edges (k + 1) area
     no_strip le =
       let is : from ≡ to = (let f = up_to (k - 1) k from to omega at_from at_to in omega only (f, le)) in let (size, small) = old.3 from at_from in
-      goes_on area (subst (λ e. IsSize (λ (c : ℕ × ℕ). (c.0 < e) × Reached boxes (length boxes) c.0 c.1) area) is size) (subst (λ e. area ≤ e * 4294967296) is small)
+      goes_on area (subst (λ e. IsSize (λ (c : ℕ × ℕ). (c.0 < e) × Reached boxes c.0 c.1) area) is size) (subst (λ e. area ≤ e * 4294967296) is small)
 
     pub fits : (h : ℕ) → from < to → h ≤ 4294967295 → area + (to - from) * h ≤ to * 4294967296
     fits h less low =
       let (_, small) = old.3 from at_from in let le : h ≤ 4294967296 = omega only (low) in let same : to - from ≤ to - from = omega in
       let f = mul-le-mul same le in omega only (f, small, less)
 
-    pub strip : (h : ℕ) → from < to → h ≤ 4294967295 → IsSize (λ y. Reached boxes (length boxes) from y) h → Swept boxes edges (k + 1) (area + (to - from) * h)
+    pub strip : (h : ℕ) → from < to → h ≤ 4294967295 → IsSize (λ y. Reached boxes from y) h → Swept boxes edges (k + 1) (area + (to - from) * h)
     strip h less low line = goes_on (area + (to - from) * h)
-      (same_size forward back (joins (λ c (l, _) (m, _, _). omega only (l, m)) (old.3 from at_from).0 (columns (λ y. Reached boxes (length boxes) from y) h from (to - from) line)))
+      (same_size forward back (joins (λ c (l, _) (m, _, _). omega only (l, m)) (old.3 from at_from).0 (columns (λ y. Reached boxes from y) h from (to - from) line)))
       (fits h less low)
       where
-        forward : (c : ℕ × ℕ) → ((c.0 < from) × Reached boxes (length boxes) c.0 c.1) ⊎ ((from ≤ c.0) × (c.0 < from + (to - from)) × Reached boxes (length boxes) from c.1)
-            → (c.0 < to) × Reached boxes (length boxes) c.0 c.1
+        forward : (c : ℕ × ℕ) → ((c.0 < from) × Reached boxes c.0 c.1) ⊎ ((from ≤ c.0) × (c.0 < from + (to - from)) × Reached boxes from c.1)
+            → (c.0 < to) × Reached boxes c.0 c.1
         forward c is = elim is [
             inl (l, there) ↦ (omega only (l, less), there)
-          | inr (l, m, (i, b, inside_i, at_b, left, right, low', up')) ↦ let (j, at_j) = rights i b at_b in
-              (omega only (m, less), (i, b, inside_i, at_b, omega only (l, left), (elim (between j b.3 at_j) [
+          | inr (l, m, (i, b, at_b, left, right, low', up')) ↦ let (j, at_j) = rights i b at_b in
+              (omega only (m, less), (i, b, at_b, omega only (l, left), (elim (between j b.1 at_j) [
                   inl f ↦ absurd (omega only (f, right)) | inr f ↦ omega only (f, m, less) ]), low', up')) ]
-        back : (c : ℕ × ℕ) → (c.0 < to) × Reached boxes (length boxes) c.0 c.1
-            → ((c.0 < from) × Reached boxes (length boxes) c.0 c.1) ⊎ ((from ≤ c.0) × (c.0 < from + (to - from)) × Reached boxes (length boxes) from c.1)
+        back : (c : ℕ × ℕ) → (c.0 < to) × Reached boxes c.0 c.1
+            → ((c.0 < from) × Reached boxes c.0 c.1) ⊎ ((from ≤ c.0) × (c.0 < from + (to - from)) × Reached boxes from c.1)
         back c (l, there) = elim (below_or c.0 from) [
             inl before ↦ inl (before, there)
-          | inr after ↦ let (i, b, inside_i, at_b, left, right, low', up') = there in let (j, at_j) = lefts i b at_b in
-              inr (after, omega only (l, less), (i, b, inside_i, at_b, (elim (between j b.2 at_j) [
+          | inr after ↦ let (i, b, at_b, left, right, low', up') = there in let (j, at_j) = lefts i b at_b in
+              inr (after, omega only (l, less), (i, b, at_b, (elim (between j b.0 at_j) [
                   inl f ↦ f | inr f ↦ absurd (omega only (f, left, l)) ]), omega only (after, right), low', up')) ]
 
-  pub all_swept : (k area : ℕ) → length edges ≤ k → Swept boxes edges k area → IsSize (λ (c : ℕ × ℕ). Reached boxes (length boxes) c.0 c.1) area
+  pub all_swept : (k area : ℕ) → length edges ≤ k → Swept boxes edges k area → IsSize (λ (c : ℕ × ℕ). Reached boxes c.0 c.1) area
   all_swept k area over (some, none, le, size) =
     let cases : (length edges ≡ 0) ⊎ (0 < length edges) = omega in elim cases [
-        inl empty ↦ subst (IsSize _) (sym (none empty)) (none_of (λ c (i, b, _, at_b, _, _, _, _). let (j, at_j) = lefts i b at_b in let f = at_bound edges j at_j in omega only (f, empty)))
+        inl empty ↦ subst (IsSize _) (sym (none empty)) (none_of (λ c (i, b, at_b, _, _, _, _). let (j, at_j) = lefts i b at_b in let f = at_bound edges j at_j in omega only (f, empty)))
       | inr full ↦
           let (e, at_e) = has_some edges (k - 1) (let f = le full in omega only (f, some)) in
           same_size (λ c (_, there). there)
-            (λ c there. let (i, b, _, at_b, _, right, _, _) = there in let (j, at_j) = rights i b at_b in
-              let f = up_to j (k - 1) b.3 e (let g = at_bound edges j at_j in omega only (g, over)) at_j at_e in (omega only (f, right), there))
+            (λ c there. let (i, b, at_b, _, right, _, _) = there in let (j, at_j) = rights i b at_b in
+              let f = up_to j (k - 1) b.1 e (let g = at_bound edges j at_j in omega only (g, over)) at_j at_e in (omega only (f, right), there))
             (size e at_e).0 ]
 
 -- ---- From 0 up, and as they were given.
@@ -295,18 +202,62 @@ AllFit rectangles = (i : ℕ) (r : Rectangle) → get_elem? rectangles i ≡ Som
 pub as_given : (rectangles : List Rectangle) (boxes : List Box) (n : ℕ) → AllFit rectangles
     → ((k : ℕ) (b : Box) → get_elem? boxes k ≡ Some b → (j : ℕ) × (r : Rectangle) × (get_elem? rectangles j ≡ Some r) × (box_of r ≡ b))
     → ((j : ℕ) (r : Rectangle) → get_elem? rectangles j ≡ Some r → (k : ℕ) × (get_elem? boxes k ≡ Some (box_of r)))
-    → IsSize (λ (c : ℕ × ℕ). Reached boxes (length boxes) c.0 c.1) n → IsSize (Covered rectangles) n
+    → IsSize (λ (c : ℕ × ℕ). Reached boxes c.0 c.1) n → IsSize (Covered rectangles) n
 as_given rectangles boxes n fit some all size = same_size to back (renamed lower lower_apart size)
   where
-    to : (p : Point) → (c : ℕ × ℕ) × Reached boxes (length boxes) c.0 c.1 × (lower c ≡ p) → Covered rectangles p
-    to p (c, (i, b, _, at, left, right, low, up), is) =
+    to : (p : Point) → (c : ℕ × ℕ) × Reached boxes c.0 c.1 × (lower c ≡ p) → Covered rectangles p
+    to p (c, (i, b, at, left, right, low, up), is) =
       let (j, r, at_r, e) = some i b at in let (f0, f1, f2, f3) = fit j r at_r in
       let e0 = ap (λ (b : Box). b.0) e in let e1 = ap (λ (b : Box). b.1) e in let e2 = ap (λ (b : Box). b.2) e in let e3 = ap (λ (b : Box). b.3) e in
       subst (Covered rectangles) is (j, r, at_r,
-        into r.0.0 r.1.0 c.0 f0 f2 (omega only (e2, left)) (omega only (e3, right)),
-        into r.0.1 r.1.1 c.1 f1 f3 (omega only (e0, low)) (omega only (e1, up)))
-    back : (p : Point) → Covered rectangles p → (c : ℕ × ℕ) × Reached boxes (length boxes) c.0 c.1 × (lower c ≡ p)
+        into r.0.0 r.1.0 c.0 f0 f2 (omega only (e0, left)) (omega only (e1, right)),
+        into r.0.1 r.1.1 c.1 f1 f3 (omega only (e2, low)) (omega only (e3, up)))
+    back : (p : Point) → Covered rectangles p → (c : ℕ × ℕ) × Reached boxes c.0 c.1 × (lower c ≡ p)
     back p (j, r, at_r, across, along) =
       let (k, at_k) = all j r at_r in let (f0, f1, f2, f3) = fit j r at_r in
       let (left, right, x) = out_of r.0.0 r.1.0 p.0 f0 f2 across in let (low, up, y) = out_of r.0.1 r.1.1 p.1 f1 f3 along in
-      ((lift p.0, lift p.1), (k, box_of r, at_bound boxes k at_k, at_k, left, right, low, up), λ i. (x i, y i))
+      ((lift p.0, lift p.1), (k, box_of r, at_k, left, right, low, up), λ i. (x i, y i))
+
+
+-- No box goes past 2³² - 1.
+pub not_high : (rectangles : List Rectangle) (boxes : List Box) (x n : ℕ) → AllFit rectangles
+    → ((k : ℕ) (b : Box) → get_elem? boxes k ≡ Some b → (j : ℕ) × (r : Rectangle) × (get_elem? rectangles j ≡ Some r) × (box_of r ≡ b))
+    → IsSize (λ y. Reached boxes x y) n → n ≤ 4294967295
+not_high rectangles boxes x n fit some it = at_most 4294967295 (λ y (i, b, at, _, _, _, up).
+  let (j, r, at_r, e) = some i b at in let (_, (a0, a1), _, (b0, b1)) = fit j r at_r in let f = ap (λ (b : Box). b.3) e in
+  let g : lift r.0.1 ≤ 4294967295 = omega only (auto, a0, a1) in let h : lift r.1.1 ≤ 4294967295 = omega only (auto, b0, b1) in
+  let m : max (lift r.0.1) (lift r.1.1) ≤ 4294967295 = grind only (g, h) in omega only (f, m, up)) it
+
+pub upright : (rectangles : List Rectangle) (boxes : List Box)
+    → ((k : ℕ) (b : Box) → get_elem? boxes k ≡ Some b → (j : ℕ) × (r : Rectangle) × (get_elem? rectangles j ≡ Some r) × (box_of r ≡ b)) → Upright boxes
+upright rectangles boxes some i b at = let (_, r, _, e) = some i b at in let f = ap (λ (b : Box). b.0) e in let g = ap (λ (b : Box). b.1) e in grind only (f, g)
+
+pub renamed_line : {boxes : List Box} {ends : List (ℕ × ℕ)} {begun ended begun' ended' : ℕ} {ranges ranges' : List Range} → begun' ≡ begun → ended' ≡ ended → ranges' ≡ ranges
+    → Line boxes ends begun ended ranges → Line boxes ends begun' ended' ranges'
+renamed_line {boxes} {ends} {begun} {ended} {begun'} {ended'} {ranges} a b c it =
+  subst (λ n. Line boxes ends n ended' _) (sym a) (subst (λ n. Line boxes ends begun n _) (sym b) (subst (Line boxes ends begun ended) (sym c) it))
+
+abbrev pub Past : (boxes : List Box) (ends : List (ℕ × ℕ)) (begun ended x : ℕ) → Type 0
+Past boxes ends begun ended x = ((t : ℕ) (b : Box) → t < begun → get_elem? boxes t ≡ Some b → b.0 ≤ x) × ((m : ℕ) (e : ℕ × ℕ) → m < ended → get_elem? ends m ≡ Some e → e.0 ≤ x)
+
+pub renamed_past : {boxes : List Box} {ends : List (ℕ × ℕ)} {begun ended begun' ended' x y : ℕ} → begun' ≡ begun → ended' ≡ ended → x ≤ y → Past boxes ends begun ended x → Past boxes ends begun' ended' y
+renamed_past a b le (one, two) = ((λ t c less at. let f = one t c (omega only (less, a)) at in omega only (f, le)), (λ m e less at. let f = two m e (omega only (less, b)) at in omega only (f, le)))
+
+-- The line moves to `x`: first some begin, then some end.
+pub moves : (boxes : List Box) (ends : List (ℕ × ℕ)) (begun ended begun' ended' x n : ℕ) (one two three : List Range) → Rising boxes → Upright boxes → AreEnds boxes ends
+    → Line boxes ends begun ended one → Past boxes ends begun ended x
+    → (Line boxes ends begun ended one → Line boxes ends begun' ended two)
+    → ((t : ℕ) (b : Box) → begun ≤ t → t < begun' → get_elem? boxes t ≡ Some b → b.0 ≤ x)
+    → (Rising boxes → (t : ℕ) (b : Box) → begun' ≤ t → get_elem? boxes t ≡ Some b → x < b.0)
+    → (AreEnds boxes ends → Upright boxes → ((t : ℕ) (b : Box) → begun' ≤ t → get_elem? boxes t ≡ Some b → x < b.0)
+        → Line boxes ends begun' ended two → Line boxes ends begun' ended' three)
+    → ((m : ℕ) (e : ℕ × ℕ) → ended ≤ m → m < ended' → get_elem? ends m ≡ Some e → e.0 ≤ x)
+    → (((i j : ℕ) (a b : ℕ × ℕ) → i < j → get_elem? ends i ≡ Some a → get_elem? ends j ≡ Some b → a.0 ≤ b.0) → (m : ℕ) (e : ℕ × ℕ) → ended' ≤ m → get_elem? ends m ≡ Some e → x < e.0)
+    → IsSize (coverage.Covered three) n
+    → Line boxes ends begun' ended' three × Past boxes ends begun' ended' x × IsSize (λ y. Reached boxes x y) n
+moves boxes ends begun ended begun' ended' x n one two three rises up are line (past_b, past_e) s1 these1 later1 s2 these2 later2 size =
+  let late = later1 rises in let new = s2 are up late (s1 line) in
+  let past : Past boxes ends begun' ended' x = (
+    (λ t b less at. elim (below_or t begun) [ inl l ↦ past_b t b l at | inr l ↦ these1 t b l less at ]),
+    (λ m e less at. elim (below_or m ended) [ inl l ↦ past_e m e l at | inr l ↦ these2 m e l less at ])) in
+  (new, past, on_line boxes ends begun' ended' three x n are new past.0 late past.1 (later2 are.0) size)

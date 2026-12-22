@@ -4402,8 +4402,8 @@ Whether `point` is inside or on a side.  Proved: the answer is `true` just when 
 The area that rectangles cover together, where what lies under several counts once.
 
 The sides are along the axes, and coordinates are `i32`, so the answer is a whole number. For n rectangles
-it takes O(n²) steps, one look at each of them for each of the 2n edges, and memory for O(n). That is fast
-up to some thousands of them.
+it takes O(n log n) steps and memory for O(n): a line moves from left to right, and a
+[`Coverage`](crate::coverage) knows how much of it is inside a rectangle.
 
 ```text
 use rattle_ds::rectangles::union_area;
@@ -5005,6 +5005,50 @@ The indices of the most intervals, each a start and an end, of which none starts
     ensures most { (other : List ℕ) → IsSchedule intervals.now 0 other → length other ≤ length result }
 
 # More
+
+## rattle_ds::coverage
+
+How much of a line is covered by ranges that are switched on and off, where what lies under several counts
+once.
+
+All ranges are given at the start, and are off. Switching one takes O(log n) steps for n ranges, and asking
+how much is covered takes constant time. Building it takes O(n log n) steps, and memory for O(n) numbers. If
+ranges are only added and are to be asked for by place, use `interval_set`.
+
+```text
+use rattle_ds::coverage::Coverage;
+
+let mut busy = Coverage::new(&[(9, 12), (11, 14), (20, 21)]);
+busy.switch(0, true);
+busy.switch(1, true);
+busy.covered()              // 5: from 9 to 14
+busy.switch(0, false);
+busy.covered()              // 3
+```
+
+pub struct Coverage
+Ranges of `u64`, from a start up to but not including an end. If the end isn't after the start, the range covers nothing.  Contracts see it as the list of the ranges: the start, the end, and whether it is on.
+
+Coverage: pub fn new(ranges: &[(u64, u64)]) -> Coverage
+Proved to have these ranges in this order, all off.
+    ensures { result ≡ all_off ranges.now }
+
+Coverage: pub fn len(&self) -> usize
+How many ranges there are, on or off.
+    ensures { result ≡ length self.now }
+
+Coverage: pub fn get(&self, index: usize) -> Option<(u64, u64, bool)>
+The range at `index`: its start, its end, and whether it is on. It is `None` past the end.
+    ensures { result ≡ item_at self.now index }
+
+Coverage: pub fn switch(&mut self, index: usize, on: bool) -> bool
+Switches the range at `index` on or off. Past the end it is false, and nothing changes. Switching a range on twice is the same as once.
+    ensures value { result ≡ ltb index (length self.old) }
+    ensures changes { self.new ≡ switched self.old index on }
+
+Coverage: pub fn covered(&self) -> u64
+How many numbers are in at least one range that is on.
+    ensures { IsSize (Covered self.now) result }
 
 ## rattle_ds::field
 
