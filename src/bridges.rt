@@ -1,0 +1,267 @@
+//! The bridges of an undirected graph: the edges without which some nodes are no longer connected.
+//!
+//! Use it to find the single points of failure among the links of a network.
+//!
+//! ```text
+//! let links = [(0, 1, 1), (1, 2, 1), (2, 0, 1), (2, 3, 1)];
+//! bridges(4, &links)       // [false, false, false, true]
+//! ```
+//!
+//! Edges have no direction here, and their weights play no part. Two edges between the same nodes are no
+//! bridges, since each makes up for the other. It takes time close to proportional to the nodes and edges, as
+//! `UnionFind` does.
+
+use crate::graph::Graph;
+use crate::union_find::UnionFind;
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+
+ghost { from Prim.Native.Nat use suc };
+ghost { from native.List use get_elem? as item_at, replicate, set };
+ghost { from Rattle.rattle_ds.specs.Bridges use Binds, Closing, Doubled, Doubling, JoinedWithout, Keeps, Loose, Planted, Planting, Partly, seat };
+ghost { from Rattle.rattle_ds.specs.SpanningTree use Real };
+ghost { from Rattle.rattle_ds.specs.UnionFind use Down, joined, up as above_of };
+
+/// For each edge `(from, to, weight)`, whether it is a bridge between nodes of `0..len`. Proved: it is true just
+/// if no path of other edges joins its two ends. It is false for an edge with an end that isn't a node.
+pub fn bridges(len: usize, edges: &[(usize, usize, u64)]) -> Vec<bool>
+    ensures size { length result ≡ length edges.now }
+    ensures yes {
+        (i : ℕ) (e : ℕ × ℕ × ℕ) → item_at result i ≡ Some true → item_at edges.now i ≡ Some e
+        → Real len e × (¬ (JoinedWithout len edges.now i e.0 e.1))
+    }
+    ensures no {
+        (i : ℕ) (e : ℕ × ℕ × ℕ) → item_at result i ≡ Some false → item_at edges.now i ≡ Some e → Real len e
+        → JoinedWithout len edges.now i e.0 e.1
+    }
+{
+    let graph = doubled(len, edges);
+    let mut place = unplaced(len);
+    let mut up = Vec::new();
+    let mut by = Vec::new();
+    plant(&graph, edges, place.as_mut_slice(), &mut up, &mut by);
+    let mut sets = UnionFind::new(up.len());
+    let mut i = 0;
+    while i < edges.len() {
+        close(edges, i, place.as_slice(), up.as_slice(), by.as_slice(), &mut sets);
+        i += 1;
+    }
+    let mut result = Vec::with_capacity(edges.len());
+    let mut at = 0;
+    while at < edges.len() {
+        let verdict = is_bridge(edges, at, place.as_slice(), by.as_slice(), &mut sets);
+        result.push(verdict);
+        at += 1;
+    }
+    result
+}
+
+/// The graph with each edge in both directions, and its number as the weight.
+fn doubled(len: usize, edges: &[(usize, usize, u64)]) -> Graph
+    ensures size { result.size ≡ len }
+    ensures doubled { Doubled edges.now result }
+{
+    let mut list = Vec::with_capacity(edges.len());
+    let mut i = 0;
+    while i < edges.len() {
+        let (from, to, _) = edges[i];
+        list.push((from, to, i as u64));
+        list.push((to, from, i as u64));
+        i += 1;
+    }
+    Graph::from_edges(len, list.as_slice())
+}
+
+/// `count` times `None`.
+fn unplaced(count: usize) -> Vec<Option<usize>>
+    ensures { result ≡ replicate count None }
+{
+    vec![None; count]
+}
+
+/// Gives every node a place in a forest. For each place, `up` gets the place above it, and `by` the edge that
+/// leads there. A root gets its own place, and the number of edges.
+fn plant(graph: &Graph, edges: &[(usize, usize, u64)], place: &mut [Option<usize>], up: &mut Vec<usize>, by: &mut Vec<usize>)
+    requires doubled { Doubled edges.now graph.now }
+    requires blank { place.old ≡ replicate graph.now.size None }
+    requires up { up.old ≡ [] }
+    requires by { by.old ≡ [] }
+    ensures { Planted graph.now.size edges.now place.new up.new by.new }
+{
+    let mut order = Vec::new();
+    let mut root = 0;
+    while root < graph.len() {
+        let node = root;
+        root += 1;
+        if place[node].is_some() {
+            continue;
+        }
+        sprout(graph, edges, node, &mut order, place, up, by);
+    }
+}
+
+/// Places `root`, and all that is connected to it.
+fn sprout(
+    graph: &Graph,
+    edges: &[(usize, usize, u64)],
+    root: usize,
+    order: &mut Vec<usize>,
+    place: &mut [Option<usize>],
+    up: &mut Vec<usize>,
+    by: &mut Vec<usize>,
+)
+    requires doubled { Doubled edges.now graph.now }
+    requires root { root < graph.now.size }
+    requires blank { seat place.old root ≡ None }
+    requires planting { Planting graph.now edges.now order.old place.old up.old by.old (length order.old) }
+    ensures planting { Planting graph.now edges.now order.new place.new up.new by.new (length order.new) }
+    ensures keeps { Keeps place.old place.new }
+    ensures placed { (p : ℕ) × (seat place.new root ≡ Some p) }
+{
+    let mut head = order.len();
+    add(root, head, edges.len(), order, place, up, by);
+    while head < order.len() {
+        visit(graph, edges, head, order, place, up, by);
+        head += 1;
+    }
+}
+
+/// Gives `node` the next place, below `above`, which edge `edge` leads to.
+#[inline]
+fn add(node: usize, above: usize, edge: usize, order: &mut Vec<usize>, place: &mut [Option<usize>], up: &mut Vec<usize>, by: &mut Vec<usize>)
+    requires { node < length place.old }
+    ensures order { order.new ≡ order.old ++ [ node ] }
+    ensures place { place.new ≡ set place.old node (Some (length order.old)) }
+    ensures up { up.new ≡ up.old ++ [ above ] }
+    ensures by { by.new ≡ by.old ++ [ edge ] }
+{
+    place[node] = Some(order.len());
+    order.push(node);
+    up.push(above);
+    by.push(edge);
+}
+
+/// Places what the arcs of the node at `head` lead to.
+fn visit(
+    graph: &Graph,
+    edges: &[(usize, usize, u64)],
+    head: usize,
+    order: &mut Vec<usize>,
+    place: &mut [Option<usize>],
+    up: &mut Vec<usize>,
+    by: &mut Vec<usize>,
+)
+    requires doubled { Doubled edges.now graph.now }
+    requires head { head < length order.old }
+    requires planting { Planting graph.now edges.now order.old place.old up.old by.old head }
+    ensures planting { Planting graph.now edges.now order.new place.new up.new by.new (suc head) }
+    ensures keeps { Keeps place.old place.new }
+    ensures longer { length order.old ≤ length order.new }
+{
+    let arcs = graph.arcs(order[head]);
+    let mut upto = 0;
+    while upto < arcs.len() {
+        let (node, edge) = arcs[upto];
+        upto += 1;
+        if place[node].is_some() {
+            continue;
+        }
+        add(node, head, edge as usize, order, place, up, by);
+    }
+}
+
+#[inline]
+fn greater(a: usize, b: usize) -> usize
+    ensures { result ≡ max a b }
+{
+    if a < b { b } else { a }
+}
+
+/// The places of an edge's ends, if both are nodes.
+#[inline]
+fn ends(edges: &[(usize, usize, u64)], i: usize, place: &[Option<usize>]) -> Option<(usize, usize)>
+    requires { i < length edges.now }
+    ensures some { (p : ℕ × ℕ) → result ≡ Some p → Binds place.now edges.now i p.0 p.1 }
+    ensures none { result ≡ None → (p q : ℕ) → ¬ (Binds place.now edges.now i p q) }
+{
+    let (from, to, _) = edges[i];
+    if from >= place.len() || to >= place.len() {
+        return None;
+    }
+    match place[from] {
+        None => None,
+        Some(p) => match place[to] {
+            None => None,
+            Some(q) => Some((p, q)),
+        },
+    }
+}
+
+/// Joins all the groups on the way between the ends of edge `i`, unless it is in the forest: with it, they are
+/// on a round of edges.
+fn close(edges: &[(usize, usize, u64)], i: usize, place: &[Option<usize>], up: &[usize], by: &[usize], sets: &mut UnionFind)
+    requires i { i < length edges.now }
+    requires planted { (len : ℕ) × Planted len edges.now place.now up.now by.now }
+    requires closing { Closing edges.now place.now up.now by.now sets.old i }
+    ensures { Closing edges.now place.now up.now by.now sets.new (suc i) }
+{
+    match ends(edges, i, place) {
+        None => return,
+        Some((p, q)) => {
+            if by[greater(p, q)] == i {
+                return;
+            }
+            let mut a = sets.find(p);
+            let mut b = sets.find(q);
+            while a != b {
+                if b < a {
+                    a = lift(up, a, sets);
+                    continue;
+                }
+                b = lift(up, b, sets);
+            }
+        }
+    }
+}
+
+/// Joins the group of `x` and the one above it, and gives the top of both.
+#[inline]
+fn lift(up: &[usize], x: usize, sets: &mut UnionFind) -> usize
+    requires down { Down up.now }
+    requires bound { x < length up.now }
+    requires size { sets.old.size ≡ length up.now }
+    ensures value { result ≡ sets.new.root (above_of up.now x) }
+    ensures size { sets.new.size ≡ sets.old.size }
+    ensures roots { (z : ℕ) → sets.new.root z ≡ joined (sets.old.root x) (sets.old.root (above_of up.now x)) (sets.old.root z) }
+{
+    let above = up[x];
+    sets.union(x, above);
+    sets.find(above)
+}
+
+/// Whether edge `i` is in the forest, and in no round of edges.
+fn is_bridge(edges: &[(usize, usize, u64)], i: usize, place: &[Option<usize>], by: &[usize], sets: &mut UnionFind) -> bool
+    requires i { i < length edges.now }
+    requires planted { (len : ℕ) × ((up : List ℕ) × (Planted len edges.now place.now up by.now × Closing edges.now place.now up by.now sets.old (length edges.now))) }
+    ensures yes {
+        (e : ℕ × ℕ × ℕ) (len : ℕ) (up : List ℕ) → result ≡ true → item_at edges.now i ≡ Some e → Planted len edges.now place.now up by.now
+        → Closing edges.now place.now up by.now sets.old (length edges.now) → Real len e × (¬ (JoinedWithout len edges.now i e.0 e.1))
+    }
+    ensures no {
+        (e : ℕ × ℕ × ℕ) (len : ℕ) (up : List ℕ) → result ≡ false → item_at edges.now i ≡ Some e → Planted len edges.now place.now up by.now
+        → Closing edges.now place.now up by.now sets.old (length edges.now) → Real len e → JoinedWithout len edges.now i e.0 e.1
+    }
+    ensures size { sets.new.size ≡ sets.old.size }
+    ensures same { (z : ℕ) → sets.new.root z ≡ sets.old.root z }
+{
+    match ends(edges, i, place) {
+        None => false,
+        Some((p, q)) => {
+            let low = greater(p, q);
+            if by[low] != i {
+                return false;
+            }
+            sets.find(low) == low
+        }
+    }
+}

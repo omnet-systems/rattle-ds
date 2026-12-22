@@ -1,6 +1,6 @@
 # Catalog
 
-83 modules with 389 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+84 modules with 390 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -75,6 +75,7 @@
 | [`bipartite`](src/bipartite.rt) | Splits a graph's nodes into two sides, so that every arc leads from one side to the other. | `two_sides` |
 | [`topological_sort`](src/topological_sort.rt) | An order of a graph's nodes in which every arc leads forward, by taking away nodes that no arc leads to. | `topological_sort`, `has_cycle` |
 | [`strong_components`](src/strong_components.rt) | The strongly connected parts of a graph: the largest groups of nodes that all lead to each other. | `strong_components` |
+| [`bridges`](src/bridges.rt) | The bridges of an undirected graph: the edges without which some nodes are no longer connected. | `bridges` |
 | [`dijkstra`](src/dijkstra.rt) | Shortest paths by weight, from one node to every other, by Dijkstra's algorithm. | `distances`, `shortest_path` |
 | [`bellman_ford`](src/bellman_ford.rt) | Shortest paths from one node when weights may be negative, by the algorithm of Bellman and Ford. | `signed_distances` |
 | [`floyd_warshall`](src/floyd_warshall.rt) | Shortest paths by weight between every two nodes, by the algorithm of Floyd and Warshall. | `all_distances` |

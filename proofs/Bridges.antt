@@ -1,0 +1,365 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Bridges ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], eqb, false, inl, inr, length, max, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_front
+from Rattle.rattle_ds.crate.proofs.BridgesLaws use
+    binds_back, binds_real, named_back, bridge, closing_lift, closing_next, closing_same, closing_skip, closing_starts, doubled, doubling_next, doubling_starts, greater_goes, above_goes, in_bounds,
+    joined_nodes, joined_places, lesser_stays, loose, lower, no_bridge_loose, no_bridge_round, not_loose, partly_child, partly_seen, partly_starts, places, planted, planting_child,
+    planting_next, planting_root, planting_starts, real_nodes, seat_keeps, seat_same, seated
+from Rattle.rattle_ds.crate.proofs.DijkstraLaws use clones_of
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, same_or
+from Rattle.rattle_ds.specs.Ancestry use flat
+from Rattle.rattle_ds.specs.Bridges use Binds, Closing, Doubled, Doubling, JoinedWithout, Keeps, Loose, Partly, Planted, Planting, seat
+from Rattle.rattle_ds.specs.Graph use Net, leaving
+from Rattle.rattle_ds.specs.SpanningTree use Edges, Real
+from Rattle.rattle_ds.specs.UnionFind use Groups, joined, up
+from native.List use get_elem?, length-append, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- doubled
+
+pub bridges-doubled-loop-i-preserved {𝓁} : needs.bridges-doubled-loop-i-preserved-goal {𝓁}
+bridges-doubled-loop-i-preserved known =
+  let edges = known.args.edges.now in let e = known.element-edges.value in let i = known.loop-i.i in
+  let next : i + 1 ≡ known.i.result = sym known.i.is in
+  let list : known.borrow-push-2.new ≡ (known.loop-i.list ++ [ (e.0, e.1, i) ]) ++ [ (e.1, e.0, i) ] =
+    known.push-2.ensures.value ∙ ap (λ l. l ++ [ (e.1, e.0, i) ]) known.push.ensures.value in
+  (omega only (known.i.is, at_bound edges i known.element-edges.is),
+    subst (λ l. Doubling edges l known.i.result) (sym list)
+      (subst (Doubling edges ((known.loop-i.list ++ [ (e.0, e.1, i) ]) ++ [ (e.1, e.0, i) ])) next
+        (doubling_next edges known.loop-i.list i e known.loop-i.invariant.1 known.element-edges.is)))
+
+pub bridges-doubled-returns-clause-doubled {𝓁} : needs.bridges-doubled-returns-clause-doubled-goal {𝓁}
+bridges-doubled-returns-clause-doubled known =
+  let net = known.from_edges.result in let size = known.from_edges.ensures.size in
+  doubled known.args.edges.now known.loop-i.list net known.loop-i.i known.loop-i.invariant.1
+    (omega only (known.loop-i-test.is, known.len-2.ensures.value))
+    (λ u. known.from_edges.ensures.rows u ∙ ap (leaving known.args.len u) known.as_slice.ensures.value ∙ ap (λ n. leaving n u known.loop-i.list) (sym size))
+
+-- ---- Lists that a call changed
+
+carry : (P : List ℕ → List (Option ℕ) → List ℕ → List ℕ → Type 0) (o o' : List ℕ) (p p' : List (Option ℕ)) (u u' b b' : List ℕ)
+    → o' ≡ o → p' ≡ p → u' ≡ u → b' ≡ b → P o p u b → P o' p' u' b'
+carry P o o' p p' u u' b b' eo ep eu eb it =
+  subst (λ o. P o p' u' b') (sym eo) (subst (λ p. P o p u' b') (sym ep) (subst (λ u. P o p u b') (sym eu) (subst (P o p u) (sym eb) it)))
+
+is_there : (o : Option ℕ) (b : Bool) → b ≡ (elim o [ Some _ ↦ true | None ↦ false ]) → b ≡ true → (q : ℕ) × (o ≡ Some q)
+is_there None b is so = absurd (grind_qf only (is, so))
+is_there (Some q) b is so = (q, refl)
+
+is_blank : (o : Option ℕ) (b : Bool) → b ≡ (elim o [ Some _ ↦ true | None ↦ false ]) → b ≡ false → o ≡ None
+is_blank None b is un = refl
+is_blank (Some q) b is un = absurd (grind_qf only (is, un))
+
+-- ---- visit
+
+pub bridges-visit-loop-upto-init {𝓁} : needs.bridges-visit-loop-upto-init-goal {𝓁}
+bridges-visit-loop-upto-init known =
+  let net = known.args.graph.now in let r = known.requires in
+  (r.head, (omega, (refl, (r.planting, (partly_starts net known.args.edges.now known.args.order.old known.args.place.old known.args.up.old known.args.by.old known.args.head r.planting, (λ v p at. at))))))
+
+pub bridges-visit-loop-upto-preserved {𝓁} : needs.bridges-visit-loop-upto-preserved-goal {𝓁}
+bridges-visit-loop-upto-preserved known =
+  let net = known.args.graph.now in let edges = known.args.edges.now in let head = known.args.head in
+  let order = known.loop-upto.order in let place = known.loop-upto.place in let above = known.loop-upto.up in let by = known.loop-upto.by in
+  let upto = known.loop-upto.upto in let v = known.element-value.value in let arc = known.element-arcs.value in
+  let (lt, (long, (stays, (it, (part, keeps))))) = known.loop-upto.invariant in
+  let at_v : get_elem? order head ≡ Some v = stays ∙ ap (λ l. get_elem? l head) (sym known.deref.ensures.value) ∙ known.element-value.is in
+  let at = ap (λ r. get_elem? r upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let (q, there) = is_there known.element-place.value known.is_some.result known.is_some.ensures.value known.if-is_some.is in
+  let next : upto + 1 ≡ known.upto.result = sym known.upto.is in
+  (lt, (long, (stays, (it, (subst (Partly net order place above head) next
+    (partly_seen net edges known.requires.doubled order place above by head it v upto q arc lt at_v at (ap flat known.element-place.is ∙ there) part), keeps)))))
+
+pub bridges-visit-loop-upto-preserved-2 {𝓁} : needs.bridges-visit-loop-upto-preserved-2-goal {𝓁}
+bridges-visit-loop-upto-preserved-2 known =
+  let net = known.args.graph.now in let edges = known.args.edges.now in let head = known.args.head in
+  let order = known.loop-upto.order in let place = known.loop-upto.place in let above = known.loop-upto.up in let by = known.loop-upto.by in
+  let upto = known.loop-upto.upto in let v = known.element-value.value in let arc = known.element-arcs.value in
+  let (lt, (long, (stays, (it, (part, keeps))))) = known.loop-upto.invariant in
+  let at_v : get_elem? order head ≡ Some v = stays ∙ ap (λ l. get_elem? l head) (sym known.deref.ensures.value) ∙ known.element-value.is in
+  let at = ap (λ r. get_elem? r upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let blank = ap flat known.element-place.is ∙ is_blank known.element-place.value known.is_some.result known.is_some.ensures.value known.if-is_some.is in
+  let small = known.arcs-arcs.ensures.inside upto arc at in
+  let next : upto + 1 ≡ known.upto.result = sym known.upto.is in
+  let e = known.add.ensures in
+  let named = known.requires.doubled.real v arc.0 arc.1 (upto, at) in
+  let more = carry (λ o p u b. (head < length o) × ((length known.args.order.old ≤ length o)
+        × ((get_elem? o head ≡ get_elem? known.args.order.old head) × (Planting net edges o p u b head × (Partly net o p u head known.upto.result × Keeps known.args.place.old p)))))
+      (order ++ [ arc.0 ]) known.borrow-add-2.new (set place arc.0 (Some (length order))) known.borrow-add-3.new (above ++ [ head ]) known.borrow-add-4.new (by ++ [ arc.1 ]) known.borrow-add.new
+      e.order e.place e.up e.by in
+  more (omega only (lt, length-append order [ arc.0 ]), (omega only (long, length-append order [ arc.0 ]), (at_front order [ arc.0 ] head lt ∙ stays,
+    (planting_child net edges order place above by head it arc.0 small blank v arc.1 lt at_v (named_back edges arc.1 v arc.0 named),
+      (subst (Partly net (order ++ [ arc.0 ]) (set place arc.0 (Some (length order))) (above ++ [ head ]) head) next
+        (partly_child net edges order place above by head it arc.0 small blank v arc.1 upto lt at_v at part),
+       (λ w p seat_w. seat_keeps place arc.0 (length order) blank w p (keeps w p seat_w)))))))
+
+pub bridges-visit-returns-clause-planting {𝓁} : needs.bridges-visit-returns-clause-planting-goal {𝓁}
+bridges-visit-returns-clause-planting known =
+  let net = known.args.graph.now in let edges = known.args.edges.now in let head = known.args.head in let v = known.element-value.value in
+  let order = known.loop-upto.order in let place = known.loop-upto.place in let above = known.loop-upto.up in let by = known.loop-upto.by in
+  let (lt, (_, (stays, (it, (part, _))))) = known.loop-upto.invariant in
+  let at_v : get_elem? order head ≡ Some v = stays ∙ ap (λ l. get_elem? l head) (sym known.deref.ensures.value) ∙ known.element-value.is in
+  carry (λ o p u b. Planting net edges o p u b (suc head)) order known.args.order.new place known.args.place.new above known.args.up.new by known.args.by.new
+    known.end-order known.end-place known.end-up known.end-by
+    (planting_next net edges order place above by head it v known.loop-upto.upto lt at_v
+      (omega only (known.loop-upto-test.is, known.len.ensures.value, ap length known.arcs-arcs.ensures.value)) part)
+
+-- ---- sprout
+
+pub bridges-sprout-loop-head-init {𝓁} : needs.bridges-sprout-loop-head-init-goal {𝓁}
+bridges-sprout-loop-head-init known =
+  let net = known.args.graph.now in let edges = known.args.edges.now in let root = known.args.root in
+  let order = known.args.order.old in let place = known.args.place.old in let above = known.args.up.old in let by = known.args.by.old in
+  let r = known.requires in let e = known.add.ensures in let h : known.len-head.result ≡ length order = known.len-head.ensures.value in
+  let wide : root < length place = omega only (r.root, r.planting.wide) in
+  carry (λ o p u b. (known.len-head.result ≤ length o) × (Planting net edges o p u b known.len-head.result × (Keeps place p × ((q : ℕ) × (seat p root ≡ Some q)))))
+    (order ++ [ root ]) known.borrow-add-2.new (set place root (Some (length order))) known.borrow-add-3.new (above ++ [ length order ]) known.borrow-add-4.new (by ++ [ length edges ]) known.borrow-add.new
+    e.order e.place (e.up ∙ ap (λ n. above ++ [ n ]) h) (e.by ∙ ap (λ n. by ++ [ n ]) known.len.ensures.value)
+    (omega only (h, length-append order [ root ]),
+      (subst (Planting net edges (order ++ [ root ]) (set place root (Some (length order))) (above ++ [ length order ]) (by ++ [ length edges ])) (sym h)
+        (planting_root net edges order place above by (length order) r.planting root r.root r.blank refl),
+       (seat_keeps place root (length order) r.blank, (length order, seat_same place root (length order) wide))))
+
+pub bridges-sprout-loop-head-smaller {𝓁} : needs.bridges-sprout-loop-head-smaller-goal {𝓁}
+bridges-sprout-loop-head-smaller known =
+  let (_, (it, _)) = known.loop-head.invariant in
+  let few = places known.args.graph.now known.args.edges.now known.loop-head.order known.loop-head.place known.loop-head.up known.loop-head.by known.loop-head.head it in
+  omega only (few, known.head.is, known.loop-head-test.is, known.len-2.ensures.value)
+
+-- ---- plant
+
+pub bridges-plant-loop-root-init {𝓁} : needs.bridges-plant-loop-root-init-goal {𝓁}
+bridges-plant-loop-root-init known =
+  let net = known.args.graph.now in let edges = known.args.edges.now in let r = known.requires in
+  (omega, (carry (λ o p u b. Planting net edges o p u b (length o)) [] known.new-order.result known.args.place.old known.args.place.old [] known.args.up.old [] known.args.by.old
+    known.new-order.ensures.value refl r.up r.by (planting_starts net edges known.args.place.old r.blank), (λ v lt. absurd (omega only (lt)))))
+
+pub bridges-plant-loop-root-preserved {𝓁} : needs.bridges-plant-loop-root-preserved-goal {𝓁}
+bridges-plant-loop-root-preserved known =
+  let (_, (it, all)) = known.loop-root.invariant in let place = known.loop-root.place in
+  let (q, there) = is_there known.element-place.value known.is_some.result known.is_some.ensures.value known.if-is_some.is in
+  (omega only (known.root.is, known.loop-root-test.is, known.len.ensures.value), (it, (λ v lt. elim (same_or v known.loop-root.root) [
+      inr other ↦ all v (omega only (lt, other, known.root.is))
+    | inl is ↦ (q, ap (seat place) is ∙ ap flat known.element-place.is ∙ there)
+    ])))
+
+pub bridges-plant-loop-root-preserved-2 {𝓁} : needs.bridges-plant-loop-root-preserved-2-goal {𝓁}
+bridges-plant-loop-root-preserved-2 known =
+  let (_, (_, all)) = known.loop-root.invariant in let e = known.sprout.ensures in
+  (omega only (known.root.is, known.loop-root-test.is, known.len.ensures.value), (e.planting, (λ v lt. elim (same_or v known.loop-root.root) [
+      inr other ↦ let (q, at) = all v (omega only (lt, other, known.root.is)) in (q, e.keeps v q at)
+    | inl is ↦ let (q, at) = e.placed in (q, ap (seat known.borrow-sprout-3.new) is ∙ at)
+    ])))
+
+pub bridges-plant-returns {𝓁} : needs.bridges-plant-returns-goal {𝓁}
+bridges-plant-returns known =
+  let net = known.args.graph.now in let edges = known.args.edges.now in let (_, (it, all)) = known.loop-root.invariant in
+  let order = known.loop-root.order in
+  carry (λ o p u b. Planted net.size edges p u b) order order known.loop-root.place known.args.place.new known.loop-root.up known.args.up.new known.loop-root.by known.args.by.new
+    refl known.end-place known.end-up known.end-by
+    (planted net edges order known.loop-root.place known.loop-root.up known.loop-root.by (length order) it known.requires.doubled omega
+      (λ v lt. all v (omega only (lt, known.loop-root-test.is, known.len.ensures.value))))
+
+-- ---- ends
+
+pub bridges-ends-returns-then-to-len-clause-none {𝓁} : needs.bridges-ends-returns-then-to-len-clause-none-goal {𝓁}
+bridges-ends-returns-then-to-len-clause-none known _ p q binds =
+  let place = known.args.place.now in let mine = known.element-edges.value in
+  let (a, b, ((e, (at, ends)), (sa, sb))) = binds in
+  let small_a = seated place a p sa in let small_b = seated place b q sb in
+  let same : e ≡ mine = (let x = known.element-edges.is in grind_qf only (at, x)) in
+  let e0 = ap (λ (e : ℕ × ℕ × ℕ). e.0) same in let e1 = ap (λ (e : ℕ × ℕ × ℕ). e.1) same in
+  let both : (mine.0 < length place) × (mine.1 < length place) = elim ends [
+      inl x ↦ (omega only (x.0, e0, small_a), omega only (x.1, e1, small_b))
+    | inr x ↦ (omega only (x.0, e0, small_b), omega only (x.1, e1, small_a)) ] in
+  elim known.after-if-from-len-2.branch [
+    inl way ↦ omega only (way.if-from-len.is, known.len.ensures.value, both.0)
+  | inr way ↦ omega only (way.if-to-len.is, way.len-else-from-len.ensures.value, both.1)
+  ]
+
+-- ---- close
+
+pub bridges-close-returns-in-None {𝓁} : needs.bridges-close-returns-in-None-goal {𝓁}
+bridges-close-returns-in-None known =
+  let edges = known.args.edges.now in let place = known.args.place.now in let above = known.args.up.now in let by = known.args.by.now in
+  let (len, it) = known.requires.planted in
+  subst (λ s. Closing edges place above by s (suc known.args.i)) (sym known.end-sets)
+    (closing_skip len edges place above by it known.args.sets.old known.args.i known.requires.closing (λ p q binds _. known.ends.ensures.none known.in-None.is p q binds))
+
+pub bridges-close-returns-then-by-i {𝓁} : needs.bridges-close-returns-then-by-i-goal {𝓁}
+bridges-close-returns-then-by-i known =
+  let edges = known.args.edges.now in let place = known.args.place.now in let above = known.args.up.now in let by = known.args.by.now in let i = known.args.i in
+  let (len, it) = known.requires.planted in let p = known.in-Some.field-0.0 in let q = known.in-Some.field-0.1 in
+  let binds = known.ends.ensures.some (p, q) known.in-Some.is in
+  let at : get_elem? by (max p q) ≡ Some i = ap (get_elem? by) (sym known.greater.ensures.value) ∙ known.element-by.is ∙ ap Some known.if-by-i.is in
+  let less = not_loose len edges place above by it i p q binds at in
+  subst (λ s. Closing edges place above by s (suc i)) (sym known.end-sets)
+    (closing_skip len edges place above by it known.args.sets.old i known.requires.closing (λ _ _ _ free. let top = free (max p q) at in omega only (less, top)))
+
+pub bridges-close-loop-a-init {𝓁} : needs.bridges-close-loop-a-init-goal {𝓁}
+bridges-close-loop-a-init known =
+  let edges = known.args.edges.now in let place = known.args.place.now in let above = known.args.up.now in let by = known.args.by.now in let i = known.args.i in
+  let (len, it) = known.requires.planted in let p = known.in-Some.field-0.0 in let q = known.in-Some.field-0.1 in
+  let one = known.find-a.ensures in let two = known.find-b.ensures in
+  let same : (z : ℕ) → known.borrow-find-in-Some.new.root z ≡ known.args.sets.old.root z = λ z. two.same z ∙ one.same z in
+  (closing_same len edges place above by it known.args.sets.old known.borrow-find-in-Some.new i known.requires.closing (two.size ∙ one.size) same,
+    (one.value ∙ sym (same p), two.value ∙ sym (two.same q)))
+
+-- What one lift gives: all still holds, and the greater top has come down.
+lifted : (len : ℕ) (edges : Edges) (place : List (Option ℕ)) (above by : List ℕ) → Planted len edges place above by → (sets sets' : Groups) (i p q a b h m : ℕ)
+    → Closing edges place above by sets i → Binds place edges i p q → get_elem? by m ≡ Some h → m ≡ max p q → h ≢ i → a ≡ sets.root p → b ≡ sets.root q → b < a
+    → (sets'.size ≡ sets.size → ((z : ℕ) → sets'.root z ≡ joined (sets.root a) (sets.root (up above a)) (sets.root z))
+      → Closing edges place above by sets' i × ((sets'.root (up above a) ≡ sets'.root p) × ((b ≡ sets'.root q) × (sets'.root (up above a) < a)))) × (a < length above)
+lifted len edges place above by it sets sets' i p q a b h m c binds at top_is other is_a is_b less =
+  ((λ size roots.
+    let roots' : (z : ℕ) → sets'.root z ≡ joined (sets.root (sets.root p)) (sets.root (up above (sets.root p))) (sets.root z) =
+      λ z. subst (λ a. sets'.root z ≡ joined (sets.root a) (sets.root (up above a)) (sets.root z)) is_a (roots z) in
+    let all = closing_lift len edges place above by it sets i p q c binds free less' sets' size roots' in
+    let goes = greater_goes len edges place above by it sets i p q c binds free less' sets' size roots' in
+    let stays = lesser_stays len edges place above by it sets i p q c binds free less' sets' size roots' in
+    let up_goes = above_goes len edges place above by it sets i p q c binds free less' sets' size roots' in
+    let low = lower len edges place above by it sets i p q c binds free less' in
+    let here = ap (λ a. sets'.root (up above a)) is_a ∙ up_goes in
+    (all, (here ∙ sym goes, (is_b ∙ sym stays, omega only (here, low, is_a))))),
+   omega only (is_a, in_bounds len edges place above by it sets i p q c binds free less'))
+  where
+    free : Loose above by i
+    free = loose len edges place above by it i p q binds h (ap (get_elem? by) (sym top_is) ∙ at) other
+    less' : sets.root q < sets.root p
+    less' = omega only (is_a, is_b, less)
+
+max_turn : (p q : ℕ) → max p q ≡ max q p
+max_turn p q = omega
+
+pub bridges-close-lift-a-requires-clause-bound {𝓁} : needs.bridges-close-lift-a-requires-clause-bound-goal {𝓁}
+bridges-close-lift-a-requires-clause-bound known =
+  let (len, it) = known.requires.planted in let p = known.in-Some.field-0.0 in let q = known.in-Some.field-0.1 in let (c, (is_a, is_b)) = known.loop-a.invariant in
+  (lifted len known.args.edges.now known.args.place.now known.args.up.now known.args.by.now it known.loop-a.sets known.loop-a.sets known.args.i p q known.loop-a.a known.loop-a.b
+    known.element-by.value known.greater.result c (known.ends.ensures.some (p, q) known.in-Some.is) known.element-by.is known.greater.ensures.value known.if-by-i.is is_a is_b known.if-b-a.is).1
+
+pub bridges-close-lift-b-requires-clause-bound {𝓁} : needs.bridges-close-lift-b-requires-clause-bound-goal {𝓁}
+bridges-close-lift-b-requires-clause-bound known =
+  let (len, it) = known.requires.planted in let p = known.in-Some.field-0.0 in let q = known.in-Some.field-0.1 in let (c, (is_a, is_b)) = known.loop-a.invariant in
+  (lifted len known.args.edges.now known.args.place.now known.args.up.now known.args.by.now it known.loop-a.sets known.loop-a.sets known.args.i q p known.loop-a.b known.loop-a.a
+    known.element-by.value known.greater.result c (binds_back known.args.place.now known.args.edges.now known.args.i p q (known.ends.ensures.some (p, q) known.in-Some.is))
+    known.element-by.is (known.greater.ensures.value ∙ max_turn p q) known.if-by-i.is is_b is_a (let n = known.loop-a-test.is in omega only (known.if-b-a.is, n))).1
+
+pub bridges-close-loop-a-preserved {𝓁} : needs.bridges-close-loop-a-preserved-goal {𝓁}
+bridges-close-loop-a-preserved known =
+  let (len, it) = known.requires.planted in let p = known.in-Some.field-0.0 in let q = known.in-Some.field-0.1 in let (c, (is_a, is_b)) = known.loop-a.invariant in
+  let (all, (one, (two, _))) = (lifted len known.args.edges.now known.args.place.now known.args.up.now known.args.by.now it known.loop-a.sets known.borrow-lift.new known.args.i p q known.loop-a.a known.loop-a.b
+    known.element-by.value known.greater.result c (known.ends.ensures.some (p, q) known.in-Some.is) known.element-by.is known.greater.ensures.value known.if-by-i.is is_a is_b known.if-b-a.is).0
+    known.lift-a.ensures.size known.lift-a.ensures.roots in
+  (all, (known.lift-a.ensures.value ∙ one, two))
+
+pub bridges-close-loop-a-smaller {𝓁} : needs.bridges-close-loop-a-smaller-goal {𝓁}
+bridges-close-loop-a-smaller known =
+  let (len, it) = known.requires.planted in let p = known.in-Some.field-0.0 in let q = known.in-Some.field-0.1 in let (c, (is_a, is_b)) = known.loop-a.invariant in
+  let (_, (_, (_, low))) = (lifted len known.args.edges.now known.args.place.now known.args.up.now known.args.by.now it known.loop-a.sets known.borrow-lift.new known.args.i p q known.loop-a.a known.loop-a.b
+    known.element-by.value known.greater.result c (known.ends.ensures.some (p, q) known.in-Some.is) known.element-by.is known.greater.ensures.value known.if-by-i.is is_a is_b known.if-b-a.is).0
+    known.lift-a.ensures.size known.lift-a.ensures.roots in
+  omega only (low, known.lift-a.ensures.value)
+
+pub bridges-close-loop-a-preserved-2 {𝓁} : needs.bridges-close-loop-a-preserved-2-goal {𝓁}
+bridges-close-loop-a-preserved-2 known =
+  let (len, it) = known.requires.planted in let p = known.in-Some.field-0.0 in let q = known.in-Some.field-0.1 in let (c, (is_a, is_b)) = known.loop-a.invariant in
+  let (all, (one, (two, _))) = (lifted len known.args.edges.now known.args.place.now known.args.up.now known.args.by.now it known.loop-a.sets known.borrow-lift-in-Some.new known.args.i q p known.loop-a.b known.loop-a.a
+    known.element-by.value known.greater.result c (binds_back known.args.place.now known.args.edges.now known.args.i p q (known.ends.ensures.some (p, q) known.in-Some.is))
+    known.element-by.is (known.greater.ensures.value ∙ max_turn p q) known.if-by-i.is is_b is_a (let n = known.loop-a-test.is in omega only (known.if-b-a.is, n))).0
+    known.lift-b.ensures.size known.lift-b.ensures.roots in
+  (all, (two, known.lift-b.ensures.value ∙ one))
+
+pub bridges-close-loop-a-smaller-2 {𝓁} : needs.bridges-close-loop-a-smaller-2-goal {𝓁}
+bridges-close-loop-a-smaller-2 known =
+  let (len, it) = known.requires.planted in let p = known.in-Some.field-0.0 in let q = known.in-Some.field-0.1 in let (c, (is_a, is_b)) = known.loop-a.invariant in
+  let (_, (_, (_, low))) = (lifted len known.args.edges.now known.args.place.now known.args.up.now known.args.by.now it known.loop-a.sets known.borrow-lift-in-Some.new known.args.i q p known.loop-a.b known.loop-a.a
+    known.element-by.value known.greater.result c (binds_back known.args.place.now known.args.edges.now known.args.i p q (known.ends.ensures.some (p, q) known.in-Some.is))
+    known.element-by.is (known.greater.ensures.value ∙ max_turn p q) known.if-by-i.is is_b is_a (let n = known.loop-a-test.is in omega only (known.if-b-a.is, n))).0
+    known.lift-b.ensures.size known.lift-b.ensures.roots in
+  omega only (low, known.lift-b.ensures.value)
+
+pub bridges-close-returns {𝓁} : needs.bridges-close-returns-goal {𝓁}
+bridges-close-returns known =
+  let (len, it) = known.requires.planted in let p = known.in-Some.field-0.0 in let q = known.in-Some.field-0.1 in let (c, (is_a, is_b)) = known.loop-a.invariant in
+  let edges = known.args.edges.now in let place = known.args.place.now in let above = known.args.up.now in let by = known.args.by.now in
+  subst (λ s. Closing edges place above by s (suc known.args.i)) (sym known.end-sets)
+    (closing_next len edges place above by it known.loop-a.sets known.args.i p q c (known.ends.ensures.some (p, q) known.in-Some.is) (sym is_a ∙ known.loop-a-test.is ∙ is_b))
+
+-- ---- is_bridge
+
+pub bridges-is_bridge-returns-then-by-i-clause-no {𝓁} : needs.bridges-is_bridge-returns-then-by-i-clause-no-goal {𝓁}
+bridges-is_bridge-returns-then-by-i-clause-no known e len above _ at it c real =
+  let edges = known.args.edges.now in let place = known.args.place.now in let by = known.args.by.now in let i = known.args.i in
+  let p = known.in-Some.field-0.0 in let q = known.in-Some.field-0.1 in
+  let binds = known.ends.ensures.some (p, q) known.in-Some.is in
+  joined_nodes len edges place above by it i p q e at binds
+    (no_bridge_loose len edges place above by it known.args.sets.old c i p q binds known.element-by.value
+      (ap (get_elem? by) (sym known.greater-low.ensures.value) ∙ known.element-by.is) known.if-by-i.is)
+
+pub bridges-is_bridge-returns-clause-yes {𝓁} : needs.bridges-is_bridge-returns-clause-yes-goal {𝓁}
+bridges-is_bridge-returns-clause-yes known e len above so at it c =
+  let edges = known.args.edges.now in let place = known.args.place.now in let by = known.args.by.now in let i = known.args.i in let root = known.args.sets.old.root in
+  elim known.match-ends.branch [
+    inl way ↦ absurd (let f = way.value-is in grind_qf only (f, so))
+  | inr way ↦
+      let p = way.in-Some.field-0.0 in let q = way.in-Some.field-0.1 in
+      let binds = known.ends.ensures.some (p, q) way.in-Some.is in
+      let low = way.greater-low.ensures.value in
+      let at_low : get_elem? by (max p q) ≡ Some i = ap (get_elem? by) (sym low) ∙ way.element-by.is ∙ ap Some way.if-by-i.is in
+      let same : way.find.result ≡ way.greater-low.result = (let f = way.value-is in grind_qf only (f, so)) in
+      let top : root (max p q) ≡ max p q = ap root (sym low) ∙ sym way.find.ensures.value ∙ same ∙ low in
+      (real_nodes len edges place above by it i p q e at binds,
+        (λ joins. bridge len edges place above by it known.args.sets.old c i p q binds at_low top (joined_places len edges place above by it i p q e at binds joins)))
+  ]
+
+pub bridges-is_bridge-returns-clause-no {𝓁} : needs.bridges-is_bridge-returns-clause-no-goal {𝓁}
+bridges-is_bridge-returns-clause-no known e len above un at it c real =
+  let edges = known.args.edges.now in let place = known.args.place.now in let by = known.args.by.now in let i = known.args.i in let root = known.args.sets.old.root in
+  elim known.match-ends.branch [
+    inl way ↦ (let (p, q, binds) = binds_real len edges place above by it i e at real in absurd (known.ends.ensures.none way.in-None.is p q binds))
+  | inr way ↦
+      let p = way.in-Some.field-0.0 in let q = way.in-Some.field-0.1 in
+      let binds = known.ends.ensures.some (p, q) way.in-Some.is in
+      let low = way.greater-low.ensures.value in
+      let at_low : get_elem? by (max p q) ≡ Some i = ap (get_elem? by) (sym low) ∙ way.element-by.is ∙ ap Some way.if-by-i.is in
+      let differ : way.find.result ≢ way.greater-low.result = (λ e. let f = way.value-is in grind_qf only (f, un, e)) in
+      joined_nodes len edges place above by it i p q e at binds
+        (no_bridge_round len edges place above by it known.args.sets.old c i p q binds at_low (λ e. differ (way.find.ensures.value ∙ ap root low ∙ e ∙ sym low)))
+  ]
+
+-- ---- bridges
+
+pub bridges-unplaced-returns {𝓁} : needs.bridges-unplaced-returns-goal {𝓁}
+bridges-unplaced-returns known = clones_of None (λ c it. elim it [ inl e ↦ e | inr is ↦ is.0.0 ]) known.args.count known.vec!from_elem.result known.vec!from_elem.ensures.elements
+
+pub bridges-bridges-loop-at-preserved {𝓁} : needs.bridges-bridges-loop-at-preserved-goal {𝓁}
+bridges-bridges-loop-at-preserved known =
+  let edges = known.args.edges.now in let len = known.args.len in let i = known.loop-at.at in
+  let place = known.borrow-as_mut_slice.new in let above = known.borrow-plant.new in let by = known.borrow-plant-2.new in
+  let (le, (long, (c, (was_yes, was_no)))) = known.loop-at.invariant in let (_, (it, _)) = known.loop-i.invariant in
+  let verdict = known.is_bridge-verdict.result in let e = known.is_bridge-verdict.ensures in
+  let sp = known.as_slice-4.ensures.value in let sb = known.as_slice-5.ensures.value in
+  let it' : Planted len edges known.as_slice-4.result.now above known.as_slice-5.result.now =
+    subst (λ p. Planted len edges p above known.as_slice-5.result.now) (sym sp) (subst (Planted len edges place above) (sym sb) it) in
+  let c' : Closing edges known.as_slice-4.result.now above known.as_slice-5.result.now known.loop-at.sets (length edges) =
+    subst (λ p. Closing edges p above known.as_slice-5.result.now known.loop-at.sets (length edges)) (sym sp)
+      (subst (λ b. Closing edges place above b known.loop-at.sets (length edges)) (sym sb) c) in
+  let split = λ (k : ℕ) (b : Bool) (at : get_elem? known.borrow-push.new k ≡ Some b).
+    at_pushed known.loop-at.result verdict k b (ap (λ l. get_elem? l k) (sym known.push.ensures.value) ∙ at) in
+  (omega only (known.at.is, known.loop-at-test.is, known.len-4.ensures.value),
+   (ap length known.push.ensures.value ∙ (let f : length (known.loop-at.result ++ [ verdict ]) ≡ known.at.result = omega only (length-append known.loop-at.result [ verdict ], long, known.at.is) in f),
+   (closing_same len edges place above by it known.loop-at.sets known.borrow-is_bridge.new (length edges) c e.size e.same,
+   ((λ k x at at_x. elim (split k true at) [
+        inl old ↦ was_yes k x old.1 at_x
+      | inr new ↦ let k_is : k ≡ i = new.0 ∙ long in
+          subst (λ k. Real len x × (¬ (JoinedWithout len edges k x.0 x.1))) (sym k_is) (e.yes x len above (sym new.1) (ap (get_elem? edges) (sym k_is) ∙ at_x) it' c')
+      ]),
+    (λ k x at at_x real. elim (split k false at) [
+        inl old ↦ was_no k x old.1 at_x real
+      | inr new ↦ let k_is : k ≡ i = new.0 ∙ long in
+          subst (λ k. JoinedWithout len edges k x.0 x.1) (sym k_is) (e.no x len above (sym new.1) (ap (get_elem? edges) (sym k_is) ∙ at_x) it' c' real)
+      ])))))

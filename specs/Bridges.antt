@@ -1,0 +1,93 @@
+-- Edges without which a graph falls apart. An edge is `(from, to, weight)`, and has no direction here.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use List, None, Option, Some, length, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Ancestry use flat
+from Rattle.rattle_ds.specs.Graph use Joins, Net, Tied
+from Rattle.rattle_ds.specs.SpanningTree use Edges, Ends, Real
+from Rattle.rattle_ds.specs.UnionFind use Down, Groups, climb, root_of, up
+from native.List use get_elem?
+
+-- Some edge, other than number `i`, has the ends `a` and `b`.
+abbrev pub OtherTie : (len : ℕ) → Edges → (i : ℕ) → (a b : ℕ) → Type 0
+OtherTie len edges i a b = (k : ℕ) × ((k ≢ i) × ((e : ℕ × ℕ × ℕ) × ((get_elem? edges k ≡ Some e) × (Real len e × Ends e a b))))
+
+-- The edges join `a` and `b` even without number `i`.
+abbrev pub JoinedWithout : (len : ℕ) → Edges → (i : ℕ) → (a b : ℕ) → Type 0
+JoinedWithout len edges i = Tied (OtherTie len edges i)
+
+-- ---- A forest over the graph's nodes. Each node has a place in it, and places come after the places above them.
+-- For each place, `up` has the place above it, or itself if it is a root, and `by` the edge that joins the two.
+
+abbrev pub seat : (place : List (Option ℕ)) → (node : ℕ) → Option ℕ
+seat place node = flat (get_elem? place node)
+
+-- Edge number `k` has the ends `a` and `b`.
+abbrev pub Named : Edges → (k a b : ℕ) → Type 0
+Named edges k a b = (e : ℕ × ℕ × ℕ) × ((get_elem? edges k ≡ Some e) × Ends e a b)
+
+-- Edge number `k` joins the places `p` and `q`.
+abbrev pub Binds : (place : List (Option ℕ)) → Edges → (k p q : ℕ) → Type 0
+Binds place edges k p q = (a b : ℕ) × (Named edges k a b × ((seat place a ≡ Some p) × (seat place b ≡ Some q)))
+
+abbrev pub OtherBinds : (place : List (Option ℕ)) → Edges → (i p q : ℕ) → Type 0
+OtherBinds place edges i p q = (k : ℕ) × ((k ≢ i) × Binds place edges k p q)
+
+abbrev pub Hangs : (place : List (Option ℕ)) → Edges → (above by : List ℕ) → ℕ → Type 0
+Hangs place edges above by p = ((up above p ≡ p) × (get_elem? by p ≡ Some (length edges)))
+  ⊎ ((up above p < p) × ((k : ℕ) × ((get_elem? by p ≡ Some k) × Binds place edges k p (up above p))))
+
+-- An arc for each edge in both directions, with the edge's number for its weight.
+pub record Doubled (edges : Edges) (net : Net) : Type 0 where
+  pub real : (a b k : ℕ) → Joins net a b k → Named edges k a b
+  pub there : (k a b : ℕ) → Named edges k a b → a < net.size → b < net.size → Joins net a b k
+
+-- The arcs in the making, once the edges below `i` are in.
+pub record Doubling (edges : Edges) (list : Edges) (i : ℕ) : Type 0 where
+  pub real : (j : ℕ) (x : ℕ × ℕ × ℕ) → get_elem? list j ≡ Some x → Named edges x.2 x.0 x.1
+  pub there : (k a b : ℕ) → k < i → Named edges k a b → (j : ℕ) × (get_elem? list j ≡ Some (a, b, k))
+
+-- `node` has a place in the tree of place `p`.
+abbrev pub Beside : (place : List (Option ℕ)) → (above : List ℕ) → (node p : ℕ) → Type 0
+Beside place above node p = (q : ℕ) × ((seat place node ≡ Some q) × (root_of above q ≡ root_of above p))
+
+-- The forest in the making. `order` has the node of each place, and the arcs of those before `head` have been followed.
+pub record Planting (net : Net) (edges : Edges) (order : List ℕ) (place : List (Option ℕ)) (above by : List ℕ) (head : ℕ) : Type 0 where
+  pub long_up : length above ≡ length order
+  pub long_by : length by ≡ length order
+  pub wide : length place ≡ net.size
+  pub down : Down above
+  pub back : (v p : ℕ) → seat place v ≡ Some p → get_elem? order p ≡ Some v
+  pub there : (p v : ℕ) → get_elem? order p ≡ Some v → seat place v ≡ Some p
+  pub tree : (p : ℕ) → p < length order → Hangs place edges above by p
+  pub done : (p v i : ℕ) (arc : ℕ × ℕ) → p < head → get_elem? order p ≡ Some v → get_elem? (net.row v) i ≡ Some arc → Beside place above arc.0 p
+  pub queue : (p q : ℕ) → head ≤ p → p < length order → head ≤ q → q < length order → root_of above p ≡ root_of above q
+
+-- The first `upto` arcs of the node at `head` have been followed.
+abbrev pub Partly : Net → (order : List ℕ) → (place : List (Option ℕ)) → (above : List ℕ) → (head upto : ℕ) → Type 0
+Partly net order place above head upto = (v i : ℕ) (arc : ℕ × ℕ) → get_elem? order head ≡ Some v → i < upto
+  → get_elem? (net.row v) i ≡ Some arc → Beside place above arc.0 head
+
+-- What was placed stays.
+abbrev pub Keeps : (old new : List (Option ℕ)) → Type 0
+Keeps old new = (v p : ℕ) → seat old v ≡ Some p → seat new v ≡ Some p
+
+pub record Planted (len : ℕ) (edges : Edges) (place : List (Option ℕ)) (above by : List ℕ) : Type 0 where
+  pub long_by : length by ≡ length above
+  pub down : Down above
+  pub tree : (p : ℕ) → p < length above → Hangs place edges above by p
+  pub same : (k p q : ℕ) → Binds place edges k p q → root_of above p ≡ root_of above q
+  pub inside : (v p : ℕ) → seat place v ≡ Some p → (p < length above) × (v < len)
+  pub one : (v w p : ℕ) → seat place v ≡ Some p → seat place w ≡ Some p → v ≡ w
+  pub every : (v : ℕ) → v < len → (p : ℕ) × (seat place v ≡ Some p)
+
+-- Edge number `k` isn't in the forest.
+abbrev pub Loose : (above by : List ℕ) → ℕ → Type 0
+Loose above by k = (z : ℕ) → get_elem? by z ≡ Some k → up above z ≡ z
+
+-- Groups of places. Each is named by its top, and every other place in it hangs in a round of edges.
+pub record Closing (edges : Edges) (place : List (Option ℕ)) (above by : List ℕ) (sets : Groups) (i : ℕ) : Type 0 where
+  pub size : sets.size ≡ length above
+  pub tops : (x : ℕ) → sets.root (sets.root x) ≡ sets.root x
+  pub chained : (x : ℕ) → (j : ℕ) × ((climb above j x ≡ sets.root x) × ((t : ℕ) → t < j → sets.root (climb above t x) ≢ climb above t x))
+  pub sound : (x k : ℕ) → x < length above → get_elem? by x ≡ Some k → up above x < x → sets.root x ≢ x → Tied (OtherBinds place edges k) x (up above x)
+  pub closed : (k p q : ℕ) → k < i → Binds place edges k p q → Loose above by k → sets.root p ≡ sets.root q

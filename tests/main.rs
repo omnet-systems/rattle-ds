@@ -11,6 +11,7 @@ mod binomial;
 mod bipartite;
 mod bit_set;
 mod bloom_filter;
+mod bridges;
 mod coin_change;
 mod components;
 mod count_min;
@@ -95,6 +96,7 @@ fn main() {
     support::run("bipartite", &only, bipartite::test);
     support::run("bit_set", &only, bit_set::test);
     support::run("bloom_filter", &only, bloom_filter::test);
+    support::run("bridges", &only, bridges::test);
     support::run("coin_change", &only, coin_change::test);
     support::run("components", &only, components::test);
     support::run("count_min", &only, count_min::test);
