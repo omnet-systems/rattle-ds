@@ -1,6 +1,6 @@
 # Catalog
 
-51 modules with 237 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+52 modules with 238 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -51,6 +51,7 @@
 | [`graph`](src/graph.rt) | Compact directed graphs with weights, for the graph algorithms in this library. | `from_edges`, `len`, `arc_count`, `arcs` |
 | [`bfs`](src/bfs.rt) | Breadth-first search: what can be reached in a graph, and the fewest steps to get there. | `steps_from`, `shortest_path`, `reaches` |
 | [`components`](src/components.rt) | The connected parts of a graph, whatever way its arcs point. | `components` |
+| [`bipartite`](src/bipartite.rt) | Splits a graph's nodes into two sides, so that every arc leads from one side to the other. | `two_sides` |
 | [`topological_sort`](src/topological_sort.rt) | An order of a graph's nodes in which every arc leads forward, by taking away nodes that no arc leads to. | `topological_sort`, `has_cycle` |
 | [`dijkstra`](src/dijkstra.rt) | Shortest paths by weight, from one node to every other, by Dijkstra's algorithm. | `distances`, `shortest_path` |
 | [`union_find`](src/union_find.rt) | Disjoint sets of the numbers `0..n`, which can be joined but not split. | `new`, `len`, `find`, `union`, `same` |

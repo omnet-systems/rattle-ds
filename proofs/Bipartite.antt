@@ -1,0 +1,143 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Bipartite ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use [], ◌∷◌, List, Some, false, inl, inr, length, ltb, refl, ℕ, ◌%◌, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.rattle_ds.crate.proofs.BipartiteLaws use
+    chosen_next, chosen_starts, clash, facing_next, facing_same, facing_starts, facing_turn, first_keeps, first_meets, first_paired,
+    next_keeps, next_meets, next_paired, sided
+from Rattle.rattle_ds.crate.proofs.GraphPaths use at_copies, next_up
+from RattleLanguage.Target use address_space
+from Rattle.rattle_ds.specs.Bipartite use Chosen, Facing, Meets, Paired
+from Rattle.rattle_ds.specs.Graph use Net, Touches
+from native.List use get_elem?, length-replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- meet
+
+pub bipartite-meet-returns-then-mate-len-clause-paired {𝓁} : needs.bipartite-meet-returns-then-mate-len-clause-paired-goal {𝓁}
+bipartite-meet-returns-then-mate-len-clause-paired known =
+  subst (λ s. Paired known.args.graph.now s known.args.mates.new) (sym known.end-sets)
+    (subst (Paired known.args.graph.now known.args.sets.old) (sym known.end-mates)
+      (first_paired known.args.graph.now known.args.sets.old known.args.mates.old known.args.u known.args.v known.requires.paired
+        known.requires.here known.requires.there known.requires.touches))
+
+pub bipartite-meet-returns-then-mate-len-clause-meets {𝓁} : needs.bipartite-meet-returns-then-mate-len-clause-meets-goal {𝓁}
+bipartite-meet-returns-then-mate-len-clause-meets known =
+  subst (λ s. Meets s known.args.mates.new known.args.u known.args.v) (sym known.end-sets)
+    (subst (λ m. Meets known.args.sets.old m known.args.u known.args.v) (sym known.end-mates)
+      (first_meets known.args.graph.now known.args.sets.old known.args.mates.old known.args.u known.args.v known.requires.paired
+        known.requires.here known.requires.there))
+
+pub bipartite-meet-returns-then-mate-len-clause-keeps {𝓁} : needs.bipartite-meet-returns-then-mate-len-clause-keeps-goal {𝓁}
+bipartite-meet-returns-then-mate-len-clause-keeps known a b met =
+  subst (λ s. Meets s known.args.mates.new a b) (sym known.end-sets)
+    (subst (λ m. Meets known.args.sets.old m a b) (sym known.end-mates)
+      (first_keeps known.args.graph.now known.args.sets.old known.args.mates.old known.args.u known.args.v known.requires.paired
+        known.requires.here known.requires.there (known.element-mates.is ∙ ap Some omega) a b met))
+
+pub bipartite-meet-returns-clause-paired {𝓁} : needs.bipartite-meet-returns-clause-paired-goal {𝓁}
+bipartite-meet-returns-clause-paired known =
+  let net = known.args.graph.now in let it = known.requires.paired in let m = known.element-mates.value in
+  let small : m < net.size = omega (it.most known.args.u m known.element-mates.is, it.wide, known.if-mate-len.is) in
+  let v_small = known.requires.there in
+  subst (Paired net known.args.sets.new) (sym known.end-mates)
+    (next_paired net known.args.sets.old known.args.mates.old known.args.u known.args.v it known.requires.here v_small known.args.sets.new m known.element-mates.is
+      (omega (small, it.wide)) known.union.ensures.size (known.union.ensures.joins (omega (small, it.long)) (omega (v_small, it.long))) known.requires.touches)
+
+pub bipartite-meet-returns-clause-meets {𝓁} : needs.bipartite-meet-returns-clause-meets-goal {𝓁}
+bipartite-meet-returns-clause-meets known =
+  let net = known.args.graph.now in let it = known.requires.paired in let m = known.element-mates.value in
+  let small : m < net.size = omega (it.most known.args.u m known.element-mates.is, it.wide, known.if-mate-len.is) in
+  let v_small = known.requires.there in
+  subst (λ l. Meets known.args.sets.new l known.args.u known.args.v) (sym known.end-mates)
+    (next_meets net known.args.sets.old known.args.mates.old known.args.u known.args.v it known.requires.here v_small known.args.sets.new m known.element-mates.is
+      (omega (small, it.wide)) known.union.ensures.size (known.union.ensures.joins (omega (small, it.long)) (omega (v_small, it.long))))
+
+pub bipartite-meet-returns-clause-keeps {𝓁} : needs.bipartite-meet-returns-clause-keeps-goal {𝓁}
+bipartite-meet-returns-clause-keeps known a b met =
+  let net = known.args.graph.now in let it = known.requires.paired in let m = known.element-mates.value in
+  let small : m < net.size = omega (it.most known.args.u m known.element-mates.is, it.wide, known.if-mate-len.is) in
+  let v_small = known.requires.there in
+  subst (λ l. Meets known.args.sets.new l a b) (sym known.end-mates)
+    (next_keeps net known.args.sets.old known.args.mates.old known.args.u known.args.v it known.requires.here v_small known.args.sets.new m known.element-mates.is
+      (omega (small, it.wide)) known.union.ensures.size (known.union.ensures.joins (omega (small, it.long)) (omega (v_small, it.long))) a b met)
+
+-- ---- face
+
+pub bipartite-face-meet-requires-clause-touches {𝓁} : needs.bipartite-face-meet-requires-clause-touches-goal {𝓁}
+bipartite-face-meet-requires-clause-touches known = (known.element-arcs.value.1,
+  inl (known.loop-upto.upto, ap (λ r. get_elem? r known.loop-upto.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is))
+
+pub bipartite-face-meet-2-requires-clause-touches {𝓁} : needs.bipartite-face-meet-2-requires-clause-touches-goal {𝓁}
+bipartite-face-meet-2-requires-clause-touches known = (known.element-arcs.value.1,
+  inr (known.loop-upto.upto, ap (λ r. get_elem? r known.loop-upto.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is))
+
+pub bipartite-face-loop-upto-preserved {𝓁} : needs.bipartite-face-loop-upto-preserved-goal {𝓁}
+bipartite-face-loop-upto-preserved known =
+  let net = known.args.graph.now in let u = known.args.u in let upto = known.loop-upto.upto in let arc = known.element-arcs.value in
+  let at = ap (λ r. get_elem? r upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let next : upto + 1 ≡ known.upto.result = omega in
+  let again = known.meet-2.ensures.keeps in
+  subst (Facing net known.borrow-meet-4.new known.borrow-meet-3.new u) next
+    (facing_next net known.loop-upto.sets known.borrow-meet-4.new known.loop-upto.mates known.borrow-meet-3.new u upto arc known.loop-upto.invariant at
+      known.meet-2.ensures.paired (λ a b met. again a b (known.meet.ensures.keeps a b met))
+      (again u arc.0 known.meet.ensures.meets) known.meet-2.ensures.meets)
+
+pub bipartite-face-returns {𝓁} : needs.bipartite-face-returns-goal {𝓁}
+bipartite-face-returns known =
+  let net = known.args.graph.now in
+  subst (λ s. Facing net s known.args.mates.new (known.args.u + 1) 0) (sym known.end-sets)
+    (subst (λ m. Facing net known.loop-upto.sets m (known.args.u + 1) 0) (sym known.end-mates)
+      (facing_turn net known.loop-upto.sets known.loop-upto.mates known.args.u known.loop-upto.upto known.loop-upto.invariant
+        (omega (known.loop-upto-test.is, ap length known.arcs-arcs.ensures.value, known.len-2.ensures.value))))
+
+-- ---- two_sides
+
+pub bipartite-two_sides-loop-u-init {𝓁} : needs.bipartite-two_sides-loop-u-init-goal {𝓁}
+bipartite-two_sides-loop-u-init known =
+  let size = known.len-size.ensures.value in let filled = known.filled-mates.ensures.value in
+  facing_starts known.args.graph.now known.new-sets.result known.filled-mates.result (known.new-sets.ensures.size ∙ size)
+    (ap length filled ∙ length-replicate known.len-size.result known.len-size.result ∙ size) known.new-sets.ensures.alone
+    (λ u m at. at_copies known.len-size.result known.len-size.result u m (ap (λ l. get_elem? l u) (sym filled) ∙ at) ∙ size)
+
+pub bipartite-two_sides-loop-u-2-preserved {𝓁} : needs.bipartite-two_sides-loop-u-2-preserved-goal {𝓁}
+bipartite-two_sides-loop-u-2-preserved known =
+  let u = known.loop-u-2.u in let mates = known.loop-u.mates in
+  let (it, chosen) = known.loop-u-2.invariant in let m = known.element-value.value in
+  let at : get_elem? mates u ≡ Some m = ap (λ l. get_elem? l u) (sym known.deref-mate.ensures.value) ∙ known.element-value.is in
+  let next = next_up {t = address_space known.target} u known.len-size.result known.loop-u-2-test.is omega in
+  let u_is : u + 1 ≡ (u + 1) % address_space known.target = omega only (next) in
+  let none : m ≡ length mates = omega (known.if-mate-size.is, known.len-size.ensures.value, it.paired.wide) in
+  (it, subst (λ l. Chosen known.loop-u-2.sets mates l ((u + 1) % address_space known.target)) (sym known.push.ensures.value)
+    (subst (Chosen known.loop-u-2.sets mates (known.loop-u-2.sides ++ [ false ])) (u_is)
+      (chosen_next known.loop-u-2.sets known.loop-u-2.sets mates known.loop-u-2.sides u false chosen (λ z. refl)
+        (λ n found small. absurd (let e : n ≡ m = grind_qf only (found, at) in omega only (e, none, small))))))
+
+pub bipartite-two_sides-loop-u-2-preserved-2 {𝓁} : needs.bipartite-two_sides-loop-u-2-preserved-2-goal {𝓁}
+bipartite-two_sides-loop-u-2-preserved-2 known =
+  let net = known.args.graph.now in let u = known.loop-u-2.u in let mates = known.loop-u.mates in
+  let (it, chosen) = known.loop-u-2.invariant in let m = known.element-value.value in
+  let at : get_elem? mates u ≡ Some m = ap (λ l. get_elem? l u) (sym known.deref-mate.ensures.value) ∙ known.element-value.is in
+  let one = known.find-here.ensures.same in let two = known.find-there.ensures.same in
+  let same : (z : ℕ) → known.borrow-find-2.new.root z ≡ known.loop-u-2.sets.root z = λ z. two z ∙ one z in
+  let next = next_up {t = address_space known.target} u known.len-size.result known.loop-u-2-test.is omega in
+  let u_is : u + 1 ≡ (u + 1) % address_space known.target = omega only (next) in
+  let here = known.find-here.ensures.value in let there = known.find-there.ensures.value ∙ one m in
+  let differs : known.find-here.result ≢ known.find-there.result = (λ e. omega (known.if-here-there.is, e)) in
+  (facing_same net known.loop-u-2.sets known.borrow-find-2.new mates net.size it (known.find-there.ensures.size ∙ known.find-here.ensures.size) same,
+    subst (λ l. Chosen known.borrow-find-2.new mates l ((u + 1) % address_space known.target)) (sym known.push-2.ensures.value)
+      (subst (Chosen known.borrow-find-2.new mates (known.loop-u-2.sides ++ [ ltb known.find-here.result known.find-there.result ])) (u_is)
+        (chosen_next known.loop-u-2.sets known.borrow-find-2.new mates known.loop-u-2.sides u (ltb known.find-here.result known.find-there.result) chosen same
+          (λ n found small. let e : n ≡ m = grind_qf only (found, at) in
+            (ap (ltb known.find-here.result) there ∙ ap (λ x. ltb x (known.loop-u-2.sets.root m)) here ∙ ap (λ x. ltb (known.loop-u-2.sets.root u) (known.loop-u-2.sets.root x)) (sym e),
+              (λ s. differs (here ∙ s ∙ ap known.loop-u-2.sets.root e ∙ sym there)))))))
+
+pub bipartite-two_sides-returns-then-here-there-clause-none {𝓁} : needs.bipartite-two_sides-returns-then-here-there-clause-none-goal {𝓁}
+bipartite-two_sides-returns-then-here-there-clause-none known none =
+  let (it, _) = known.loop-u-2.invariant in let m = known.element-value.value in let u = known.loop-u-2.u in
+  let at : get_elem? known.loop-u.mates u ≡ Some m = ap (λ l. get_elem? l u) (sym known.deref-mate.ensures.value) ∙ known.element-value.is in
+  let here = known.find-here.ensures.value in let there = known.find-there.ensures.value ∙ known.find-here.ensures.same m in
+  clash known.args.graph.now known.loop-u-2.sets known.loop-u.mates u m it.paired at
+    (omega (it.paired.most u m at, known.if-mate-size.is, known.len-size.ensures.value))
+    (sym here ∙ known.if-here-there.is ∙ there)

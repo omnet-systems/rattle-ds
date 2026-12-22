@@ -2,6 +2,7 @@
 mod support;
 mod bfs;
 mod binomial;
+mod bipartite;
 mod bit_set;
 mod coin_change;
 mod components;
@@ -54,6 +55,7 @@ fn main() {
     let only = std::env::args().nth(1);
     support::run("bfs", &only, bfs::test);
     support::run("binomial", &only, binomial::test);
+    support::run("bipartite", &only, bipartite::test);
     support::run("bit_set", &only, bit_set::test);
     support::run("coin_change", &only, coin_change::test);
     support::run("components", &only, components::test);

@@ -1,0 +1,88 @@
+//! Splits a graph's nodes into two sides, so that every arc leads from one side to the other.
+//!
+//! ```text
+//! let graph = Graph::from_edges(4, &[(0, 1, 1), (2, 1, 1), (2, 3, 1)]);
+//! two_sides(&graph)              // Some([true, false, true, false])
+//! ```
+//!
+//! The way an arc points plays no part. It takes time close to proportional to the graph's nodes and arcs,
+//! as `UnionFind` does.
+
+use crate::graph::Graph;
+use crate::union_find::UnionFind;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Bipartite use Facing, Meets, OddRound, Paired, Sided };
+ghost { from Rattle.rattle_ds.specs.Graph use Touches };
+ghost { from native.List use replicate };
+
+/// The side of each node, so that no arc joins two nodes of one side. Proved: `None` means that some path leads
+/// from a node back to itself in an odd number of steps, taking arcs in either direction, so no such sides exist.
+pub fn two_sides(graph: &Graph) -> Option<Vec<bool>>
+    ensures sides { (sides : List Bool) → result ≡ Some sides → Sided graph.now sides }
+    ensures none { result ≡ None → OddRound graph.now }
+{
+    let size = graph.len();
+    let mut sets = UnionFind::new(size);
+    let mut mates = filled(size, size);
+    for u in 0..size {
+        face(graph, u, &mut sets, mates.as_mut_slice());
+    }
+    let mut sides = Vec::with_capacity(size);
+    for u in 0..size {
+        let mate = mates[u];
+        if mate == size {
+            sides.push(false);
+            continue;
+        }
+        let here = sets.find(u);
+        let there = sets.find(mate);
+        if here == there {
+            return None;
+        }
+        sides.push(here < there);
+    }
+    Some(sides)
+}
+
+/// `count` times `value`.
+fn filled(count: usize, value: usize) -> Vec<usize>
+    ensures { result ≡ replicate count value }
+{
+    vec![value; count]
+}
+
+/// Puts the ends of each arc of `u` on different sides.
+fn face(graph: &Graph, u: usize, sets: &mut UnionFind, mates: &mut [usize])
+    requires node { u < graph.now.size }
+    requires facing { Facing graph.now sets.old mates.old u 0 }
+    ensures { Facing graph.now sets.new mates.new (u + 1) 0 }
+{
+    let _ = graph.len();
+    let arcs = graph.arcs(u);
+    let mut upto = 0;
+    while upto < arcs.len() {
+        let v = arcs[upto].0;
+        meet(graph, u, v, sets, mates);
+        meet(graph, v, u, sets, mates);
+        upto += 1;
+    }
+}
+
+/// All that `u` meets is on one side. `mates` has the first of it.
+fn meet(graph: &Graph, u: usize, v: usize, sets: &mut UnionFind, mates: &mut [usize])
+    requires here { u < graph.now.size }
+    requires there { v < graph.now.size }
+    requires touches { Touches graph.now u v }
+    requires paired { Paired graph.now sets.old mates.old }
+    ensures paired { Paired graph.now sets.new mates.new }
+    ensures meets { Meets sets.new mates.new u v }
+    ensures keeps { (a b : ℕ) → Meets sets.old mates.old a b → Meets sets.new mates.new a b }
+{
+    let mate = mates[u];
+    if mate == mates.len() {
+        mates[u] = v;
+        return;
+    }
+    sets.union(mate, v);
+}

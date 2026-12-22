@@ -1,0 +1,176 @@
+-- Putting a graph's nodes on two sides.
+from RattleGenerated.Prelude use Bool, List, Some, [], false, inl, inr, length, ltb, refl, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, same_or_not
+from Rattle.rattle_ds.crate.proofs.ChainLaws use joined_ends, joined_sound, tied_back, tied_on, tied_same, tied_step
+from Rattle.rattle_ds.crate.proofs.ComponentsLaws use turned
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed
+from Rattle.rattle_ds.specs.Bipartite use Chosen, Facing, Meets, OddRound, Paired, Sided, Twice
+from Rattle.rattle_ds.specs.Graph use Chain, Closed, Joins, Net, Tied, Touches
+from Rattle.rattle_ds.specs.UnionFind use Groups, joined
+from native.List use get_elem?, length-append, length-set, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ (net : Net) where
+  -- An even chain and one more step make a round.
+  round : (a : ℕ) (p : List ℕ) (b v : ℕ) → Chain (Twice net) a p b → Touches net b v
+      → (path : List ℕ) × (half : ℕ) × (length path ≡ 2 * half + 1) × Chain (Touches net) a path v
+  round a [] b v is last = ([ v ], 0, refl, (subst (λ x. Touches net x v) (sym is) last, refl))
+  round a (x ∷ rest) b v (step, more) last =
+    let (m, one, two) = step in
+    let (path, half, odd, chain) = round x rest b v more last in
+    (m ∷ x ∷ path, half + 1, omega (odd), (one, (two, chain)))
+
+  pub odd_round : (u v : ℕ) → Tied (Twice net) u v → Touches net v u → OddRound net
+  odd_round u v (p, chain) last = let (path, half, odd, whole) = round u p v u chain last in (u, path, half, odd, whole)
+
+  twice_back : (a b : ℕ) → Twice net a b → Twice net b a
+  twice_back a b (m, one, two) = (m, turned net m b two, turned net a m one)
+
+  pub paired_same : (sets sets' : Groups) (mates : List ℕ) → Paired net sets mates → sets'.size ≡ sets.size
+      → ((z : ℕ) → sets'.root z ≡ sets.root z) → Paired net sets' mates
+  paired_same sets sets' mates it size is = record {
+    long = size ∙ it.long; wide = it.wide; mate = it.mate; most = it.most;
+    sound = λ x. subst (Tied (Twice net) x) (sym (is x)) (it.sound x);
+  }
+
+  pub meets_same : (sets sets' : Groups) (mates : List ℕ) → ((z : ℕ) → sets'.root z ≡ sets.root z)
+      → (a b : ℕ) → Meets sets mates a b → Meets sets' mates a b
+  meets_same sets sets' mates is a b (m, at, small, same) = (m, at, small, is m ∙ same ∙ sym (is b))
+
+  -- ---- The first that `u` meets
+
+  mod _ (sets : Groups) (mates : List ℕ) (u v : ℕ) (it : Paired net sets mates) (here : u < net.size) (there : v < net.size) where
+    pub first_paired : Touches net u v → Paired net sets (set mates u v)
+    first_paired touches = record {
+      long = it.long; wide = length-set mates u v ∙ it.wide; sound = it.sound;
+      most = λ x m at. elim (same_or_not x u) [
+          inl is ↦ let e : m ≡ v = (let s = at_set_same mates u v (omega (here, it.wide)) in let c = ap (get_elem? (set mates u v)) is in grind_qf only (s, c, at)) in
+            omega only (e, there)
+        | inr other ↦ it.most x m (sym (at_set_other mates u x v other) ∙ at)
+        ];
+      mate = λ x m at small. elim (same_or_not x u) [
+          inl is ↦ let e : m ≡ v = (let s = at_set_same mates u v (omega (here, it.wide)) in let c = ap (get_elem? (set mates u v)) is in grind_qf only (s, c, at)) in
+            subst (λ x. Touches net x m) (sym is) (subst (Touches net u) (sym e) touches)
+        | inr other ↦ it.mate x m (sym (at_set_other mates u x v other) ∙ at) small
+        ];
+    }
+
+    pub first_meets : Meets sets (set mates u v) u v
+    first_meets = (v, at_set_same mates u v (omega (here, it.wide)), omega (length-set mates u v, it.wide), refl)
+
+    pub first_keeps : get_elem? mates u ≡ Some (length mates) → (a b : ℕ) → Meets sets mates a b → Meets sets (set mates u v) a b
+    first_keeps none a b (m, at, small, same) = elim (same_or_not a u) [
+        inl is ↦ absurd (let e : m ≡ length mates = (let c = ap (get_elem? mates) is in grind_qf only (c, at, none)) in omega (e, small))
+      | inr other ↦ (m, at_set_other mates u a v other ∙ at, omega (small, length-set mates u v), same)
+      ]
+
+    -- ---- The next one
+
+    mod _ (sets' : Groups) (m : ℕ) (at : get_elem? mates u ≡ Some m) (small : m < length mates) (size : sets'.size ≡ sets.size)
+        (is : (z : ℕ) → sets'.root z ≡ joined (sets.root m) (sets.root v) (sets.root z)) where
+      pub next_paired : Touches net u v → Paired net sets' mates
+      next_paired touches = record {
+        long = size ∙ it.long; wide = it.wide; mate = it.mate; most = it.most;
+        sound = joined_sound {Step = Twice net} sets.root sets'.root m v twice_back it.sound
+          (tied_step m v (u, turned net u m (it.mate u m at (omega (small, it.wide))), touches)) is;
+      }
+
+      pub next_meets : Meets sets' mates u v
+      next_meets = (m, at, small, is m ∙ joined_ends (sets.root m) (sets.root v) ∙ sym (is v))
+
+      pub next_keeps : (a b : ℕ) → Meets sets mates a b → Meets sets' mates a b
+      next_keeps a b (n, found, less, same) = (n, found, less, is n ∙ ap (joined (sets.root m) (sets.root v)) same ∙ sym (is b))
+
+  -- ---- Arc by arc
+
+  pub facing_starts : (sets : Groups) (mates : List ℕ) → sets.size ≡ net.size → length mates ≡ net.size → ((x : ℕ) → sets.root x ≡ x)
+      → ((u m : ℕ) → get_elem? mates u ≡ Some m → m ≡ net.size) → Facing net sets mates 0 0
+  facing_starts sets mates long wide alone none = record {
+    paired = record {
+      long = long; wide = wide; sound = λ x. tied_same x (sets.root x) (sym (alone x));
+      mate = λ u m at small. absurd (omega (none u m at, small)); most = λ u m at. omega (none u m at);
+    };
+    done = λ v i arc lt. absurd (omega only (lt)); part = λ i arc lt. absurd (omega only (lt));
+  }
+
+  pub facing_next : (sets sets' : Groups) (mates mates' : List ℕ) (u upto : ℕ) (arc : ℕ × ℕ) → Facing net sets mates u upto
+      → get_elem? (net.row u) upto ≡ Some arc → Paired net sets' mates' → ((a b : ℕ) → Meets sets mates a b → Meets sets' mates' a b)
+      → Meets sets' mates' u arc.0 → Meets sets' mates' arc.0 u → Facing net sets' mates' u (upto + 1)
+  facing_next sets sets' mates mates' u upto arc it at paired keeps one other = record {
+    paired = paired;
+    done = λ v i a lt there. let (x, y) = it.done v i a lt there in (keeps v a.0 x, keeps a.0 v y);
+    part = λ i a lt there. elim (same_or_not i upto) [
+        inr differs ↦ let (x, y) = it.part i a (omega only (lt, differs)) there in (keeps u a.0 x, keeps a.0 u y)
+      | inl same ↦ let e : a.0 ≡ arc.0 = (let c = ap (get_elem? (net.row u)) same in grind_qf only (c, there, at)) in
+          (subst (Meets sets' mates' u) (sym e) one, subst (λ x. Meets sets' mates' x u) (sym e) other)
+      ];
+  }
+
+  pub facing_turn : (sets : Groups) (mates : List ℕ) (u upto : ℕ) → Facing net sets mates u upto → length (net.row u) ≤ upto
+      → Facing net sets mates (u + 1) 0
+  facing_turn sets mates u upto it all = record {
+    paired = it.paired;
+    done = λ v i arc lt at. elim (same_or_not v u) [
+        inr other ↦ it.done v i arc (omega only (lt, other)) at
+      | inl is ↦ let at' = subst (λ v. get_elem? (net.row v) i ≡ Some arc) is at in
+          let (x, y) = it.part i arc (omega only (at_bound (net.row u) i at', all)) at' in
+          (subst (λ v. Meets sets mates v arc.0) (sym is) x, subst (Meets sets mates arc.0) (sym is) y)
+      ];
+    part = λ i arc lt. absurd (omega only (lt));
+  }
+
+  pub facing_same : (sets sets' : Groups) (mates : List ℕ) (u : ℕ) → Facing net sets mates u 0 → sets'.size ≡ sets.size
+      → ((z : ℕ) → sets'.root z ≡ sets.root z) → Facing net sets' mates u 0
+  facing_same sets sets' mates u it size is = record {
+    paired = paired_same sets sets' mates it.paired size is;
+    done = λ v i arc lt at. let (x, y) = it.done v i arc lt at in
+      (meets_same sets sets' mates is v arc.0 x, meets_same sets sets' mates is arc.0 v y);
+    part = λ i arc lt. absurd (omega only (lt));
+  }
+
+  -- ---- Sides
+
+  sides_differ : (x y : ℕ) (a b : Bool) → a ≡ ltb x y → b ≡ ltb y x → x ≢ y → a ≢ b
+  sides_differ x y a b one other apart same = grind
+
+  pub sided : (sets : Groups) (mates : List ℕ) (sides : List Bool) → Facing net sets mates net.size 0 → Closed net
+      → Chosen sets mates sides net.size → Sided net sides
+  sided sets mates sides it closed chosen = record {
+    long = chosen.long;
+    apart = λ u v w a b joins at_u at_v.
+      let (i, there) = joins in
+      let (x, y) = it.done u i (v, w) (omega (at_bound sides u at_u, chosen.long)) there in
+      let (m, m_at, m_small, m_same) = x in let (n, n_at, n_small, n_same) = y in
+      let (a_is, differs) = chosen.side u m a at_u m_at m_small in let (b_is, _) = chosen.side v n b at_v n_at n_small in
+      sides_differ (sets.root u) (sets.root v) a b (a_is ∙ ap (ltb (sets.root u)) m_same) (b_is ∙ ap (ltb (sets.root v)) n_same)
+        (λ e. differs (e ∙ sym m_same));
+  }
+
+  pub clash : (sets : Groups) (mates : List ℕ) (u m : ℕ) → Paired net sets mates → get_elem? mates u ≡ Some m → m < net.size
+      → sets.root u ≡ sets.root m → OddRound net
+  clash sets mates u m it at small same = odd_round u m
+    (tied_on u (sets.root u) m (it.sound u) (subst (λ r. Tied (Twice net) r m) (sym same)
+      (tied_back twice_back m (sets.root m) (it.sound m))))
+    (turned net u m (it.mate u m at small))
+
+pub chosen_starts : (sets : Groups) (mates : List ℕ) → Chosen sets mates [] 0
+chosen_starts sets mates = record { long = refl; side = λ v m a at. absurd (omega (at_bound {A = Bool} [] v at)); }
+
+pub chosen_next : (sets sets' : Groups) (mates : List ℕ) (sides : List Bool) (u : ℕ) (a : Bool) → Chosen sets mates sides u
+    → ((z : ℕ) → sets'.root z ≡ sets.root z)
+    → ((m : ℕ) → get_elem? mates u ≡ Some m → m < length mates → (a ≡ ltb (sets.root u) (sets.root m)) × (sets.root u ≢ sets.root m))
+    → Chosen sets' mates (sides ++ [ a ]) (u + 1)
+chosen_next sets sets' mates sides u a it is new = record {
+  long = omega (length-append sides [ a ], it.long);
+  side = λ v m b at there small. let (one, other) = pick v m b at there small in
+    (one ∙ ap (λ x. ltb x (sets.root m)) (sym (is v)) ∙ ap (ltb (sets'.root v)) (sym (is m)), (λ e. other (sym (is v) ∙ e ∙ is m)));
+}
+  where
+    pick : (v m : ℕ) (b : Bool) → get_elem? (sides ++ [ a ]) v ≡ Some b → get_elem? mates v ≡ Some m → m < length mates
+        → (b ≡ ltb (sets.root v) (sets.root m)) × (sets.root v ≢ sets.root m)
+    pick v m b at there small = elim (at_pushed sides a v b at) [
+        inl old ↦ it.side v m b old.1 there small
+      | inr last ↦ let e : v ≡ u = last.0 ∙ it.long in
+          let (one, other) = new m (subst (λ v. get_elem? mates v ≡ Some m) e there) small in
+          (last.1 ∙ one ∙ ap (λ x. ltb (sets.root x) (sets.root m)) (sym e), (λ s. other (ap sets.root (sym e) ∙ s)))
+      ]

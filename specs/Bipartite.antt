@@ -1,0 +1,42 @@
+-- Two sides of a graph, and what holds while its nodes are put on them.
+from RattleGenerated.Prelude use Bool, List, Some, length, ltb, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.rattle_ds.specs.Graph use Chain, Joins, Net, Tied, Touches
+from Rattle.rattle_ds.specs.UnionFind use Groups
+from native.List use get_elem?
+
+-- Every node has a side, and the ends of every arc have different ones.
+pub record Sided (net : Net) (sides : List Bool) : Type 0 where
+  pub long : length sides ≡ net.size
+  pub apart : (u v w : ℕ) (a b : Bool) → Joins net u v w → get_elem? sides u ≡ Some a → get_elem? sides v ≡ Some b → a ≢ b
+
+-- Some path leads back to where it starts in an odd number of steps, taking arcs in either direction.
+abbrev pub OddRound : Net → Type 0
+OddRound net = (v : ℕ) × (path : List ℕ) × (half : ℕ) × (length path ≡ 2 * half + 1) × Chain (Touches net) v path v
+
+-- Two steps lead from `u` to `v`.
+abbrev pub Twice : Net → (u v : ℕ) → Type 0
+Twice net u v = (m : ℕ) × Touches net u m × Touches net m v
+
+-- `u` has a mate, and `v` is on its side.
+abbrev pub Meets : (sets : Groups) (mates : List ℕ) (u v : ℕ) → Type 0
+Meets sets mates u v = (m : ℕ) × (get_elem? mates u ≡ Some m) × (m < length mates) × (sets.root m ≡ sets.root v)
+
+-- An even number of steps joins the nodes of a group. A mate that isn't a node stands for none.
+pub record Paired (net : Net) (sets : Groups) (mates : List ℕ) : Type 0 where
+  pub long : sets.size ≡ net.size
+  pub wide : length mates ≡ net.size
+  pub sound : (x : ℕ) → Tied (Twice net) x (sets.root x)
+  pub mate : (u m : ℕ) → get_elem? mates u ≡ Some m → m < net.size → Touches net u m
+  pub most : (u m : ℕ) → get_elem? mates u ≡ Some m → m ≤ net.size
+
+-- The nodes below `u` meet all they have arcs to, and are met by it. So does `u`, for its first `upto` arcs.
+pub record Facing (net : Net) (sets : Groups) (mates : List ℕ) (u upto : ℕ) : Type 0 where
+  pub paired : Paired net sets mates
+  pub done : (v i : ℕ) (arc : ℕ × ℕ) → v < u → get_elem? (net.row v) i ≡ Some arc → Meets sets mates v arc.0 × Meets sets mates arc.0 v
+  pub part : (i : ℕ) (arc : ℕ × ℕ) → i < upto → get_elem? (net.row u) i ≡ Some arc → Meets sets mates u arc.0 × Meets sets mates arc.0 u
+
+-- The nodes below `u` have their sides: that of the lesser of its group and its mate's.
+pub record Chosen (sets : Groups) (mates : List ℕ) (sides : List Bool) (u : ℕ) : Type 0 where
+  pub long : length sides ≡ u
+  pub side : (v m : ℕ) (a : Bool) → get_elem? sides v ≡ Some a → get_elem? mates v ≡ Some m → m < length mates
+      → (a ≡ ltb (sets.root v) (sets.root m)) × (sets.root v ≢ sets.root m)
