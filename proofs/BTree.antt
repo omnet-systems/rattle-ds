@@ -1,0 +1,1477 @@
+from RattleGenerated.Prelude use ThisTarget
+mod BTree ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take, drop_next, has_some, is_nil
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less
+from Rattle.rattle_ds.crate.proofs.BTreeLaws use Grown, Inside, inner_out, mended_one, mended_two, merged, none_if, none_less, out, out_before, out_is, part_child, part_one, part_step, pop_child, pop_entry, popped_leaf, popped_length, removed_in, removed_leaf, removed_length, removed_less, removed_none, removed_own, removed_two, rest, rest_last, rest_none, rest_step, set_same, some_if, take_all, all_before, all_next, front_next, front_size, joined, lent_in, lent_long, located, located_in, located_own, lent_child, lent_entry, lent_length, reach_in, reach_leaf, reach_on, reach_past, shaped_child, shaped_entry, all_after, as_long, cut, fits, halved, halved_leaf, hit, in_all, in_child, in_leaf, inside, looks, one_of_all, smaller, splits
+from Rattle.rattle_ds.crate.proofs.FlatMapLaws use lookup_none, subst2
+from Rattle.rattle_ds.crate.invariants.BTree use same_shape, woven
+from Rattle.rattle_ds.specs.FlatMap use Located
+from Rattle.rattle_ds.specs.Reads use Reads
+from Rattle.rattle_ds.specs.TreeList use LendsAt, all_seen, part
+from Rattle.rattle_ds.types use In, On, Past
+from RattleOwnership.References use MutValue, RefValue
+from Rattle.rattle_ds.specs.BTree use Found, Inner, Inserted, Joins, Lent, Popped, Reaches, Removed, after, most, front, Shaped, all_lengths, weave
+from Rattle.std.specs.Collections.BTree use Ascends, altered, lookup, seen
+from RattleGenerated.Prelude use inl, inr, Err, List, None, Ok, Option, Result, Some, [], drop, length, refl, take, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌
+from std.List use append-nil, append_assoc, map-append
+from Rattle.rattle_ds.crate.proofs.TreeListLaws use part_none, part_over, part_past
+from native.List use get_elem?, length-append, length-drop, length-set, length-take, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+same_there : {A : Type 0} {o : Option A} {x y : A} → o ≡ Some x → o ≡ Some y → x ≡ y
+same_there p q = grind_qf only (p, q)
+
+reads_child : {A : Type 0} (es : List A) (cs : List (List A)) (rank i r : ℕ) (c : List A) (v : Option (RefValue A)) → Reaches es cs rank (In i r) → get_elem? cs i ≡ Some c
+    → Reads c r v → Reads (weave es cs) rank v
+reads_child es cs rank i r c None it at reads = it.3 ∙ ap (λ c. get_elem? c r) (same_there it.1 at) ∙ reads
+reads_child es cs rank i r c (Some v) it at reads = it.3 ∙ ap (λ c. get_elem? c r) (same_there it.1 at) ∙ reads
+
+none_at : {A : Type 0} (l : List A) (i : ℕ) → length l ≤ i → get_elem? l i ≡ None
+none_at [] i past = refl
+none_at (x ∷ l) zero past = absurd (omega only (past))
+none_at (x ∷ l) (suc i) past = none_at l i (omega only (past))
+
+some_same : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+some_same p = sym (same_there p refl)
+
+-- ---- Dropping
+
+lesser : {A : Type 0} (es : List A) (cs : List (List A)) (i : ℕ) (c : List A) → Shaped es cs → get_elem? cs i ≡ Some c → length c < length (weave es cs)
+lesser es cs i c (inl leaf) at = absurd (let b = at_bound cs i at in let e = ap length leaf in omega only (b, e))
+lesser es cs i c (inr (some, inner)) at = smaller es cs i c some inner at
+
+pub b_tree-Node-impl-Drop-drop-drop-value-children-ends {𝓁} : needs.b_tree-Node-impl-Drop-drop-drop-value-children-ends-goal {𝓁}
+b_tree-Node-impl-Drop-drop-drop-value-children-ends g known ends limit within =
+  let own = known.fields_of-value in
+  (λ i child at. (ends, let l = lesser own.entries own.children i child known.invariant_of-value.shaped at in let n = ap length own.is in omega only (l, n, within)), grind, grind)
+
+-- ---- The search in a node
+
+pub b_tree-find-returns-in-Equal {𝓁} : needs.b_tree-find-returns-in-Equal-goal {𝓁}
+b_tree-find-returns-in-Equal g known =
+  (known.loop-i.invariant.1, (known.element-entries.value, known.element-entries.is, sym known.cmp.ensures.value ∙ known.in-Equal.is))
+
+pub b_tree-find-returns {𝓁} : needs.b_tree-find-returns-goal {𝓁}
+b_tree-find-returns g known =
+  let out = known.loop-i-test.is in let len = known.len.ensures.value in
+    (known.loop-i.invariant.1, known.loop-i.invariant.0, λ it at. absurd (let b = at_bound known.args.entries.now known.loop-i.i at in omega only (b, out, len)))
+
+pub b_tree-total-loop-i-preserved {𝓁} : needs.b_tree-total-loop-i-preserved-goal {𝓁}
+b_tree-total-loop-i-preserved g known =
+  let nodes = known.args.nodes.now in let i = known.loop-i.i in let d = ap all_lengths (drop_next nodes i known.element-nodes.is) in
+  let k = ap length known.fields_of-nodes.is in let c = known.invariant_of-nodes.counted in let b = at_bound nodes i known.element-nodes.is in
+  let s = known.sum.is in let n = known.i.is in let was = known.loop-i.invariant.1 in
+    (omega only (n, b), ap (λ n. known.sum.result + all_lengths (drop n nodes)) n ∙ omega only (s, c, k, d, was))
+
+pub b_tree-total-overflow_add-sum {𝓁} : needs.b_tree-total-overflow_add-sum-goal {𝓁}
+b_tree-total-overflow_add-sum g known =
+  let nodes = known.args.nodes.now in let i = known.loop-i.i in let d = ap all_lengths (drop_next nodes i known.element-nodes.is) in
+  let k = ap length known.fields_of-nodes.is in let c = known.invariant_of-nodes.counted in let b = at_bound nodes i known.element-nodes.is in
+  let was = known.loop-i.invariant.1 in let most = known.requires in let w = known.wide_words.address_space in omega only (c, k, d, was, most, w)
+
+-- ---- Looking up
+
+pub b_tree-impl-Node-K-V-2-seek-in_bounds-entries {𝓁} : needs.b_tree-impl-Node-K-V-2-seek-in_bounds-entries-goal {𝓁}
+b_tree-impl-Node-K-V-2-seek-in_bounds-entries g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice-entries.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  at_bound known.as_slice-entries.result.now known.in-Ok.field-0 (ap (λ l. get_elem? l known.in-Ok.field-0) known.as_slice-entries.ensures.value ∙ (found (Ok known.in-Ok.field-0) known.in-Ok.is).1.1)
+
+pub b_tree-impl-Node-K-V-2-seek-returns-then-len-eq0 {𝓁} : needs.b_tree-impl-Node-K-V-2-seek-returns-then-len-eq0-goal {𝓁}
+b_tree-impl-Node-K-V-2-seek-returns-then-len-eq0 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice-entries.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let f = found (Err known.in-Err.field-0) known.in-Err.is in let leaf = is_nil cs (sym known.len.ensures.value ∙ known.if-len-eq0.is) in
+    sym (ap (lookup (g.K-Ord.cmp key)) (old ∙ ap (weave es) leaf) ∙ lookup_none (g.K-Ord.cmp key) es known.in-Err.field-0 f.1 f.0 f.2)
+
+pub b_tree-impl-Node-K-V-2-seek-seek-requires {𝓁} : needs.b_tree-impl-Node-K-V-2-seek-seek-requires-goal {𝓁}
+b_tree-impl-Node-K-V-2-seek-seek-requires g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice-entries.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let f = found (Err known.in-Err.field-0) known.in-Err.is in let at = sym (ap (λ l. get_elem? l known.in-Err.field-0) known.as_slice.ensures.value) ∙ known.element-value.is in
+  let i = inside g.K-Ord.total key es cs known.in-Err.field-0 known.element-value.value shaped up f at in
+    i.up
+
+pub b_tree-impl-Node-K-V-2-seek-seek-smaller {𝓁} : needs.b_tree-impl-Node-K-V-2-seek-seek-smaller-goal {𝓁}
+b_tree-impl-Node-K-V-2-seek-seek-smaller g known _ =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice-entries.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let f = found (Err known.in-Err.field-0) known.in-Err.is in let at = sym (ap (λ l. get_elem? l known.in-Err.field-0) known.as_slice.ensures.value) ∙ known.element-value.is in
+  let i = inside g.K-Ord.total key es cs known.in-Err.field-0 known.element-value.value shaped up f at in
+    let l = i.less in let n = ap length old in omega only (l, n)
+
+pub b_tree-impl-Node-K-V-2-seek-returns {𝓁} : needs.b_tree-impl-Node-K-V-2-seek-returns-goal {𝓁}
+b_tree-impl-Node-K-V-2-seek-returns g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice-entries.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  elim known.match-find.branch [
+    inl way ↦ let it = found (Ok way.in-Ok.field-0) way.in-Ok.is in
+      let there = sym (ap (λ l. get_elem? l way.in-Ok.field-0) known.as_slice-entries.ensures.value) ∙ way.element-entries.is in
+      let e = same_there it.1.1 there in let h = hit g.K-Ord.total key es cs way.in-Ok.field-0 way.element-entries.value shaped up (ap (λ it. g.K-Ord.cmp key it.0) (sym e) ∙ it.1.2) there in
+      ap seen way.value-is ∙ sym (ap (lookup (g.K-Ord.cmp key)) old ∙ h.looks)
+  | inr way ↦ let f = found (Err way.in-Err.field-0) way.in-Err.is in
+      let at = sym (ap (λ l. get_elem? l way.in-Err.field-0) way.as_slice.ensures.value) ∙ way.element-value.is in
+      let i = inside g.K-Ord.total key es cs way.in-Err.field-0 way.element-value.value shaped up f at in
+      ap seen way.value-is ∙ way.seek.ensures.value ∙ sym (ap (lookup (g.K-Ord.cmp key)) old ∙ looks g.K-Ord.total key i)
+  ]
+
+
+-- ---- Putting in
+
+pub b_tree-impl-Node-K-V-2-insert-in_bounds-value {𝓁} : needs.b_tree-impl-Node-K-V-2-insert-in_bounds-value-goal {𝓁}
+b_tree-impl-Node-K-V-2-insert-in_bounds-value g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key in let old = known.fields_of-self.is in let e : g.K.Value × g.V.Value = (key, known.args.value) in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires.0 in let shaped = known.invariant_of-self.shaped in
+    at_bound known.as_mut_slice.result.old known.in-Ok.field-0 (ap (λ l. get_elem? l known.in-Ok.field-0) known.as_mut_slice.ensures.before ∙ (found (Ok known.in-Ok.field-0) known.in-Ok.is).1.1)
+
+pub b_tree-impl-Node-K-V-2-insert-invariant_of-self {𝓁} : needs.b_tree-impl-Node-K-V-2-insert-invariant_of-self-goal {𝓁}
+b_tree-impl-Node-K-V-2-insert-invariant_of-self g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key in let old = known.fields_of-self.is in let e : g.K.Value × g.V.Value = (key, known.args.value) in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires.0 in let shaped = known.invariant_of-self.shaped in
+  let n = known.in-Ok.field-0 in let it = found (Ok n) known.in-Ok.is in let there = sym (ap (λ l. get_elem? l n) known.as_mut_slice.ensures.before) ∙ known.element-value.is in
+  let same = same_there it.1.1 there in let x = known.element-value.value in let h = hit g.K-Ord.total key es cs n x shaped up (ap (λ it. g.K-Ord.cmp key it.0) (sym same) ∙ it.1.2) there in
+  let put : known.borrow-as_mut_slice.new ≡ set es n (x.0, known.args.value) =
+    known.as_mut_slice.ensures.after ∙ known.end-value ∙ subst2 (λ l v. set known.as_mut_slice.result.old n (x.0, known.borrow-replace.new) ≡ set l n (x.0, v)) known.as_mut_slice.ensures.before known.replace.ensures.unnamed-2 refl in
+    record { shaped = same_shape {𝓁} es _ cs cs (sym (ap length put ∙ length-set es n _)) refl shaped; counted = known.invariant_of-self.counted ∙ woven {𝓁} es _ cs cs (sym (ap length put ∙ length-set es n _)) refl }
+
+pub b_tree-impl-Node-K-V-2-insert-returns-in-Ok {𝓁} : needs.b_tree-impl-Node-K-V-2-insert-returns-in-Ok-goal {𝓁}
+b_tree-impl-Node-K-V-2-insert-returns-in-Ok g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key in let old = known.fields_of-self.is in let e : g.K.Value × g.V.Value = (key, known.args.value) in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires.0 in let shaped = known.invariant_of-self.shaped in
+  let n = known.in-Ok.field-0 in let it = found (Ok n) known.in-Ok.is in let there = sym (ap (λ l. get_elem? l n) known.as_mut_slice.ensures.before) ∙ known.element-value.is in
+  let same = same_there it.1.1 there in let x = known.element-value.value in let h = hit g.K-Ord.total key es cs n x shaped up (ap (λ it. g.K-Ord.cmp key it.0) (sym same) ∙ it.1.2) there in
+  let put : known.borrow-as_mut_slice.new ≡ set es n (x.0, known.args.value) =
+    known.as_mut_slice.ensures.after ∙ known.end-value ∙ subst2 (λ l v. set known.as_mut_slice.result.old n (x.0, known.borrow-replace.new) ≡ set l n (x.0, v)) known.as_mut_slice.ensures.before known.replace.ensures.unnamed-2 refl in
+    (ap (lookup (g.K-Ord.cmp key)) old ∙ h.looks ∙ ap Some (sym known.replace.ensures.value), known.end-self ∙ ap (λ l. weave l cs) put ∙ h.is (Some e) known.args.value ∙ ap (altered (g.K-Ord.cmp key) (Some e) (Some known.args.value)) (sym old))
+
+pub b_tree-impl-Node-K-V-2-insert-insert-else-len-eq0-requires {𝓁} : needs.b_tree-impl-Node-K-V-2-insert-insert-else-len-eq0-requires-goal {𝓁}
+b_tree-impl-Node-K-V-2-insert-insert-else-len-eq0-requires g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key in let old = known.fields_of-self.is in let e : g.K.Value × g.V.Value = (key, known.args.value) in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires.0 in let shaped = known.invariant_of-self.shaped in
+  let n = known.in-Err.field-0 in let f = found (Err n) known.in-Err.is in let at = sym (ap (λ l. get_elem? l n) known.as_mut_slice-else-len-eq0.ensures.before) ∙ known.element-value.is in
+  let i = inside g.K-Ord.total key es cs n known.element-value.value shaped up f at in
+    (i.up, let l = i.less in let n = ap length old in let r = known.requires.1 in omega only (l, n, r))
+
+pub b_tree-impl-Node-K-V-2-insert-insert-else-len-eq0-smaller {𝓁} : needs.b_tree-impl-Node-K-V-2-insert-insert-else-len-eq0-smaller-goal {𝓁}
+b_tree-impl-Node-K-V-2-insert-insert-else-len-eq0-smaller g known _ =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key in let old = known.fields_of-self.is in let e : g.K.Value × g.V.Value = (key, known.args.value) in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires.0 in let shaped = known.invariant_of-self.shaped in
+  let n = known.in-Err.field-0 in let f = found (Err n) known.in-Err.is in let at = sym (ap (λ l. get_elem? l n) known.as_mut_slice-else-len-eq0.ensures.before) ∙ known.element-value.is in
+  let i = inside g.K-Ord.total key es cs n known.element-value.value shaped up f at in
+    let l = i.less in let n = ap length old in omega only (l, n)
+
+pub b_tree-impl-Node-K-V-2-insert-invariant_of-self-in-Had {𝓁} : needs.b_tree-impl-Node-K-V-2-insert-invariant_of-self-in-Had-goal {𝓁}
+b_tree-impl-Node-K-V-2-insert-invariant_of-self-in-Had g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key in let old = known.fields_of-self.is in let e : g.K.Value × g.V.Value = (key, known.args.value) in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires.0 in let shaped = known.invariant_of-self.shaped in
+  let n = known.in-Err.field-0 in let f = found (Err n) known.in-Err.is in let at = sym (ap (λ l. get_elem? l n) known.as_mut_slice-else-len-eq0.ensures.before) ∙ known.element-value.is in
+  let i = inside g.K-Ord.total key es cs n known.element-value.value shaped up f at in
+  let put : known.borrow-as_mut_slice-else-len-eq0.new ≡ set cs n known.borrow-insert-else-len-eq0.new =
+    known.as_mut_slice-else-len-eq0.ensures.after ∙ known.end-value ∙ ap (λ l. set l n known.borrow-insert-else-len-eq0.new) known.as_mut_slice-else-len-eq0.ensures.before in
+  let did = subst (Inserted (g.K-Ord.cmp key) e known.element-value.value known.borrow-insert-else-len-eq0.new) known.in-Had.is known.insert-else-len-eq0.ensures.value in
+  let now = ap (weave es) put ∙ in_child g.K-Ord.total key i (Some e) (Some known.args.value) _ did.1 in
+    record { shaped = inr (i.some, ap length put ∙ length-set cs n _ ∙ i.inner); counted = known.invariant_of-self.counted ∙ sym (ap length now ∙ as_long (g.K-Ord.cmp key) (Some e) known.args.value _ (weave es cs) (looks g.K-Ord.total key i ∙ did.0)) }
+
+pub b_tree-impl-Node-K-V-2-insert-returns-in-Had {𝓁} : needs.b_tree-impl-Node-K-V-2-insert-returns-in-Had-goal {𝓁}
+b_tree-impl-Node-K-V-2-insert-returns-in-Had g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key in let old = known.fields_of-self.is in let e : g.K.Value × g.V.Value = (key, known.args.value) in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires.0 in let shaped = known.invariant_of-self.shaped in
+  let n = known.in-Err.field-0 in let f = found (Err n) known.in-Err.is in let at = sym (ap (λ l. get_elem? l n) known.as_mut_slice-else-len-eq0.ensures.before) ∙ known.element-value.is in
+  let i = inside g.K-Ord.total key es cs n known.element-value.value shaped up f at in
+  let put : known.borrow-as_mut_slice-else-len-eq0.new ≡ set cs n known.borrow-insert-else-len-eq0.new =
+    known.as_mut_slice-else-len-eq0.ensures.after ∙ known.end-value ∙ ap (λ l. set l n known.borrow-insert-else-len-eq0.new) known.as_mut_slice-else-len-eq0.ensures.before in
+  let did = subst (Inserted (g.K-Ord.cmp key) e known.element-value.value known.borrow-insert-else-len-eq0.new) known.in-Had.is known.insert-else-len-eq0.ensures.value in
+  let now = ap (weave es) put ∙ in_child g.K-Ord.total key i (Some e) (Some known.args.value) _ did.1 in
+    (ap (lookup (g.K-Ord.cmp key)) old ∙ looks g.K-Ord.total key i ∙ did.0, known.end-self ∙ now ∙ ap (altered (g.K-Ord.cmp key) (Some e) (Some known.args.value)) (sym old))
+
+pub b_tree-impl-Node-K-V-2-insert-invariant_of-self-then-len-le31 {𝓁} : needs.b_tree-impl-Node-K-V-2-insert-invariant_of-self-then-len-le31-goal {𝓁}
+b_tree-impl-Node-K-V-2-insert-invariant_of-self-then-len-le31 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key in let old = known.fields_of-self.is in let e : g.K.Value × g.V.Value = (key, known.args.value) in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires.0 in let shaped = known.invariant_of-self.shaped in
+  let s = known.if-len-eq0 in let n = known.in-Err.field-0 in let f = found (Err n) known.in-Err.is in
+  let new : Grown g.K-Ord.total key e (weave es cs) s.self-entries s.self-children = elim s.branch [
+      inl way ↦ subst (λ ds. Grown g.K-Ord.total key e (weave es cs) s.self-entries ds) (sym way.self-children-is)
+        (in_leaf g.K-Ord.total key e es s.self-entries cs n (sym known.len.ensures.value ∙ way.if-len-eq0.is) f (way.self-entries-is ∙ way.insert.ensures.value))
+    | inr way ↦
+      let at = sym (ap (λ l. get_elem? l n) way.as_mut_slice-else-len-eq0.ensures.before) ∙ way.element-value.is in
+      let i = inside g.K-Ord.total key es cs n way.element-value.value shaped up f at in let d = way.borrow-insert-else-len-eq0.new in
+      let put : way.borrow-as_mut_slice-else-len-eq0.new ≡ set cs n d =
+        way.as_mut_slice-else-len-eq0.ensures.after ∙ way.end-value ∙ ap (λ l. set l n d) way.as_mut_slice-else-len-eq0.ensures.before in
+      let did : (r : _) → way.insert-else-len-eq0.result ≡ r → Inserted (g.K-Ord.cmp key) e way.element-value.value d r =
+        λ r is. subst (Inserted (g.K-Ord.cmp key) e way.element-value.value d) is way.insert-else-len-eq0.ensures.value in
+      let m = way.match-insert in subst2 (Grown g.K-Ord.total key e (weave es cs)) (sym way.self-entries-is) (sym way.self-children-is) (elim m.branch [
+          inl more ↦ subst (λ es'. Grown g.K-Ord.total key e (weave es cs) es' m.self-children) (sym more.self-entries-is)
+            (fits g.K-Ord.total key e i (more.self-children-is ∙ put) (did _ more.in-Fits.is))
+        | inr more ↦ let it = more.in-Split in splits g.K-Ord.total key e it.field-0 i f.1 put (more.self-entries-is ∙ more.insert-in-Split.ensures.value)
+            (more.self-children-is ∙ more.insert-in-Split-2.ensures.value) (did _ it.is) ])
+    ] in
+  let count : s.self-count ≡ length (weave es cs) = elim s.branch [
+      inl way ↦ way.self-count-is ∙ known.invariant_of-self.counted
+    | inr way ↦ way.self-count-is ∙ elim way.match-insert.branch [ inl more ↦ more.self-count-is | inr more ↦ more.self-count-is ] ∙ known.invariant_of-self.counted ] in
+    let m = new.more in record { shaped = new.shaped; counted = omega only (count, m) }
+
+pub b_tree-impl-Node-K-V-2-insert-returns-then-len-le31 {𝓁} : needs.b_tree-impl-Node-K-V-2-insert-returns-then-len-le31-goal {𝓁}
+b_tree-impl-Node-K-V-2-insert-returns-then-len-le31 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key in let old = known.fields_of-self.is in let e : g.K.Value × g.V.Value = (key, known.args.value) in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires.0 in let shaped = known.invariant_of-self.shaped in
+  let s = known.if-len-eq0 in let n = known.in-Err.field-0 in let f = found (Err n) known.in-Err.is in
+  let new : Grown g.K-Ord.total key e (weave es cs) s.self-entries s.self-children = elim s.branch [
+      inl way ↦ subst (λ ds. Grown g.K-Ord.total key e (weave es cs) s.self-entries ds) (sym way.self-children-is)
+        (in_leaf g.K-Ord.total key e es s.self-entries cs n (sym known.len.ensures.value ∙ way.if-len-eq0.is) f (way.self-entries-is ∙ way.insert.ensures.value))
+    | inr way ↦
+      let at = sym (ap (λ l. get_elem? l n) way.as_mut_slice-else-len-eq0.ensures.before) ∙ way.element-value.is in
+      let i = inside g.K-Ord.total key es cs n way.element-value.value shaped up f at in let d = way.borrow-insert-else-len-eq0.new in
+      let put : way.borrow-as_mut_slice-else-len-eq0.new ≡ set cs n d =
+        way.as_mut_slice-else-len-eq0.ensures.after ∙ way.end-value ∙ ap (λ l. set l n d) way.as_mut_slice-else-len-eq0.ensures.before in
+      let did : (r : _) → way.insert-else-len-eq0.result ≡ r → Inserted (g.K-Ord.cmp key) e way.element-value.value d r =
+        λ r is. subst (Inserted (g.K-Ord.cmp key) e way.element-value.value d) is way.insert-else-len-eq0.ensures.value in
+      let m = way.match-insert in subst2 (Grown g.K-Ord.total key e (weave es cs)) (sym way.self-entries-is) (sym way.self-children-is) (elim m.branch [
+          inl more ↦ subst (λ es'. Grown g.K-Ord.total key e (weave es cs) es' m.self-children) (sym more.self-entries-is)
+            (fits g.K-Ord.total key e i (more.self-children-is ∙ put) (did _ more.in-Fits.is))
+        | inr more ↦ let it = more.in-Split in splits g.K-Ord.total key e it.field-0 i f.1 put (more.self-entries-is ∙ more.insert-in-Split.ensures.value)
+            (more.self-children-is ∙ more.insert-in-Split-2.ensures.value) (did _ it.is) ])
+    ] in
+  let count : s.self-count ≡ length (weave es cs) = elim s.branch [
+      inl way ↦ way.self-count-is ∙ known.invariant_of-self.counted
+    | inr way ↦ way.self-count-is ∙ elim way.match-insert.branch [ inl more ↦ more.self-count-is | inr more ↦ more.self-count-is ] ∙ known.invariant_of-self.counted ] in
+    (ap (lookup (g.K-Ord.cmp key)) old ∙ new.none, known.end-self ∙ new.now ∙ ap (altered (g.K-Ord.cmp key) (Some e) (Some known.args.value)) (sym old))
+
+pub b_tree-impl-Node-K-V-2-insert-overflow_sub-count {𝓁} : needs.b_tree-impl-Node-K-V-2-insert-overflow_sub-count-goal {𝓁}
+b_tree-impl-Node-K-V-2-insert-overflow_sub-count g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key in let old = known.fields_of-self.is in let e : g.K.Value × g.V.Value = (key, known.args.value) in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires.0 in let shaped = known.invariant_of-self.shaped in
+  let s = known.if-len-eq0 in let n = known.in-Err.field-0 in let f = found (Err n) known.in-Err.is in
+  let new : Grown g.K-Ord.total key e (weave es cs) s.self-entries s.self-children = elim s.branch [
+      inl way ↦ subst (λ ds. Grown g.K-Ord.total key e (weave es cs) s.self-entries ds) (sym way.self-children-is)
+        (in_leaf g.K-Ord.total key e es s.self-entries cs n (sym known.len.ensures.value ∙ way.if-len-eq0.is) f (way.self-entries-is ∙ way.insert.ensures.value))
+    | inr way ↦
+      let at = sym (ap (λ l. get_elem? l n) way.as_mut_slice-else-len-eq0.ensures.before) ∙ way.element-value.is in
+      let i = inside g.K-Ord.total key es cs n way.element-value.value shaped up f at in let d = way.borrow-insert-else-len-eq0.new in
+      let put : way.borrow-as_mut_slice-else-len-eq0.new ≡ set cs n d =
+        way.as_mut_slice-else-len-eq0.ensures.after ∙ way.end-value ∙ ap (λ l. set l n d) way.as_mut_slice-else-len-eq0.ensures.before in
+      let did : (r : _) → way.insert-else-len-eq0.result ≡ r → Inserted (g.K-Ord.cmp key) e way.element-value.value d r =
+        λ r is. subst (Inserted (g.K-Ord.cmp key) e way.element-value.value d) is way.insert-else-len-eq0.ensures.value in
+      let m = way.match-insert in subst2 (Grown g.K-Ord.total key e (weave es cs)) (sym way.self-entries-is) (sym way.self-children-is) (elim m.branch [
+          inl more ↦ subst (λ es'. Grown g.K-Ord.total key e (weave es cs) es' m.self-children) (sym more.self-entries-is)
+            (fits g.K-Ord.total key e i (more.self-children-is ∙ put) (did _ more.in-Fits.is))
+        | inr more ↦ let it = more.in-Split in splits g.K-Ord.total key e it.field-0 i f.1 put (more.self-entries-is ∙ more.insert-in-Split.ensures.value)
+            (more.self-children-is ∙ more.insert-in-Split-2.ensures.value) (did _ it.is) ])
+    ] in
+  let count : s.self-count ≡ length (weave es cs) = elim s.branch [
+      inl way ↦ way.self-count-is ∙ known.invariant_of-self.counted
+    | inr way ↦ way.self-count-is ∙ elim way.match-insert.branch [ inl more ↦ more.self-count-is | inr more ↦ more.self-count-is ] ∙ known.invariant_of-self.counted ] in
+  let half = known.split-entry in let k = ap length half.ensures.keeps ∙ length-append (weave known.borrow-split.new known.borrow-split-2.new) (half.result.0 ∷ half.result.1) in
+  let m = new.more in let a = ap length known.fields_of-after.is in let c = known.invariant_of-after.counted in
+    omega only (k, m, a, c, count)
+
+pub b_tree-impl-Node-K-V-2-insert-invariant_of-self-2 {𝓁} : needs.b_tree-impl-Node-K-V-2-insert-invariant_of-self-2-goal {𝓁}
+b_tree-impl-Node-K-V-2-insert-invariant_of-self-2 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key in let old = known.fields_of-self.is in let e : g.K.Value × g.V.Value = (key, known.args.value) in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires.0 in let shaped = known.invariant_of-self.shaped in
+  let s = known.if-len-eq0 in let n = known.in-Err.field-0 in let f = found (Err n) known.in-Err.is in
+  let new : Grown g.K-Ord.total key e (weave es cs) s.self-entries s.self-children = elim s.branch [
+      inl way ↦ subst (λ ds. Grown g.K-Ord.total key e (weave es cs) s.self-entries ds) (sym way.self-children-is)
+        (in_leaf g.K-Ord.total key e es s.self-entries cs n (sym known.len.ensures.value ∙ way.if-len-eq0.is) f (way.self-entries-is ∙ way.insert.ensures.value))
+    | inr way ↦
+      let at = sym (ap (λ l. get_elem? l n) way.as_mut_slice-else-len-eq0.ensures.before) ∙ way.element-value.is in
+      let i = inside g.K-Ord.total key es cs n way.element-value.value shaped up f at in let d = way.borrow-insert-else-len-eq0.new in
+      let put : way.borrow-as_mut_slice-else-len-eq0.new ≡ set cs n d =
+        way.as_mut_slice-else-len-eq0.ensures.after ∙ way.end-value ∙ ap (λ l. set l n d) way.as_mut_slice-else-len-eq0.ensures.before in
+      let did : (r : _) → way.insert-else-len-eq0.result ≡ r → Inserted (g.K-Ord.cmp key) e way.element-value.value d r =
+        λ r is. subst (Inserted (g.K-Ord.cmp key) e way.element-value.value d) is way.insert-else-len-eq0.ensures.value in
+      let m = way.match-insert in subst2 (Grown g.K-Ord.total key e (weave es cs)) (sym way.self-entries-is) (sym way.self-children-is) (elim m.branch [
+          inl more ↦ subst (λ es'. Grown g.K-Ord.total key e (weave es cs) es' m.self-children) (sym more.self-entries-is)
+            (fits g.K-Ord.total key e i (more.self-children-is ∙ put) (did _ more.in-Fits.is))
+        | inr more ↦ let it = more.in-Split in splits g.K-Ord.total key e it.field-0 i f.1 put (more.self-entries-is ∙ more.insert-in-Split.ensures.value)
+            (more.self-children-is ∙ more.insert-in-Split-2.ensures.value) (did _ it.is) ])
+    ] in
+  let count : s.self-count ≡ length (weave es cs) = elim s.branch [
+      inl way ↦ way.self-count-is ∙ known.invariant_of-self.counted
+    | inr way ↦ way.self-count-is ∙ elim way.match-insert.branch [ inl more ↦ more.self-count-is | inr more ↦ more.self-count-is ] ∙ known.invariant_of-self.counted ] in
+  let half = known.split-entry in let k = ap length half.ensures.keeps ∙ length-append (weave known.borrow-split.new known.borrow-split-2.new) (half.result.0 ∷ half.result.1) in
+  let m = new.more in let a = ap length known.fields_of-after.is in let c = known.invariant_of-after.counted in
+    record { shaped = half.ensures.shaped; counted = omega only (k, m, a, c, count) }
+
+pub b_tree-impl-Node-K-V-2-insert-returns {𝓁} : needs.b_tree-impl-Node-K-V-2-insert-returns-goal {𝓁}
+b_tree-impl-Node-K-V-2-insert-returns g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key in let old = known.fields_of-self.is in let e : g.K.Value × g.V.Value = (key, known.args.value) in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires.0 in let shaped = known.invariant_of-self.shaped in
+  let s = known.if-len-eq0 in let n = known.in-Err.field-0 in let f = found (Err n) known.in-Err.is in
+  let new : Grown g.K-Ord.total key e (weave es cs) s.self-entries s.self-children = elim s.branch [
+      inl way ↦ subst (λ ds. Grown g.K-Ord.total key e (weave es cs) s.self-entries ds) (sym way.self-children-is)
+        (in_leaf g.K-Ord.total key e es s.self-entries cs n (sym known.len.ensures.value ∙ way.if-len-eq0.is) f (way.self-entries-is ∙ way.insert.ensures.value))
+    | inr way ↦
+      let at = sym (ap (λ l. get_elem? l n) way.as_mut_slice-else-len-eq0.ensures.before) ∙ way.element-value.is in
+      let i = inside g.K-Ord.total key es cs n way.element-value.value shaped up f at in let d = way.borrow-insert-else-len-eq0.new in
+      let put : way.borrow-as_mut_slice-else-len-eq0.new ≡ set cs n d =
+        way.as_mut_slice-else-len-eq0.ensures.after ∙ way.end-value ∙ ap (λ l. set l n d) way.as_mut_slice-else-len-eq0.ensures.before in
+      let did : (r : _) → way.insert-else-len-eq0.result ≡ r → Inserted (g.K-Ord.cmp key) e way.element-value.value d r =
+        λ r is. subst (Inserted (g.K-Ord.cmp key) e way.element-value.value d) is way.insert-else-len-eq0.ensures.value in
+      let m = way.match-insert in subst2 (Grown g.K-Ord.total key e (weave es cs)) (sym way.self-entries-is) (sym way.self-children-is) (elim m.branch [
+          inl more ↦ subst (λ es'. Grown g.K-Ord.total key e (weave es cs) es' m.self-children) (sym more.self-entries-is)
+            (fits g.K-Ord.total key e i (more.self-children-is ∙ put) (did _ more.in-Fits.is))
+        | inr more ↦ let it = more.in-Split in splits g.K-Ord.total key e it.field-0 i f.1 put (more.self-entries-is ∙ more.insert-in-Split.ensures.value)
+            (more.self-children-is ∙ more.insert-in-Split-2.ensures.value) (did _ it.is) ])
+    ] in
+  let count : s.self-count ≡ length (weave es cs) = elim s.branch [
+      inl way ↦ way.self-count-is ∙ known.invariant_of-self.counted
+    | inr way ↦ way.self-count-is ∙ elim way.match-insert.branch [ inl more ↦ more.self-count-is | inr more ↦ more.self-count-is ] ∙ known.invariant_of-self.counted ] in
+    (ap (lookup (g.K-Ord.cmp key)) old ∙ new.none, ap (λ l. l ++ (known.split-entry.result.0 ∷ known.split-entry.result.1)) known.end-self ∙ sym known.split-entry.ensures.keeps ∙ new.now ∙ ap (altered (g.K-Ord.cmp key) (Some e) (Some known.args.value)) (sym old))
+
+pub b_tree-impl-Node-K-V-2-insert-split-entry-requires {𝓁} : needs.b_tree-impl-Node-K-V-2-insert-split-entry-requires-goal {𝓁}
+b_tree-impl-Node-K-V-2-insert-split-entry-requires g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key in let old = known.fields_of-self.is in let e : g.K.Value × g.V.Value = (key, known.args.value) in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires.0 in let shaped = known.invariant_of-self.shaped in
+  let s = known.if-len-eq0 in let n = known.in-Err.field-0 in let f = found (Err n) known.in-Err.is in
+  let new : Grown g.K-Ord.total key e (weave es cs) s.self-entries s.self-children = elim s.branch [
+      inl way ↦ subst (λ ds. Grown g.K-Ord.total key e (weave es cs) s.self-entries ds) (sym way.self-children-is)
+        (in_leaf g.K-Ord.total key e es s.self-entries cs n (sym known.len.ensures.value ∙ way.if-len-eq0.is) f (way.self-entries-is ∙ way.insert.ensures.value))
+    | inr way ↦
+      let at = sym (ap (λ l. get_elem? l n) way.as_mut_slice-else-len-eq0.ensures.before) ∙ way.element-value.is in
+      let i = inside g.K-Ord.total key es cs n way.element-value.value shaped up f at in let d = way.borrow-insert-else-len-eq0.new in
+      let put : way.borrow-as_mut_slice-else-len-eq0.new ≡ set cs n d =
+        way.as_mut_slice-else-len-eq0.ensures.after ∙ way.end-value ∙ ap (λ l. set l n d) way.as_mut_slice-else-len-eq0.ensures.before in
+      let did : (r : _) → way.insert-else-len-eq0.result ≡ r → Inserted (g.K-Ord.cmp key) e way.element-value.value d r =
+        λ r is. subst (Inserted (g.K-Ord.cmp key) e way.element-value.value d) is way.insert-else-len-eq0.ensures.value in
+      let m = way.match-insert in subst2 (Grown g.K-Ord.total key e (weave es cs)) (sym way.self-entries-is) (sym way.self-children-is) (elim m.branch [
+          inl more ↦ subst (λ es'. Grown g.K-Ord.total key e (weave es cs) es' m.self-children) (sym more.self-entries-is)
+            (fits g.K-Ord.total key e i (more.self-children-is ∙ put) (did _ more.in-Fits.is))
+        | inr more ↦ let it = more.in-Split in splits g.K-Ord.total key e it.field-0 i f.1 put (more.self-entries-is ∙ more.insert-in-Split.ensures.value)
+            (more.self-children-is ∙ more.insert-in-Split-2.ensures.value) (did _ it.is) ])
+    ] in
+  let count : s.self-count ≡ length (weave es cs) = elim s.branch [
+      inl way ↦ way.self-count-is ∙ known.invariant_of-self.counted
+    | inr way ↦ way.self-count-is ∙ elim way.match-insert.branch [ inl more ↦ more.self-count-is | inr more ↦ more.self-count-is ] ∙ known.invariant_of-self.counted ] in
+    let m = new.more in let o = ap length old in let r = known.requires.1 in let l = known.if-len-le31.is in let n = known.len-2.ensures.value in
+    (omega only (l, n), new.shaped, omega only (m, o, r))
+
+pub b_tree-impl-Node-K-V-2-insert-overflow_add-count-2 {𝓁} : needs.b_tree-impl-Node-K-V-2-insert-overflow_add-count-2-goal {𝓁}
+b_tree-impl-Node-K-V-2-insert-overflow_add-count-2 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key in let old = known.fields_of-self.is in let e : g.K.Value × g.V.Value = (key, known.args.value) in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires.0 in let shaped = known.invariant_of-self.shaped in
+  let s = known.if-len-eq0 in let n = known.in-Err.field-0 in let f = found (Err n) known.in-Err.is in
+  let new : Grown g.K-Ord.total key e (weave es cs) s.self-entries s.self-children = elim s.branch [
+      inl way ↦ subst (λ ds. Grown g.K-Ord.total key e (weave es cs) s.self-entries ds) (sym way.self-children-is)
+        (in_leaf g.K-Ord.total key e es s.self-entries cs n (sym known.len.ensures.value ∙ way.if-len-eq0.is) f (way.self-entries-is ∙ way.insert.ensures.value))
+    | inr way ↦
+      let at = sym (ap (λ l. get_elem? l n) way.as_mut_slice-else-len-eq0.ensures.before) ∙ way.element-value.is in
+      let i = inside g.K-Ord.total key es cs n way.element-value.value shaped up f at in let d = way.borrow-insert-else-len-eq0.new in
+      let put : way.borrow-as_mut_slice-else-len-eq0.new ≡ set cs n d =
+        way.as_mut_slice-else-len-eq0.ensures.after ∙ way.end-value ∙ ap (λ l. set l n d) way.as_mut_slice-else-len-eq0.ensures.before in
+      let did : (r : _) → way.insert-else-len-eq0.result ≡ r → Inserted (g.K-Ord.cmp key) e way.element-value.value d r =
+        λ r is. subst (Inserted (g.K-Ord.cmp key) e way.element-value.value d) is way.insert-else-len-eq0.ensures.value in
+      let m = way.match-insert in subst2 (Grown g.K-Ord.total key e (weave es cs)) (sym way.self-entries-is) (sym way.self-children-is) (elim m.branch [
+          inl more ↦ subst (λ es'. Grown g.K-Ord.total key e (weave es cs) es' m.self-children) (sym more.self-entries-is)
+            (fits g.K-Ord.total key e i (more.self-children-is ∙ put) (did _ more.in-Fits.is))
+        | inr more ↦ let it = more.in-Split in splits g.K-Ord.total key e it.field-0 i f.1 put (more.self-entries-is ∙ more.insert-in-Split.ensures.value)
+            (more.self-children-is ∙ more.insert-in-Split-2.ensures.value) (did _ it.is) ])
+    ] in
+  let count : s.self-count ≡ length (weave es cs) = elim s.branch [
+      inl way ↦ way.self-count-is ∙ known.invariant_of-self.counted
+    | inr way ↦ way.self-count-is ∙ elim way.match-insert.branch [ inl more ↦ more.self-count-is | inr more ↦ more.self-count-is ] ∙ known.invariant_of-self.counted ] in
+  let half = known.split-entry in let k = ap length half.ensures.keeps ∙ length-append (weave known.borrow-split.new known.borrow-split-2.new) (half.result.0 ∷ half.result.1) in
+  let m = new.more in let a = ap length known.fields_of-after.is in let c = known.invariant_of-after.counted in
+    let o = ap length old in let r = known.requires.1 in let w = known.wide_words.address_space in omega only (k, m, a, c, count, o, r, w)
+
+-- ---- Splitting
+
+pub b_tree-split-invariant_of-result {𝓁} : needs.b_tree-split-invariant_of-result-goal {𝓁}
+b_tree-split-invariant_of-result g known =
+  let es = known.args.entries.old in let cs = known.args.children.old in let h = known.half.result in let m = known.remove-entry.result in
+  let within = known.requires.0 in let half = known.half.is in let all = known.len.ensures.value in let below : h < length es = omega only (within, half, all) in
+  let first : known.borrow-move_from-2.new ≡ take (h + 1) es = known.move_from.ensures.left in
+  let last : known.borrow-move_from.new ≡ drop (h + 1) es = known.move_from.ensures.moved ∙ ap (λ l. l ++ drop (h + 1) es) known.with_capacity-last.ensures.value in
+  let there : get_elem? es h ≡ Some m = sym (at_take es (h + 1) h omega) ∙ sym (ap (λ l. get_elem? l h) first) ∙ known.remove-entry.ensures.value in
+  let kept : known.args.entries.new ≡ take h es = known.remove-entry.ensures.rest ∙ ap (λ l. take h l ++ drop (h + 1) l) first ∙ cut h es in
+  let n = length-drop (h + 1) es in let k = length-take h es in
+  elim known.if-len-gt0-2.branch [
+    inl way ↦
+      let inner : Inner es cs = elim known.requires.1 [ inl leaf ↦ absurd (let some = way.if-len-gt0-2.is in let l = known.len-3.ensures.value in let e = ap length leaf in omega only (some, l, e)) | inr both ↦ both.1 ] in
+      let under : known.if-len-gt0-2.under ≡ drop (h + 1) cs = way.under-is ∙ way.move_from-then-len-gt0.ensures.moved ∙ ap (λ l. l ++ drop (h + 1) cs) known.with_capacity-under.ensures.value in
+      let o = length-drop (h + 1) cs in let fit : Inner (drop (h + 1) es) (drop (h + 1) cs) = omega only (inner, n, o, below) in
+      let c = way.count-is ∙ way.count.is in let one = known.len-count.ensures.value in let two = way.total.ensures.value ∙ ap all_lengths (way.as_slice.ensures.value ∙ sym way.under-is ∙ under) in
+      let i = in_all (drop (h + 1) es) (drop (h + 1) cs) fit in let x = ap length last in
+      record { shaped = subst2 Shaped (sym last) (sym under) (inr (omega only (n, within, half, all), fit));
+        counted = subst2 (λ es cs. known.if-len-gt0-2.count ≡ length (weave es cs)) (sym last) (sym under) (omega only (c, one, two, i, x)) }
+  | inr way ↦
+      let none = way.if-len-gt0-2.is in let l = known.len-3.ensures.value in let leaf = is_nil cs (omega only (none, l)) in
+      let under : known.if-len-gt0-2.under ≡ [] = way.under-is ∙ known.with_capacity-under.ensures.value in
+      let c = way.count-is ∙ known.len-count.ensures.value in
+      record { shaped = inl under; counted = subst (λ cs. known.if-len-gt0-2.count ≡ length (weave known.borrow-move_from.new cs)) (sym under) c }
+  ]
+
+pub b_tree-split-returns-clause-keeps {𝓁} : needs.b_tree-split-returns-clause-keeps-goal {𝓁}
+b_tree-split-returns-clause-keeps g known =
+  let es = known.args.entries.old in let cs = known.args.children.old in let h = known.half.result in let m = known.remove-entry.result in
+  let within = known.requires.0 in let half = known.half.is in let all = known.len.ensures.value in let below : h < length es = omega only (within, half, all) in
+  let first : known.borrow-move_from-2.new ≡ take (h + 1) es = known.move_from.ensures.left in
+  let last : known.borrow-move_from.new ≡ drop (h + 1) es = known.move_from.ensures.moved ∙ ap (λ l. l ++ drop (h + 1) es) known.with_capacity-last.ensures.value in
+  let there : get_elem? es h ≡ Some m = sym (at_take es (h + 1) h omega) ∙ sym (ap (λ l. get_elem? l h) first) ∙ known.remove-entry.ensures.value in
+  let kept : known.args.entries.new ≡ take h es = known.remove-entry.ensures.rest ∙ ap (λ l. take h l ++ drop (h + 1) l) first ∙ cut h es in
+  let n = length-drop (h + 1) es in let k = length-take h es in
+  elim known.if-len-gt0-2.branch [
+    inl way ↦
+      let inner : Inner es cs = elim known.requires.1 [ inl leaf ↦ absurd (let some = way.if-len-gt0-2.is in let l = known.len-3.ensures.value in let e = ap length leaf in omega only (some, l, e)) | inr both ↦ both.1 ] in
+      let under : known.if-len-gt0-2.under ≡ drop (h + 1) cs = way.under-is ∙ way.move_from-then-len-gt0.ensures.moved ∙ ap (λ l. l ++ drop (h + 1) cs) known.with_capacity-under.ensures.value in
+      halved h es cs m there inner ∙ sym (subst2 (λ a b. weave a b ++ (m ∷ weave known.borrow-move_from.new known.if-len-gt0-2.under) ≡ weave (take h es) (take (h + 1) cs) ++ (m ∷ weave (drop (h + 1) es) (drop (h + 1) cs)))
+        (sym kept) (sym way.move_from-then-len-gt0.ensures.left)
+        (ap (λ l. weave (take h es) (take (h + 1) cs) ++ (m ∷ l)) (ap (weave known.borrow-move_from.new) under ∙ ap (λ l. weave l (drop (h + 1) cs)) last)))
+  | inr way ↦
+      let none = way.if-len-gt0-2.is in let l = known.len-3.ensures.value in let leaf = is_nil cs (omega only (none, l)) in
+      let under : known.if-len-gt0-2.under ≡ [] = way.under-is ∙ known.with_capacity-under.ensures.value in
+      ap (weave es) leaf ∙ halved_leaf h es m there ∙ sym (ap (λ l. weave known.args.entries.new l ++ (m ∷ weave known.borrow-move_from.new known.if-len-gt0-2.under)) (way.end-children ∙ leaf)
+        ∙ ap (λ l. l ++ (m ∷ weave known.borrow-move_from.new known.if-len-gt0-2.under)) kept ∙ ap (λ l. take h es ++ (m ∷ l)) (ap (weave known.borrow-move_from.new) under ∙ last))
+  ]
+
+pub b_tree-split-total-requires {𝓁} : needs.b_tree-split-total-requires-goal {𝓁}
+b_tree-split-total-requires g known =
+  let es = known.args.entries.old in let cs = known.args.children.old in let h = known.half.result in let m = known.remove-entry.result in
+  let within = known.requires.0 in let half = known.half.is in let all = known.len.ensures.value in let below : h < length es = omega only (within, half, all) in
+  let first : known.borrow-move_from-2.new ≡ take (h + 1) es = known.move_from.ensures.left in
+  let bound = known.requires.2 in let o = known.move_from-then-len-gt0.ensures.moved ∙ ap (λ l. l ++ drop (h + 1) cs) known.with_capacity-under.ensures.value in
+  let under = ap all_lengths (known.as_slice.ensures.value ∙ o) in let less = all_after (h + 1) cs in
+  let inner : Inner es cs = elim known.requires.1 [ inl leaf ↦ absurd (let some = known.if-len-gt0-2.is in let l = known.len-3.ensures.value in let e = ap length leaf in omega only (some, l, e)) | inr both ↦ both.1 ] in
+  let sum = in_all es cs inner in
+    omega only (bound, under, less, sum)
+
+pub b_tree-split-overflow_add-count {𝓁} : needs.b_tree-split-overflow_add-count-goal {𝓁}
+b_tree-split-overflow_add-count g known =
+  let es = known.args.entries.old in let cs = known.args.children.old in let h = known.half.result in let m = known.remove-entry.result in
+  let within = known.requires.0 in let half = known.half.is in let all = known.len.ensures.value in let below : h < length es = omega only (within, half, all) in
+  let first : known.borrow-move_from-2.new ≡ take (h + 1) es = known.move_from.ensures.left in
+  let bound = known.requires.2 in let o = known.move_from-then-len-gt0.ensures.moved ∙ ap (λ l. l ++ drop (h + 1) cs) known.with_capacity-under.ensures.value in
+  let under = ap all_lengths (known.as_slice.ensures.value ∙ o) in let less = all_after (h + 1) cs in
+  let inner : Inner es cs = elim known.requires.1 [ inl leaf ↦ absurd (let some = known.if-len-gt0-2.is in let l = known.len-3.ensures.value in let e = ap length leaf in omega only (some, l, e)) | inr both ↦ both.1 ] in
+  let sum = in_all es cs inner in
+    let l = known.len-count.ensures.value ∙ ap length (known.move_from.ensures.moved ∙ ap (λ l. l ++ drop (h + 1) es) known.with_capacity-last.ensures.value) in let d = length-drop (h + 1) es in
+    let t = known.total.ensures.value in let w = known.wide_words.address_space in omega only (bound, under, less, sum, l, d, t, w)
+
+
+-- ---- By rank
+
+pub b_tree-reach-returns-then-len-eq0 {𝓁} : needs.b_tree-reach-returns-then-len-eq0-goal {𝓁}
+b_tree-reach-returns-then-len-eq0 g known =
+  let es = known.args.entries.now in let cs = known.args.children.now in
+  let leaf = is_nil cs (sym known.len.ensures.value ∙ known.if-len-eq0.is) in let n = known.len-then-len-eq0.ensures.value in
+  elim known.if-rank-len.branch [
+    inl way ↦ subst (Reaches es cs known.args.rank) (sym way.value-is) (reach_leaf es cs known.args.rank leaf (let l = way.if-rank-len.is in omega only (l, n)))
+  | inr way ↦ subst (Reaches es cs known.args.rank) (sym way.value-is) (let e = ap (λ cs. length (weave es cs)) leaf in let l = way.if-rank-len.is in omega only (l, n, e))
+  ]
+
+pub b_tree-reach-returns-then-left-count {𝓁} : needs.b_tree-reach-returns-then-left-count-goal {𝓁}
+b_tree-reach-returns-then-left-count g known =
+  let es = known.args.entries.now in let cs = known.args.children.now in
+  let inner : Inner es cs = elim known.requires [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let i = known.loop-i.i in let was = known.loop-i.invariant in
+  let at = known.element-children.is in let k = known.invariant_of-children.counted ∙ sym (ap length known.fields_of-children.is) in
+  reach_in es cs i known.loop-i.left known.args.rank known.element-children.value inner at (let l = known.if-left-count.is in omega only (l, k)) was.1
+
+pub b_tree-reach-returns-then-i-len {𝓁} : needs.b_tree-reach-returns-then-i-len-goal {𝓁}
+b_tree-reach-returns-then-i-len g known =
+  let es = known.args.entries.now in let cs = known.args.children.now in
+  let inner : Inner es cs = elim known.requires [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let i = known.loop-i.i in let was = known.loop-i.invariant in
+  let at = known.element-children.is in let k = known.invariant_of-children.counted ∙ sym (ap length known.fields_of-children.is) in
+  reach_past es cs i known.args.rank known.loop-i.left known.element-children.value inner at (let l = known.if-i-len.is in let n = known.len-3.ensures.value in omega only (l, n)) (let l = known.if-left-count.is in omega only (l, k)) was.1
+
+pub b_tree-reach-returns-then-left-eq0 {𝓁} : needs.b_tree-reach-returns-then-left-eq0-goal {𝓁}
+b_tree-reach-returns-then-left-eq0 g known =
+  let es = known.args.entries.now in let cs = known.args.children.now in
+  let inner : Inner es cs = elim known.requires [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let i = known.loop-i.i in let was = known.loop-i.invariant in
+  let at = known.element-children.is in let k = known.invariant_of-children.counted ∙ sym (ap length known.fields_of-children.is) in
+  let less : i < length es = (let l = known.if-i-len.is in let n = known.len-3.ensures.value in omega only (l, n)) in let l = known.left.is in let c = known.if-left-count.is in
+  let e = has_some es i less in let z = known.if-left-eq0.is in let r = was.1 in reach_on es cs i known.args.rank known.element-children.value e.0 inner at e.1 (omega only (l, c, z, k, r))
+
+pub b_tree-reach-loop-i-preserved {𝓁} : needs.b_tree-reach-loop-i-preserved-goal {𝓁}
+b_tree-reach-loop-i-preserved g known =
+  let es = known.args.entries.now in let cs = known.args.children.now in
+  let inner : Inner es cs = elim known.requires [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let i = known.loop-i.i in let was = known.loop-i.invariant in
+  let at = known.element-children.is in let k = known.invariant_of-children.counted ∙ sym (ap length known.fields_of-children.is) in
+  let less : i < length es = (let l = known.if-i-len.is in let n = known.len-3.ensures.value in omega only (l, n)) in let l = known.left.is in let c = known.if-left-count.is in
+  let z = known.if-left-eq0.is in let r = was.1 in let two = known.left-2.is in let next : suc i ≡ known.i.result = (let j = known.i.is in omega only (j)) in let n = front_next i es cs known.element-children.value inner less at in
+  subst (λ j. (j ≤ length es) × (known.args.rank ≡ length (front j es cs) + known.left-2.result)) next (omega only (less), omega only (l, c, z, k, r, two, n))
+
+pub b_tree-impl-Node-K-V-at-in_bounds-value {𝓁} : needs.b_tree-impl-Node-K-V-at-in_bounds-value-goal {𝓁}
+b_tree-impl-Node-K-V-at-in_bounds-value g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let rank = known.args.rank in let old = known.fields_of-self.is in
+  let said : (r : _) → known.reach.result ≡ r → Reaches es cs rank r = λ r is. subst (Reaches es cs rank) is (subst2 (λ es cs. Reaches es cs rank known.reach.result) known.as_slice.ensures.value known.as_slice-2.ensures.value known.reach.ensures.value) in
+  let i = known.in-In.field-0 in let it = said (In i known.in-In.field-1) known.in-In.is in
+  at_bound _ i (ap (λ l. get_elem? l i) known.as_slice-in-In.ensures.value ∙ it.1)
+
+pub b_tree-impl-Node-K-V-at-at-smaller {𝓁} : needs.b_tree-impl-Node-K-V-at-at-smaller-goal {𝓁}
+b_tree-impl-Node-K-V-at-at-smaller g known _ =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let rank = known.args.rank in let old = known.fields_of-self.is in
+  let said : (r : _) → known.reach.result ≡ r → Reaches es cs rank r = λ r is. subst (Reaches es cs rank) is (subst2 (λ es cs. Reaches es cs rank known.reach.result) known.as_slice.ensures.value known.as_slice-2.ensures.value known.reach.ensures.value) in
+  let i = known.in-In.field-0 in let it = said (In i known.in-In.field-1) known.in-In.is in
+  let l = lesser es cs i known.element-value.value known.invariant_of-self.shaped (sym (ap (λ l. get_elem? l i) known.as_slice-in-In.ensures.value) ∙ known.element-value.is) in let n = ap length old in omega only (l, n)
+
+pub b_tree-impl-Node-K-V-at-in_bounds-value-2 {𝓁} : needs.b_tree-impl-Node-K-V-at-in_bounds-value-2-goal {𝓁}
+b_tree-impl-Node-K-V-at-in_bounds-value-2 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let rank = known.args.rank in let old = known.fields_of-self.is in
+  let said : (r : _) → known.reach.result ≡ r → Reaches es cs rank r = λ r is. subst (Reaches es cs rank) is (subst2 (λ es cs. Reaches es cs rank known.reach.result) known.as_slice.ensures.value known.as_slice-2.ensures.value known.reach.ensures.value) in
+  let i = known.in-On.field-0 in let it = said (On i) known.in-On.is in
+  at_bound _ i (ap (λ l. get_elem? l i) known.as_slice-in-On.ensures.value ∙ it.1)
+
+pub b_tree-impl-Node-K-V-at-returns {𝓁} : needs.b_tree-impl-Node-K-V-at-returns-goal {𝓁}
+b_tree-impl-Node-K-V-at-returns g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let rank = known.args.rank in let old = known.fields_of-self.is in
+  let said : (r : _) → known.reach.result ≡ r → Reaches es cs rank r = λ r is. subst (Reaches es cs rank) is (subst2 (λ es cs. Reaches es cs rank known.reach.result) known.as_slice.ensures.value known.as_slice-2.ensures.value known.reach.ensures.value) in
+  subst (λ l. Reads l rank known.match-reach.value) (sym old) (elim known.match-reach.branch [
+      inl way ↦ let i = way.in-In.field-0 in let it = said (In i way.in-In.field-1) way.in-In.is in
+        subst (Reads (weave es cs) rank) (sym way.value-is) (reads_child es cs rank i way.in-In.field-1 way.element-value.value way.at.result it
+          (sym (ap (λ l. get_elem? l i) way.as_slice-in-In.ensures.value) ∙ way.element-value.is) way.at.ensures.value)
+    | inr (inl way) ↦ let i = way.in-On.field-0 in let it = said (On i) way.in-On.is in
+        subst (Reads (weave es cs) rank) (sym way.value-is) (it.2 ∙ sym it.1 ∙ sym (ap (λ l. get_elem? l i) way.as_slice-in-On.ensures.value) ∙ way.element-value.is)
+    | inr (inr way) ↦ subst (Reads (weave es cs) rank) (sym way.value-is) (none_at (weave es cs) rank (said Past way.in-Past.is))
+    ])
+
+pub b_tree-impl-Node-K-V-at_mut-in_bounds-value {𝓁} : needs.b_tree-impl-Node-K-V-at_mut-in_bounds-value-goal {𝓁}
+b_tree-impl-Node-K-V-at_mut-in_bounds-value g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let rank = known.args.rank in let old = known.fields_of-self.is in
+  let said : (r : _) → known.reach.result ≡ r → Reaches es cs rank r = λ r is. subst (Reaches es cs rank) is (subst2 (λ es cs. Reaches es cs rank known.reach.result) known.as_slice.ensures.value known.as_slice-2.ensures.value known.reach.ensures.value) in
+  let i = known.in-In.field-0 in let it = said (In i known.in-In.field-1) known.in-In.is in
+  at_bound _ i (ap (λ l. get_elem? l i) known.as_mut_slice.ensures.before ∙ it.1)
+
+pub b_tree-impl-Node-K-V-at_mut-at_mut-smaller {𝓁} : needs.b_tree-impl-Node-K-V-at_mut-at_mut-smaller-goal {𝓁}
+b_tree-impl-Node-K-V-at_mut-at_mut-smaller g known _ =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let rank = known.args.rank in let old = known.fields_of-self.is in
+  let said : (r : _) → known.reach.result ≡ r → Reaches es cs rank r = λ r is. subst (Reaches es cs rank) is (subst2 (λ es cs. Reaches es cs rank known.reach.result) known.as_slice.ensures.value known.as_slice-2.ensures.value known.reach.ensures.value) in
+  let i = known.in-In.field-0 in let it = said (In i known.in-In.field-1) known.in-In.is in
+  let l = lesser es cs i known.element-value.value known.invariant_of-self.shaped (sym (ap (λ l. get_elem? l i) known.as_mut_slice.ensures.before) ∙ known.element-value.is) in let n = ap length old in omega only (l, n)
+
+pub b_tree-impl-Node-K-V-at_mut-in_bounds-value-2 {𝓁} : needs.b_tree-impl-Node-K-V-at_mut-in_bounds-value-2-goal {𝓁}
+b_tree-impl-Node-K-V-at_mut-in_bounds-value-2 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let rank = known.args.rank in let old = known.fields_of-self.is in
+  let said : (r : _) → known.reach.result ≡ r → Reaches es cs rank r = λ r is. subst (Reaches es cs rank) is (subst2 (λ es cs. Reaches es cs rank known.reach.result) known.as_slice.ensures.value known.as_slice-2.ensures.value known.reach.ensures.value) in
+  let i = known.in-On.field-0 in let it = said (On i) known.in-On.is in
+  at_bound _ i (ap (λ l. get_elem? l i) known.as_mut_slice-in-On.ensures.before ∙ it.1)
+
+pub b_tree-impl-Node-K-V-at_mut-invariant_of-self {𝓁} : needs.b_tree-impl-Node-K-V-at_mut-invariant_of-self-goal {𝓁}
+b_tree-impl-Node-K-V-at_mut-invariant_of-self g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let rank = known.args.rank in let old = known.fields_of-self.is in
+  let said : (r : _) → known.reach.result ≡ r → Reaches es cs rank r = λ r is. subst (Reaches es cs rank) is (subst2 (λ es cs. Reaches es cs rank known.reach.result) known.as_slice.ensures.value known.as_slice-2.ensures.value known.reach.ensures.value) in
+  let m = known.match-reach in
+  let done : Shaped m.self-entries m.self-children × LendsAt (weave es cs) (weave m.self-entries m.self-children) rank m.value × (m.self-count ≡ known.fields_of-self.count) = elim m.branch [
+      inl way ↦ let i = way.in-In.field-0 in let r = way.in-In.field-1 in let it = said (In i r) way.in-In.is in
+        let put : m.self-children ≡ set cs i way.borrow-at_mut.new =
+          way.self-children-is ∙ way.as_mut_slice.ensures.after ∙ way.end-value ∙ ap (λ l. set l i way.borrow-at_mut.new) way.as_mut_slice.ensures.before in
+        (subst (λ es. Shaped es m.self-children) (sym way.self-entries-is) (shaped_child es cs m.self-children i _ known.invariant_of-self.shaped put),
+          subst2 (λ fs v. LendsAt (weave es cs) (weave fs m.self-children) rank v) (sym way.self-entries-is) (sym way.value-is)
+            (lent_child es cs m.self-children rank i r way.element-value.value way.borrow-at_mut.new way.at_mut.result it (sym (ap (λ l. get_elem? l i) way.as_mut_slice.ensures.before) ∙ way.element-value.is) put way.at_mut.ensures.value),
+          way.self-count-is)
+    | inr (inl way) ↦ let i = way.in-On.field-0 in let it = said (On i) way.in-On.is in
+        let put : m.self-entries ≡ set es i way.borrow-as_mut_slice-in-On-2.new =
+          way.self-entries-is ∙ way.as_mut_slice-in-On.ensures.after ∙ way.end-value ∙ ap (λ l. set l i way.borrow-as_mut_slice-in-On-2.new) way.as_mut_slice-in-On.ensures.before in
+        (subst (Shaped m.self-entries) (sym way.self-children-is) (shaped_entry es m.self-entries cs i _ known.invariant_of-self.shaped put),
+          subst2 (λ ds v. LendsAt (weave es cs) (weave m.self-entries ds) rank v) (sym way.self-children-is) (sym way.value-is)
+            (lent_entry es m.self-entries cs rank i record { old = way.element-value.value; new = way.borrow-as_mut_slice-in-On-2.new } it (sym (ap (λ l. get_elem? l i) way.as_mut_slice-in-On.ensures.before) ∙ way.element-value.is) put),
+          way.self-count-is)
+    | inr (inr way) ↦ (subst2 Shaped (sym way.self-entries-is) (sym way.self-children-is) known.invariant_of-self.shaped,
+        subst (LendsAt (weave es cs) (weave m.self-entries m.self-children) rank) (sym way.value-is)
+          (none_at (weave es cs) rank (said Past way.in-Past.is), λ k. weave (way.self-entries-is k) (way.self-children-is k)),
+        way.self-count-is)
+    ] in
+  record { shaped = done.0; counted = done.2 ∙ known.invariant_of-self.counted ∙ sym (lent_length _ _ rank m.value done.1) }
+
+pub b_tree-impl-Node-K-V-at_mut-returns {𝓁} : needs.b_tree-impl-Node-K-V-at_mut-returns-goal {𝓁}
+b_tree-impl-Node-K-V-at_mut-returns g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let rank = known.args.rank in let old = known.fields_of-self.is in
+  let said : (r : _) → known.reach.result ≡ r → Reaches es cs rank r = λ r is. subst (Reaches es cs rank) is (subst2 (λ es cs. Reaches es cs rank known.reach.result) known.as_slice.ensures.value known.as_slice-2.ensures.value known.reach.ensures.value) in
+  let m = known.match-reach in
+  let done : Shaped m.self-entries m.self-children × LendsAt (weave es cs) (weave m.self-entries m.self-children) rank m.value × (m.self-count ≡ known.fields_of-self.count) = elim m.branch [
+      inl way ↦ let i = way.in-In.field-0 in let r = way.in-In.field-1 in let it = said (In i r) way.in-In.is in
+        let put : m.self-children ≡ set cs i way.borrow-at_mut.new =
+          way.self-children-is ∙ way.as_mut_slice.ensures.after ∙ way.end-value ∙ ap (λ l. set l i way.borrow-at_mut.new) way.as_mut_slice.ensures.before in
+        (subst (λ es. Shaped es m.self-children) (sym way.self-entries-is) (shaped_child es cs m.self-children i _ known.invariant_of-self.shaped put),
+          subst2 (λ fs v. LendsAt (weave es cs) (weave fs m.self-children) rank v) (sym way.self-entries-is) (sym way.value-is)
+            (lent_child es cs m.self-children rank i r way.element-value.value way.borrow-at_mut.new way.at_mut.result it (sym (ap (λ l. get_elem? l i) way.as_mut_slice.ensures.before) ∙ way.element-value.is) put way.at_mut.ensures.value),
+          way.self-count-is)
+    | inr (inl way) ↦ let i = way.in-On.field-0 in let it = said (On i) way.in-On.is in
+        let put : m.self-entries ≡ set es i way.borrow-as_mut_slice-in-On-2.new =
+          way.self-entries-is ∙ way.as_mut_slice-in-On.ensures.after ∙ way.end-value ∙ ap (λ l. set l i way.borrow-as_mut_slice-in-On-2.new) way.as_mut_slice-in-On.ensures.before in
+        (subst (Shaped m.self-entries) (sym way.self-children-is) (shaped_entry es m.self-entries cs i _ known.invariant_of-self.shaped put),
+          subst2 (λ ds v. LendsAt (weave es cs) (weave m.self-entries ds) rank v) (sym way.self-children-is) (sym way.value-is)
+            (lent_entry es m.self-entries cs rank i record { old = way.element-value.value; new = way.borrow-as_mut_slice-in-On-2.new } it (sym (ap (λ l. get_elem? l i) way.as_mut_slice-in-On.ensures.before) ∙ way.element-value.is) put),
+          way.self-count-is)
+    | inr (inr way) ↦ (subst2 Shaped (sym way.self-entries-is) (sym way.self-children-is) known.invariant_of-self.shaped,
+        subst (LendsAt (weave es cs) (weave m.self-entries m.self-children) rank) (sym way.value-is)
+          (none_at (weave es cs) rank (said Past way.in-Past.is), λ k. weave (way.self-entries-is k) (way.self-children-is k)),
+        way.self-count-is)
+    ] in
+  subst2 (λ old new. LendsAt old new rank m.value) (sym old) (sym (known.end-self ∙ m.self-is_built)) done.1
+
+-- ---- Lending the value of a key
+
+pub b_tree-impl-Node-K-V-2-seek_mut-in_bounds-value {𝓁} : needs.b_tree-impl-Node-K-V-2-seek_mut-in_bounds-value-goal {𝓁}
+b_tree-impl-Node-K-V-2-seek_mut-in_bounds-value g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  at_bound known.as_mut_slice.result.old known.in-Ok.field-0 (ap (λ l. get_elem? l known.in-Ok.field-0) known.as_mut_slice.ensures.before ∙ (found (Ok known.in-Ok.field-0) known.in-Ok.is).1.1)
+
+pub b_tree-impl-Node-K-V-2-seek_mut-returns-then-len-eq0 {𝓁} : needs.b_tree-impl-Node-K-V-2-seek_mut-returns-then-len-eq0-goal {𝓁}
+b_tree-impl-Node-K-V-2-seek_mut-returns-then-len-eq0 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let f = found (Err known.in-Err.field-0) known.in-Err.is in let leaf = is_nil cs (sym known.len.ensures.value ∙ known.if-len-eq0.is) in
+  (ap (lookup (g.K-Ord.cmp key)) (old ∙ ap (weave es) leaf) ∙ lookup_none (g.K-Ord.cmp key) es known.in-Err.field-0 f.1 f.0 f.2, known.end-self)
+
+pub b_tree-impl-Node-K-V-2-seek_mut-seek_mut-requires {𝓁} : needs.b_tree-impl-Node-K-V-2-seek_mut-seek_mut-requires-goal {𝓁}
+b_tree-impl-Node-K-V-2-seek_mut-seek_mut-requires g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let n = known.in-Err.field-0 in let f = found (Err n) known.in-Err.is in let at = sym (ap (λ l. get_elem? l n) known.as_mut_slice-in-Err.ensures.before) ∙ known.element-value.is in
+  let i = inside g.K-Ord.total key es cs n known.element-value.value shaped up f at in
+  i.up
+
+pub b_tree-impl-Node-K-V-2-seek_mut-seek_mut-smaller {𝓁} : needs.b_tree-impl-Node-K-V-2-seek_mut-seek_mut-smaller-goal {𝓁}
+b_tree-impl-Node-K-V-2-seek_mut-seek_mut-smaller g known _ =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let n = known.in-Err.field-0 in let f = found (Err n) known.in-Err.is in let at = sym (ap (λ l. get_elem? l n) known.as_mut_slice-in-Err.ensures.before) ∙ known.element-value.is in
+  let i = inside g.K-Ord.total key es cs n known.element-value.value shaped up f at in
+  let l = i.less in let n = ap length old in omega only (l, n)
+
+pub b_tree-impl-Node-K-V-2-seek_mut-invariant_of-self {𝓁} : needs.b_tree-impl-Node-K-V-2-seek_mut-invariant_of-self-goal {𝓁}
+b_tree-impl-Node-K-V-2-seek_mut-invariant_of-self g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let m = known.match-find in
+  let done : Shaped m.self-entries m.self-children × Lent (g.K-Ord.cmp key) (weave es cs) (weave m.self-entries m.self-children) m.value × (m.self-count ≡ known.fields_of-self.count) = elim m.branch [
+      inl way ↦ let n = way.in-Ok.field-0 in let it = found (Ok n) way.in-Ok.is in let x = way.element-value.value in let v = way.borrow-as_mut_slice-in-Ok.new in
+        let there = sym (ap (λ l. get_elem? l n) way.as_mut_slice.ensures.before) ∙ way.element-value.is in
+        let h = hit g.K-Ord.total key es cs n x shaped up (ap (λ it. g.K-Ord.cmp key it.0) (sym (same_there it.1.1 there)) ∙ it.1.2) there in
+        let put : m.self-entries ≡ set es n (x.0, v) =
+          way.self-entries-is ∙ way.as_mut_slice.ensures.after ∙ way.end-value ∙ ap (λ l. set l n (x.0, v)) way.as_mut_slice.ensures.before in
+        (subst (Shaped m.self-entries) (sym way.self-children-is) (shaped_entry es m.self-entries cs n _ shaped put),
+          subst (Lent (g.K-Ord.cmp key) (weave es cs) (weave m.self-entries m.self-children)) (sym way.value-is) (h.looks, (λ k. weave (put k) (way.self-children-is k)) ∙ h.is None v),
+          way.self-count-is)
+    | inr way ↦ let n = way.in-Err.field-0 in let f = found (Err n) way.in-Err.is in let at = sym (ap (λ l. get_elem? l n) way.as_mut_slice-in-Err.ensures.before) ∙ way.element-value.is in
+        let i = inside g.K-Ord.total key es cs n way.element-value.value shaped up f at in let d = way.borrow-seek_mut.new in
+        let put : m.self-children ≡ set cs n d =
+          way.self-children-is ∙ way.as_mut_slice-in-Err.ensures.after ∙ way.end-value ∙ ap (λ l. set l n d) way.as_mut_slice-in-Err.ensures.before in
+        (subst (λ es. Shaped es m.self-children) (sym way.self-entries-is) (shaped_child es cs m.self-children n _ shaped put),
+          subst2 (λ fs v. Lent (g.K-Ord.cmp key) (weave es cs) (weave fs m.self-children) v) (sym way.self-entries-is) (sym way.value-is)
+            (lent_in g.K-Ord.total key es cs m.self-children n way.element-value.value d way.seek_mut.result i at put way.seek_mut.ensures.value),
+          way.self-count-is)
+    ] in
+  record { shaped = done.0; counted = done.2 ∙ known.invariant_of-self.counted ∙ sym (lent_long g.K-Ord.total key (g.K-Ord.cmp key) _ _ m.value done.1) }
+
+pub b_tree-impl-Node-K-V-2-seek_mut-returns {𝓁} : needs.b_tree-impl-Node-K-V-2-seek_mut-returns-goal {𝓁}
+b_tree-impl-Node-K-V-2-seek_mut-returns g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let m = known.match-find in
+  let done : Shaped m.self-entries m.self-children × Lent (g.K-Ord.cmp key) (weave es cs) (weave m.self-entries m.self-children) m.value × (m.self-count ≡ known.fields_of-self.count) = elim m.branch [
+      inl way ↦ let n = way.in-Ok.field-0 in let it = found (Ok n) way.in-Ok.is in let x = way.element-value.value in let v = way.borrow-as_mut_slice-in-Ok.new in
+        let there = sym (ap (λ l. get_elem? l n) way.as_mut_slice.ensures.before) ∙ way.element-value.is in
+        let h = hit g.K-Ord.total key es cs n x shaped up (ap (λ it. g.K-Ord.cmp key it.0) (sym (same_there it.1.1 there)) ∙ it.1.2) there in
+        let put : m.self-entries ≡ set es n (x.0, v) =
+          way.self-entries-is ∙ way.as_mut_slice.ensures.after ∙ way.end-value ∙ ap (λ l. set l n (x.0, v)) way.as_mut_slice.ensures.before in
+        (subst (Shaped m.self-entries) (sym way.self-children-is) (shaped_entry es m.self-entries cs n _ shaped put),
+          subst (Lent (g.K-Ord.cmp key) (weave es cs) (weave m.self-entries m.self-children)) (sym way.value-is) (h.looks, (λ k. weave (put k) (way.self-children-is k)) ∙ h.is None v),
+          way.self-count-is)
+    | inr way ↦ let n = way.in-Err.field-0 in let f = found (Err n) way.in-Err.is in let at = sym (ap (λ l. get_elem? l n) way.as_mut_slice-in-Err.ensures.before) ∙ way.element-value.is in
+        let i = inside g.K-Ord.total key es cs n way.element-value.value shaped up f at in let d = way.borrow-seek_mut.new in
+        let put : m.self-children ≡ set cs n d =
+          way.self-children-is ∙ way.as_mut_slice-in-Err.ensures.after ∙ way.end-value ∙ ap (λ l. set l n d) way.as_mut_slice-in-Err.ensures.before in
+        (subst (λ es. Shaped es m.self-children) (sym way.self-entries-is) (shaped_child es cs m.self-children n _ shaped put),
+          subst2 (λ fs v. Lent (g.K-Ord.cmp key) (weave es cs) (weave fs m.self-children) v) (sym way.self-entries-is) (sym way.value-is)
+            (lent_in g.K-Ord.total key es cs m.self-children n way.element-value.value d way.seek_mut.result i at put way.seek_mut.ensures.value),
+          way.self-count-is)
+    ] in
+  subst2 (λ old new. Lent (g.K-Ord.cmp key) old new m.value) (sym old) (sym (known.end-self ∙ m.self-is_built)) done.1
+
+-- ---- The place of a key
+
+pub b_tree-impl-Node-K-V-2-place-returns-then-len-eq0 {𝓁} : needs.b_tree-impl-Node-K-V-2-place-returns-then-len-eq0-goal {𝓁}
+b_tree-impl-Node-K-V-2-place-returns-then-len-eq0 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find-found.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find-found.result) known.as_slice.ensures.value known.find-found.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let leaf = is_nil cs (sym known.len.ensures.value ∙ known.if-len-eq0.is) in let is = old ∙ ap (weave es) leaf in
+  subst (λ l. Located (g.K-Ord.cmp key) l known.find-found.result) (sym is) (located g.K-Ord.total key es known.find-found.result (subst (Ascends g.K-Ord.cmp) is known.requires) (found _ refl))
+
+pub b_tree-impl-Node-K-V-2-place-overflow_add-result {𝓁} : needs.b_tree-impl-Node-K-V-2-place-overflow_add-result-goal {𝓁}
+b_tree-impl-Node-K-V-2-place-overflow_add-result g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find-found.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find-found.result) known.as_slice.ensures.value known.find-found.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let inner : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let all = in_all es cs inner in let c = known.invariant_of-self.counted in let r = known.ranges-fields_of-self.self-count in let w = known.wide_words.address_space in
+  let at = known.in-Ok.field-0 in let it = found (Ok at) known.in-Ok.is in let b = at_bound es at it.1.1 in
+  omega only (b, all, c, r)
+
+pub b_tree-impl-Node-K-V-2-place-index-requires {𝓁} : needs.b_tree-impl-Node-K-V-2-place-index-requires-goal {𝓁}
+b_tree-impl-Node-K-V-2-place-index-requires g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find-found.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find-found.result) known.as_slice.ensures.value known.find-found.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let inner : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let all = in_all es cs inner in let c = known.invariant_of-self.counted in let r = known.ranges-fields_of-self.self-count in let w = known.wide_words.address_space in
+  let at = known.in-Ok.field-0 in let it = found (Ok at) known.in-Ok.is in let b = at_bound es at it.1.1 in
+  let l = ap length known.as_slice-in-Ok.ensures.value in omega only (b, l, inner)
+
+pub b_tree-impl-Node-K-V-2-place-total-requires {𝓁} : needs.b_tree-impl-Node-K-V-2-place-total-requires-goal {𝓁}
+b_tree-impl-Node-K-V-2-place-total-requires g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find-found.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find-found.result) known.as_slice.ensures.value known.find-found.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let inner : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let all = in_all es cs inner in let c = known.invariant_of-self.counted in let r = known.ranges-fields_of-self.self-count in let w = known.wide_words.address_space in
+  let at = known.in-Ok.field-0 in let it = found (Ok at) known.in-Ok.is in let b = at_bound es at it.1.1 in
+  let part = known.index.ensures.value ∙ ap (take (at + 1)) known.as_slice-in-Ok.ensures.value in let sum = ap all_lengths part in let less = all_before (at + 1) cs in
+  omega only (sum, less, all, c, r, w)
+
+pub b_tree-impl-Node-K-V-2-place-overflow_add-result-in-Ok {𝓁} : needs.b_tree-impl-Node-K-V-2-place-overflow_add-result-in-Ok-goal {𝓁}
+b_tree-impl-Node-K-V-2-place-overflow_add-result-in-Ok g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find-found.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find-found.result) known.as_slice.ensures.value known.find-found.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let inner : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let all = in_all es cs inner in let c = known.invariant_of-self.counted in let r = known.ranges-fields_of-self.self-count in let w = known.wide_words.address_space in
+  let at = known.in-Ok.field-0 in let it = found (Ok at) known.in-Ok.is in let b = at_bound es at it.1.1 in
+  let part = known.index.ensures.value ∙ ap (take (at + 1)) known.as_slice-in-Ok.ensures.value in let sum = ap all_lengths part in let less = all_before (at + 1) cs in
+  let t = known.total.ensures.value in omega only (sum, less, all, c, r, t, b)
+
+pub b_tree-impl-Node-K-V-2-place-total-in-Err-requires {𝓁} : needs.b_tree-impl-Node-K-V-2-place-total-in-Err-requires-goal {𝓁}
+b_tree-impl-Node-K-V-2-place-total-in-Err-requires g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find-found.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find-found.result) known.as_slice.ensures.value known.find-found.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let inner : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let all = in_all es cs inner in let c = known.invariant_of-self.counted in let r = known.ranges-fields_of-self.self-count in let w = known.wide_words.address_space in
+  let at = known.in-Err.field-0 in let f = found (Err at) known.in-Err.is in let b = f.1 in
+  let part = known.index-in-Err.ensures.value ∙ ap (take at) known.as_slice-in-Err.ensures.value in let sum = ap all_lengths part in let less = all_before at cs in
+  omega only (sum, less, all, c, r, w)
+
+pub b_tree-impl-Node-K-V-2-place-overflow_add-before {𝓁} : needs.b_tree-impl-Node-K-V-2-place-overflow_add-before-goal {𝓁}
+b_tree-impl-Node-K-V-2-place-overflow_add-before g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find-found.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find-found.result) known.as_slice.ensures.value known.find-found.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let inner : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let all = in_all es cs inner in let c = known.invariant_of-self.counted in let r = known.ranges-fields_of-self.self-count in let w = known.wide_words.address_space in
+  let at = known.in-Err.field-0 in let f = found (Err at) known.in-Err.is in let b = f.1 in
+  let part = known.index-in-Err.ensures.value ∙ ap (take at) known.as_slice-in-Err.ensures.value in let sum = ap all_lengths part in let less = all_before at cs in
+  let t = known.total-in-Err.ensures.value in omega only (sum, less, all, c, r, t, b)
+
+pub b_tree-impl-Node-K-V-2-place-place-requires {𝓁} : needs.b_tree-impl-Node-K-V-2-place-place-requires-goal {𝓁}
+b_tree-impl-Node-K-V-2-place-place-requires g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find-found.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find-found.result) known.as_slice.ensures.value known.find-found.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let inner : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let all = in_all es cs inner in let c = known.invariant_of-self.counted in let r = known.ranges-fields_of-self.self-count in let w = known.wide_words.address_space in
+  let at = known.in-Err.field-0 in let f = found (Err at) known.in-Err.is in let b = f.1 in
+  let there = sym (ap (λ l. get_elem? l at) known.as_slice-in-Err-2.ensures.value) ∙ known.element-value.is in
+  let i = inside g.K-Ord.total key es cs at known.element-value.value shaped up f there in
+  i.up
+
+pub b_tree-impl-Node-K-V-2-place-place-smaller {𝓁} : needs.b_tree-impl-Node-K-V-2-place-place-smaller-goal {𝓁}
+b_tree-impl-Node-K-V-2-place-place-smaller g known _ =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find-found.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find-found.result) known.as_slice.ensures.value known.find-found.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let inner : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let all = in_all es cs inner in let c = known.invariant_of-self.counted in let r = known.ranges-fields_of-self.self-count in let w = known.wide_words.address_space in
+  let at = known.in-Err.field-0 in let f = found (Err at) known.in-Err.is in let b = f.1 in
+  let there = sym (ap (λ l. get_elem? l at) known.as_slice-in-Err-2.ensures.value) ∙ known.element-value.is in
+  let i = inside g.K-Ord.total key es cs at known.element-value.value shaped up f there in
+  let l = i.less in let n = ap length old in omega only (l, n)
+
+pub b_tree-impl-Node-K-V-2-place-overflow_add-result-in-Ok-2 {𝓁} : needs.b_tree-impl-Node-K-V-2-place-overflow_add-result-in-Ok-2-goal {𝓁}
+b_tree-impl-Node-K-V-2-place-overflow_add-result-in-Ok-2 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find-found.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find-found.result) known.as_slice.ensures.value known.find-found.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let inner : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let all = in_all es cs inner in let c = known.invariant_of-self.counted in let r = known.ranges-fields_of-self.self-count in let w = known.wide_words.address_space in
+  let at = known.in-Err.field-0 in let f = found (Err at) known.in-Err.is in let b = f.1 in
+  let part = known.index-in-Err.ensures.value ∙ ap (take at) known.as_slice-in-Err.ensures.value in let sum = ap all_lengths part in let less = all_before at cs in
+  let there = sym (ap (λ l. get_elem? l at) known.as_slice-in-Err-2.ensures.value) ∙ known.element-value.is in
+  let t = known.total-in-Err.ensures.value in let two = known.before-2.is in let one = all_next at cs known.element-value.value there in let more = all_before (suc at) cs in
+  let p = (subst (Located (g.K-Ord.cmp key) known.element-value.value) known.in-Ok-place.is known.place.ensures.value).0.within in omega only (sum, one, more, all, c, r, t, two, b, p)
+
+pub b_tree-impl-Node-K-V-2-place-overflow_add-result-in-Err {𝓁} : needs.b_tree-impl-Node-K-V-2-place-overflow_add-result-in-Err-goal {𝓁}
+b_tree-impl-Node-K-V-2-place-overflow_add-result-in-Err g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find-found.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find-found.result) known.as_slice.ensures.value known.find-found.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let inner : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let all = in_all es cs inner in let c = known.invariant_of-self.counted in let r = known.ranges-fields_of-self.self-count in let w = known.wide_words.address_space in
+  let at = known.in-Err.field-0 in let f = found (Err at) known.in-Err.is in let b = f.1 in
+  let part = known.index-in-Err.ensures.value ∙ ap (take at) known.as_slice-in-Err.ensures.value in let sum = ap all_lengths part in let less = all_before at cs in
+  let there = sym (ap (λ l. get_elem? l at) known.as_slice-in-Err-2.ensures.value) ∙ known.element-value.is in
+  let t = known.total-in-Err.ensures.value in let two = known.before-2.is in let one = all_next at cs known.element-value.value there in let more = all_before (suc at) cs in
+  let p = (subst (Located (g.K-Ord.cmp key) known.element-value.value) known.in-Err-place.is known.place.ensures.value).0.within in omega only (sum, one, more, all, c, r, t, two, b, p)
+
+pub b_tree-impl-Node-K-V-2-place-returns {𝓁} : needs.b_tree-impl-Node-K-V-2-place-returns-goal {𝓁}
+b_tree-impl-Node-K-V-2-place-returns g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in
+  let found : (r : _) → known.find-found.result ≡ r → Found (g.K-Ord.cmp key) es r = λ r is. subst (Found (g.K-Ord.cmp key) es) is (subst (λ l. Found (g.K-Ord.cmp key) l known.find-found.result) known.as_slice.ensures.value known.find-found.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in
+  let inner : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let all = in_all es cs inner in let c = known.invariant_of-self.counted in let r = known.ranges-fields_of-self.self-count in let w = known.wide_words.address_space in
+  subst2 (Located (g.K-Ord.cmp key)) (sym old) refl (elim known.match-found.branch [
+      inl way ↦ let at = way.in-Ok.field-0 in let it = found (Ok at) way.in-Ok.is in let h = has_some cs at (let b = at_bound es at it.1.1 in omega only (b, inner)) in
+        let one = all_next at cs h.0 h.1 in let size = front_size at es cs inner (let b = at_bound es at it.1.1 in omega only (b)) in
+        let sum : way.total.result ≡ all_lengths (take (suc at) cs) = way.total.ensures.value ∙ ap all_lengths (way.index.ensures.value ∙ ap (take (at + 1)) way.as_slice-in-Ok.ensures.value)
+          ∙ ap (λ n. all_lengths (take n cs)) (let e : at + 1 ≡ suc at = omega in e) in
+        subst (Located (g.K-Ord.cmp key) (weave es cs)) (sym way.value-is)
+          (located_own g.K-Ord.total key es cs at (at + way.total.result) h.0 it.1.0 inner up it.1.2 it.1.1 h.1 (omega only (sum, one, size)))
+    | inr way ↦ let at = way.in-Err.field-0 in let f = found (Err at) way.in-Err.is in let there = sym (ap (λ l. get_elem? l at) way.as_slice-in-Err-2.ensures.value) ∙ way.element-value.is in
+        let sum : way.total-in-Err.result ≡ all_lengths (take at cs) = way.total-in-Err.ensures.value ∙ ap all_lengths (way.index-in-Err.ensures.value ∙ ap (take at) way.as_slice-in-Err.ensures.value) in
+        let q = g.K-Ord.cmp key in let c = way.element-value.value in let n_is : way.before-2.result ≡ at + all_lengths (take at cs) = (let b = way.before-2.is in omega only (b, sum)) in
+        let went = λ (r : Result ℕ ℕ) (is : way.place.result ≡ r). located_in g.K-Ord.total key es cs at way.before-2.result c shaped up f there n_is r (subst (Located q c) is way.place.ensures.value) in
+        subst (Located q (weave es cs)) (sym way.value-is) (elim way.match-place.branch [
+            inl more ↦ subst (Located q (weave es cs)) (sym more.value-is) (went (Ok more.in-Ok-place.field-0) more.in-Ok-place.is)
+          | inr more ↦ subst (Located q (weave es cs)) (sym more.value-is) (went (Err more.in-Err-place.field-0) more.in-Err-place.is) ])
+    ])
+
+-- ---- Joining
+
+pub b_tree-impl-Node-K-V-join-invariant_of-self {𝓁} : needs.b_tree-impl-Node-K-V-join-invariant_of-self-goal {𝓁}
+b_tree-impl-Node-K-V-join-invariant_of-self g known =
+  let one = known.fields_of-self in let two = known.fields_of-after in let e = known.args.entry in
+  let entries = known.append.ensures.elements ∙ ap (λ l. l ++ two.entries) known.push.ensures.value in
+  let both = joined one.entries two.entries known.borrow-append-2.new one.children two.children known.borrow-append-4.new e known.len.result known.len-2.result
+    known.invariant_of-self.shaped known.invariant_of-after.shaped known.len.ensures.value known.len-2.ensures.value known.if-len-len.is entries known.append-2.ensures.elements in
+  let whole = both.1 in let n = ap length whole ∙ length-append (weave one.entries one.children) (e ∷ weave two.entries two.children) in
+  let c = known.invariant_of-self.counted in let d = known.invariant_of-after.counted in let o = ap length one.is in let a = ap length two.is in let r = known.requires in
+  record { shaped = both.0; counted = omega only (n, c, d) }
+
+pub b_tree-impl-Node-K-V-join-returns-then-len-le31 {𝓁} : needs.b_tree-impl-Node-K-V-join-returns-then-len-le31-goal {𝓁}
+b_tree-impl-Node-K-V-join-returns-then-len-le31 g known =
+  let one = known.fields_of-self in let two = known.fields_of-after in let e = known.args.entry in
+  let entries = known.append.ensures.elements ∙ ap (λ l. l ++ two.entries) known.push.ensures.value in
+  let both = joined one.entries two.entries known.borrow-append-2.new one.children two.children known.borrow-append-4.new e known.len.result known.len-2.result
+    known.invariant_of-self.shaped known.invariant_of-after.shaped known.len.ensures.value known.len-2.ensures.value known.if-len-len.is entries known.append-2.ensures.elements in
+  let whole = both.1 in let n = ap length whole ∙ length-append (weave one.entries one.children) (e ∷ weave two.entries two.children) in
+  let c = known.invariant_of-self.counted in let d = known.invariant_of-after.counted in let o = ap length one.is in let a = ap length two.is in let r = known.requires in
+  known.end-self ∙ whole ∙ sym (λ k. one.is k ++ (e ∷ two.is k))
+
+pub b_tree-impl-Node-K-V-join-split-middle-requires {𝓁} : needs.b_tree-impl-Node-K-V-join-split-middle-requires-goal {𝓁}
+b_tree-impl-Node-K-V-join-split-middle-requires g known =
+  let one = known.fields_of-self in let two = known.fields_of-after in let e = known.args.entry in
+  let entries = known.append.ensures.elements ∙ ap (λ l. l ++ two.entries) known.push.ensures.value in
+  let both = joined one.entries two.entries known.borrow-append-2.new one.children two.children known.borrow-append-4.new e known.len.result known.len-2.result
+    known.invariant_of-self.shaped known.invariant_of-after.shaped known.len.ensures.value known.len-2.ensures.value known.if-len-len.is entries known.append-2.ensures.elements in
+  let whole = both.1 in let n = ap length whole ∙ length-append (weave one.entries one.children) (e ∷ weave two.entries two.children) in
+  let c = known.invariant_of-self.counted in let d = known.invariant_of-after.counted in let o = ap length one.is in let a = ap length two.is in let r = known.requires in
+  (let l = known.if-len-le31.is in let k = known.len-3.ensures.value in omega only (l, k), both.0, omega only (n, o, a, r))
+
+pub b_tree-impl-Node-K-V-join-overflow_add-count-3 {𝓁} : needs.b_tree-impl-Node-K-V-join-overflow_add-count-3-goal {𝓁}
+b_tree-impl-Node-K-V-join-overflow_add-count-3 g known =
+  let one = known.fields_of-self in let two = known.fields_of-after in let e = known.args.entry in
+  let entries = known.append.ensures.elements ∙ ap (λ l. l ++ two.entries) known.push.ensures.value in
+  let both = joined one.entries two.entries known.borrow-append-2.new one.children two.children known.borrow-append-4.new e known.len.result known.len-2.result
+    known.invariant_of-self.shaped known.invariant_of-after.shaped known.len.ensures.value known.len-2.ensures.value known.if-len-len.is entries known.append-2.ensures.elements in
+  let whole = both.1 in let n = ap length whole ∙ length-append (weave one.entries one.children) (e ∷ weave two.entries two.children) in
+  let c = known.invariant_of-self.counted in let d = known.invariant_of-after.counted in let o = ap length one.is in let a = ap length two.is in let r = known.requires in
+  let half = known.split-middle in let k = ap length half.ensures.keeps ∙ length-append (weave known.borrow-split.new known.borrow-split-2.new) (half.result.0 ∷ half.result.1) in
+  let q = known.invariant_of-rest.counted in let p = ap length known.fields_of-rest.is in
+  let w = known.wide_words.address_space in omega only (n, o, a, r, k, q, p, w)
+
+pub b_tree-impl-Node-K-V-join-overflow_sub-count {𝓁} : needs.b_tree-impl-Node-K-V-join-overflow_sub-count-goal {𝓁}
+b_tree-impl-Node-K-V-join-overflow_sub-count g known =
+  let one = known.fields_of-self in let two = known.fields_of-after in let e = known.args.entry in
+  let entries = known.append.ensures.elements ∙ ap (λ l. l ++ two.entries) known.push.ensures.value in
+  let both = joined one.entries two.entries known.borrow-append-2.new one.children two.children known.borrow-append-4.new e known.len.result known.len-2.result
+    known.invariant_of-self.shaped known.invariant_of-after.shaped known.len.ensures.value known.len-2.ensures.value known.if-len-len.is entries known.append-2.ensures.elements in
+  let whole = both.1 in let n = ap length whole ∙ length-append (weave one.entries one.children) (e ∷ weave two.entries two.children) in
+  let c = known.invariant_of-self.counted in let d = known.invariant_of-after.counted in let o = ap length one.is in let a = ap length two.is in let r = known.requires in
+  let half = known.split-middle in let k = ap length half.ensures.keeps ∙ length-append (weave known.borrow-split.new known.borrow-split-2.new) (half.result.0 ∷ half.result.1) in
+  let q = known.invariant_of-rest.counted in let p = ap length known.fields_of-rest.is in
+  omega only (n, c, d, k, q, p)
+
+pub b_tree-impl-Node-K-V-join-invariant_of-self-2 {𝓁} : needs.b_tree-impl-Node-K-V-join-invariant_of-self-2-goal {𝓁}
+b_tree-impl-Node-K-V-join-invariant_of-self-2 g known =
+  let one = known.fields_of-self in let two = known.fields_of-after in let e = known.args.entry in
+  let entries = known.append.ensures.elements ∙ ap (λ l. l ++ two.entries) known.push.ensures.value in
+  let both = joined one.entries two.entries known.borrow-append-2.new one.children two.children known.borrow-append-4.new e known.len.result known.len-2.result
+    known.invariant_of-self.shaped known.invariant_of-after.shaped known.len.ensures.value known.len-2.ensures.value known.if-len-len.is entries known.append-2.ensures.elements in
+  let whole = both.1 in let n = ap length whole ∙ length-append (weave one.entries one.children) (e ∷ weave two.entries two.children) in
+  let c = known.invariant_of-self.counted in let d = known.invariant_of-after.counted in let o = ap length one.is in let a = ap length two.is in let r = known.requires in
+  let half = known.split-middle in let k = ap length half.ensures.keeps ∙ length-append (weave known.borrow-split.new known.borrow-split-2.new) (half.result.0 ∷ half.result.1) in
+  let q = known.invariant_of-rest.counted in let p = ap length known.fields_of-rest.is in
+  record { shaped = half.ensures.shaped; counted = omega only (n, c, d, k, q, p) }
+
+pub b_tree-impl-Node-K-V-join-returns {𝓁} : needs.b_tree-impl-Node-K-V-join-returns-goal {𝓁}
+b_tree-impl-Node-K-V-join-returns g known =
+  let one = known.fields_of-self in let two = known.fields_of-after in let e = known.args.entry in
+  let entries = known.append.ensures.elements ∙ ap (λ l. l ++ two.entries) known.push.ensures.value in
+  let both = joined one.entries two.entries known.borrow-append-2.new one.children two.children known.borrow-append-4.new e known.len.result known.len-2.result
+    known.invariant_of-self.shaped known.invariant_of-after.shaped known.len.ensures.value known.len-2.ensures.value known.if-len-len.is entries known.append-2.ensures.elements in
+  let whole = both.1 in let n = ap length whole ∙ length-append (weave one.entries one.children) (e ∷ weave two.entries two.children) in
+  let c = known.invariant_of-self.counted in let d = known.invariant_of-after.counted in let o = ap length one.is in let a = ap length two.is in let r = known.requires in
+  let half = known.split-middle in let k = ap length half.ensures.keeps ∙ length-append (weave known.borrow-split.new known.borrow-split-2.new) (half.result.0 ∷ half.result.1) in
+  let q = known.invariant_of-rest.counted in let p = ap length known.fields_of-rest.is in
+  ap (λ l. l ++ (half.result.0 ∷ half.result.1)) known.end-self ∙ sym half.ensures.keeps ∙ whole ∙ sym (λ k. one.is k ++ (e ∷ two.is k))
+
+-- ---- Mending
+
+pub b_tree-mend-join-requires {𝓁} : needs.b_tree-mend-join-requires-goal {𝓁}
+b_tree-mend-join-requires g known =
+  let es = known.args.entries.old in let cs = known.args.children.old in let i = known.args.i in let e = known.remove-entry.result in let r = known.remove-after.result in
+  let l = known.element-value.value in let is = known.requires.1 in let here : get_elem? es i ≡ Some e = known.remove-entry.ensures.value in
+  let next : i + 1 ≡ suc i = omega in let two : get_elem? cs (suc i) ≡ Some r = sym (ap (get_elem? cs) next) ∙ known.remove-after.ensures.value in
+  let kept : known.borrow-remove.new ≡ out i es = known.remove-entry.ensures.rest ∙ out_is i (i + 1) i es refl next in
+  let held : known.borrow-remove-2.new ≡ out (suc i) cs = known.remove-after.ensures.rest ∙ out_is (i + 1) (i + 1 + 1) (suc i) cs next (omega only (next)) in
+  let one : get_elem? cs i ≡ Some l = sym (out_before (suc i) i cs omega) ∙ sym (ap (λ l. get_elem? l i) held) ∙ sym (ap (λ l. get_elem? l i) known.as_mut_slice.ensures.before) ∙ known.element-value.is in
+  let f = front i (out i es) (out (suc i) cs) in let z = after i (out i es) (out (suc i) cs) in let w = ap length (merged i es cs l r e is here one two) in
+  let a = length-append f ((l ++ (e ∷ r)) ++ z) in let b = length-append (l ++ (e ∷ r)) z in let c = length-append l (e ∷ r) in let m = known.requires.2 in omega only (w, a, b, c, m)
+
+pub b_tree-mend-returns-clause-keeps {𝓁} : needs.b_tree-mend-returns-clause-keeps-goal {𝓁}
+b_tree-mend-returns-clause-keeps g known =
+  let es = known.args.entries.old in let cs = known.args.children.old in let i = known.args.i in let e = known.remove-entry.result in let r = known.remove-after.result in
+  let l = known.element-value.value in let is = known.requires.1 in let here : get_elem? es i ≡ Some e = known.remove-entry.ensures.value in
+  let next : i + 1 ≡ suc i = omega in let two : get_elem? cs (suc i) ≡ Some r = sym (ap (get_elem? cs) next) ∙ known.remove-after.ensures.value in
+  let kept : known.borrow-remove.new ≡ out i es = known.remove-entry.ensures.rest ∙ out_is i (i + 1) i es refl next in
+  let held : known.borrow-remove-2.new ≡ out (suc i) cs = known.remove-after.ensures.rest ∙ out_is (i + 1) (i + 1 + 1) (suc i) cs next (omega only (next)) in
+  let one : get_elem? cs i ≡ Some l = sym (out_before (suc i) i cs omega) ∙ sym (ap (λ l. get_elem? l i) held) ∙ sym (ap (λ l. get_elem? l i) known.as_mut_slice.ensures.before) ∙ known.element-value.is in
+  let d = known.borrow-join.new in
+  let put : known.borrow-as_mut_slice.new ≡ set (out (suc i) cs) i d =
+    known.as_mut_slice.ensures.after ∙ known.end-value ∙ ap (λ l. set l i d) (known.as_mut_slice.ensures.before ∙ held) in
+  elim known.match-join.branch [
+    inl way ↦ (λ k. weave ((way.end-entries ∙ kept) k) ((way.end-children ∙ put) k)) ∙ mended_one i es cs l r e is here one two d (subst (Joins l e r d) way.in-None.is known.join.ensures.value)
+  | inr way ↦ let m = way.in-Some.field-0 in
+      (λ k. weave ((way.insert.ensures.value ∙ ap (λ l. take i l ++ (m.0 ∷ drop i l)) kept) k) ((way.insert-in-Some.ensures.value ∙ ap (λ l. take (i + 1) l ++ (m.1 ∷ drop (i + 1) l)) put) k))
+      ∙ mended_two i es cs l r e is here one two d m.1 m.0 (subst (Joins l e r d) way.in-Some.is known.join.ensures.value)
+  ]
+
+-- ---- Taking the last out
+
+pub b_tree-impl-Node-K-V-pop_last-returns-then-last-eq0 {𝓁} : needs.b_tree-impl-Node-K-V-pop_last-returns-then-last-eq0-goal {𝓁}
+b_tree-impl-Node-K-V-pop_last-returns-then-last-eq0 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let old = known.fields_of-self.is in let m = known.if-is_some in
+  let leaf = is_nil cs (sym known.len-last.ensures.value ∙ known.if-last-eq0.is) in let r = known.pop-entry.result in
+  let new : known.args.self.new ≡ known.borrow-pop.new = known.end-self ∙ m.self-is_built ∙ elim m.branch [
+      inl way ↦ (λ k. weave (way.self-entries-is k) ((way.self-children-is ∙ leaf) k))
+    | inr way ↦ (λ k. weave (way.self-entries-is k) ((way.self-children-is ∙ leaf) k)) ] in
+  subst2 (λ old new. Popped old new r) (sym (old ∙ ap (weave es) leaf)) (sym new) (popped_leaf es known.borrow-pop.new r known.pop-entry.ensures.last known.pop-entry.ensures.rest known.pop-entry.ensures.some)
+
+pub b_tree-impl-Node-K-V-pop_last-pop_last-smaller {𝓁} : needs.b_tree-impl-Node-K-V-pop_last-pop_last-smaller-goal {𝓁}
+b_tree-impl-Node-K-V-pop_last-pop_last-smaller g known _ =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let old = known.fields_of-self.is in let n = known.len-last.result in
+  let some : ¬ (length cs ≡ 0) = (let a = known.if-last-eq0.is in let b = known.len-last.ensures.value in λ e. a (b ∙ e)) in
+  let both : (0 < length es) × Inner es cs = elim known.invariant_of-self.shaped [ inl leaf ↦ absurd (some (ap length leaf)) | inr both ↦ both ] in let is = both.1 in
+  let last : n - 1 + 1 ≡ length cs = (let b = known.len-last.ensures.value in omega only (b, both)) in
+  let c = known.element-value.value in let d = known.borrow-pop_last.new in
+  let at : get_elem? cs (n - 1) ≡ Some c = sym (ap (λ l. get_elem? l (known.len-last.result - 1)) known.as_mut_slice.ensures.before) ∙ known.element-value.is in
+  let l = lesser es cs (n - 1) c known.invariant_of-self.shaped at in let k = ap length old in omega only (l, k)
+
+pub b_tree-impl-Node-K-V-pop_last-tidy-requires {𝓁} : needs.b_tree-impl-Node-K-V-pop_last-tidy-requires-goal {𝓁}
+b_tree-impl-Node-K-V-pop_last-tidy-requires g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let old = known.fields_of-self.is in let n = known.len-last.result in
+  let some : ¬ (length cs ≡ 0) = (let a = known.if-last-eq0.is in let b = known.len-last.ensures.value in λ e. a (b ∙ e)) in
+  let both : (0 < length es) × Inner es cs = elim known.invariant_of-self.shaped [ inl leaf ↦ absurd (some (ap length leaf)) | inr both ↦ both ] in let is = both.1 in
+  let last : n - 1 + 1 ≡ length cs = (let b = known.len-last.ensures.value in omega only (b, both)) in
+  let c = known.element-value.value in let d = known.borrow-pop_last.new in
+  let at : get_elem? cs (n - 1) ≡ Some c = sym (ap (λ l. get_elem? l (known.len-last.result - 1)) known.as_mut_slice.ensures.before) ∙ known.element-value.is in
+  let put : known.borrow-as_mut_slice.new ≡ set cs (n - 1) d =
+    known.as_mut_slice.ensures.after ∙ known.end-value ∙ ap (λ l. set l (n - 1) d) known.as_mut_slice.ensures.before in
+  let popped : (r : _) → known.pop_last.result ≡ r → Popped c d r = λ r is. subst (Popped c d) is known.pop_last.ensures.value in
+  let count = known.invariant_of-self.counted in
+  let ds = known.borrow-as_mut_slice.new in
+  let shorter = pop_child es cs ds (n - 1) c d known.in-Some.field-0 is last at put (popped (Some known.in-Some.field-0) known.in-Some.is) in
+  let l = popped_length _ _ known.in-Some.field-0 shorter in let r = known.ranges-fields_of-self.self-count in let w = known.wide_words.address_space in
+  (ap length put ∙ length-set cs (n - 1) d ∙ is, omega only (l, r, w, count))
+
+pub b_tree-impl-Node-K-V-pop_last-discard-requires {𝓁} : needs.b_tree-impl-Node-K-V-pop_last-discard-requires-goal {𝓁}
+b_tree-impl-Node-K-V-pop_last-discard-requires g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let old = known.fields_of-self.is in let n = known.len-last.result in
+  let some : ¬ (length cs ≡ 0) = (let a = known.if-last-eq0.is in let b = known.len-last.ensures.value in λ e. a (b ∙ e)) in
+  let both : (0 < length es) × Inner es cs = elim known.invariant_of-self.shaped [ inl leaf ↦ absurd (some (ap length leaf)) | inr both ↦ both ] in let is = both.1 in
+  let last : n - 1 + 1 ≡ length cs = (let b = known.len-last.ensures.value in omega only (b, both)) in
+  let c = known.element-value.value in let d = known.borrow-pop_last.new in
+  let at : get_elem? cs (n - 1) ≡ Some c = sym (ap (λ l. get_elem? l (known.len-last.result - 1)) known.as_mut_slice.ensures.before) ∙ known.element-value.is in
+  let put : known.borrow-as_mut_slice.new ≡ set cs (n - 1) d =
+    known.as_mut_slice.ensures.after ∙ known.end-value ∙ ap (λ l. set l (n - 1) d) known.as_mut_slice.ensures.before in
+  let popped : (r : _) → known.pop_last.result ≡ r → Popped c d r = λ r is. subst (Popped c d) is known.pop_last.ensures.value in
+  let count = known.invariant_of-self.counted in
+  let j = n - 2 in let next : n - 1 ≡ suc j = (let b = known.len-last.ensures.value in omega only (b, both)) in
+  let gone = popped None known.in-None.is in let same : known.borrow-as_mut_slice.new ≡ cs = put ∙ ap (set cs (n - 1)) (gone.1 ∙ sym gone.0) ∙ set_same cs (n - 1) c at in
+  let e = known.remove-entry.result in let here : get_elem? es j ≡ Some e = known.remove-entry.ensures.value in
+  let two : get_elem? cs (suc j) ≡ Some [] = sym (ap (get_elem? cs) next) ∙ at ∙ ap Some gone.0 in
+  let first = has_some cs j (let b = known.len-last.ensures.value in omega only (b, both, is)) in
+  some_same (sym known.remove.ensures.value ∙ ap (λ l. get_elem? l (n - 1)) same ∙ at) ∙ gone.0
+
+pub b_tree-impl-Node-K-V-pop_last-tidy-in-None-requires {𝓁} : needs.b_tree-impl-Node-K-V-pop_last-tidy-in-None-requires-goal {𝓁}
+b_tree-impl-Node-K-V-pop_last-tidy-in-None-requires g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let old = known.fields_of-self.is in let n = known.len-last.result in
+  let some : ¬ (length cs ≡ 0) = (let a = known.if-last-eq0.is in let b = known.len-last.ensures.value in λ e. a (b ∙ e)) in
+  let both : (0 < length es) × Inner es cs = elim known.invariant_of-self.shaped [ inl leaf ↦ absurd (some (ap length leaf)) | inr both ↦ both ] in let is = both.1 in
+  let last : n - 1 + 1 ≡ length cs = (let b = known.len-last.ensures.value in omega only (b, both)) in
+  let c = known.element-value.value in let d = known.borrow-pop_last.new in
+  let at : get_elem? cs (n - 1) ≡ Some c = sym (ap (λ l. get_elem? l (known.len-last.result - 1)) known.as_mut_slice.ensures.before) ∙ known.element-value.is in
+  let put : known.borrow-as_mut_slice.new ≡ set cs (n - 1) d =
+    known.as_mut_slice.ensures.after ∙ known.end-value ∙ ap (λ l. set l (n - 1) d) known.as_mut_slice.ensures.before in
+  let popped : (r : _) → known.pop_last.result ≡ r → Popped c d r = λ r is. subst (Popped c d) is known.pop_last.ensures.value in
+  let count = known.invariant_of-self.counted in
+  let j = n - 2 in let next : n - 1 ≡ suc j = (let b = known.len-last.ensures.value in omega only (b, both)) in
+  let gone = popped None known.in-None.is in let same : known.borrow-as_mut_slice.new ≡ cs = put ∙ ap (set cs (n - 1)) (gone.1 ∙ sym gone.0) ∙ set_same cs (n - 1) c at in
+  let e = known.remove-entry.result in let here : get_elem? es j ≡ Some e = known.remove-entry.ensures.value in
+  let two : get_elem? cs (suc j) ≡ Some [] = sym (ap (get_elem? cs) next) ∙ at ∙ ap Some gone.0 in
+  let first = has_some cs j (let b = known.len-last.ensures.value in omega only (b, both, is)) in
+  let kept : known.borrow-remove.new ≡ out j es = known.remove-entry.ensures.rest ∙ out_is j (j + 1) j es refl omega in
+  let held : known.borrow-remove-in-None.new ≡ out (suc j) cs = known.remove.ensures.rest ∙ ap (λ l. take (n - 1) l ++ drop (n - 1 + 1) l) same ∙ out_is (n - 1) (n - 1 + 1) (suc j) cs next (omega only (next)) in
+  let shorter = pop_entry es cs j e is (let b = known.len-last.ensures.value in omega only (b, both, is)) here two in
+  let l = popped_length _ _ e shorter in let r = known.ranges-fields_of-self.self-count in let w = known.wide_words.address_space in
+  subst2 (λ es cs. Inner es cs × (length (weave es cs) ≤ most)) (sym kept) (sym held) (inner_out j es cs first.0 [] e is here first.1 two, omega only (l, r, w, count))
+
+pub b_tree-impl-Node-K-V-pop_last-invariant_of-self-2 {𝓁} : needs.b_tree-impl-Node-K-V-pop_last-invariant_of-self-2-goal {𝓁}
+b_tree-impl-Node-K-V-pop_last-invariant_of-self-2 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let old = known.fields_of-self.is in let n = known.len-last.result in
+  let some : ¬ (length cs ≡ 0) = (let a = known.if-last-eq0.is in let b = known.len-last.ensures.value in λ e. a (b ∙ e)) in
+  let both : (0 < length es) × Inner es cs = elim known.invariant_of-self.shaped [ inl leaf ↦ absurd (some (ap length leaf)) | inr both ↦ both ] in let is = both.1 in
+  let last : n - 1 + 1 ≡ length cs = (let b = known.len-last.ensures.value in omega only (b, both)) in
+  let c = known.element-value.value in let d = known.borrow-pop_last.new in
+  let at : get_elem? cs (n - 1) ≡ Some c = sym (ap (λ l. get_elem? l (known.len-last.result - 1)) known.as_mut_slice.ensures.before) ∙ known.element-value.is in
+  let put : known.borrow-as_mut_slice.new ≡ set cs (n - 1) d =
+    known.as_mut_slice.ensures.after ∙ known.end-value ∙ ap (λ l. set l (n - 1) d) known.as_mut_slice.ensures.before in
+  let popped : (r : _) → known.pop_last.result ≡ r → Popped c d r = λ r is. subst (Popped c d) is known.pop_last.ensures.value in
+  let count = known.invariant_of-self.counted in
+  let m = known.match-pop_last in
+  let done : (x : _) × (m.value ≡ Some x) × (weave es cs ≡ weave m.self-entries m.self-children ++ (x ∷ [])) × Shaped m.self-entries m.self-children × (m.self-count ≡ known.fields_of-self.count - 1) = elim m.branch [
+      inl way ↦
+  let ds = known.borrow-as_mut_slice.new in
+  let shorter = pop_child es cs ds (n - 1) c d way.in-Some.field-0 is last at put (popped (Some way.in-Some.field-0) way.in-Some.is) in
+  let to = (λ k. weave (way.self-entries-is k) (way.self-children-is k)) ∙ way.tidy.ensures.keeps in
+        (way.in-Some.field-0, way.value-is, shorter ∙ ap (λ l. l ++ (way.in-Some.field-0 ∷ [])) (sym to), subst2 Shaped (sym way.self-entries-is) (sym way.self-children-is) way.tidy.ensures.shaped, way.self-count-is)
+    | inr way ↦
+  let j = n - 2 in let next : n - 1 ≡ suc j = (let b = known.len-last.ensures.value in omega only (b, both)) in
+  let gone = popped None way.in-None.is in let same : known.borrow-as_mut_slice.new ≡ cs = put ∙ ap (set cs (n - 1)) (gone.1 ∙ sym gone.0) ∙ set_same cs (n - 1) c at in
+  let e = way.remove-entry.result in let here : get_elem? es j ≡ Some e = way.remove-entry.ensures.value in
+  let two : get_elem? cs (suc j) ≡ Some [] = sym (ap (get_elem? cs) next) ∙ at ∙ ap Some gone.0 in
+  let first = has_some cs j (let b = known.len-last.ensures.value in omega only (b, both, is)) in
+  let kept : way.borrow-remove.new ≡ out j es = way.remove-entry.ensures.rest ∙ out_is j (j + 1) j es refl omega in
+  let held : way.borrow-remove-in-None.new ≡ out (suc j) cs = way.remove.ensures.rest ∙ ap (λ l. take (n - 1) l ++ drop (n - 1 + 1) l) same ∙ out_is (n - 1) (n - 1 + 1) (suc j) cs next (omega only (next)) in
+  let shorter = pop_entry es cs j e is (let b = known.len-last.ensures.value in omega only (b, both, is)) here two in
+  let to = (λ k. weave (way.self-entries-is k) (way.self-children-is k)) ∙ way.tidy-in-None.ensures.keeps ∙ (λ k. weave (kept k) (held k)) in
+        (e, way.value-is, shorter ∙ ap (λ l. l ++ (e ∷ [])) (sym to), subst2 Shaped (sym way.self-entries-is) (sym way.self-children-is) way.tidy-in-None.ensures.shaped, way.self-count-is)
+    ] in
+  record { shaped = done.3; counted = (let a = popped_length _ _ done.0 done.2 in let b = done.4 in omega only (a, b, count)) }
+
+pub b_tree-impl-Node-K-V-pop_last-returns {𝓁} : needs.b_tree-impl-Node-K-V-pop_last-returns-goal {𝓁}
+b_tree-impl-Node-K-V-pop_last-returns g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let old = known.fields_of-self.is in let n = known.len-last.result in
+  let some : ¬ (length cs ≡ 0) = (let a = known.if-last-eq0.is in let b = known.len-last.ensures.value in λ e. a (b ∙ e)) in
+  let both : (0 < length es) × Inner es cs = elim known.invariant_of-self.shaped [ inl leaf ↦ absurd (some (ap length leaf)) | inr both ↦ both ] in let is = both.1 in
+  let last : n - 1 + 1 ≡ length cs = (let b = known.len-last.ensures.value in omega only (b, both)) in
+  let c = known.element-value.value in let d = known.borrow-pop_last.new in
+  let at : get_elem? cs (n - 1) ≡ Some c = sym (ap (λ l. get_elem? l (known.len-last.result - 1)) known.as_mut_slice.ensures.before) ∙ known.element-value.is in
+  let put : known.borrow-as_mut_slice.new ≡ set cs (n - 1) d =
+    known.as_mut_slice.ensures.after ∙ known.end-value ∙ ap (λ l. set l (n - 1) d) known.as_mut_slice.ensures.before in
+  let popped : (r : _) → known.pop_last.result ≡ r → Popped c d r = λ r is. subst (Popped c d) is known.pop_last.ensures.value in
+  let count = known.invariant_of-self.counted in
+  let m = known.match-pop_last in
+  let done : (x : _) × (m.value ≡ Some x) × (weave es cs ≡ weave m.self-entries m.self-children ++ (x ∷ [])) × Shaped m.self-entries m.self-children × (m.self-count ≡ known.fields_of-self.count - 1) = elim m.branch [
+      inl way ↦
+  let ds = known.borrow-as_mut_slice.new in
+  let shorter = pop_child es cs ds (n - 1) c d way.in-Some.field-0 is last at put (popped (Some way.in-Some.field-0) way.in-Some.is) in
+  let to = (λ k. weave (way.self-entries-is k) (way.self-children-is k)) ∙ way.tidy.ensures.keeps in
+        (way.in-Some.field-0, way.value-is, shorter ∙ ap (λ l. l ++ (way.in-Some.field-0 ∷ [])) (sym to), subst2 Shaped (sym way.self-entries-is) (sym way.self-children-is) way.tidy.ensures.shaped, way.self-count-is)
+    | inr way ↦
+  let j = n - 2 in let next : n - 1 ≡ suc j = (let b = known.len-last.ensures.value in omega only (b, both)) in
+  let gone = popped None way.in-None.is in let same : known.borrow-as_mut_slice.new ≡ cs = put ∙ ap (set cs (n - 1)) (gone.1 ∙ sym gone.0) ∙ set_same cs (n - 1) c at in
+  let e = way.remove-entry.result in let here : get_elem? es j ≡ Some e = way.remove-entry.ensures.value in
+  let two : get_elem? cs (suc j) ≡ Some [] = sym (ap (get_elem? cs) next) ∙ at ∙ ap Some gone.0 in
+  let first = has_some cs j (let b = known.len-last.ensures.value in omega only (b, both, is)) in
+  let kept : way.borrow-remove.new ≡ out j es = way.remove-entry.ensures.rest ∙ out_is j (j + 1) j es refl omega in
+  let held : way.borrow-remove-in-None.new ≡ out (suc j) cs = way.remove.ensures.rest ∙ ap (λ l. take (n - 1) l ++ drop (n - 1 + 1) l) same ∙ out_is (n - 1) (n - 1 + 1) (suc j) cs next (omega only (next)) in
+  let shorter = pop_entry es cs j e is (let b = known.len-last.ensures.value in omega only (b, both, is)) here two in
+  let to = (λ k. weave (way.self-entries-is k) (way.self-children-is k)) ∙ way.tidy-in-None.ensures.keeps ∙ (λ k. weave (kept k) (held k)) in
+        (e, way.value-is, shorter ∙ ap (λ l. l ++ (e ∷ [])) (sym to), subst2 Shaped (sym way.self-entries-is) (sym way.self-children-is) way.tidy-in-None.ensures.shaped, way.self-count-is)
+    ] in
+  subst (Popped known.args.self.old known.args.self.new) (sym done.1) (old ∙ done.2 ∙ ap (λ l. l ++ (done.0 ∷ [])) (sym (known.end-self ∙ m.self-is_built)))
+
+-- ---- Taking a key out
+
+pub b_tree-impl-Node-K-V-2-remove-remove-allowed {𝓁} : needs.b_tree-impl-Node-K-V-2-remove-remove-allowed-goal {𝓁}
+b_tree-impl-Node-K-V-2-remove-remove-allowed g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in let q = g.K-Ord.cmp key in
+  let found : (r : _) → known.find.result ≡ r → Found q es r = λ r is. subst (Found q es) is (subst (λ l. Found q l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in let count = known.invariant_of-self.counted in
+  let at = known.in-Ok.field-0 in let it = found (Ok at) known.in-Ok.is in let b = at_bound es at it.1.1 in
+  λ past. absurd (omega only (past, b))
+
+pub b_tree-impl-Node-K-V-2-remove-returns-then-len-eq0 {𝓁} : needs.b_tree-impl-Node-K-V-2-remove-returns-then-len-eq0-goal {𝓁}
+b_tree-impl-Node-K-V-2-remove-returns-then-len-eq0 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in let q = g.K-Ord.cmp key in
+  let found : (r : _) → known.find.result ≡ r → Found q es r = λ r is. subst (Found q es) is (subst (λ l. Found q l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in let count = known.invariant_of-self.counted in
+  let at = known.in-Ok.field-0 in let it = found (Ok at) known.in-Ok.is in let b = at_bound es at it.1.1 in
+  subst2 (λ old new. Removed q old new (Some known.remove.result)) (sym old) (sym known.end-self)
+    (removed_leaf g.K-Ord.total key es known.borrow-remove.new cs at known.remove.result (sym known.len.ensures.value ∙ known.if-len-eq0.is) it known.remove.ensures.value known.remove.ensures.rest)
+
+pub b_tree-impl-Node-K-V-2-remove-in_bounds-value {𝓁} : needs.b_tree-impl-Node-K-V-2-remove-in_bounds-value-goal {𝓁}
+b_tree-impl-Node-K-V-2-remove-in_bounds-value g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in let q = g.K-Ord.cmp key in
+  let found : (r : _) → known.find.result ≡ r → Found q es r = λ r is. subst (Found q es) is (subst (λ l. Found q l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in let count = known.invariant_of-self.counted in
+  let at = known.in-Ok.field-0 in let it = found (Ok at) known.in-Ok.is in let b = at_bound es at it.1.1 in
+  let is : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let l = ap length known.as_mut_slice.ensures.before in omega only (l, b, is)
+
+pub b_tree-impl-Node-K-V-2-remove-in_bounds-value-2 {𝓁} : needs.b_tree-impl-Node-K-V-2-remove-in_bounds-value-2-goal {𝓁}
+b_tree-impl-Node-K-V-2-remove-in_bounds-value-2 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in let q = g.K-Ord.cmp key in
+  let found : (r : _) → known.find.result ≡ r → Found q es r = λ r is. subst (Found q es) is (subst (λ l. Found q l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in let count = known.invariant_of-self.counted in
+  let at = known.in-Ok.field-0 in let it = found (Ok at) known.in-Ok.is in let b = at_bound es at it.1.1 in
+  let l = ap length known.as_mut_slice-in-Some.ensures.before in omega only (l, b)
+
+pub b_tree-impl-Node-K-V-2-remove-overflow_add-after {𝓁} : needs.b_tree-impl-Node-K-V-2-remove-overflow_add-after-goal {𝓁}
+b_tree-impl-Node-K-V-2-remove-overflow_add-after g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in let q = g.K-Ord.cmp key in
+  let found : (r : _) → known.find.result ≡ r → Found q es r = λ r is. subst (Found q es) is (subst (λ l. Found q l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in let count = known.invariant_of-self.counted in
+  let at = known.in-Ok.field-0 in let it = found (Ok at) known.in-Ok.is in let b = at_bound es at it.1.1 in
+  let is : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let a = in_all es cs is in let r = known.ranges-fields_of-self.self-count in omega only (a, r, b, count)
+
+pub b_tree-impl-Node-K-V-2-remove-remove-after-allowed {𝓁} : needs.b_tree-impl-Node-K-V-2-remove-remove-after-allowed-goal {𝓁}
+b_tree-impl-Node-K-V-2-remove-remove-after-allowed g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in let q = g.K-Ord.cmp key in
+  let found : (r : _) → known.find.result ≡ r → Found q es r = λ r is. subst (Found q es) is (subst (λ l. Found q l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in let count = known.invariant_of-self.counted in
+  let at = known.in-Ok.field-0 in let it = found (Ok at) known.in-Ok.is in let b = at_bound es at it.1.1 in
+  let is : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let c = known.element-value.value in let d = known.borrow-pop_last.new in
+  let there : get_elem? cs at ≡ Some c = sym (ap (λ l. get_elem? l at) known.as_mut_slice.ensures.before) ∙ known.element-value.is in
+  let put : known.borrow-as_mut_slice.new ≡ set cs at d =
+    known.as_mut_slice.ensures.after ∙ known.end-value ∙ ap (λ l. set l at d) known.as_mut_slice.ensures.before in
+  let popped : (r : _) → known.pop_last.result ≡ r → Popped c d r = λ r is. subst (Popped c d) is known.pop_last.ensures.value in
+  λ past. absurd (let l = ap length put ∙ length-set cs at d in omega only (past, l, is, b))
+
+pub b_tree-impl-Node-K-V-2-remove-discard-requires {𝓁} : needs.b_tree-impl-Node-K-V-2-remove-discard-requires-goal {𝓁}
+b_tree-impl-Node-K-V-2-remove-discard-requires g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in let q = g.K-Ord.cmp key in
+  let found : (r : _) → known.find.result ≡ r → Found q es r = λ r is. subst (Found q es) is (subst (λ l. Found q l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in let count = known.invariant_of-self.counted in
+  let at = known.in-Ok.field-0 in let it = found (Ok at) known.in-Ok.is in let b = at_bound es at it.1.1 in
+  let is : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let c = known.element-value.value in let d = known.borrow-pop_last.new in
+  let there : get_elem? cs at ≡ Some c = sym (ap (λ l. get_elem? l at) known.as_mut_slice.ensures.before) ∙ known.element-value.is in
+  let put : known.borrow-as_mut_slice.new ≡ set cs at d =
+    known.as_mut_slice.ensures.after ∙ known.end-value ∙ ap (λ l. set l at d) known.as_mut_slice.ensures.before in
+  let popped : (r : _) → known.pop_last.result ≡ r → Popped c d r = λ r is. subst (Popped c d) is known.pop_last.ensures.value in
+  let gone = popped None known.in-None.is in let same : known.borrow-as_mut_slice.new ≡ cs = put ∙ ap (set cs at) (gone.1 ∙ sym gone.0) ∙ set_same cs at c there in
+  let r = known.remove-after.result in let next : at + 1 ≡ suc at = omega in
+  let two : get_elem? cs (suc at) ≡ Some r = sym (ap (get_elem? cs) next) ∙ sym (ap (λ l. get_elem? l (at + 1)) same) ∙ known.remove-after.ensures.value in
+  let held : known.borrow-remove-in-None.new ≡ out (suc at) cs = known.remove-after.ensures.rest ∙ ap (λ l. take (at + 1) l ++ drop (at + 1 + 1) l) same ∙ out_is (at + 1) (at + 1 + 1) (suc at) cs next (omega only (next)) in
+  known.replace.ensures.value ∙ some_same (sym known.element-value-2.is ∙ ap (λ l. get_elem? l at) (known.as_mut_slice-in-None.ensures.before ∙ held) ∙ out_before (suc at) at cs omega ∙ there) ∙ gone.0
+
+pub b_tree-impl-Node-K-V-2-remove-tidy-requires {𝓁} : needs.b_tree-impl-Node-K-V-2-remove-tidy-requires-goal {𝓁}
+b_tree-impl-Node-K-V-2-remove-tidy-requires g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in let q = g.K-Ord.cmp key in
+  let found : (r : _) → known.find.result ≡ r → Found q es r = λ r is. subst (Found q es) is (subst (λ l. Found q l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in let count = known.invariant_of-self.counted in
+  let at = known.in-Ok.field-0 in let it = found (Ok at) known.in-Ok.is in let b = at_bound es at it.1.1 in
+  let is : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let c = known.element-value.value in let d = known.borrow-pop_last.new in
+  let there : get_elem? cs at ≡ Some c = sym (ap (λ l. get_elem? l at) known.as_mut_slice.ensures.before) ∙ known.element-value.is in
+  let put : known.borrow-as_mut_slice.new ≡ set cs at d =
+    known.as_mut_slice.ensures.after ∙ known.end-value ∙ ap (λ l. set l at d) known.as_mut_slice.ensures.before in
+  let popped : (r : _) → known.pop_last.result ≡ r → Popped c d r = λ r is. subst (Popped c d) is known.pop_last.ensures.value in
+  let own = known.match-pop_last in
+  let gave : Removed q (weave es cs) (weave own.self-entries own.self-children) (Some own.entry) × Inner own.self-entries own.self-children × (own.self-count ≡ known.fields_of-self.count - 1) = elim own.branch [
+      inl w ↦ let e = w.element-value-2.value in let x = w.in-Some.field-0 in
+        let here : get_elem? es at ≡ Some e = sym (ap (λ l. get_elem? l at) w.as_mut_slice-in-Some.ensures.before) ∙ w.element-value-2.is in
+        let kept : own.self-entries ≡ set es at x = w.self-entries-is ∙ w.as_mut_slice-in-Some.ensures.after ∙ w.end-value-2
+          ∙ (λ k. set (w.as_mut_slice-in-Some.ensures.before k) at (w.replace-entry.ensures.unnamed-2 k)) in
+        (subst (λ e. Removed q (weave es cs) (weave own.self-entries own.self-children) (Some e)) (sym (w.entry-is ∙ w.replace-entry.ensures.value))
+            (removed_own g.K-Ord.total key es own.self-entries cs own.self-children at e x c d is up (ap (λ it. q it.0) (sym (same_there it.1.1 here)) ∙ it.1.2) here there kept (w.self-children-is ∙ put) (popped (Some x) w.in-Some.is)),
+          (let a = ap length kept ∙ length-set es at x in let b = ap length (w.self-children-is ∙ put) ∙ length-set cs at d in omega only (a, b, is)), w.self-count-is)
+    | inr w ↦
+  let gone = popped None w.in-None.is in let same : known.borrow-as_mut_slice.new ≡ cs = put ∙ ap (set cs at) (gone.1 ∙ sym gone.0) ∙ set_same cs at c there in
+  let r = w.remove-after.result in let next : at + 1 ≡ suc at = omega in
+  let two : get_elem? cs (suc at) ≡ Some r = sym (ap (get_elem? cs) next) ∙ sym (ap (λ l. get_elem? l (at + 1)) same) ∙ w.remove-after.ensures.value in
+  let held : w.borrow-remove-in-None.new ≡ out (suc at) cs = w.remove-after.ensures.rest ∙ ap (λ l. take (at + 1) l ++ drop (at + 1 + 1) l) same ∙ out_is (at + 1) (at + 1 + 1) (suc at) cs next (omega only (next)) in
+
+        let e = w.remove-entry.result in let here : get_elem? es at ≡ Some e = w.remove-entry.ensures.value in
+        let one : get_elem? cs at ≡ Some [] = there ∙ ap Some gone.0 in
+        let kept : own.self-entries ≡ out at es = w.self-entries-is ∙ w.remove-entry.ensures.rest ∙ out_is at (at + 1) at es refl next in
+        let has : own.self-children ≡ set (out (suc at) cs) at r = w.self-children-is ∙ w.as_mut_slice-in-None.ensures.after ∙ w.end-value-2
+          ∙ (λ k. set ((w.as_mut_slice-in-None.ensures.before ∙ held) k) at (w.replace.ensures.unnamed-2 k)) in
+        (subst2 (λ l e. Removed q (weave es cs) l (Some e)) (sym (λ k. weave (kept k) (has k))) (sym w.entry-is)
+            (removed_two g.K-Ord.total key es cs at e r is up (ap (λ it. q it.0) (sym (same_there it.1.1 here)) ∙ it.1.2) here one two),
+          (let a = ap length kept in let b = ap length has ∙ length-set (out (suc at) cs) at r in let i = inner_out at es cs [] r e is here one two in omega only (a, b, i)), w.self-count-is)
+    ] in
+  let l = removed_length g.K-Ord.total key q _ _ own.entry gave.0 in let r = known.ranges-fields_of-self.self-count in let w = known.wide_words.address_space in (gave.1, omega only (l, r, w, count))
+
+pub b_tree-impl-Node-K-V-2-remove-returns-then-len-eq0-2 {𝓁} : needs.b_tree-impl-Node-K-V-2-remove-returns-then-len-eq0-2-goal {𝓁}
+b_tree-impl-Node-K-V-2-remove-returns-then-len-eq0-2 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in let q = g.K-Ord.cmp key in
+  let found : (r : _) → known.find.result ≡ r → Found q es r = λ r is. subst (Found q es) is (subst (λ l. Found q l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in let count = known.invariant_of-self.counted in
+  let f = found (Err known.in-Err.field-0) known.in-Err.is in let leaf = is_nil cs (sym known.len-in-Err.ensures.value ∙ known.if-len-eq0-in-Err.is) in
+  let none = ap (lookup q) (old ∙ ap (weave es) leaf) ∙ lookup_none q es known.in-Err.field-0 f.1 f.0 f.2 in (none, known.end-self ∙ sym (none_less q known.args.self.old none))
+
+pub b_tree-impl-Node-K-V-2-remove-remove-entry-in-Err-requires {𝓁} : needs.b_tree-impl-Node-K-V-2-remove-remove-entry-in-Err-requires-goal {𝓁}
+b_tree-impl-Node-K-V-2-remove-remove-entry-in-Err-requires g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in let q = g.K-Ord.cmp key in
+  let found : (r : _) → known.find.result ≡ r → Found q es r = λ r is. subst (Found q es) is (subst (λ l. Found q l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in let count = known.invariant_of-self.counted in
+  let n = known.in-Err.field-0 in let f = found (Err n) known.in-Err.is in let c = known.element-value.value in let d = known.borrow-remove-in-Err.new in
+  let there = sym (ap (λ l. get_elem? l n) known.as_mut_slice-in-Err.ensures.before) ∙ known.element-value.is in
+  let i = inside g.K-Ord.total key es cs n c shaped up f there in
+  i.up
+
+pub b_tree-impl-Node-K-V-2-remove-remove-entry-in-Err-smaller {𝓁} : needs.b_tree-impl-Node-K-V-2-remove-remove-entry-in-Err-smaller-goal {𝓁}
+b_tree-impl-Node-K-V-2-remove-remove-entry-in-Err-smaller g known _ =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in let q = g.K-Ord.cmp key in
+  let found : (r : _) → known.find.result ≡ r → Found q es r = λ r is. subst (Found q es) is (subst (λ l. Found q l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in let count = known.invariant_of-self.counted in
+  let n = known.in-Err.field-0 in let f = found (Err n) known.in-Err.is in let c = known.element-value.value in let d = known.borrow-remove-in-Err.new in
+  let there = sym (ap (λ l. get_elem? l n) known.as_mut_slice-in-Err.ensures.before) ∙ known.element-value.is in
+  let i = inside g.K-Ord.total key es cs n c shaped up f there in
+  let l = i.less in let n = ap length old in omega only (l, n)
+
+pub b_tree-impl-Node-K-V-2-remove-tidy-then-is_some-requires {𝓁} : needs.b_tree-impl-Node-K-V-2-remove-tidy-then-is_some-requires-goal {𝓁}
+b_tree-impl-Node-K-V-2-remove-tidy-then-is_some-requires g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in let q = g.K-Ord.cmp key in
+  let found : (r : _) → known.find.result ≡ r → Found q es r = λ r is. subst (Found q es) is (subst (λ l. Found q l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in let count = known.invariant_of-self.counted in
+  let n = known.in-Err.field-0 in let f = found (Err n) known.in-Err.is in let c = known.element-value.value in let d = known.borrow-remove-in-Err.new in
+  let there = sym (ap (λ l. get_elem? l n) known.as_mut_slice-in-Err.ensures.before) ∙ known.element-value.is in
+  let i = inside g.K-Ord.total key es cs n c shaped up f there in
+  let ds = known.borrow-as_mut_slice-in-Err.new in let put : ds ≡ set cs n d =
+    known.as_mut_slice-in-Err.ensures.after ∙ known.end-value ∙ ap (λ l. set l n d) known.as_mut_slice-in-Err.ensures.before in
+  let r = known.remove-entry-in-Err.result in let went = removed_in g.K-Ord.total key es cs ds n c d r i put known.remove-entry-in-Err.ensures.value in
+  let l = removed_less g.K-Ord.total key q _ _ r went in let r = known.ranges-fields_of-self.self-count in let w = known.wide_words.address_space in (ap length put ∙ length-set cs n d ∙ i.inner, omega only (l, r, w, count))
+
+pub b_tree-impl-Node-K-V-2-remove-invariant_of-self-2 {𝓁} : needs.b_tree-impl-Node-K-V-2-remove-invariant_of-self-2-goal {𝓁}
+b_tree-impl-Node-K-V-2-remove-invariant_of-self-2 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in let q = g.K-Ord.cmp key in
+  let found : (r : _) → known.find.result ≡ r → Found q es r = λ r is. subst (Found q es) is (subst (λ l. Found q l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in let count = known.invariant_of-self.counted in
+  let m = known.match-find in
+  let done : Removed q (weave es cs) (weave m.self-entries m.self-children) m.value × Shaped m.self-entries m.self-children × (m.self-count ≡ length (weave m.self-entries m.self-children)) = elim m.branch [
+      inl way ↦
+  let at = way.in-Ok.field-0 in let it = found (Ok at) way.in-Ok.is in let b = at_bound es at it.1.1 in
+  let is : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = way.len.ensures.value in let not = way.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let c = way.element-value.value in let d = way.borrow-pop_last.new in
+  let there : get_elem? cs at ≡ Some c = sym (ap (λ l. get_elem? l at) way.as_mut_slice.ensures.before) ∙ way.element-value.is in
+  let put : way.borrow-as_mut_slice.new ≡ set cs at d =
+    way.as_mut_slice.ensures.after ∙ way.end-value ∙ ap (λ l. set l at d) way.as_mut_slice.ensures.before in
+  let popped : (r : _) → way.pop_last.result ≡ r → Popped c d r = λ r is. subst (Popped c d) is way.pop_last.ensures.value in
+  let own = way.match-pop_last in
+  let gave : Removed q (weave es cs) (weave own.self-entries own.self-children) (Some own.entry) × Inner own.self-entries own.self-children × (own.self-count ≡ known.fields_of-self.count - 1) = elim own.branch [
+      inl w ↦ let e = w.element-value-2.value in let x = w.in-Some.field-0 in
+        let here : get_elem? es at ≡ Some e = sym (ap (λ l. get_elem? l at) w.as_mut_slice-in-Some.ensures.before) ∙ w.element-value-2.is in
+        let kept : own.self-entries ≡ set es at x = w.self-entries-is ∙ w.as_mut_slice-in-Some.ensures.after ∙ w.end-value-2
+          ∙ (λ k. set (w.as_mut_slice-in-Some.ensures.before k) at (w.replace-entry.ensures.unnamed-2 k)) in
+        (subst (λ e. Removed q (weave es cs) (weave own.self-entries own.self-children) (Some e)) (sym (w.entry-is ∙ w.replace-entry.ensures.value))
+            (removed_own g.K-Ord.total key es own.self-entries cs own.self-children at e x c d is up (ap (λ it. q it.0) (sym (same_there it.1.1 here)) ∙ it.1.2) here there kept (w.self-children-is ∙ put) (popped (Some x) w.in-Some.is)),
+          (let a = ap length kept ∙ length-set es at x in let b = ap length (w.self-children-is ∙ put) ∙ length-set cs at d in omega only (a, b, is)), w.self-count-is)
+    | inr w ↦
+  let gone = popped None w.in-None.is in let same : way.borrow-as_mut_slice.new ≡ cs = put ∙ ap (set cs at) (gone.1 ∙ sym gone.0) ∙ set_same cs at c there in
+  let r = w.remove-after.result in let next : at + 1 ≡ suc at = omega in
+  let two : get_elem? cs (suc at) ≡ Some r = sym (ap (get_elem? cs) next) ∙ sym (ap (λ l. get_elem? l (at + 1)) same) ∙ w.remove-after.ensures.value in
+  let held : w.borrow-remove-in-None.new ≡ out (suc at) cs = w.remove-after.ensures.rest ∙ ap (λ l. take (at + 1) l ++ drop (at + 1 + 1) l) same ∙ out_is (at + 1) (at + 1 + 1) (suc at) cs next (omega only (next)) in
+
+        let e = w.remove-entry.result in let here : get_elem? es at ≡ Some e = w.remove-entry.ensures.value in
+        let one : get_elem? cs at ≡ Some [] = there ∙ ap Some gone.0 in
+        let kept : own.self-entries ≡ out at es = w.self-entries-is ∙ w.remove-entry.ensures.rest ∙ out_is at (at + 1) at es refl next in
+        let has : own.self-children ≡ set (out (suc at) cs) at r = w.self-children-is ∙ w.as_mut_slice-in-None.ensures.after ∙ w.end-value-2
+          ∙ (λ k. set ((w.as_mut_slice-in-None.ensures.before ∙ held) k) at (w.replace.ensures.unnamed-2 k)) in
+        (subst2 (λ l e. Removed q (weave es cs) l (Some e)) (sym (λ k. weave (kept k) (has k))) (sym w.entry-is)
+            (removed_two g.K-Ord.total key es cs at e r is up (ap (λ it. q it.0) (sym (same_there it.1.1 here)) ∙ it.1.2) here one two),
+          (let a = ap length kept in let b = ap length has ∙ length-set (out (suc at) cs) at r in let i = inner_out at es cs [] r e is here one two in omega only (a, b, i)), w.self-count-is)
+    ] in
+
+        let to = (λ k. weave (way.self-entries-is k) (way.self-children-is k)) ∙ way.tidy.ensures.keeps in
+        let less = removed_length g.K-Ord.total key q _ _ own.entry gave.0 in let n = ap length to in let a = way.self-count-is in let b = gave.2 in
+        (subst2 (Removed q (weave es cs)) (sym to) (sym way.value-is) gave.0, subst2 Shaped (sym way.self-entries-is) (sym way.self-children-is) way.tidy.ensures.shaped,
+          omega only (less, n, a, b, count))
+    | inr way ↦
+  let n = way.in-Err.field-0 in let f = found (Err n) way.in-Err.is in let c = way.element-value.value in let d = way.borrow-remove-in-Err.new in
+  let there = sym (ap (λ l. get_elem? l n) way.as_mut_slice-in-Err.ensures.before) ∙ way.element-value.is in
+  let i = inside g.K-Ord.total key es cs n c shaped up f there in
+  let ds = way.borrow-as_mut_slice-in-Err.new in let put : ds ≡ set cs n d =
+    way.as_mut_slice-in-Err.ensures.after ∙ way.end-value ∙ ap (λ l. set l n d) way.as_mut_slice-in-Err.ensures.before in
+  let r = way.remove-entry-in-Err.result in let went = removed_in g.K-Ord.total key es cs ds n c d r i put way.remove-entry-in-Err.ensures.value in
+
+        let s = way.if-is_some in let is : weave m.self-entries m.self-children ≡ weave way.if-is_some.self-entries way.if-is_some.self-children = (λ k. weave (way.self-entries-is k) (way.self-children-is k)) in let a = way.self-count-is in elim s.branch [
+            inl w ↦ let e = some_if r (sym way.is_some.ensures.value ∙ w.if-is_some.is) in
+              let to = is ∙ (λ k. weave (w.self-entries-is k) (w.self-children-is k)) ∙ w.tidy-then-is_some.ensures.keeps in
+              let less = removed_length g.K-Ord.total key q _ _ e.0 (subst (Removed q (weave es cs) (weave es ds)) e.1 went) in let n = ap length to in let b = w.self-count-is in
+              (subst2 (Removed q (weave es cs)) (sym to) (sym way.value-is) went,
+                subst2 Shaped (sym (way.self-entries-is ∙ w.self-entries-is)) (sym (way.self-children-is ∙ w.self-children-is)) w.tidy-then-is_some.ensures.shaped, omega only (less, n, a, b, count))
+          | inr w ↦ let e = none_if r (sym way.is_some.ensures.value ∙ w.if-is_some.is) in let to = is ∙ (λ k. weave (w.self-entries-is k) (w.self-children-is k)) in
+              let same = ap length (removed_none g.K-Ord.total key q _ _ (subst (Removed q (weave es cs) (weave es ds)) e went)) in let size = ap length to in let b = w.self-count-is in
+              (subst2 (Removed q (weave es cs)) (sym to) (sym way.value-is) went,
+                subst2 Shaped (sym (way.self-entries-is ∙ w.self-entries-is)) (sym (way.self-children-is ∙ w.self-children-is)) (shaped_child es cs ds n _ shaped put), omega only (same, size, a, b, count)) ]
+    ] in
+  record { shaped = done.1; counted = done.2 }
+
+pub b_tree-impl-Node-K-V-2-remove-returns {𝓁} : needs.b_tree-impl-Node-K-V-2-remove-returns-goal {𝓁}
+b_tree-impl-Node-K-V-2-remove-returns g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let key = known.args.key.now in let old = known.fields_of-self.is in let q = g.K-Ord.cmp key in
+  let found : (r : _) → known.find.result ≡ r → Found q es r = λ r is. subst (Found q es) is (subst (λ l. Found q l known.find.result) known.as_slice.ensures.value known.find.ensures.value) in
+  let up = subst (Ascends g.K-Ord.cmp) old known.requires in let shaped = known.invariant_of-self.shaped in let count = known.invariant_of-self.counted in
+  let m = known.match-find in
+  let done : Removed q (weave es cs) (weave m.self-entries m.self-children) m.value × Shaped m.self-entries m.self-children × (m.self-count ≡ length (weave m.self-entries m.self-children)) = elim m.branch [
+      inl way ↦
+  let at = way.in-Ok.field-0 in let it = found (Ok at) way.in-Ok.is in let b = at_bound es at it.1.1 in
+  let is : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length leaf in let l = way.len.ensures.value in let not = way.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let c = way.element-value.value in let d = way.borrow-pop_last.new in
+  let there : get_elem? cs at ≡ Some c = sym (ap (λ l. get_elem? l at) way.as_mut_slice.ensures.before) ∙ way.element-value.is in
+  let put : way.borrow-as_mut_slice.new ≡ set cs at d =
+    way.as_mut_slice.ensures.after ∙ way.end-value ∙ ap (λ l. set l at d) way.as_mut_slice.ensures.before in
+  let popped : (r : _) → way.pop_last.result ≡ r → Popped c d r = λ r is. subst (Popped c d) is way.pop_last.ensures.value in
+  let own = way.match-pop_last in
+  let gave : Removed q (weave es cs) (weave own.self-entries own.self-children) (Some own.entry) × Inner own.self-entries own.self-children × (own.self-count ≡ known.fields_of-self.count - 1) = elim own.branch [
+      inl w ↦ let e = w.element-value-2.value in let x = w.in-Some.field-0 in
+        let here : get_elem? es at ≡ Some e = sym (ap (λ l. get_elem? l at) w.as_mut_slice-in-Some.ensures.before) ∙ w.element-value-2.is in
+        let kept : own.self-entries ≡ set es at x = w.self-entries-is ∙ w.as_mut_slice-in-Some.ensures.after ∙ w.end-value-2
+          ∙ (λ k. set (w.as_mut_slice-in-Some.ensures.before k) at (w.replace-entry.ensures.unnamed-2 k)) in
+        (subst (λ e. Removed q (weave es cs) (weave own.self-entries own.self-children) (Some e)) (sym (w.entry-is ∙ w.replace-entry.ensures.value))
+            (removed_own g.K-Ord.total key es own.self-entries cs own.self-children at e x c d is up (ap (λ it. q it.0) (sym (same_there it.1.1 here)) ∙ it.1.2) here there kept (w.self-children-is ∙ put) (popped (Some x) w.in-Some.is)),
+          (let a = ap length kept ∙ length-set es at x in let b = ap length (w.self-children-is ∙ put) ∙ length-set cs at d in omega only (a, b, is)), w.self-count-is)
+    | inr w ↦
+  let gone = popped None w.in-None.is in let same : way.borrow-as_mut_slice.new ≡ cs = put ∙ ap (set cs at) (gone.1 ∙ sym gone.0) ∙ set_same cs at c there in
+  let r = w.remove-after.result in let next : at + 1 ≡ suc at = omega in
+  let two : get_elem? cs (suc at) ≡ Some r = sym (ap (get_elem? cs) next) ∙ sym (ap (λ l. get_elem? l (at + 1)) same) ∙ w.remove-after.ensures.value in
+  let held : w.borrow-remove-in-None.new ≡ out (suc at) cs = w.remove-after.ensures.rest ∙ ap (λ l. take (at + 1) l ++ drop (at + 1 + 1) l) same ∙ out_is (at + 1) (at + 1 + 1) (suc at) cs next (omega only (next)) in
+
+        let e = w.remove-entry.result in let here : get_elem? es at ≡ Some e = w.remove-entry.ensures.value in
+        let one : get_elem? cs at ≡ Some [] = there ∙ ap Some gone.0 in
+        let kept : own.self-entries ≡ out at es = w.self-entries-is ∙ w.remove-entry.ensures.rest ∙ out_is at (at + 1) at es refl next in
+        let has : own.self-children ≡ set (out (suc at) cs) at r = w.self-children-is ∙ w.as_mut_slice-in-None.ensures.after ∙ w.end-value-2
+          ∙ (λ k. set ((w.as_mut_slice-in-None.ensures.before ∙ held) k) at (w.replace.ensures.unnamed-2 k)) in
+        (subst2 (λ l e. Removed q (weave es cs) l (Some e)) (sym (λ k. weave (kept k) (has k))) (sym w.entry-is)
+            (removed_two g.K-Ord.total key es cs at e r is up (ap (λ it. q it.0) (sym (same_there it.1.1 here)) ∙ it.1.2) here one two),
+          (let a = ap length kept in let b = ap length has ∙ length-set (out (suc at) cs) at r in let i = inner_out at es cs [] r e is here one two in omega only (a, b, i)), w.self-count-is)
+    ] in
+
+        let to = (λ k. weave (way.self-entries-is k) (way.self-children-is k)) ∙ way.tidy.ensures.keeps in
+        let less = removed_length g.K-Ord.total key q _ _ own.entry gave.0 in let n = ap length to in let a = way.self-count-is in let b = gave.2 in
+        (subst2 (Removed q (weave es cs)) (sym to) (sym way.value-is) gave.0, subst2 Shaped (sym way.self-entries-is) (sym way.self-children-is) way.tidy.ensures.shaped,
+          omega only (less, n, a, b, count))
+    | inr way ↦
+  let n = way.in-Err.field-0 in let f = found (Err n) way.in-Err.is in let c = way.element-value.value in let d = way.borrow-remove-in-Err.new in
+  let there = sym (ap (λ l. get_elem? l n) way.as_mut_slice-in-Err.ensures.before) ∙ way.element-value.is in
+  let i = inside g.K-Ord.total key es cs n c shaped up f there in
+  let ds = way.borrow-as_mut_slice-in-Err.new in let put : ds ≡ set cs n d =
+    way.as_mut_slice-in-Err.ensures.after ∙ way.end-value ∙ ap (λ l. set l n d) way.as_mut_slice-in-Err.ensures.before in
+  let r = way.remove-entry-in-Err.result in let went = removed_in g.K-Ord.total key es cs ds n c d r i put way.remove-entry-in-Err.ensures.value in
+
+        let s = way.if-is_some in let is : weave m.self-entries m.self-children ≡ weave way.if-is_some.self-entries way.if-is_some.self-children = (λ k. weave (way.self-entries-is k) (way.self-children-is k)) in let a = way.self-count-is in elim s.branch [
+            inl w ↦ let e = some_if r (sym way.is_some.ensures.value ∙ w.if-is_some.is) in
+              let to = is ∙ (λ k. weave (w.self-entries-is k) (w.self-children-is k)) ∙ w.tidy-then-is_some.ensures.keeps in
+              let less = removed_length g.K-Ord.total key q _ _ e.0 (subst (Removed q (weave es cs) (weave es ds)) e.1 went) in let n = ap length to in let b = w.self-count-is in
+              (subst2 (Removed q (weave es cs)) (sym to) (sym way.value-is) went,
+                subst2 Shaped (sym (way.self-entries-is ∙ w.self-entries-is)) (sym (way.self-children-is ∙ w.self-children-is)) w.tidy-then-is_some.ensures.shaped, omega only (less, n, a, b, count))
+          | inr w ↦ let e = none_if r (sym way.is_some.ensures.value ∙ w.if-is_some.is) in let to = is ∙ (λ k. weave (w.self-entries-is k) (w.self-children-is k)) in
+              let same = ap length (removed_none g.K-Ord.total key q _ _ (subst (Removed q (weave es cs) (weave es ds)) e went)) in let size = ap length to in let b = w.self-count-is in
+              (subst2 (Removed q (weave es cs)) (sym to) (sym way.value-is) went,
+                subst2 Shaped (sym (way.self-entries-is ∙ w.self-entries-is)) (sym (way.self-children-is ∙ w.self-children-is)) (shaped_child es cs ds n _ shaped put), omega only (same, size, a, b, count)) ]
+    ] in
+  subst2 (λ old new. Removed q old new m.value) (sym old) (sym (known.end-self ∙ m.self-is_built)) done.0
+
+-- ---- Many in order
+
+pub b_tree-impl-Node-K-V-collect-loop-i-init {𝓁} : needs.b_tree-impl-Node-K-V-collect-loop-i-init-goal {𝓁}
+b_tree-impl-Node-K-V-collect-loop-i-init g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let old = known.fields_of-self.is in
+  let l = known.as_slice-entries.result.now in let f = known.args.from in ap (λ l. all_seen known.args.out.old ++ drop f l) (elim known.if-to-len.branch [
+      inl way ↦ ap (λ n. take n l) way.end-is
+    | inr way ↦ let n = way.end-is ∙ way.len-end.ensures.value in let to = way.if-to-len.is in let k = known.len-then-len-eq0.ensures.value in
+        take_all known.if-to-len.end l (omega only (n)) ∙ sym (take_all known.args.to l (omega only (to, k))) ])
+
+pub b_tree-impl-Node-K-V-collect-loop-i-preserved {𝓁} : needs.b_tree-impl-Node-K-V-collect-loop-i-preserved-goal {𝓁}
+b_tree-impl-Node-K-V-collect-loop-i-preserved g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let old = known.fields_of-self.is in
+  let l = known.as_slice-entries.result.now in let i = known.loop-i.i in let e = known.element-entries.value in let n = known.if-to-len.end in
+  ap (λ out. all_seen out ++ part known.i.result n l) known.push.ensures.value ∙ ap (λ s. s ++ part known.i.result n l) (map-append _ known.loop-i.out (record { now = e } ∷ []))
+  ∙ append_assoc (all_seen known.loop-i.out) (e ∷ []) (part known.i.result n l) ∙ ap (λ j. all_seen known.loop-i.out ++ (e ∷ part j n l)) known.i.is
+  ∙ ap (λ s. all_seen known.loop-i.out ++ s) (sym (part_step i n l e known.loop-i-test.is known.element-entries.is)) ∙ known.loop-i.invariant
+
+pub b_tree-impl-Node-K-V-collect-returns-then-len-eq0 {𝓁} : needs.b_tree-impl-Node-K-V-collect-returns-then-len-eq0-goal {𝓁}
+b_tree-impl-Node-K-V-collect-returns-then-len-eq0 g known =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let old = known.fields_of-self.is in
+  let leaf = is_nil cs (sym known.len.ensures.value ∙ known.if-len-eq0.is) in let l = known.as_slice-entries.result.now in
+  ap all_seen known.end-out ∙ sym (append-nil (all_seen known.loop-i.out)) ∙ ap (λ s. all_seen known.loop-i.out ++ s) (sym (part_none known.loop-i.i known.if-to-len.end l known.loop-i-test.is)) ∙ known.loop-i.invariant
+  ∙ ap (λ l. all_seen known.args.out.old ++ part known.args.from known.args.to l) (known.as_slice-entries.ensures.value ∙ sym (old ∙ ap (weave es) leaf))
+
+pub b_tree-impl-Node-K-V-collect-collect-smaller {𝓁} : needs.b_tree-impl-Node-K-V-collect-collect-smaller-goal {𝓁}
+b_tree-impl-Node-K-V-collect-collect-smaller g known _ =
+  let es = known.fields_of-self.entries in let cs = known.fields_of-self.children in let old = known.fields_of-self.is in
+  let i = known.loop-i-2.i in let l = lesser es cs i known.element-children.value known.invariant_of-self.shaped (sym (ap (λ l. get_elem? l i) known.as_slice-children.ensures.value) ∙ known.element-children.is) in let n = ap length old in omega only (l, n)
+
+pub b_tree-impl-Node-K-V-collect-loop-i-2-preserved {𝓁} : needs.b_tree-impl-Node-K-V-collect-loop-i-2-preserved-goal {𝓁}
+b_tree-impl-Node-K-V-collect-loop-i-2-preserved g known =
+  let es = known.as_slice-entries.result.now in let cs = known.as_slice-children.result.now in let old = known.fields_of-self.is in let i = known.loop-i-2.i in
+  let shaped = subst2 Shaped (sym known.as_slice-entries.ensures.value) (sym known.as_slice-children.ensures.value) known.invariant_of-self.shaped in
+  let is : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length (sym known.as_slice-children.ensures.value ∙ leaf) in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let f = known.loop-i-2.from in let t = known.loop-i-2.to in let c = known.element-children.value in let at = known.element-children.is in
+  let k : known.fields_of-child.count ≡ length c = known.invariant_of-child.counted ∙ sym (ap length known.fields_of-child.is) in
+  let f_is : known.saturating_sub-from.result ≡ f - length c = known.saturating_sub-from.ensures.value ∙ ap (λ n. f - n) k in
+  let t_is : known.saturating_sub-to.result ≡ t - length c = known.saturating_sub-to.ensures.value ∙ ap (λ n. t - n) k in
+  let out = known.loop-i-2.out in let one = known.if-from-count.out in let f1 = known.saturating_sub-from.result in let t1 = known.saturating_sub-to.result in
+  let next : known.i.result ≡ suc i = (let e = known.i.is in omega only (e)) in
+  let child : (r : List _) → all_seen one ++ part f1 t1 r ≡ all_seen out ++ part f t (c ++ r) = λ r.
+    (λ j. all_seen one ++ part (f_is j) (t_is j) r) ∙ part_child f t c r (all_seen out) (all_seen one)
+      (λ less. elim known.if-from-count.branch [ inl w ↦ ap all_seen w.out-is ∙ w.collect.ensures.value | inr w ↦ absurd (let l = w.if-from-count.is in omega only (l, less, k)) ])
+      (λ more. elim known.if-from-count.branch [ inl w ↦ absurd (let l = w.if-from-count.is in omega only (l, more, k)) | inr w ↦ ap all_seen w.out-is ]) in
+  let m = known.if-i-len-then-to-gt0 in
+  (let b = at_bound cs i at in omega only (b, next), ap (λ j. all_seen m.out ++ part m.from m.to (rest j es cs)) next ∙ elim m.branch [
+      inl way ↦ let h = has_some es i (let a = way.if-i-len-then-to-gt0.is in let b = known.len-then-to-gt0.ensures.value in omega only (a, b)) in let e = h.0 in let r = rest (suc i) es cs in
+        let two = way.after-if-from-eq0 in
+        let more : all_seen two.out ≡ all_seen one ++ part f1 t1 (e ∷ []) = elim two.branch [
+            inl w ↦ ap all_seen (w.out-is ∙ w.push-then-to-gt0.ensures.value) ∙ map-append _ one (record { now = w.element-entries.value } ∷ [])
+              ∙ ap (λ e. all_seen one ++ (e ∷ [])) (same_there w.element-entries.is h.1) ∙ ap (λ l. all_seen one ++ l) (sym (part_one f1 t1 e w.if-from-eq0.is w.if-to-gt0-then-from-eq0.is))
+          | inr w ↦ ap all_seen w.out-is ∙ sym (append-nil (all_seen one)) ∙ ap (λ l. all_seen one ++ l) (sym (elim w.not-then-from-eq0.branch [
+                inl z ↦ part_past f1 t1 (e ∷ []) (let a = z.if-from-eq0.is in omega only (a))
+              | inr z ↦ part_none f1 t1 (e ∷ []) (let a = z.if-to-gt0-then-from-eq0.is in omega only (a)) ])) ] in
+        (λ j. all_seen ((way.out-is) j) ++ part ((way.from-is ∙ way.saturating_sub-from-then-i-len.ensures.value) j) ((way.to-is ∙ way.saturating_sub-to-then-i-len.ensures.value) j) r)
+        ∙ ap (λ s. s ++ part (f1 - 1) (t1 - 1) r) more ∙ append_assoc (all_seen one) (part f1 t1 (e ∷ [])) (part (f1 - 1) (t1 - 1) r) ∙ ap (λ l. all_seen one ++ l) (sym (part_over f1 t1 (e ∷ []) r))
+        ∙ child (e ∷ r) ∙ ap (λ l. all_seen out ++ part f t l) (sym (rest_step i es cs c e at h.1)) ∙ known.loop-i-2.invariant.1
+    | inr way ↦ let past : length es ≤ i = (let a = way.if-i-len-then-to-gt0.is in let b = known.len-then-to-gt0.ensures.value in omega only (a, b)) in
+        (λ j. all_seen (way.out-is j) ++ part (way.from-is j) (way.to-is j) (rest_none (suc i) es cs (omega only (past)) (omega only (past, is)) j))
+        ∙ child [] ∙ ap (λ l. all_seen out ++ part f t l) (append-nil c ∙ sym (rest_last i es cs c at past)) ∙ known.loop-i-2.invariant.1
+    ])
+
+pub b_tree-impl-Node-K-V-collect-returns {𝓁} : needs.b_tree-impl-Node-K-V-collect-returns-goal {𝓁}
+b_tree-impl-Node-K-V-collect-returns g known =
+  let es = known.as_slice-entries.result.now in let cs = known.as_slice-children.result.now in let old = known.fields_of-self.is in let i = known.loop-i-2.i in
+  let shaped = subst2 Shaped (sym known.as_slice-entries.ensures.value) (sym known.as_slice-children.ensures.value) known.invariant_of-self.shaped in
+  let is : Inner es cs = elim shaped [ inl leaf ↦ absurd (let n = ap length (sym known.as_slice-children.ensures.value ∙ leaf) in let l = known.len.ensures.value in let not = known.if-len-eq0.is in omega only (n, l, not)) | inr both ↦ both.1 ] in
+  let l = known.loop-i-2 in let none : part l.from l.to (rest i es cs) ≡ [] = elim known.not-then-i-len.branch [
+      inl w ↦ (let a = w.if-i-len.is in let b = known.len-2.ensures.value in ap (part l.from l.to) (rest_none i es cs (omega only (a, b, is)) (omega only (a, b))) ∙ part_past l.from l.to [] omega)
+    | inr w ↦ part_none l.from l.to (rest i es cs) (let a = w.if-to-gt0.is in omega only (a)) ] in
+  ap all_seen known.end-out ∙ sym (append-nil (all_seen l.out)) ∙ ap (λ s. all_seen l.out ++ s) (sym none) ∙ l.invariant.1
+  ∙ ap (λ l. all_seen known.args.out.old ++ part known.args.from known.args.to l) ((λ k. weave (known.as_slice-entries.ensures.value k) (known.as_slice-children.ensures.value k)) ∙ sym old)
+

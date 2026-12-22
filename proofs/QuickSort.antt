@@ -4,6 +4,8 @@ mod QuickSort ⦃this_target : ThisTarget⦄ where
 use Rattle.rattle_ds.crate.needs as needs
 from RattleGenerated.Prelude use ℕ, Some, inl, inr, ◌⊎◌, length, drop, take, ◌++◌, ◌≡◌, ◌≤◌, ◌<◌, ◌+◌, ◌-◌, ◌≢◌
 from Rattle.rattle_ds.crate.proofs.HeapLaws use at_most_by, at_most_of_less, same_item
+from Rattle.rattle_ds.crate.proofs.SortLaws use stable_itself, stable_then, stable_trade
+from Rattle.core.specs.Sequences.Sort use IsStable
 from Rattle.rattle_ds.crate.proofs.QuickSortLaws use group_first, group_second, pivot_between, split_by, split_one, swapped_moves, traded_all, traded_low, traded_rest, whole
 from Rattle.rattle_ds.specs.QuickSort use IsBeforeOrAfter, IsSplit
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
@@ -41,25 +43,37 @@ quick_sort-sort_within-returns-clause-sorted g known =
 
 pub quick_sort-sort_short-loop-round-init {𝓁} : needs.quick_sort-sort_short-loop-round-init-goal {𝓁}
 quick_sort-sort_short-loop-round-init g known =
-  Perm.refl _
+  (Perm.refl _, stable_itself known.args.items.old)
 
 pub quick_sort-sort_short-loop-round-preserved {𝓁} : needs.quick_sort-sort_short-loop-round-preserved-goal {𝓁}
 quick_sort-sort_short-loop-round-preserved g known =
-  Perm.trans known.swap_neighbours.ensures.value known.loop-round.invariant
+  let old = known.loop-round.invariant in
+  (Perm.trans known.swap_neighbours.ensures.permutes old.0,
+    stable_then known.args.items.old known.loop-round.items known.borrow-swap_neighbours.new old.1 known.swap_neighbours.ensures.stable)
 
 pub quick_sort-sort_short-returns-clause-permutes {𝓁} : needs.quick_sort-sort_short-returns-clause-permutes-goal {𝓁}
 quick_sort-sort_short-returns-clause-permutes g known =
-  subst (λ n. Perm n known.args.items.old) (sym known.end-items) (Perm.trans known.insertion_sort.ensures.permutes known.loop-round.invariant)
+  subst (λ n. Perm n known.args.items.old) (sym known.end-items) (Perm.trans known.insertion_sort.ensures.permutes known.loop-round.invariant.0)
+
+pub quick_sort-sort_short-returns-clause-stable {𝓁} : needs.quick_sort-sort_short-returns-clause-stable-goal {𝓁}
+quick_sort-sort_short-returns-clause-stable g known =
+  subst (λ n. IsStable g.T-Ord.cmp record { old = known.args.items.old; new = n; }) (sym known.end-items)
+    (stable_then known.args.items.old known.loop-round.items known.borrow-insertion_sort.new known.loop-round.invariant.1 known.insertion_sort.ensures.stable)
 
 pub quick_sort-swap_neighbours-loop-k-init {𝓁} : needs.quick_sort-swap_neighbours-loop-k-init-goal {𝓁}
 quick_sort-swap_neighbours-loop-k-init g known =
-  (known.requires.at.0, omega known.requires.at.1, Perm.refl _)
+  (known.requires.at.0, omega known.requires.at.1, Perm.refl _, stable_itself known.args.items.old)
 
 pub quick_sort-swap_neighbours-loop-k-preserved {𝓁} : needs.quick_sort-swap_neighbours-loop-k-preserved-goal {𝓁}
 quick_sort-swap_neighbours-loop-k-preserved g known =
   let old = known.loop-k.invariant in let n = known.k.is in
   ( omega (n, old.0), omega (n, known.loop-k-test.is, known.len.ensures.value, known.borrow-swap.length)
-  , Perm.trans (swapped_moves known.swap.ensures.value) old.2 )
+  , Perm.trans (swapped_moves known.swap.ensures.value) old.2, stable_then known.args.items.old known.loop-k.items known.borrow-swap.new old.3
+      (stable_trade known.loop-k.items known.borrow-swap.new known.loop-k.k (known.loop-k.k - 1) _ known.element-items.value known.element-items-2.value
+        (let some = old.0 in omega only (some)) known.element-items.is known.element-items-2.is
+        (by_bool known.less-falls.result
+          (λ yes. inr ((let some = old.0 in grind only (yes, some)), known.less-falls.ensures.yes yes))
+          (λ no. inl (grind only (no)))) known.swap.ensures.value) )
 
 pub quick_sort-split-returns-then-low-len-clause-permutes {𝓁} : needs.quick_sort-split-returns-then-low-len-clause-permutes-goal {𝓁}
 quick_sort-split-returns-then-low-len-clause-permutes g known =

@@ -18,30 +18,23 @@
 //! scores.remove(&82);             // Some("Cy")
 //! ```
 
-use core::cmp::{Ord, Ordering};
+use core::cmp::Ord;
 use core::marker::Model;
-use core::mem;
 use core::option::Option::{self, None, Some};
 use core::result::Result::{self, Err, Ok};
 use std::vec::Vec;
-use crate::slab::Slab;
-use crate::tree_list::{Node, TreeList, size};
+use crate::b_tree::{Node, Put, one_more};
 
 ghost { from Rattle.std.specs.Collections.BTree use Alters, Ascends, BTreeMap, Lends, has, lookup, seen };
-ghost { from Rattle.rattle_ds.specs.FlatMap use Located, Reached, between, value_or };
+ghost { from Rattle.rattle_ds.specs.FlatMap use Reached, between, value_or };
 ghost { from Rattle.rattle_ds.specs.Reads use Reads };
-ghost { from Rattle.rattle_ds.specs.Slab use held };
-ghost { from Rattle.rattle_ds.specs.TreeList use Whole, all_seen, items, part };
-ghost { from Rattle.rattle_ds.specs.TreeMap use Below, Holds };
-
-/// Stands for no node.
-const NONE: usize = usize::MAX;
+ghost { from Rattle.rattle_ds.specs.TreeList use all_seen, part };
 
 /// Entries in order of their keys, where no two keys are equal.
 #[derive(Drop)]
 #[keyed_by(Ord)]
 pub struct TreeMap<K: Ord, V> {
-    entries: TreeList<(K, V)>,
+    entries: Node<K, V>,
     ghost ascends: { Ascends K-Ord.cmp entries },
 }
 
@@ -55,7 +48,7 @@ impl<K: Ord, V> TreeMap<K, V> {
     pub fn new() -> TreeMap<K, V>
         ensures { result ≡ [] }
     {
-        TreeMap { entries: TreeList::new() }
+        TreeMap { entries: Node::new() }
     }
 
     /// How many entries there are.
@@ -76,20 +69,14 @@ impl<K: Ord, V> TreeMap<K, V> {
     pub fn get(&self, key: &K) -> Option<&V>
         ensures { seen result ≡ lookup (K-Ord.cmp key.now) self.now }
     {
-        seek(&self.entries.nodes, self.entries.root, self.entries.len(), key)
+        self.entries.seek(key)
     }
 
     /// The value for `key`, to change in place.
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V>
         ensures { Lends K-Ord.cmp self.old self.new (K-Ord.cmp key.now) result }
     {
-        match search(&self.entries, key) {
-            Ok(at) => match self.entries.get_mut(at) {
-                Some(entry) => return Some(&mut entry.1),
-                None => return None,
-            },
-            Err(_) => return None,
-        }
+        self.entries.seek_mut(key)
     }
 
     /// Whether `key` has a value.
@@ -110,14 +97,13 @@ impl<K: Ord, V> TreeMap<K, V> {
             Alters K-Ord.cmp self.old self.new (K-Ord.cmp key) (Some (key, value)) (Some value)
         }
     {
-        match search(&self.entries, &key) {
-            Ok(at) => match self.entries.get_mut(at) {
-                Some(entry) => return Some(mem::replace(&mut entry.1, value)),
-                None => return None,
-            },
-            Err(at) => {
-                self.entries.insert(at, (key, value));
-                return None;
+        one_more(self.entries.len());
+        match self.entries.insert(key, value) {
+            Put::Had(old) => Some(old),
+            Put::Fits => None,
+            Put::Split(entry, after) => {
+                self.entries.grow(entry, after);
+                None
             }
         }
     }
@@ -133,13 +119,14 @@ impl<K: Ord, V> TreeMap<K, V> {
             Alters K-Ord.cmp self.old self.new (K-Ord.cmp key) (Some (key, result.new)) (Some result.new)
         }
     {
-        match search(&self.entries, &key) {
-            Ok(at) => return &mut self.entries.get_mut(at).unwrap().1,
+        let at = match self.entries.place(&key) {
+            Ok(at) => at,
             Err(at) => {
-                self.entries.insert(at, (key, value));
-                return &mut self.entries.get_mut(at).unwrap().1;
+                self.insert(key, value);
+                at
             }
-        }
+        };
+        &mut self.entries.at_mut(at).unwrap().1
     }
 
     /// Takes out the entry for `key`, and returns its value.
@@ -149,12 +136,9 @@ impl<K: Ord, V> TreeMap<K, V> {
         ensures old { result ≡ lookup (K-Ord.cmp key.now) self.old }
         ensures alters { Alters K-Ord.cmp self.old self.new (K-Ord.cmp key.now) None None }
     {
-        match search(&self.entries, key) {
-            Ok(at) => match self.entries.remove(at) {
-                Some(entry) => return Some(entry.1),
-                None => return None,
-            },
-            Err(_) => return None,
+        match self.entries.remove(key) {
+            Some(entry) => Some(entry.1),
+            None => None,
         }
     }
 
@@ -162,9 +146,9 @@ impl<K: Ord, V> TreeMap<K, V> {
     pub fn rank(&self, key: &K) -> usize
         ensures { Reached (K-Ord.cmp key.now) self.now result }
     {
-        match search(&self.entries, key) {
-            Ok(at) => return at,
-            Err(at) => return at,
+        match self.entries.place(key) {
+            Ok(at) => at,
+            Err(at) => at,
         }
     }
 
@@ -174,7 +158,7 @@ impl<K: Ord, V> TreeMap<K, V> {
         ensures entry { Reads self.now rank result }
         ensures ascends { Ascends K-Ord.cmp self.now }
     {
-        self.entries.get(rank)
+        self.entries.at(rank)
     }
 
     /// The entries whose ranks are from `from` on but before `to`, in order; as many of them as there are. It takes
@@ -182,7 +166,9 @@ impl<K: Ord, V> TreeMap<K, V> {
     pub fn slice(&self, from: usize, to: usize) -> Vec<&(K, V)>
         ensures { all_seen result ≡ part from to self.now }
     {
-        self.entries.slice(from, to)
+        let mut out = Vec::new();
+        self.entries.collect(from, to, &mut out);
+        out
     }
 
     /// The entries whose keys are at least `from` and less than `to`, in order. It takes O(log n) steps and then a
@@ -190,7 +176,7 @@ impl<K: Ord, V> TreeMap<K, V> {
     pub fn range(&self, from: &K, to: &K) -> Vec<&(K, V)>
         ensures { all_seen result ≡ between (K-Ord.cmp from.now) (K-Ord.cmp to.now) self.now }
     {
-        self.entries.slice(self.rank(from), self.rank(to))
+        self.slice(self.rank(from), self.rank(to))
     }
 
     /// Takes everything out.
@@ -200,66 +186,6 @@ impl<K: Ord, V> TreeMap<K, V> {
         V: Drop,
         ensures { self.new ≡ [] }
     {
-        self.entries.clear();
+        self.entries = Node::new();
     }
-}
-
-/// Where `key` is, or where it belongs.
-fn search<K: Ord, V>(entries: &TreeList<(K, V)>, key: &K) -> Result<usize, usize>
-    requires { Ascends K-Ord.cmp entries.now }
-    ensures { Located (K-Ord.cmp key.now) entries.now result }
-{
-    descend(&entries.nodes, entries.root, entries.len(), key).0
-}
-
-/// `search` in the tree at `root`, which has `count` nodes. It also gives the node that has the key.
-fn descend<K: Ord, V>(nodes: &Slab<Node<(K, V)>>, root: usize, count: usize, key: &K) -> (Result<usize, usize>, usize)
-    requires tree { Whole (held nodes.now) root count }
-    requires ascends { Ascends K-Ord.cmp (items (held nodes.now) count root) }
-    ensures place { Located (K-Ord.cmp key.now) (items (held nodes.now) count root) result.0 }
-    ensures node { Holds (held nodes.now) result.1 (items (held nodes.now) count root) result.0 }
-{
-    if root == NONE {
-        return (Err(0), NONE);
-    }
-    match nodes.get(root) {
-        Some(node) => {
-            let before = size(nodes, node.left);
-            match key.cmp(&node.item.0) {
-                Ordering::Less => return descend(nodes, node.left, before, key),
-                Ordering::Equal => return (Ok(before), root),
-                Ordering::Greater => {
-                    let (place, found) = descend(nodes, node.right, count - before - 1, key);
-                    match place {
-                        Ok(at) => return (Ok(before + 1 + at), found),
-                        Err(at) => return (Err(before + 1 + at), found),
-                    }
-                }
-            }
-        }
-        None => return (Err(0), NONE),
-    }
-}
-
-/// The value of `key` in the tree at `root`, which has `count` nodes. It looks at one node after the other and at
-/// nothing beside them, so it is faster than `descend`, but it doesn't know the rank.
-fn seek<'a, K: Ord, V>(nodes: &'a Slab<Node<(K, V)>>, root: usize, count: usize, key: &K) -> Option<&'a V>
-    requires tree { Whole (held nodes.now) root count }
-    requires ascends { Ascends K-Ord.cmp (items (held nodes.now) count root) }
-    ensures { seen result ≡ lookup (K-Ord.cmp key.now) (items (held nodes.now) count root) }
-{
-    let mut at = root;
-    let mut left = count;
-    while at != NONE && left > 0 {
-        match nodes.get(at) {
-            Some(node) => match key.cmp(&node.item.0) {
-                Ordering::Less => at = node.left,
-                Ordering::Equal => return Some(&node.item.1),
-                Ordering::Greater => at = node.right,
-            },
-            None => return None,
-        }
-        left -= 1;
-    }
-    None
 }

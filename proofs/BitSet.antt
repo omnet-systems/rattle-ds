@@ -4,9 +4,10 @@ mod BitSet ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc
 use Rattle.rattle_ds.crate.needs as needs
 from Rattle.core.specs.Lemmas.Numbers.Integers.Bits use one_shifted
-from Rattle.rattle_ds.crate.proofs.BitSetLaws use all_zero, below_size, count_fits, count_past, count_word, cut_bit, get_or_at, get_or_set, got, grown, ored, minus_bit, one_more, past_or, put_bit, seek_ends, seek_first, seek_found, seek_more, trimmed, zeros_pushed
-from Rattle.rattle_ds.specs.BitSet use Clears, IsNext, Seeking, bit_of, count_below
-from RattleGenerated.Prelude use List, None, Some, bit_and, bit_or, cond, eqb, false, inl, inr, length, leb, ltb, not, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Numbers.Bits use TrailingZeros
+from Rattle.rattle_ds.crate.proofs.BitSetLaws use all_zero, below_size, count_fits, count_past, count_word, cut_bit, get_or_at, get_or_set, got, grown, left_ends, left_found, left_step, listed_first, listed_none, listed_same, ored, minus_bit, one_more, past_or, put_bit, seek_ends, seek_first, seek_found, seek_more, trimmed, zeros_pushed
+from Rattle.rattle_ds.specs.BitSet use Clears, IsNext, Seeking, bit_of, count_below, left_of, listed
+from RattleGenerated.Prelude use List, None, Some, bit_and, bit_or, cond, eqb, false, inl, inr, length, leb, ltb, not, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌, ◌<◌, ◌^◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from RattleLanguage.Target use address_space
 from native.Bits use bit_and-zero, bit_not, bit_not_of_lt, bit_or-zero, test_bit, test_bit-bit_and, test_bit-bit_or, two-pow-pos, zero-test_bit
 from native.List use get_elem?, lengths, get_or, get_or-eq_default, set
@@ -282,3 +283,59 @@ bit_set-impl-BitSet-intersect_with-returns-clause-has known = λ i.
   let mine = ap (λ ws. bit_of ws i) known.as_mut_slice.ensures.before ∙ ap (λ it. it.has i) (sym known.fields_of-self.is) in
   let other = ap (λ ws. bit_of ws i) known.as_slice.ensures.value ∙ ap (λ it. it.has i) (sym known.fields_of-other.is) in
   ap (λ it. it.has i) known.end-self ∙ ap (λ ws. bit_of ws i) is ∙ grind_qf only (both, mine, other)
+
+-- ---- The visitor
+
+pub bit_set-impl-Iterator-for-Members-a-next-loop-word-preserved {𝓁} : needs.bit_set-impl-Iterator-for-Members-a-next-loop-word-preserved-goal {𝓁}
+bit_set-impl-Iterator-for-Members-a-next-loop-word-preserved known =
+  let words = known.fields_of-self.words.now in let at = known.loop-word.at in let inv = known.loop-word.invariant in
+  let is = known.at.is in let lt : at + 1 < length words = (let a = known.if-at-len.is in let b = known.len.ensures.value in omega only (a, b)) in
+  (omega only (is, lt), λ i.
+    ap (λ n. left_of words n known.element-words.value i) is
+      ∙ left_step words at known.element-words.value i lt (subst (λ n. get_elem? words n ≡ Some known.element-words.value) is known.element-words.is)
+      ∙ ap (λ w. left_of words at w i) (sym known.loop-word-test.is) ∙ inv.1 i)
+
+pub bit_set-impl-Iterator-for-Members-a-next-returns-then-at-len {𝓁} : needs.bit_set-impl-Iterator-for-Members-a-next-returns-then-at-len-goal {𝓁}
+bit_set-impl-Iterator-for-Members-a-next-returns-then-at-len known =
+  let words = known.fields_of-self.words.now in let at = known.loop-word.at in let inv = known.loop-word.invariant in
+  let done : length words ≤ at + 1 = (let a = known.if-at-len.is in let b = known.len.ensures.value in omega only (a, b)) in
+  let size = known.fields_of-self.size in
+  record { lower =
+    (known.fields_of-self.is ∙ listed_none 0 size (λ i. sym (inv.1 i) ∙ ap (λ w. left_of words at w i) known.loop-word-test.is ∙ left_ends words at i done),
+     known.end-self ∙ listed_none 0 size (λ i. left_ends words at i done)); }
+
+mod _ (words : List ℕ) (at word count size first first_word : ℕ) (some : word ≢ 0) (zeros : TrailingZeros 64 word count)
+    (same : (i : ℕ) → left_of words at word i ≡ left_of words first first_word i)
+    (clears : (i : ℕ) → size ≤ i → left_of words first first_word i ≡ false) where
+  found_below : 64 * at + count < size
+  found_below =
+    let there = (left_found words at word count some zeros).there in let s = same (64 * at + count) in
+    let cases : (64 * at + count < size) ⊎ (size ≤ 64 * at + count) = grind in
+    elim cases [ inl lt ↦ lt | inr le ↦ (let c = clears _ le in absurd (grind_qf only (there, s, c))) ]
+
+pub bit_set-impl-Iterator-for-Members-a-next-overflow_add-result {𝓁} : needs.bit_set-impl-Iterator-for-Members-a-next-overflow_add-result-goal {𝓁}
+bit_set-impl-Iterator-for-Members-a-next-overflow_add-result known =
+  let lt = found_below known.fields_of-self.words.now known.loop-word.at known.loop-word.word _ known.fields_of-self.size _ _
+    known.loop-word-test.is known.trailing_zeros-bit.ensures.value known.loop-word.invariant.1 known.invariant_of-self.clears in
+  let range = known.ranges-fields_of-self.self-size in omega only (lt, range)
+
+pub bit_set-impl-Iterator-for-Members-a-next-invariant_of-self-2 {𝓁} : needs.bit_set-impl-Iterator-for-Members-a-next-invariant_of-self-2-goal {𝓁}
+bit_set-impl-Iterator-for-Members-a-next-invariant_of-self-2 known =
+  let inv = known.loop-word.invariant in
+  let l = left_found known.fields_of-self.words.now known.loop-word.at known.loop-word.word _ known.loop-word-test.is known.trailing_zeros-bit.ensures.value in
+  record { inside = inv.0; clears = λ i le. let r = l.rest i in let s = inv.1 i in let c = known.invariant_of-self.clears i le in grind_qf only (r, s, c); }
+
+pub bit_set-impl-Iterator-for-Members-a-next-returns {𝓁} : needs.bit_set-impl-Iterator-for-Members-a-next-returns-goal {𝓁}
+bit_set-impl-Iterator-for-Members-a-next-returns known =
+  let words = known.fields_of-self.words.now in let inv = known.loop-word.invariant in let size = known.fields_of-self.size in
+  let some = known.loop-word-test.is in let zeros = known.trailing_zeros-bit.ensures.value in
+  let l = left_found words known.loop-word.at known.loop-word.word _ some zeros in
+  let lt = found_below words known.loop-word.at known.loop-word.word _ size _ _ some zeros inv.1 known.invariant_of-self.clears in
+  record { lower = known.fields_of-self.is ∙ listed_same 0 size (λ i _ _. sym (inv.1 i)) ∙ listed_first l 0 size omega (omega only (lt))
+    ∙ ap (λ l. (64 * known.loop-word.at + known.trailing_zeros-bit.result) ∷ l) (sym known.end-self); }
+
+pub bit_set-impl-Iterator-for-Members-a-next-overflow_mul-result {𝓁} : needs.bit_set-impl-Iterator-for-Members-a-next-overflow_mul-result-goal {𝓁}
+bit_set-impl-Iterator-for-Members-a-next-overflow_mul-result known =
+  let lt = found_below known.fields_of-self.words.now known.loop-word.at known.loop-word.word _ known.fields_of-self.size _ _
+    known.loop-word-test.is known.trailing_zeros-bit.ensures.value known.loop-word.invariant.1 known.invariant_of-self.clears in
+  let range = known.ranges-fields_of-self.self-size in omega only (lt, range)

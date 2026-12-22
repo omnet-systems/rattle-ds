@@ -52,6 +52,37 @@ pub fn test() {
             assert!(map.is_empty());
         }
     }
+    // Enough entries for a few levels of nodes: the map grows, then shrinks until nothing is left.
+    let mut map = TreeMap::new();
+    let mut naive = BTreeMap::new();
+    for (grow, steps) in [(4, 60_000), (2, 30_000), (0, 400_000)] {
+        for step in 0..steps {
+            let key = random.below(30_000);
+            if random.below(5) < grow {
+                assert_eq!(map.insert(key, step), naive.insert(key, step));
+            } else if grow > 0 || random.below(2) == 0 {
+                assert_eq!(map.remove(&key), naive.remove(&key));
+            } else if !naive.is_empty() {
+                let rank = random.below(naive.len());
+                let at = map.at(rank).unwrap().0;
+                assert_eq!(map.rank(&at), rank);
+                assert_eq!(map.remove(&at), naive.remove(&at));
+            }
+            assert_eq!(map.len(), naive.len());
+            if step % 10_000 == 0 {
+                let all: Vec<(usize, usize)> = naive.iter().map(|e| (*e.0, *e.1)).collect();
+                assert_eq!(map.slice(0, all.len()).into_iter().copied().collect::<Vec<_>>(), all);
+                for (rank, entry) in all.iter().enumerate() {
+                    assert_eq!(map.at(rank), Some(entry));
+                    assert_eq!(map.rank(&entry.0), rank);
+                }
+                let (from, to) = (random.below(all.len() + 1), random.below(all.len() + 1));
+                let some = if from < to { &all[from..to] } else { &[] };
+                assert_eq!(map.slice(from, to).into_iter().copied().collect::<Vec<_>>(), some);
+            }
+        }
+    }
+    assert!(map.is_empty());
     // Keys that come in order are the worst case for a tree that isn't balanced.
     let mut map = TreeMap::new();
     for key in 0..200_000u32 {

@@ -1,0 +1,177 @@
+from RattleGenerated.Prelude use ThisTarget
+mod BTree {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+use Rattle.rattle_ds.crate.given {𝓁} as given
+from Rattle.rattle_ds.crate.given {𝓁} use b_tree-fill-given, b_tree-find-given, b_tree-reach-given, b_tree-total-given
+from Rattle.rattle_ds.specs.BTree use Shaped, all_lengths, front, weave
+from Rattle.rattle_ds.specs.TreeList use all_seen, part
+from Rattle.core.specs.Traits.Cmp use Greater
+from Rattle.rattle_ds.contracts {𝓁} use b_tree-Node-any as any, b_tree-Node-cases as cases, b_tree-Node-read as read
+from RattleDescriptions.Function {𝓁} use no_ends
+from RattleGenerated.Linking {𝓁} use no_declarations
+from RattleOwnership.Source {𝓁} use SourceType
+from RattleDescriptions.Reader use Reader, model_size, recursively, to_a_depth
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌, take
+from RattleGenerated.Logic.Types.Forms {𝓁} use read_code
+from RattleLanguage.Types use Declarations
+from RattleOwnership.Ends use Ends
+from RattleOwnership.References use mut_now
+from RattleOwnership.Model use Model, left_of, number, pair, right_of, unlisted
+from native.List use drop, get_elem?, length-append, length-map
+from std.List use map
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- How much is under a node doesn't depend on how its keys and values are read.
+pub woven : {A B : Type 0} (es : List A) (fs : List B) (cs : List (List A)) (ds : List (List B)) → length es ≡ length fs → map length cs ≡ map length ds
+    → length (weave es cs) ≡ length (weave fs ds)
+woven es fs [] [] n _ = n
+woven es fs [] (d ∷ ds) n same = absurd (let e = ap length same in omega only (e))
+woven es fs (c ∷ cs) [] n same = absurd (let e = ap length same in omega only (e))
+woven [] [] (c ∷ cs) (d ∷ ds) n same = ap (λ (l : List ℕ). elim l [ [] ↦ 0 | x ∷ _ ↦ x ]) same
+woven [] (f ∷ fs) (c ∷ cs) (d ∷ ds) n same = absurd (omega only (n))
+woven (e ∷ es) [] (c ∷ cs) (d ∷ ds) n same = absurd (omega only (n))
+woven (e ∷ es) (f ∷ fs) (c ∷ cs) (d ∷ ds) n same =
+  let first = ap (λ (l : List ℕ). elim l [ [] ↦ 0 | x ∷ _ ↦ x ]) same in let rest = woven es fs cs ds (omega only (n)) (ap (drop 1) same) in
+  let a = length-append c (e ∷ weave es cs) in let b = length-append d (f ∷ weave fs ds) in omega only (first, rest, a, b)
+
+pub same_shape : {A B : Type 0} (es : List A) (fs : List B) (cs : List (List A)) (ds : List (List B)) → length es ≡ length fs → length cs ≡ length ds
+    → Shaped es cs → Shaped fs ds
+same_shape es fs cs [] n m shaped = inl refl
+same_shape es fs cs (d ∷ ds) n m (inl is) = absurd (let e = ap length is in omega only (e, m))
+same_shape es fs cs (d ∷ ds) n m (inr (some, more)) = inr (omega only (n, some), omega only (n, m, more))
+
+pub as_many : {A B : Type 0} (f : Model → A) (g : Model → B) (l : List Model) → length (map f l) ≡ length (map g l)
+as_many f g l = length-map l f ∙ sym (length-map l g)
+
+pub same_lengths : {A B : Type 0} (one : Model → List A) (other : Model → List B) → ((m : Model) → length (one m) ≡ length (other m)) → (models : List Model)
+    → map length (map one models) ≡ map length (map other models)
+same_lengths one other same [] = refl
+same_lengths one other same (m ∷ models) = λ i. same m i ∷ same_lengths one other same models i
+
+mod _ (D E : Declarations) (K V L W : Type 0) (p q : Ends) (key : Reader K) (value : Reader V) (key' : Reader L) (value' : Reader W) where
+  one : ℕ → Model → List (K × V)
+  one = to_a_depth (any D K V p key value) (cases D K V p key value)
+
+  other : ℕ → Model → List (L × W)
+  other = to_a_depth (any E L W q key' value') (cases E L W q key' value')
+
+  at_depth : (depth : ℕ) (m : Model) → length (one depth m) ≡ length (other depth m)
+  unfolding one other
+  at_depth zero m = refl
+  at_depth (suc depth) (number _) = refl
+  at_depth (suc depth) (pair _ fields) =
+    woven _ _ _ _ (length-map (unlisted (left_of fields)) _ ∙ sym (length-map (unlisted (left_of fields)) _))
+      (same_lengths (one depth) (other depth) (at_depth depth) (unlisted (left_of (right_of fields))))
+
+  pub same_length : (m : Model) → length (read D K V p key value m) ≡ length (read E L W q key' value' m)
+  unfolding recursively one other
+  same_length m = at_depth (suc (model_size m)) m
+
+-- A node's size doesn't depend on the last value of any `&mut` in its keys and values.
+pub settled : (K V : SourceType) (ends : Ends) (m : Model) → length (read no_declarations K.Value V.Value no_ends (K.decode no_ends) (V.decode no_ends) m)
+    ≡ length (read no_declarations K.Value V.Value ends (K.decode ends) (V.decode ends) m)
+settled K V ends m = same_length no_declarations no_declarations K.Value V.Value K.Value V.Value no_ends ends (K.decode no_ends) (V.decode no_ends) (K.decode ends) (V.decode ends) m
+
+abbrev pub b_tree-Node-is_parametric : given.b_tree-Node-is_parametric-goal
+b_tree-Node-is_parametric D K V ends key value m =
+  let es = unlisted (left_of (right_of m)) in let cs = unlisted (left_of (right_of (right_of m))) in
+  let plain = read D Model Model ends read_code read_code in let ours = read D K V ends key value in
+  let to = same_lengths plain ours (same_length D D Model Model K V ends ends read_code read_code key value) cs in
+  let back = same_lengths ours plain (same_length D D K V Model Model ends ends key value read_code read_code) cs in
+  (λ it. record { lower = record { shaped = same_shape _ _ _ _ (as_many _ _ es) (as_many _ _ cs) it.lower.shaped; counted = it.lower.counted ∙ woven _ _ _ _ (as_many _ _ es) to } },
+   λ it. record { lower = record { shaped = same_shape _ _ _ _ (as_many _ _ es) (as_many _ _ cs) it.lower.shaped; counted = it.lower.counted ∙ woven _ _ _ _ (as_many _ _ es) back } })
+
+abbrev pub b_tree-Node-impl-Drop-drop-size : given.b_tree-Node-impl-Drop-drop-size-type
+b_tree-Node-impl-Drop-drop-size K V K-Drop V-Drop self = length self
+
+abbrev pub b_tree-Node-impl-Drop-drop-size-settled : given.b_tree-Node-impl-Drop-drop-size-settled-goal b_tree-Node-impl-Drop-drop-size
+b_tree-Node-impl-Drop-drop-size-settled g ends m = settled g.K g.V ends (left_of m)
+
+abbrev pub b_tree-impl-Node-K-V-2-seek-size : given.b_tree-impl-Node-K-V-2-seek-size-type
+b_tree-impl-Node-K-V-2-seek-size K V a b c d self key = length self.now
+
+abbrev pub b_tree-impl-Node-K-V-2-seek-size-settled : given.b_tree-impl-Node-K-V-2-seek-size-settled-goal b_tree-impl-Node-K-V-2-seek-size
+b_tree-impl-Node-K-V-2-seek-size-settled g ends m = settled g.K g.V ends (left_of m)
+
+abbrev pub b_tree-impl-Node-K-V-2-insert-size : given.b_tree-impl-Node-K-V-2-insert-size-type
+b_tree-impl-Node-K-V-2-insert-size K V a b c d e self key value = length self.old
+
+abbrev pub b_tree-impl-Node-K-V-2-insert-size-settled : given.b_tree-impl-Node-K-V-2-insert-size-settled-goal b_tree-impl-Node-K-V-2-insert-size
+b_tree-impl-Node-K-V-2-insert-size-settled g ends m = settled g.K g.V ends (mut_now (left_of m))
+
+abbrev pub b_tree-find : (g : _) → b_tree-find-given {_} g
+b_tree-find g = record {
+  loop-i = λ now. (now.i ≤ length now.entries.now) × ((j : ℕ) (it : g.K.Value × g.V.Value) → j < now.i → get_elem? now.entries.now j ≡ Some it → g.K-Ord.cmp now.key.now it.0 ≡ Greater);
+  loop-i-measure = λ now. length now.entries - now.i;
+}
+
+abbrev pub b_tree-total : (g : _) → b_tree-total-given {_} g
+b_tree-total g = record {
+  loop-i = λ now. (now.i ≤ length now.nodes.now) × (now.sum + all_lengths (drop now.i now.nodes.now) ≡ all_lengths now.nodes.now);
+  loop-i-measure = λ now. length now.nodes - now.i;
+}
+
+abbrev pub b_tree-fill : b_tree-fill-given
+b_tree-fill = record {
+  loop-i = λ now. (now.i ≤ now.args.count) × (length now.marks ≡ now.i);
+  loop-i-measure = λ now. now.args.count - now.i;
+}
+
+abbrev pub b_tree-impl-Node-K-V-at-size : given.b_tree-impl-Node-K-V-at-size-type
+b_tree-impl-Node-K-V-at-size K V self rank = length self.now
+
+abbrev pub b_tree-impl-Node-K-V-at-size-settled : given.b_tree-impl-Node-K-V-at-size-settled-goal b_tree-impl-Node-K-V-at-size
+b_tree-impl-Node-K-V-at-size-settled g ends m = settled g.K g.V ends (left_of m)
+
+abbrev pub b_tree-impl-Node-K-V-at_mut-size : given.b_tree-impl-Node-K-V-at_mut-size-type
+b_tree-impl-Node-K-V-at_mut-size K V self rank = length self.old
+
+abbrev pub b_tree-impl-Node-K-V-at_mut-size-settled : given.b_tree-impl-Node-K-V-at_mut-size-settled-goal b_tree-impl-Node-K-V-at_mut-size
+b_tree-impl-Node-K-V-at_mut-size-settled g ends m = settled g.K g.V ends (mut_now (left_of m))
+
+abbrev pub b_tree-impl-Node-K-V-collect-size : given.b_tree-impl-Node-K-V-collect-size-type
+b_tree-impl-Node-K-V-collect-size K V self from to out = length self.now
+
+abbrev pub b_tree-impl-Node-K-V-collect-size-settled : given.b_tree-impl-Node-K-V-collect-size-settled-goal b_tree-impl-Node-K-V-collect-size
+b_tree-impl-Node-K-V-collect-size-settled g ends m = settled g.K g.V ends (left_of m)
+
+abbrev pub b_tree-impl-Node-K-V-pop_last-size : given.b_tree-impl-Node-K-V-pop_last-size-type
+b_tree-impl-Node-K-V-pop_last-size K V self = length self.old
+
+abbrev pub b_tree-impl-Node-K-V-pop_last-size-settled : given.b_tree-impl-Node-K-V-pop_last-size-settled-goal b_tree-impl-Node-K-V-pop_last-size
+b_tree-impl-Node-K-V-pop_last-size-settled g ends m = settled g.K g.V ends (mut_now (left_of m))
+
+abbrev pub b_tree-impl-Node-K-V-2-seek_mut-size : given.b_tree-impl-Node-K-V-2-seek_mut-size-type
+b_tree-impl-Node-K-V-2-seek_mut-size K V a b c d self key = length self.old
+
+abbrev pub b_tree-impl-Node-K-V-2-seek_mut-size-settled : given.b_tree-impl-Node-K-V-2-seek_mut-size-settled-goal b_tree-impl-Node-K-V-2-seek_mut-size
+b_tree-impl-Node-K-V-2-seek_mut-size-settled g ends m = settled g.K g.V ends (mut_now (left_of m))
+
+abbrev pub b_tree-impl-Node-K-V-2-place-size : given.b_tree-impl-Node-K-V-2-place-size-type
+b_tree-impl-Node-K-V-2-place-size K V a b c d self key = length self.now
+
+abbrev pub b_tree-impl-Node-K-V-2-place-size-settled : given.b_tree-impl-Node-K-V-2-place-size-settled-goal b_tree-impl-Node-K-V-2-place-size
+b_tree-impl-Node-K-V-2-place-size-settled g ends m = settled g.K g.V ends (left_of m)
+
+abbrev pub b_tree-impl-Node-K-V-2-remove-size : given.b_tree-impl-Node-K-V-2-remove-size-type
+b_tree-impl-Node-K-V-2-remove-size K V a b c d self key = length self.old
+
+abbrev pub b_tree-impl-Node-K-V-2-remove-size-settled : given.b_tree-impl-Node-K-V-2-remove-size-settled-goal b_tree-impl-Node-K-V-2-remove-size
+b_tree-impl-Node-K-V-2-remove-size-settled g ends m = settled g.K g.V ends (mut_now (left_of m))
+
+abbrev pub b_tree-reach : (g : _) → b_tree-reach-given {_} g
+b_tree-reach g = record {
+  loop-i = λ now. (now.i ≤ length now.entries.now) × (now.args.rank ≡ length (front now.i now.entries.now now.children.now) + now.left);
+  loop-i-measure = λ now. length now.children - now.i;
+}
+
+abbrev pub b_tree-impl-Node-K-V-collect : (g : _) → given.b_tree-impl-Node-K-V-collect-given {_} g
+b_tree-impl-Node-K-V-collect g = record {
+  loop-i = λ now. all_seen now.out.old ++ part now.i now.end now.entries.now ≡ all_seen now.args.out.old ++ part now.args.from now.args.to now.entries.now;
+  loop-i-measure = λ now. now.end - now.i;
+  loop-i-2 = λ now. (now.i ≤ length now.children.now)
+    × (all_seen now.out.old ++ part now.from now.to (weave (drop now.i now.entries.now) (drop now.i now.children.now))
+      ≡ all_seen now.args.out.old ++ part now.args.from now.args.to (weave now.entries.now now.children.now));
+  loop-i-2-measure = λ now. length now.children - now.i;
+}

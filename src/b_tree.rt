@@ -1,0 +1,485 @@
+//! The nodes of `tree_map`: a sorted list of entries, kept as a tree in which each node has many.
+//!
+//! A node has its entries next to one another in memory, so a search looks at few places that are far apart.
+//! With more than `MOST` entries it splits in two halves, and with fewer than `LEAST` it joins one beside it.
+//! That keeps the tree flat, which is measured, not proved. That it keeps the entries is proved.
+
+use core::cmp::{Ord, Ordering};
+use core::marker::Model;
+use core::mem;
+use core::option::Option::{self, None, Some};
+use core::result::Result::{self, Err, Ok};
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.BTree use Found, Inner, Inserted, Joins, Lent, Popped, Reaches, Removed };
+ghost { from Rattle.rattle_ds.specs.BTree use Shaped, all_lengths, most, weave };
+ghost { from Rattle.rattle_ds.specs.FlatMap use Located };
+ghost { from Rattle.rattle_ds.specs.Reads use Reads };
+ghost { from Rattle.rattle_ds.specs.TreeList use LendsAt, all_seen, part };
+ghost { from Rattle.std.specs.Collections.BTree use Ascends, altered, lookup, seen };
+ghost { from native.List use drop, take };
+
+/// The most entries that a node keeps.
+const MOST: usize = 31;
+
+/// With fewer entries than this, a node joins the one beside it.
+const LEAST: usize = 15;
+
+/// Entries in order, with a child before each and one after the last, or with no children at all. Contracts see
+/// all that is under it, in order.
+#[derive(Drop)]
+pub(crate) struct Node<K, V> {
+    entries: Vec<(K, V)>,
+    children: Vec<Node<K, V>>,
+    count: usize,
+    ghost shaped: { Shaped entries children },
+    ghost counted: { count ≡ length (weave entries children) },
+}
+
+impl<K, V> Model for Node<K, V> {
+    ghost Value = { List (K × V) };
+    ghost any = { [] };
+    ghost Node = { λ entries children count. weave entries children };
+}
+
+/// What became of an entry that was put into a node.
+pub(crate) enum Put<K, V> {
+    /// Its key was there, with this value.
+    Had(V),
+    /// It is new.
+    Fits,
+    /// It is new, and the node kept the first half. This entry and this node come after it.
+    Split((K, V), Node<K, V>),
+}
+
+/// Where the entry of a rank is.
+enum Spot {
+    /// In this child, with this rank there.
+    In(usize, usize),
+    /// Among the node's own, at this index.
+    On(usize),
+    /// Nowhere, since there are fewer.
+    Past,
+}
+
+impl<K, V> Node<K, V> {
+    /// A leaf with nothing in it.
+    pub(crate) fn new() -> Node<K, V>
+        ensures { result ≡ [] }
+    {
+        Node { entries: Vec::new(), children: Vec::new(), count: 0 }
+    }
+
+    /// How many entries are under it.
+    pub(crate) fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.count
+    }
+
+    /// The entry with this many before it.
+    pub(crate) fn at(&self, rank: usize) -> Option<&(K, V)>
+        ensures { Reads self.now rank result }
+    {
+        match reach(self.entries.as_slice(), self.children.as_slice(), rank) {
+            Spot::In(i, r) => self.children.as_slice()[i].at(r),
+            Spot::On(i) => Some(&self.entries.as_slice()[i]),
+            Spot::Past => None,
+        }
+    }
+
+    /// The entry with this many before it, to write to. Its key has to stay.
+    pub(crate) fn at_mut(&mut self, rank: usize) -> Option<&mut (K, V)>
+        ensures { LendsAt self.old self.new rank result }
+    {
+        match reach(self.entries.as_slice(), self.children.as_slice(), rank) {
+            Spot::In(i, r) => self.children.as_mut_slice()[i].at_mut(r),
+            Spot::On(i) => Some(&mut self.entries.as_mut_slice()[i]),
+            Spot::Past => None,
+        }
+    }
+
+    /// Adds the entries whose ranks are from `from` on but before `to`.
+    pub(crate) fn collect<'a>(&'a self, from: usize, to: usize, out: &mut Vec<&'a (K, V)>)
+        ensures { all_seen out.new ≡ all_seen out.old ++ part from to self.now }
+    {
+        let entries = self.entries.as_slice();
+        if self.children.len() == 0 {
+            let end = if to < entries.len() { to } else { entries.len() };
+            let mut i = from;
+            while i < end {
+                out.push(&entries[i]);
+                i += 1;
+            }
+            return;
+        }
+        let children = self.children.as_slice();
+        let mut from = from;
+        let mut to = to;
+        let mut i = 0;
+        while i < children.len() && to > 0 {
+            let child = &children[i];
+            if from < child.count {
+                child.collect(from, to, out);
+            }
+            from = from.saturating_sub(child.count);
+            to = to.saturating_sub(child.count);
+            if i < entries.len() {
+                if from == 0 && to > 0 {
+                    out.push(&entries[i]);
+                }
+                from = from.saturating_sub(1);
+                to = to.saturating_sub(1);
+            }
+            i += 1;
+        }
+    }
+
+    /// Puts an entry after all of these, and those of another node after it.
+    pub(crate) fn grow(&mut self, entry: (K, V), after: Node<K, V>)
+        requires { length self.old + length after < most }
+        ensures { self.new ≡ self.old ++ (entry ∷ after) }
+    {
+        let left = mem::replace(self, Node::new());
+        let count = left.count + 1 + after.count;
+        let mut entries = Vec::with_capacity(MOST + 1);
+        entries.push(entry);
+        let mut children = Vec::with_capacity(MOST + 2);
+        children.push(left);
+        children.push(after);
+        discard(mem::replace(self, Node { entries, children, count }));
+    }
+
+    /// Puts an entry after all of these, and those of another node after it. If that is too many, it splits again.
+    fn join(&mut self, entry: (K, V), after: Node<K, V>) -> Option<((K, V), Node<K, V>)>
+        requires { length self.old + length after < most }
+        ensures { Joins self.old entry after self.new result }
+    {
+        if (self.children.len() == 0) != (after.children.len() == 0) {
+            return Some((entry, after));
+        }
+        let Node { entries: mut entries, children: mut children, count } = after;
+        self.entries.push(entry);
+        self.entries.append(&mut entries);
+        entries.destroy_empty();
+        self.children.append(&mut children);
+        children.destroy_empty();
+        self.count += count + 1;
+        if self.entries.len() <= MOST {
+            return None;
+        }
+        let (middle, rest) = split(&mut self.entries, &mut self.children);
+        self.count -= rest.count + 1;
+        Some((middle, rest))
+    }
+
+    /// Takes the last entry out.
+    fn pop_last(&mut self) -> Option<(K, V)>
+        ensures { Popped self.old self.new result }
+    {
+        let last = self.children.len();
+        if last == 0 {
+            let entry = self.entries.pop();
+            if entry.is_some() {
+                self.count -= 1;
+            }
+            return entry;
+        }
+        match self.children.as_mut_slice()[last - 1].pop_last() {
+            Some(entry) => {
+                self.count -= 1;
+                tidy(&mut self.entries, &mut self.children, last - 1);
+                Some(entry)
+            }
+            None => {
+                let entry = self.entries.remove(last - 2);
+                discard(self.children.remove(last - 1));
+                self.count -= 1;
+                tidy(&mut self.entries, &mut self.children, last - 2);
+                Some(entry)
+            }
+        }
+    }
+}
+
+impl<K: Ord, V> Node<K, V> {
+    /// The value for `key`, if it has one.
+    pub(crate) fn seek(&self, key: &K) -> Option<&V>
+        requires { Ascends K-Ord.cmp self.now }
+        ensures { seen result ≡ lookup (K-Ord.cmp key.now) self.now }
+    {
+        let entries = self.entries.as_slice();
+        match find(entries, key) {
+            Ok(at) => Some(&entries[at].1),
+            Err(at) => {
+                if self.children.len() == 0 {
+                    return None;
+                }
+                self.children.as_slice()[at].seek(key)
+            }
+        }
+    }
+
+    /// Puts an entry where its key belongs. If the key is there, it stays and gets the value.
+    pub(crate) fn insert(&mut self, key: K, value: V) -> Put<K, V>
+    where
+        K: Drop,
+        requires { Ascends K-Ord.cmp self.old × (length self.old < most) }
+        ensures { Inserted (K-Ord.cmp key) (key, value) self.old self.new result }
+    {
+        match find(self.entries.as_slice(), &key) {
+            Ok(at) => return Put::Had(mem::replace(&mut self.entries.as_mut_slice()[at].1, value)),
+            Err(at) => {
+                if self.children.len() == 0 {
+                    self.entries.insert(at, (key, value));
+                } else {
+                    match self.children.as_mut_slice()[at].insert(key, value) {
+                        Put::Had(old) => return Put::Had(old),
+                        Put::Fits => {}
+                        Put::Split(entry, after) => {
+                            self.entries.insert(at, entry);
+                            self.children.insert(at + 1, after);
+                        }
+                    }
+                }
+            }
+        }
+        self.count += 1;
+        if self.entries.len() <= MOST {
+            return Put::Fits;
+        }
+        let (entry, after) = split(&mut self.entries, &mut self.children);
+        self.count -= after.count + 1;
+        Put::Split(entry, after)
+    }
+
+    /// The value for `key`, to write to.
+    pub(crate) fn seek_mut(&mut self, key: &K) -> Option<&mut V>
+        requires { Ascends K-Ord.cmp self.old }
+        ensures { Lent (K-Ord.cmp key.now) self.old self.new result }
+    {
+        match find(self.entries.as_slice(), key) {
+            Ok(at) => Some(&mut self.entries.as_mut_slice()[at].1),
+            Err(at) => {
+                if self.children.len() == 0 {
+                    return None;
+                }
+                self.children.as_mut_slice()[at].seek_mut(key)
+            }
+        }
+    }
+
+    /// Where `key` is, or where it belongs.
+    pub(crate) fn place(&self, key: &K) -> Result<usize, usize>
+        requires { Ascends K-Ord.cmp self.now }
+        ensures { Located (K-Ord.cmp key.now) self.now result }
+    {
+        let found = find(self.entries.as_slice(), key);
+        if self.children.len() == 0 {
+            return found;
+        }
+        match found {
+            Ok(at) => Ok(at + total(&self.children.as_slice()[..at + 1])),
+            Err(at) => {
+                let before = at + total(&self.children.as_slice()[..at]);
+                match self.children.as_slice()[at].place(key) {
+                    Ok(r) => Ok(before + r),
+                    Err(r) => Err(before + r),
+                }
+            }
+        }
+    }
+
+    /// Takes the entry for `key` out.
+    pub(crate) fn remove(&mut self, key: &K) -> Option<(K, V)>
+        requires { Ascends K-Ord.cmp self.old }
+        ensures { Removed (K-Ord.cmp key.now) self.old self.new result }
+    {
+        match find(self.entries.as_slice(), key) {
+            Ok(at) => {
+                self.count -= 1;
+                if self.children.len() == 0 {
+                    return Some(self.entries.remove(at));
+                }
+                let entry = match self.children.as_mut_slice()[at].pop_last() {
+                    Some(last) => mem::replace(&mut self.entries.as_mut_slice()[at], last),
+                    None => {
+                        let after = self.children.remove(at + 1);
+                        discard(mem::replace(&mut self.children.as_mut_slice()[at], after));
+                        self.entries.remove(at)
+                    }
+                };
+                tidy(&mut self.entries, &mut self.children, at);
+                Some(entry)
+            }
+            Err(at) => {
+                if self.children.len() == 0 {
+                    return None;
+                }
+                let entry = self.children.as_mut_slice()[at].remove(key);
+                if entry.is_some() {
+                    self.count -= 1;
+                    tidy(&mut self.entries, &mut self.children, at);
+                }
+                entry
+            }
+        }
+    }
+}
+
+/// Where `key` is among a node's own entries, or the first that is greater.
+fn find<K: Ord, V>(entries: &[(K, V)], key: &K) -> Result<usize, usize>
+    ensures { Found (K-Ord.cmp key.now) entries.now result }
+{
+    let mut i = 0;
+    while i < entries.len() {
+        match key.cmp(&entries[i].0) {
+            Ordering::Less => return Err(i),
+            Ordering::Equal => return Ok(i),
+            Ordering::Greater => {}
+        }
+        i += 1;
+    }
+    Err(i)
+}
+
+/// Frees a node with nothing in it.
+fn discard<K, V>(node: Node<K, V>)
+    requires { node ≡ [] }
+{
+    let Node { entries, children, count: _ } = node;
+    entries.destroy_empty();
+    children.destroy_empty();
+}
+
+/// Makes a node of an entry at least, or a leaf, of what is left of one. If child `at` is small, it joins one
+/// beside it.
+fn tidy<K, V>(entries: &mut Vec<(K, V)>, children: &mut Vec<Node<K, V>>, at: usize)
+    requires { Inner entries.old children.old × (length (weave entries.old children.old) ≤ most) }
+    ensures keeps { weave entries.new children.new ≡ weave entries.old children.old }
+    ensures shaped { Shaped entries.new children.new }
+{
+    if entries.len() > 0 && at < children.len() && children.as_slice()[at].entries.len() < LEAST {
+        mend(entries, children, if at < entries.len() { at } else { at - 1 });
+    }
+    if entries.len() == 0 {
+        let Node { entries: own, children: under, count: _ } = children.remove(0);
+        mem::replace(entries, own).destroy_empty();
+        mem::replace(children, under).destroy_empty();
+    }
+}
+
+/// Joins child `i` and the one after it, if they are alike. If that is too many, they get half each.
+fn mend<K, V>(entries: &mut Vec<(K, V)>, children: &mut Vec<Node<K, V>>, i: usize)
+    requires { (i < length entries.old) × Inner entries.old children.old × (length (weave entries.old children.old) ≤ most) }
+    ensures keeps { weave entries.new children.new ≡ weave entries.old children.old }
+    ensures inner { Inner entries.new children.new }
+{
+    let entry = entries.remove(i);
+    let after = children.remove(i + 1);
+    match children.as_mut_slice()[i].join(entry, after) {
+        None => {}
+        Some((middle, rest)) => {
+            entries.insert(i, middle);
+            children.insert(i + 1, rest);
+        }
+    }
+}
+
+/// Where the entry of this rank is.
+fn reach<K, V>(entries: &[(K, V)], children: &[Node<K, V>], rank: usize) -> Spot
+    requires { Shaped entries.now children.now }
+    ensures { Reaches entries.now children.now rank result }
+{
+    if children.len() == 0 {
+        return if rank < entries.len() { Spot::On(rank) } else { Spot::Past };
+    }
+    let mut left = rank;
+    let mut i = 0;
+    while i < children.len() {
+        let count = children[i].count;
+        if left < count {
+            return Spot::In(i, left);
+        }
+        left -= count;
+        if i >= entries.len() {
+            return Spot::Past;
+        }
+        if left == 0 {
+            return Spot::On(i);
+        }
+        left -= 1;
+        i += 1;
+    }
+    Spot::Past
+}
+
+/// Moves the second half into a node of its own, and gives the entry between the halves too.
+fn split<K, V>(entries: &mut Vec<(K, V)>, children: &mut Vec<Node<K, V>>) -> ((K, V), Node<K, V>)
+    requires { (2 < length entries.old) × Shaped entries.old children.old × (length (weave entries.old children.old) ≤ most) }
+    ensures keeps { weave entries.old children.old ≡ weave entries.new children.new ++ (result.0 ∷ result.1) }
+    ensures shaped { Shaped entries.new children.new }
+{
+    let half = entries.len() / 2;
+    let mut last = Vec::with_capacity(MOST + 1);
+    move_from(entries, half + 1, &mut last);
+    let entry = entries.remove(half);
+    let mut under = Vec::with_capacity(if children.len() > 0 { MOST + 2 } else { 0 });
+    let mut count = last.len();
+    if children.len() > 0 {
+        move_from(children, half + 1, &mut under);
+        count += total(under.as_slice());
+    }
+    (entry, Node { entries: last, children: under, count })
+}
+
+/// Moves the items from `start` on to the end of `to`.
+fn move_from<T>(items: &mut Vec<T>, start: usize, to: &mut Vec<T>)
+    requires { start ≤ length items.old }
+    ensures left { items.new ≡ take start items.old }
+    ensures moved { to.new ≡ to.old ++ drop start items.old }
+{
+    let mut rest = items.split_off(start);
+    to.append(&mut rest);
+    rest.destroy_empty();
+}
+
+/// How many entries are under these nodes.
+fn total<K, V>(nodes: &[Node<K, V>]) -> usize
+    requires { all_lengths nodes.now ≤ most }
+    ensures { result ≡ all_lengths nodes.now }
+{
+    let mut sum = 0;
+    let mut i = 0;
+    while i < nodes.len() {
+        sum += nodes[i].count;
+        i += 1;
+    }
+    sum
+}
+
+/// Returns only if one more than `count` is a number. No memory holds so many entries, so it always does. Otherwise
+/// it asks for memory until there is none, and ends as every vector does that can't grow.
+#[inline]
+pub(crate) fn one_more(count: usize)
+    ensures { count < most }
+{
+    if count < usize::MAX {
+        return;
+    }
+    fill(count);
+}
+
+#[cold]
+#[inline(never)]
+fn fill(count: usize)
+    ensures { count < most }
+{
+    let mut marks: Vec<()> = Vec::new();
+    let mut i = 0;
+    while i < count {
+        marks.push(());
+        i += 1;
+    }
+    marks.push(());
+}

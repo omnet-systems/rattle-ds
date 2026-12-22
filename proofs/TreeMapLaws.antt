@@ -1,74 +1,12 @@
 from Prim.Native.Nat use suc, zero
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_front
-from Rattle.core.specs.Lemmas.Traits.Cmp use flipped
-from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering
-from Rattle.std.specs.Collections.BTree use Ascends, Each, lookup, pick
+from Rattle.core.specs.Traits.Cmp use Equal, IsTotalOrder, Ordering
+from Rattle.std.specs.Collections.BTree use Ascends, Each
 from Rattle.rattle_ds.specs.FlatMap use Located, Reached
-from Rattle.rattle_ds.specs.TreeList use Tree, Valid, Whole, items, nil
-from Rattle.rattle_ds.specs.TreeMap use Below, Holds
-from Rattle.rattle_ds.crate.proofs.FlatMapLaws use absent, all_less, all_more, lookup_at
+from Rattle.rattle_ds.crate.proofs.FlatMapLaws use all_less, all_more
 from Rattle.rattle_ds.crate.proofs.LazySegmentTreeLaws use at_past
-from Rattle.rattle_ds.crate.proofs.TreeListLaws use map_size, none_held, none_there, read_back, sided
-from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from RattleGenerated.Prelude use List, Ok, Some, [], inl, inr, length, refl, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 from native.List use get_elem?, length-append
-from std.List use map
-from std.Path use ap, subst, sym, ◌∙◌
-
--- ---- The tree at a node
-
-mod _ {A : Type 0} where
-  map_parts : (a b : List (ℕ × A)) (e : ℕ × A)
-      → map (λ (e : ℕ × A). e.1) (a ++ (e ∷ b)) ≡ map (λ (e : ℕ × A). e.1) a ++ (e.1 ∷ map (λ (e : ℕ × A). e.1) b)
-  map_parts [] b e = refl
-  map_parts (x ∷ a) b e = ap (λ l. x.1 ∷ l) (map_parts a b e)
-
-  read_items : {h : ℕ → Option (A × (ℕ × (ℕ × ℕ)))} {root : ℕ} {l : List (ℕ × A)} → Tree h root l → (n : ℕ) → n ≡ length l
-      → items h n root ≡ map (λ (e : ℕ × A). e.1) l
-  read_items tree n is = ap (map (λ (e : ℕ × A). e.1)) (read_back tree n (omega only (is)))
-
-  pub record Halves (h : ℕ → Option (A × (ℕ × (ℕ × ℕ)))) (root count left right before : ℕ) (x : A) : Type 0 where
-    pub a : List A
-    pub b : List A
-    pub is : items h count root ≡ a ++ (x ∷ b)
-    pub on_left : items h before left ≡ a
-    pub on_right : items h (count - before - 1) right ≡ b
-    pub before_is : before ≡ length a
-    pub size : count ≡ length a + length b + 1
-
-  or_first : Option (A × (ℕ × (ℕ × ℕ))) → A × (ℕ × (ℕ × ℕ)) → A × (ℕ × (ℕ × ℕ))
-  or_first None d = d
-  or_first (Some z) d = z
-
-  pub same_some : {x y : A × (ℕ × (ℕ × ℕ))} → Some x ≡ Some y → x ≡ y
-  unfolding or_first
-  same_some {x = x} e = ap (λ o. or_first o x) e
-
-  pub halves : {h : ℕ → Option (A × (ℕ × (ℕ × ℕ)))} {root count left right before size : ℕ} {x : A} → Whole h root count → root ≢ nil
-      → h root ≡ Some (x, (left, (right, size))) → ((l : List (ℕ × A)) → Tree h left l → before ≡ length l)
-      → Halves h root count left right before x
-  halves {root = root} {count = count} {left = left} {right = right} {before = before} {size = size} {x = x} w some at counts =
-    let s = sided w.tree some (left, right)
-        (λ n is. let e = same_some (sym at ∙ is) in (ap (λ (n : A × (ℕ × (ℕ × ℕ))). n.1.0) e, ap (λ (n : A × (ℕ × (ℕ × ℕ))). n.1.1.0) e)) in
-    let item : s.x ≡ x = ap (λ (n : A × (ℕ × (ℕ × ℕ))). n.0) (same_some (sym s.item.at ∙ at)) in
-    let n = counts s.a s.on_left in let all = s.size in let whole = w.size in
-    let na = map_size s.a in let nb = map_size s.b in
-    record {
-      a = map (λ (e : ℕ × A). e.1) s.a;
-      b = map (λ (e : ℕ × A). e.1) s.b;
-      is = read_items w.tree count (sym whole) ∙ ap (map (λ (e : ℕ × A). e.1)) s.is ∙ map_parts s.a s.b (root, s.x)
-        ∙ ap (λ x. map (λ (e : ℕ × A). e.1) s.a ++ (x ∷ map (λ (e : ℕ × A). e.1) s.b)) item;
-      on_left = read_items s.on_left before n;
-      on_right = read_items s.on_right (count - before - 1) (omega only (n, all, whole));
-      before_is = omega only (n, na);
-      size = omega only (all, whole, na, nb);
-    }
-
-  -- A list's length and items, as the fields of it tell them.
-  pub same_items : {h : ℕ → Option (A × (ℕ × (ℕ × ℕ)))} {root len : ℕ} (v : Valid h root len) (now : List A) (n : ℕ)
-      → now ≡ items h len root → n ≡ length now → Whole h root n × (now ≡ items h n root)
-  same_items {h} {root} {len} v now n is size =
-    let e : n ≡ len = size ∙ ap length (is ∙ read_items v.tree len (sym v.size)) ∙ map_size v.l ∙ v.size in
-    (record { l = v.l; tree = v.tree; size = v.size ∙ sym e; }, is ∙ ap (λ n. items h n root) (sym e))
+from std.Path use ap, sym, ◌∙◌
 
 -- ---- The place of a key
 
@@ -101,40 +39,9 @@ mod _ {K V : Type 0} {cmp : K → K → Ordering} where
     middle : get_elem? (a ++ (e ∷ b)) (length a) ≡ Some e
     middle = at_mid a b e
 
-    later : (i j : ℕ) (it : K × V) → i ≡ length a + suc j → get_elem? (a ++ (e ∷ b)) i ≡ Some it → get_elem? b j ≡ Some it
-    later i j it is at = sym (at_past a (e ∷ b) (suc j)) ∙ ap (get_elem? (a ++ (e ∷ b))) (sym is) ∙ at
-
     here : (i : ℕ) (it : K × V) → i ≡ length a → get_elem? (a ++ (e ∷ b)) i ≡ Some it → (o : Ordering) → cmp key e.0 ≡ o → cmp key it.0 ≡ o
     here i it is at o e_is =
       let same : Some e ≡ Some it = sym middle ∙ ap (get_elem? (a ++ (e ∷ b))) (sym is) ∙ at in grind_qf only (same, e_is)
-
-    from_here : cmp key e.0 ≡ Less → (i : ℕ) (it : K × V) → length a ≤ i → get_elem? (a ++ (e ∷ b)) i ≡ Some it → cmp key it.0 ≡ Less
-    from_here less i it le at = elim (place (length a) i) [
-        inl z ↦ absurd (omega only (z, le))
-      | inr (inl z) ↦ here i it z at Less less
-      | inr (inr z) ↦ (let n = z.1 in
-          all_less order key (a ++ (e ∷ b)) up (length a) e middle (λ more. grind_qf only (less, more)) i it (omega only (n)) at) ]
-
-    to_here : cmp key e.0 ≡ Greater → (i : ℕ) (it : K × V) → i ≤ length a → get_elem? (a ++ (e ∷ b)) i ≡ Some it → cmp key it.0 ≡ Greater
-    to_here more i it le at = elim (place (length a) i) [
-        inl z ↦ all_more order key (a ++ (e ∷ b)) up (length a) e middle (λ less. grind_qf only (less, more)) i it z at
-      | inr (inl z) ↦ here i it z at Greater more
-      | inr (inr z) ↦ (let n = z.1 in absurd (omega only (n, le))) ]
-
-    reached_left : cmp key e.0 ≡ Less → (at : ℕ) → Reached (cmp key) a at → Reached (cmp key) (a ++ (e ∷ b)) at
-    reached_left less n r = let w = r.within in record {
-      within = (let m = length-append a (e ∷ b) in omega only (m, w));
-      before = λ i it lt at. r.before i it lt (sym (at_front a (e ∷ b) i (omega only (lt, w))) ∙ at);
-      from = λ i it le at. elim (place (length a) i) [
-          inl z ↦ r.from i it le (sym (at_front a (e ∷ b) i z) ∙ at)
-        | inr z ↦ (let past : length a ≤ i = elim z [ inl z ↦ omega only (z) | inr z ↦ (let n = z.1 in omega only (n)) ] in
-            let l = from_here less i it past at in λ more. grind_qf only (l, more)) ]; }
-
-    pub down_left : cmp key e.0 ≡ Less → (r : Result ℕ ℕ) → Located (cmp key) a r → Located (cmp key) (a ++ (e ∷ b)) r
-    down_left less (Ok n) is = (reached_left less n is.0, (is.1.0, at_front a (e ∷ b) n (at_bound a n is.1.1) ∙ is.1.1, is.1.2))
-    down_left less (Err n) is = (reached_left less n is.0, λ i it le at. elim (place (length a) i) [
-          inl z ↦ is.1 i it le (sym (at_front a (e ∷ b) i z) ∙ at)
-        | inr z ↦ from_here less i it (elim z [ inl z ↦ omega only (z) | inr z ↦ (let n = z.1 in omega only (n)) ]) at ])
 
     pub down_here : cmp key e.0 ≡ Equal → (n : ℕ) → n ≡ length a → Located (cmp key) (a ++ (e ∷ b)) (Ok n)
     down_here same n is = (record {
@@ -147,127 +54,3 @@ mod _ {K V : Type 0} {cmp : K → K → Ordering} where
               let l = all_less order key (a ++ (e ∷ b)) up (length a) e middle (λ more. grind_qf only (same, more)) i it (omega only (n)) at in
               λ more. grind_qf only (l, more)) ]; },
       (e, ap (get_elem? (a ++ (e ∷ b))) is ∙ middle, same))
-
-    reached_right : cmp key e.0 ≡ Greater → (n at : ℕ) → n ≡ length a + suc at → Reached (cmp key) b at → Reached (cmp key) (a ++ (e ∷ b)) n
-    reached_right more n m is r = let w = r.within in record {
-      within = (let m = length-append a (e ∷ b) in omega only (m, w, is));
-      before = λ i it lt at. elim (place (length a) i) [
-          inl z ↦ to_here more i it (omega only (z)) at
-        | inr (inl z) ↦ to_here more i it (omega only (z)) at
-        | inr (inr z) ↦ (let n = z.1 in r.before z.0 it (omega only (n, lt, is)) (later i z.0 it z.1 at)) ];
-      from = λ i it le at. elim (place (length a) i) [
-          inl z ↦ absurd (omega only (z, le, is))
-        | inr (inl z) ↦ absurd (omega only (z, le, is))
-        | inr (inr z) ↦ (let n = z.1 in r.from z.0 it (omega only (n, le, is)) (later i z.0 it z.1 at)) ]; }
-
-    pub down_right_ok : cmp key e.0 ≡ Greater → (n at : ℕ) → n ≡ length a + suc at → Located (cmp key) b (Ok at) → Located (cmp key) (a ++ (e ∷ b)) (Ok n)
-    down_right_ok more n at n_is is = (reached_right more n at n_is is.0,
-      (is.1.0, ap (get_elem? (a ++ (e ∷ b))) n_is ∙ at_past a (e ∷ b) (suc at) ∙ is.1.1, is.1.2))
-
-    pub down_right_err : cmp key e.0 ≡ Greater → (n at : ℕ) → n ≡ length a + suc at → Located (cmp key) b (Err at) → Located (cmp key) (a ++ (e ∷ b)) (Err n)
-    down_right_err more n at n_is is = (reached_right more n at n_is is.0, λ i it le there. elim (place (length a) i) [
-          inl z ↦ absurd (omega only (z, le, n_is))
-        | inr (inl z) ↦ absurd (omega only (z, le, n_is))
-        | inr (inr z) ↦ (let m = z.1 in is.1 z.0 it (omega only (m, le, n_is)) (later i z.0 it z.1 there)) ])
-
-mod _ {A : Type 0} (h : ℕ → Option (A × (ℕ × (ℕ × ℕ)))) (node : ℕ) where
-  pub holds_left : (a b : List A) (r : Result ℕ ℕ) → Holds h node a r → Holds h node (a ++ b) r
-  holds_left a b (Ok n) is = (is.0, is.1, is.2, at_front a b n (at_bound a n is.3) ∙ is.3)
-  holds_left a b (Err n) is = tt
-
-  pub holds_right : (a b : List A) (e : A) (n at : ℕ) → n ≡ length a + suc at → Holds h node b (Ok at) → Holds h node (a ++ (e ∷ b)) (Ok n)
-  holds_right a b e n at n_is is = (is.0, is.1, is.2, ap (get_elem? (a ++ (e ∷ b))) n_is ∙ at_past a (e ∷ b) (suc at) ∙ is.3)
-
-mod _ {K V : Type 0} (q : K → Ordering) (l : List (K × V)) where
-  pub not_there : (r : Result ℕ ℕ) → elim r [ Ok _ ↦ false | Err _ ↦ true ] ≡ true → Located q l r → lookup q l ≡ None
-  not_there (Ok n) no_ is = absurd (grind_qf only (no_))
-  not_there (Err n) no_ is = absent q l n is
-
-  pub got : (h : ℕ → Option ((K × V) × (ℕ × (ℕ × ℕ)))) (node : ℕ) (r : Result ℕ ℕ) → elim r [ Ok _ ↦ false | Err _ ↦ true ] ≡ false
-      → Located q l r → Holds h node l r → (x : K × V) × (sides : ℕ × (ℕ × ℕ)) × (h node ≡ Some (x, sides)) × (lookup q l ≡ Some x.1)
-  got h node (Ok n) ok_ is has =
-    let same : Some is.1.0 ≡ Some has.0 = sym is.1.1 ∙ has.3 in
-    let eq : q has.0.0 ≡ Equal = (let e = is.1.2 in grind_qf only (same, e)) in
-    (has.0, has.1, has.2, lookup_at q l n has.0 is.0.before has.3 eq)
-  got h node (Err n) ok_ is has = absurd (grind_qf only (ok_))
-
--- ---- The value of a key, without its place
-
-mod _ {K V : Type 0} {cmp : K → K → Ordering} (order : IsTotalOrder cmp) (key : K) where
-  one_of : {P : K × V → Type 0} (a b : List (K × V)) (e : K × V) → Each P (a ++ (e ∷ b)) → P e
-  one_of [] b e all = all.0
-  one_of (x ∷ a) b e all = one_of a b e all.1
-
-  look_left : (a b : List (K × V)) (e : K × V) → cmp key e.0 ≡ Less → lookup (cmp key) (a ++ (e ∷ b)) ≡ lookup (cmp key) a
-  look_left [] b e less = grind_qf only (less)
-  look_left (x ∷ a) b e less = let rest = look_left a b e less in grind_qf only (rest)
-
-  -- What is before something that isn't greater than the key doesn't matter.
-  look_past : (a b : List (K × V)) (e : K × V) → Ascends cmp (a ++ (e ∷ b)) → ((x : K) → cmp x e.0 ≡ Less → cmp key x ≡ Greater)
-      → lookup (cmp key) (a ++ (e ∷ b)) ≡ lookup (cmp key) (e ∷ b)
-  look_past [] b e up over = refl
-  look_past (x ∷ a) b e up over =
-    let rest = look_past a b e up.1 over in let more = over x.0 (one_of a b e up.0) in
-      ap (λ o. pick o None (Some x.1) (lookup (cmp key) (a ++ (e ∷ b)))) more ∙ rest
-
-  look_right : (a b : List (K × V)) (e : K × V) → Ascends cmp (a ++ (e ∷ b)) → cmp key e.0 ≡ Greater → lookup (cmp key) (a ++ (e ∷ b)) ≡ lookup (cmp key) b
-  look_right a b e up more =
-    look_past a b e up (λ x less. flipped order (order.trans x e.0 key less (flipped order more))) ∙ grind_qf only (more)
-
-  look_here : (a b : List (K × V)) (e : K × V) → Ascends cmp (a ++ (e ∷ b)) → cmp key e.0 ≡ Equal → lookup (cmp key) (a ++ (e ∷ b)) ≡ Some e.1
-  look_here a b e up same =
-    look_past a b e up (λ x less. order.congr key e.0 x same ∙ flipped order less) ∙ grind_qf only (same)
-
-  mod _ {h : ℕ → Option ((K × V) × (ℕ × (ℕ × ℕ)))} {whole : List (K × V)} {at left : ℕ} {e : K × V} {low high size : ℕ}
-      (b : Below cmp key h whole at left) (some : at ≢ nil) (is : h at ≡ Some (e, (low, (high, size)))) where
-    abbrev plain : List (ℕ × (K × V)) → List (K × V)
-    plain = map (λ (e : ℕ × (K × V)). e.1)
-
-    record Split : Type 0 where
-      pub a : List (ℕ × (K × V))
-      pub c : List (ℕ × (K × V))
-      pub on_low : Tree h low a
-      pub on_high : Tree h high c
-      pub parts : plain b.l ≡ plain a ++ (e ∷ plain c)
-      pub all : length b.l ≡ length a + length c + 1
-
-    split : Split
-    split =
-      let s = sided b.tree some (low, high)
-          (λ n is'. let e = same_some (sym is ∙ is') in (ap (λ (n : (K × V) × (ℕ × (ℕ × ℕ))). n.1.0) e, ap (λ (n : (K × V) × (ℕ × (ℕ × ℕ))). n.1.1.0) e)) in
-      let item : s.x ≡ e = ap (λ (n : (K × V) × (ℕ × (ℕ × ℕ))). n.0) (same_some (sym s.item.at ∙ is)) in
-      record { a = s.a; c = s.b; on_low = s.on_left; on_high = s.on_right;
-        parts = ap plain s.is ∙ map_parts s.a s.b (at, s.x) ∙ ap (λ x. plain s.a ++ (x ∷ plain s.b)) item; all = s.size; }
-
-    pub go_left : cmp key e.0 ≡ Less → Below cmp key h whole low (left - 1)
-    go_left less = let s = split in let n = s.all in let m = b.small in record {
-      l = s.a; tree = s.on_low; small = omega (n, m);
-      up = up_left (plain s.a) (e ∷ plain s.c) (subst (Ascends cmp) s.parts b.up);
-      same = sym (ap (lookup (cmp key)) s.parts ∙ look_left (plain s.a) (plain s.c) e less) ∙ b.same; }
-
-    pub go_right : cmp key e.0 ≡ Greater → Below cmp key h whole high (left - 1)
-    go_right more = let s = split in let n = s.all in let m = b.small in let up = subst (Ascends cmp) s.parts b.up in record {
-      l = s.c; tree = s.on_high; small = omega (n, m);
-      up = up_right (plain s.a) (plain s.c) e up;
-      same = sym (ap (lookup (cmp key)) s.parts ∙ look_right (plain s.a) (plain s.c) e up more) ∙ b.same; }
-
-    pub got_it : cmp key e.0 ≡ Equal → Some e.1 ≡ lookup (cmp key) whole
-    got_it same = let s = split in let up = subst (Ascends cmp) s.parts b.up in
-      sym (ap (lookup (cmp key)) s.parts ∙ look_here (plain s.a) (plain s.c) e up same) ∙ b.same
-
-  pub seek_from : {h : ℕ → Option ((K × V) × (ℕ × (ℕ × ℕ)))} {root count : ℕ} → Whole h root count → Ascends cmp (items h count root)
-      → Below cmp key h (items h count root) root count
-  seek_from {h} {root} {count} w up = let is = read_items w.tree count (sym w.size) in record {
-    l = w.l; tree = w.tree; small = omega (w.size); up = subst (Ascends cmp) is up; same = ap (lookup (cmp key)) (sym is); }
-
-  -- Nothing is left to look at.
-  pub seek_over : {h : ℕ → Option ((K × V) × (ℕ × (ℕ × ℕ)))} {whole : List (K × V)} {at left : ℕ} (b : Below cmp key h whole at left)
-      → (at ≡ nil) ⊎ ((left ≡ 0) ⊎ (h at ≡ None)) → None ≡ lookup (cmp key) whole
-  seek_over {h} {whole} {at} {left} b why = none_in b.l b.same (elim why [
-        inl end ↦ ap length (none_there b.tree end)
-      | inr rest ↦ elim rest [ inl out ↦ (let m = b.small in omega (m, out)) | inr gone ↦ ap length (none_held b.tree gone) ]
-      ])
-    where
-      none_in : (l : List (ℕ × (K × V))) → lookup (cmp key) (map (λ (e : ℕ × (K × V)). e.1) l) ≡ lookup (cmp key) whole → length l ≡ 0 → None ≡ lookup (cmp key) whole
-      none_in [] same none = same
-      none_in (x ∷ l) same none = absurd (omega none)

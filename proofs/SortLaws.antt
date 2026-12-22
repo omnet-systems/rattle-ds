@@ -4,11 +4,13 @@ from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_itself, at_most_trans
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_reverse
 from Rattle.core.specs.Sequences.Sort use IsStable
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsAtMost, IsSorted, IsTotalOrder, Less, Ordering
-from Rattle.rattle_ds.crate.proofs.HeapLaws use at_most_by, at_most_of_less, same_item, which
+from Rattle.rattle_ds.crate.proofs.HeapLaws use at_most_by, at_most_of_less, same_item, swapped, which
 from Rattle.rattle_ds.specs.Heap use Swapped
 from Rattle.rattle_ds.specs.Sort use IsFallingTo, IsSortedBut, IsSortedTo
 from RattleOwnership.References use MutValue
-from native.List use get_elem?, length-reverse
+from Rattle.core.specs.Sequences.Slice use Swaps
+from Rattle.rattle_ds.crate.proofs.SlabLaws use set_same
+from native.List use get_elem?, length-reverse, set
 from std.List use reverse
 from std.Path use ap, refl, subst, sym, ◌∙◌
 
@@ -119,6 +121,21 @@ mod _ {A : Type 0} {cmp : A → A → Ordering} where
           ]
       | inr not_k ↦ sorted i j z w below in_j not_k at_z at_w
       ]
+
+  -- An item changes places with itself, or with the one after it if that is less.
+  pub stable_trade : (old new : List A) (k b j : ℕ) (x y : A) → k ≡ b + 1 → get_elem? old k ≡ Some x → get_elem? old b ≡ Some y
+      → (j ≡ b) ⊎ ((j ≡ k) × (cmp x y ≡ Less)) → Swaps record { old = old; new = new; } b j → IsStable cmp record { old = old; new = new; }
+  stable_trade old new k b j x y next at_k at_b way s = elim way [
+      inl same ↦
+        (let one = same_item (ap (get_elem? old) (sym same) ∙ s.3) s.2 in
+         let is : new ≡ old = s.4 ∙ ap (λ v. set (set old b v) j s.0) one ∙ ap (λ n. set (set old b s.0) n s.0) same
+             ∙ ap (λ l. set l b s.0) (set_same old b s.0 s.2) ∙ set_same old b s.0 s.2 in
+         subst (λ l. IsStable cmp record { old = old; new = l; }) (sym is) (stable_itself old))
+    | inr falls ↦
+        (let e = falls.0 in let at_j = ap (get_elem? old) (sym e) ∙ s.3 in
+         let w = swapped old new b k (λ q. omega (q, next)) s.2 at_j (s.4 ∙ ap (λ n. set (set old b s.1) n s.0) e) in
+         stable_swap old new k b s.1 s.0 next record { was_i = w.was_j; was_j = w.was_i; is_i = w.is_j; is_j = w.is_i; rest = λ i p q. w.rest i q p; }
+           (ap (λ z. cmp z s.0) (same_item at_j at_k) ∙ ap (cmp x) (same_item s.2 at_b) ∙ falls.1)) ]
 
   pub all_sorted : (n : ℕ) (list : List A) → length list ≤ n → IsSortedTo cmp n list → IsSorted cmp list
   all_sorted n list enough sorted i j x y below at_x at_y =

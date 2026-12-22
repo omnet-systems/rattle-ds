@@ -2,10 +2,11 @@ from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Numbers.Bits use TrailingZeros, count_ones
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back
 from Rattle.core.specs.Lemmas.Numbers.Integers.Bits use low_bit, one_shifted
-from Rattle.rattle_ds.specs.BitSet use Clears, IsNext, Seeking, bit_of, count_below
+from Rattle.rattle_ds.specs.BitSet use Clears, IsNext, Seeking, bit_of, count_below, left_of, listed
 from RattleGenerated.Prelude use Bool, List, [], Some, None, bit_and, bit_or, cond, eqb, false, inl, inr, length, leb, ltb, not, refl, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌++◌, ◌∷◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
-from native.Bits use bit_not, bit_not_of_lt, test_bit, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or, test_bit-div-two-pow, test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-two-pow, test_bit-two-pow-sub-one, test_bit-zero, test_bit_def, zero-test_bit, eq_of_test_bit-eq
+from native.Bits use bit_not, bit_not_of_lt, test_bit, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or, test_bit-div-two, test_bit-div-two-pow, test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-mul-two-pow-add_of_le, test_bit-two-pow, test_bit-two-pow-sub-one, test_bit-zero, test_bit_def, zero-test_bit, eq_of_test_bit-eq, two-pow-pos
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-eq_default, get_or-set-ne, get_or-set_same, lengths, set
+from native.Nat use add-mul, div-add-mod, mul_comm, one-mul
 from std.Path use ap, subst, sym, ◌∙◌
 
 pub get_or_at : (words : List ℕ) (k value : ℕ) → k < length words → get_elem? words k ≡ Some value → get_or words k 0 ≡ value
@@ -298,3 +299,117 @@ pub ored : (new old other : List ℕ) (i : ℕ)
 ored new old other i is =
     let or = test_bit-bit_or (get_or old (i / 64) 0) (get_or other (i / 64) 0) (i % 64) in let none = zero-test_bit (i % 64) in
     grind_qf only (is, or, none)
+
+-- ---- A visit of the members
+
+-- `word & (word - 1)` clears the lowest one.
+pub drop_low : (word count j : ℕ) → TrailingZeros 64 word count → word ≢ 0
+    → test_bit (bit_and word (word - 1)) j ≡ (test_bit word j && not (eqb j count))
+drop_low word count j zeros some =
+    let positive : 0 < word = omega in
+    let low = zeros.below_one positive in
+    let p = 2 ^ count in let m = word / p in
+    let pos : 0 < p = two-pow-pos count in
+    let odd : m % 2 ≡ 1 = low.1 in
+    let and = test_bit-bit_and word (word - 1) j in
+    let cases : (j < count) ⊎ ((j ≡ count) ⊎ (count < j)) = grind in
+    elim cases [
+      inl lt ↦ (let z = low_zero word count j zeros.zeros lt in grind_qf only (and, z))
+    | inr rest ↦
+        (let whole : word ≡ m * p + 0 = (let d = div-add-mod word p in let z = zeros.zeros in let c = mul_comm m p in omega only (d, z, c)) in
+         let less : word - 1 ≡ (m - 1) * p + (p - 1) =
+           (let k = m - 1 in let e : m ≡ k + 1 = omega only (odd) in
+            let d = ap (λ m. m * p) e ∙ add-mul k 1 p in let o = one-mul p in omega only (whole, d, o, pos)) in
+         let top = ap (λ w. test_bit w j) whole ∙ test_bit-mul-two-pow-add_of_le count m 0 j pos (omega only (rest)) in
+         let low_top = ap (λ w. test_bit w j) less ∙ test_bit-mul-two-pow-add_of_le count (m - 1) (p - 1) j (omega only (pos)) (omega only (rest)) in
+         elim rest [
+           inl is ↦
+             (let none : test_bit (m - 1) (j - count) ≡ false =
+                (let e : j - count ≡ 0 = omega only (is) in let z : (m - 1) % 2 ≡ 0 = omega only (odd) in
+                 ap (test_bit (m - 1)) e ∙ test_bit-zero (m - 1) ∙ ap (λ r. eqb r 1) z) in
+              grind_qf only (and, low_top, none, is))
+         | inr gt ↦
+             (let i = j - count - 1 in let e : j - count ≡ 1 + i = omega only (gt) in
+              let half : (m - 1) / 2 ≡ m / 2 = omega only (odd) in
+              let a = ap (test_bit m) e ∙ sym (test_bit-div-two m i) in
+              let b = ap (test_bit (m - 1)) e ∙ sym (test_bit-div-two (m - 1) i) ∙ ap (λ w. test_bit w i) half in
+              let ne : j ≢ count = omega only (gt) in
+              grind_qf only (and, top, low_top, a, b, ne)) ]) ]
+
+pub left_step : (words : List ℕ) (at value i : ℕ) → at + 1 < length words → get_elem? words (at + 1) ≡ Some value
+    → left_of words (at + 1) value i ≡ left_of words at 0 i
+left_step words at value i lt is =
+    let v = get_or_at words (at + 1) value lt is in
+    let zero_bit = zero-test_bit (i % 64) in
+    let cases : (i / 64 < at) ⊎ ((i / 64 ≡ at) ⊎ ((i / 64 ≡ at + 1) ⊎ (at + 1 < i / 64))) = grind in
+    elim cases [
+      inl less ↦ (let a : eqb (i / 64) at ≡ false = grind only (less) in let b : eqb (i / 64) (at + 1) ≡ false = grind only (less) in
+        let c : ltb at (i / 64) ≡ false = grind only (less) in let d : ltb (at + 1) (i / 64) ≡ false = grind only (less) in grind_qf only (a, b, c, d))
+    | inr (inl same) ↦ (let a : eqb (i / 64) at ≡ true = grind only (same) in let b : eqb (i / 64) (at + 1) ≡ false = grind only (same) in
+        let d : ltb (at + 1) (i / 64) ≡ false = grind only (same) in grind_qf only (a, b, d, zero_bit))
+    | inr (inr (inl next)) ↦ (let a : eqb (i / 64) at ≡ false = grind only (next) in let b : eqb (i / 64) (at + 1) ≡ true = grind only (next) in
+        let c : ltb at (i / 64) ≡ true = grind only (next) in let e = ap (λ k. test_bit (get_or words k 0) (i % 64)) next in grind_qf only (a, b, c, v, e))
+    | inr (inr (inr more)) ↦ (let a : eqb (i / 64) at ≡ false = grind only (more) in let b : eqb (i / 64) (at + 1) ≡ false = grind only (more) in
+        let c : ltb at (i / 64) ≡ true = grind only (more) in let d : ltb (at + 1) (i / 64) ≡ true = grind only (more) in grind_qf only (a, b, c, d)) ]
+
+pub left_ends : (words : List ℕ) (at i : ℕ) → length words ≤ at + 1 → left_of words at 0 i ≡ false
+left_ends words at i done =
+    let zero_bit = zero-test_bit (i % 64) in
+    let cases : (at < i / 64) ⊎ (i / 64 ≤ at) = grind in
+    elim cases [
+      inl more ↦ (let out = ap (λ w. test_bit w (i % 64)) (past_or words (i / 64) (omega only (more, done))) in
+        let a : eqb (i / 64) at ≡ false = grind only (more) in grind_qf only (out, zero_bit, a))
+    | inr less ↦ (let c : ltb at (i / 64) ≡ false = grind only (less) in grind_qf only (c, zero_bit)) ]
+
+pub record Leaves (has after : ℕ → Bool) (m : ℕ) : Type 0 where
+  pub there : has m ≡ true
+  pub first : (i : ℕ) → i < m → has i ≡ false
+  pub rest : (i : ℕ) → after i ≡ (has i && not (eqb i m))
+
+pub left_found : (words : List ℕ) (at word count : ℕ) → word ≢ 0 → TrailingZeros 64 word count
+    → Leaves (left_of words at word) (left_of words at (bit_and word (word - 1))) (64 * at + count)
+left_found words at word count some zeros =
+    let positive : 0 < word = omega in let low = zeros.below_one positive in let small = low.0 in
+    let is : test_bit word count ≡ true = test_bit_def word count ∙ ap (λ it. eqb it 1) low.1 in
+    let w : (64 * at + count) / 64 ≡ at = omega only (small) in let r : (64 * at + count) % 64 ≡ count = omega only (small) in
+    record {
+      there = (let a : eqb ((64 * at + count) / 64) at ≡ true = grind only (w) in let e = ap (test_bit word) r in grind_qf only (a, e, is));
+      first = λ i lt.
+        let cases : (i / 64 < at) ⊎ (i / 64 ≡ at) = omega only (lt, small) in
+        elim cases [
+          inl less ↦ (let a : eqb (i / 64) at ≡ false = grind only (less) in let c : ltb at (i / 64) ≡ false = grind only (less) in grind_qf only (a, c))
+        | inr same ↦ (let a : eqb (i / 64) at ≡ true = grind only (same) in
+            let z = low_zero word count (i % 64) zeros.zeros (omega only (lt, same)) in grind_qf only (a, z)) ];
+      rest = λ i.
+        let d = drop_low word count (i % 64) zeros some in
+        let cases : (i / 64 ≡ at) ⊎ (i / 64 ≢ at) = grind in
+        elim cases [
+          inl same ↦ (let a : eqb (i / 64) at ≡ true = grind only (same) in
+            let e : eqb (i % 64) count ≡ eqb i (64 * at + count) = grind only (same, small) in grind_qf only (a, d, e))
+        | inr ne ↦ (let a : eqb (i / 64) at ≡ false = grind only (ne) in
+            let e : i ≢ 64 * at + count = omega only (ne, small) in grind_qf only (a, e)) ];
+    }
+
+pub listed_same : {f g : ℕ → Bool} (from count : ℕ) → ((i : ℕ) → from ≤ i → i < from + count → f i ≡ g i) → listed f from count ≡ listed g from count
+listed_same from zero same = refl
+listed_same {f = f} {g = g} from (suc count) same =
+    let here = same from omega omega in
+    let rest = listed_same (suc from) count (λ i le lt. same i (omega only (le)) (omega only (lt))) in
+    ap (λ l. cond (f from) (from ∷ l) l) rest ∙ ap (λ b. cond b (from ∷ listed g (suc from) count) (listed g (suc from) count)) here
+
+pub listed_none : {f : ℕ → Bool} (from count : ℕ) → ((i : ℕ) → f i ≡ false) → listed f from count ≡ []
+listed_none from zero none = refl
+listed_none from (suc count) none = let here = none from in let rest = listed_none (suc from) count none in grind_qf only (here, rest)
+
+pub listed_first : {f g : ℕ → Bool} {m : ℕ} → Leaves f g m → (from count : ℕ) → from ≤ m → m < from + count
+    → listed f from count ≡ m ∷ listed g from count
+listed_first l from zero le lt = absurd (omega only (le, lt))
+listed_first {f = f} {g = g} {m = m} l from (suc count) le lt =
+    let cases : (from ≡ m) ⊎ (from < m) = omega only (le) in
+    let after = l.rest from in
+    elim cases [
+      inl is ↦ (let t = ap f is ∙ l.there in
+        let same = listed_same {f = f} {g = g} (suc from) count (λ i more _. let r = l.rest i in let ne : i ≢ m = omega only (more, is) in grind_qf only (r, ne)) in
+        grind_qf only (t, same, after, is))
+    | inr less ↦ (let none = l.first from less in let rest = listed_first l (suc from) count (omega only (less)) (omega only (lt)) in
+        grind_qf only (none, rest, after)) ]

@@ -25,6 +25,13 @@ fn same(set: &BitSet, plain: &Vec<bool>) {
         from = member + 1;
     }
     assert_eq!(count, 0);
+    let all: Vec<usize> = (0..plain.len()).filter(|&i| plain[i]).collect();
+    assert_eq!(set.members().collect::<Vec<_>>(), all);
+    let mut rest = set.members();
+    for &member in &all {
+        assert_eq!(rest.next(), Some(member));
+    }
+    assert_eq!((rest.next(), rest.next()), (None, None));
     assert_eq!(set.next(usize::MAX), None);
 }
 

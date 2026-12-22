@@ -1,6 +1,6 @@
 # Catalog
 
-125 modules with 626 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+125 modules with 627 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 The basic structures are in `std`, proved: `Vec`, `VecDeque`, `LinkedList`, `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet` and `BinaryHeap`.
 
@@ -11,7 +11,7 @@ The basic structures are in `std`, proved: `Vec`, `VecDeque`, `LinkedList`, `Has
 | [`ring_buffer`](src/ring_buffer.rt) | A queue of fixed size. | `new`, `capacity`, `len`, `is_empty`, `is_full`, `push`, `pop`, `get`, `oldest`, `newest`, `as_slices`, `clear` |
 | [`interner`](src/interner.rt) | Gives names the numbers 0, 1, 2 and so on, and gets the names back: so that what has names, such as cities, tasks or users, can go into a graph, a grid, or a table, which want numbers. | `new`, `len`, `is_empty`, `number_of`, `find`, `name_of`, `as_slice` |
 | [`history`](src/history.rt) | Undo and redo: for a text field, a drawing, a form, or the moves of a game. | `new`, `current`, `change`, `undo`, `redo`, `undo_count`, `redo_count` |
-| [`bit_set`](src/bit_set.rt) | A set of numbers below a fixed size, with one bit for each. | `new`, `size`, `contains`, `insert`, `remove`, `clear`, `count`, `next`, `union_with`, `intersect_with`, `subtract` |
+| [`bit_set`](src/bit_set.rt) | A set of numbers below a fixed size, with one bit for each. | `new`, `size`, `contains`, `insert`, `remove`, `clear`, `count`, `next`, `members`, `union_with`, `intersect_with`, `subtract` |
 | [`slab`](src/slab.rt) | Storage that gives each value a small number as its key: for nodes that point to one another, open connections, or anything that needs a stable handle. | `new`, `len`, `is_empty`, `slots`, `get`, `get_mut`, `contains`, `insert`, `remove`, `clear` |
 | [`sparse_set`](src/sparse_set.rt) | A set of numbers below a fixed limit that is fast to clear and to walk through. | `new`, `limit`, `len`, `is_empty`, `contains`, `insert`, `remove`, `clear`, `as_slice` |
 | [`flat_map`](src/flat_map.rt) | A map kept as one sorted list of entries: the smallest and the fastest to read of the ordered maps. | `new`, `len`, `is_empty`, `get`, `get_mut`, `contains_key`, `insert`, `get_or_insert`, `remove`, `rank`, `first`, `last`, `range`, `as_slice`, `clear` |

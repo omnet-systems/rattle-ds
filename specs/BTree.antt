@@ -1,0 +1,89 @@
+-- A sorted list of entries that is kept as a tree of nodes, of which each has many.
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
+from Rattle.std.specs.Collections.BTree use altered, lookup
+from Rattle.rattle_ds.types use Fits, Had, In, On, Past, Split, b_tree-Put, b_tree-Spot
+from RattleGenerated.Prelude use Err, List, None, Ok, Option, Result, Some, [], length, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from RattleOwnership.References use MutValue
+from native.List use get_elem?, set
+
+-- The greatest `usize`.
+abbrev pub most : ℕ
+most = 18446744073709551615
+
+mod _ {A : Type 0} where
+  -- What is under a node, in order: a child, an entry, a child, and so on. A leaf has no children.
+  abbrev pub weave : (entries : List A) (children : List (List A)) → List A
+  weave entries [] = entries
+  weave [] (child ∷ children) = child
+  weave (entry ∷ entries) (child ∷ children) = child ++ (entry ∷ weave entries children)
+
+  -- There is one more child than there are entries.
+  abbrev pub Inner : (entries : List A) (children : List (List A)) → Type 0
+  Inner entries children = length children ≡ length entries + 1
+
+  -- A leaf, or an entry at least and one more child. So each child has fewer than the node.
+  abbrev pub Shaped : (entries : List A) (children : List (List A)) → Type 0
+  Shaped entries children = (children ≡ []) ⊎ ((0 < length entries) × Inner entries children)
+
+  abbrev pub all_lengths : List (List A) → ℕ
+  all_lengths [] = 0
+  all_lengths (l ∷ rest) = length l + all_lengths rest
+
+  -- What is before child `i`, and what is after it.
+  abbrev pub front : (i : ℕ) (es : List A) (cs : List (List A)) → List A
+  front zero es cs = []
+  front (suc i) [] cs = []
+  front (suc i) (e ∷ es) [] = []
+  front (suc i) (e ∷ es) (c ∷ cs) = c ++ (e ∷ front i es cs)
+
+  abbrev pub after : (i : ℕ) (es : List A) (cs : List (List A)) → List A
+  after i [] cs = []
+  after i (e ∷ es) [] = []
+  after zero (e ∷ es) (c ∷ cs) = e ∷ weave es cs
+  after (suc i) (e ∷ es) (c ∷ cs) = after i es cs
+
+mod _ {K V : Type 0} where
+  -- What a look at a node's own entries finds: the key, or the first that is greater.
+  abbrev pub Found : (query : K → Ordering) (entries : List (K × V)) → Result ℕ ℕ → Type 0
+  Found query entries (Ok at) = ((j : ℕ) (it : K × V) → j < at → get_elem? entries j ≡ Some it → query it.0 ≡ Greater)
+    × ((it : K × V) × (get_elem? entries at ≡ Some it) × (query it.0 ≡ Equal))
+  Found query entries (Err at) = ((j : ℕ) (it : K × V) → j < at → get_elem? entries j ≡ Some it → query it.0 ≡ Greater)
+    × (at ≤ length entries) × ((it : K × V) → get_elem? entries at ≡ Some it → query it.0 ≡ Less)
+
+  -- What putting `entry` into `old` has left in the node, and what it gave.
+  abbrev pub Inserted : (query : K → Ordering) (entry : K × V) (old new : List (K × V)) → b_tree-Put K V (λ K V. List (K × V)) → Type 0
+  Inserted query entry old new (Had value) = (lookup query old ≡ Some value) × (new ≡ altered query (Some entry) (Some entry.1) old)
+  Inserted query entry old new Fits = (lookup query old ≡ None) × (new ≡ altered query (Some entry) (Some entry.1) old)
+  Inserted query entry old new (Split middle after) =
+    (lookup query old ≡ None) × (new ++ (middle ∷ after) ≡ altered query (Some entry) (Some entry.1) old)
+
+  -- What looking for `key`'s value has given, and what the node is once that has been written to.
+  abbrev pub Lent : (query : K → Ordering) (old new : List (K × V)) → Option (MutValue V) → Type 0
+  Lent query old new None = (lookup query old ≡ None) × (new ≡ old)
+  Lent query old new (Some value) = (lookup query old ≡ Some value.old) × (new ≡ altered query None (Some value.new) old)
+
+  -- What taking a key out has left, and the entry that it had.
+  abbrev pub Removed : (query : K → Ordering) (old new : List (K × V)) → Option (K × V) → Type 0
+  Removed query old new None = (lookup query old ≡ None) × (new ≡ altered query None None old)
+  Removed query old new (Some entry) = (lookup query old ≡ Some entry.1) × (new ≡ altered query None None old)
+
+mod _ {A : Type 0} where
+  -- What taking the last item out has left.
+  abbrev pub Popped : (old new : List A) → Option A → Type 0
+  Popped old new None = (old ≡ []) × (new ≡ [])
+  Popped old new (Some item) = old ≡ new ++ (item ∷ [])
+
+  -- What is there with one more item and these after it, all in one or still in two.
+  abbrev pub Joins : (old : List A) (item : A) (after new : List A) → Option (A × List A) → Type 0
+  Joins old item after new None = new ≡ old ++ (item ∷ after)
+  Joins old item after new (Some (middle, rest)) = new ++ (middle ∷ rest) ≡ old ++ (item ∷ after)
+
+  -- Where the item of a rank is: in a child, or among the node's own.
+  abbrev pub Reaches : (entries : List A) (children : List (List A)) (rank : ℕ) → b_tree-Spot → Type 0
+  Reaches entries children rank (In i r) = (child : List A) × (get_elem? children i ≡ Some child) × (r < length child)
+    × (get_elem? (weave entries children) rank ≡ get_elem? child r)
+    × ((x : A) → weave entries (set children i (set child r x)) ≡ set (weave entries children) rank x)
+  Reaches entries children rank (On i) = (item : A) × (get_elem? entries i ≡ Some item) × (get_elem? (weave entries children) rank ≡ Some item)
+    × ((x : A) → weave (set entries i x) children ≡ set (weave entries children) rank x)
+  Reaches entries children rank Past = length (weave entries children) ≤ rank

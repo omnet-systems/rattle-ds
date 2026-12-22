@@ -1,0 +1,785 @@
+-- What a node holds, seen from one of its children or entries.
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Traits.Cmp use flipped
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_take, drop_at, drop_next, has_some, is_nil, same_or_not
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, lookup, put
+from Rattle.rattle_ds.crate.proofs.FlatMapLaws use Before, NextIsMore, all_less, altered_in, altered_out, each_at, lookup_at, lookup_none, subst2
+from Rattle.rattle_ds.crate.proofs.TreeMapLaws use down_here, up_left, up_right
+from Rattle.rattle_ds.crate.proofs.TreeListLaws use part_over, part_past
+from Rattle.rattle_ds.specs.FlatMap use Located, Reached
+from Rattle.rattle_ds.specs.TreeList use LendsAt, part
+from Rattle.rattle_ds.types use In, On, Past
+from RattleOwnership.References use MutValue
+from Rattle.rattle_ds.specs.BTree use Lent, Popped, Reaches, Removed, Found, Inner, Shaped, after, all_lengths, front, weave
+from RattleGenerated.Prelude use Bool, Err, false, List, Ok, None, Option, Result, Some, [], drop, eqb, inl, inr, length, refl, take, true, ℕ, ◌+◌, ◌-◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, length-append, length-drop, length-set, length-take, set
+from std.Bool use beq
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+some_is : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+some_is {x = x} e = ap (λ o. elim o [ None ↦ x | Some z ↦ z ]) e
+
+mod _ {A : Type 0} where
+  next : (m : ℕ) → suc (m + 1) ≡ suc m + 1
+  next m = omega
+
+  same_some : {x y : A} → Some x ≡ Some y → x ≡ y
+  same_some = some_is
+
+  -- One child may be another. The first is what is there.
+  pub changed_child : (i : ℕ) (es : List A) (cs : List (List A)) (c : List A) → Inner es cs → i < length cs → weave es (set cs i c) ≡ front i es cs ++ (c ++ after i es cs)
+  changed_child i es [] c is less = absurd (omega only (less))
+  changed_child zero [] (d ∷ cs) c is less = sym (append-nil c)
+  changed_child zero (e ∷ es) (d ∷ cs) c is less = refl
+  changed_child (suc i) [] (d ∷ cs) c is less = absurd (omega only (is, less))
+  changed_child (suc i) (e ∷ es) (d ∷ cs) c is less =
+    ap (λ l. d ++ (e ∷ l)) (changed_child i es cs c (omega only (is)) (omega only (less))) ∙ sym (append_assoc d (e ∷ front i es cs) (c ++ after i es cs))
+
+  pub set_same : (cs : List (List A)) (i : ℕ) (c : List A) → get_elem? cs i ≡ Some c → set cs i c ≡ cs
+  set_same [] i c at = refl
+  set_same (d ∷ cs) zero c at = ap (λ x. x ∷ cs) (sym (some_is at))
+  set_same (d ∷ cs) (suc i) c at = ap (λ l. d ∷ l) (set_same cs i c at)
+
+  pub at_child : (i : ℕ) (es : List A) (cs : List (List A)) (c : List A) → Inner es cs → get_elem? cs i ≡ Some c → weave es cs ≡ front i es cs ++ (c ++ after i es cs)
+  at_child i es cs c is at = ap (weave es) (sym (set_same cs i c at)) ∙ changed_child i es cs c is (at_bound cs i at)
+
+  -- A child that has split.
+  pub split_child : (i : ℕ) (es : List A) (cs : List (List A)) (e : A) (l r : List A) → Inner es cs → i < length cs
+      → weave (take i es ++ (e ∷ drop i es)) (take (i + 1) (set cs i l) ++ (r ∷ drop (i + 1) (set cs i l))) ≡ front i es cs ++ ((l ++ (e ∷ r)) ++ after i es cs)
+  split_child i es [] e l r is less = absurd (omega only (less))
+  split_child zero [] (d ∷ []) e l r is less = sym (append-nil (l ++ (e ∷ r)))
+  split_child zero [] (d ∷ (_ ∷ _)) e l r is less = absurd (omega only (is))
+  split_child zero (x ∷ es) (d ∷ cs) e l r is less = sym (append_assoc l (e ∷ r) (x ∷ weave es cs))
+  split_child (suc i) [] (d ∷ cs) e l r is less = absurd (omega only (is, less))
+  split_child (suc i) (x ∷ es) (d ∷ cs) e l r is less =
+    ap (λ n. weave (x ∷ (take i es ++ (e ∷ drop i es))) (take n (d ∷ set cs i l) ++ (r ∷ drop n (d ∷ set cs i l)))) (sym (next i))
+    ∙ ap (λ t. d ++ (x ∷ t)) (split_child i es cs e l r (omega only (is)) (omega only (less))) ∙ sym (append_assoc d (x ∷ front i es cs) ((l ++ (e ∷ r)) ++ after i es cs))
+
+  -- One of a node's own entries.
+  pub record Own (i : ℕ) (es : List A) (cs : List (List A)) (e : A) : Type 0 where
+    pub a : List A
+    pub b : List A
+    pub was : weave es cs ≡ a ++ (e ∷ b)
+    pub is : (x : A) → weave (set es i x) cs ≡ a ++ (x ∷ b)
+
+  pub own : (i : ℕ) (es : List A) (cs : List (List A)) (e : A) → Shaped es cs → get_elem? es i ≡ Some e → Own i es cs e
+  own i es cs e (inl leaf) at = subst (λ cs. Own i es cs e) (sym leaf) (in_leaf i es at)
+    where
+      in_leaf : (i : ℕ) (es : List A) → get_elem? es i ≡ Some e → Own i es [] e
+      in_leaf i [] at = absurd (let b = at_bound [] i at in omega only (b))
+      in_leaf zero (x ∷ es) at = record { a = []; b = es; was = ap (λ x. x ∷ es) (some_is at); is = λ _. refl }
+      in_leaf (suc i) (x ∷ es) at = let o = in_leaf i es at in record { a = x ∷ o.a; b = o.b; was = ap (λ l. x ∷ l) o.was; is = λ y. ap (λ l. x ∷ l) (o.is y) }
+  own i es cs e (inr (_, inner)) at = in_node i es cs inner at
+    where
+      in_node : (i : ℕ) (es : List A) (cs : List (List A)) → Inner es cs → get_elem? es i ≡ Some e → Own i es cs e
+      in_node i [] cs inner at = absurd (let b = at_bound [] i at in omega only (b))
+      in_node i (x ∷ es) [] inner at = absurd (omega only (inner))
+      in_node zero (x ∷ es) (c ∷ cs) inner at = record { a = c; b = weave es cs; was = ap (λ x. c ++ (x ∷ weave es cs)) (some_is at); is = λ _. refl }
+      in_node (suc i) (x ∷ es) (c ∷ cs) inner at = let o = in_node i es cs (omega only (inner)) at in record {
+        a = c ++ (x ∷ o.a); b = o.b;
+        was = ap (λ l. c ++ (x ∷ l)) o.was ∙ sym (append_assoc c (x ∷ o.a) (e ∷ o.b));
+        is = λ y. ap (λ l. c ++ (x ∷ l)) (o.is y) ∙ sym (append_assoc c (x ∷ o.a) (y ∷ o.b)) }
+
+  -- How much there is.
+  pub in_all : (es : List A) (cs : List (List A)) → Inner es cs → length (weave es cs) ≡ length es + all_lengths cs
+  in_all es [] is = absurd (omega only (is))
+  in_all [] (c ∷ []) is = omega
+  in_all [] (c ∷ (_ ∷ _)) is = absurd (omega only (is))
+  in_all (e ∷ es) (c ∷ cs) is = let rest = in_all es cs (omega only (is)) in let l = length-append c (e ∷ weave es cs) in omega only (rest, l)
+
+  pub all_after : (n : ℕ) (cs : List (List A)) → all_lengths (drop n cs) ≤ all_lengths cs
+  all_after zero cs = omega
+  all_after (suc n) [] = omega
+  all_after (suc n) (c ∷ cs) = let r = all_after n cs in omega only (r)
+
+  pub one_of_all : (cs : List (List A)) (i : ℕ) (c : List A) → get_elem? cs i ≡ Some c → length c ≤ all_lengths cs
+  one_of_all [] i c at = absurd (let b = at_bound [] i at in omega only (b))
+  one_of_all (d ∷ cs) zero c at = let e = ap length (some_is at) in omega only (e)
+  one_of_all (d ∷ cs) (suc i) c at = let r = one_of_all cs i c at in omega only (r)
+
+  pub smaller : (es : List A) (cs : List (List A)) (i : ℕ) (c : List A) → 0 < length es → Inner es cs → get_elem? cs i ≡ Some c → length c < length (weave es cs)
+  smaller es cs i c some is at = let a = in_all es cs is in let b = one_of_all cs i c at in omega only (some, a, b)
+
+  -- A node in two parts.
+  pub halved : (m : ℕ) (es : List A) (cs : List (List A)) (e : A) → get_elem? es m ≡ Some e → Inner es cs
+      → weave es cs ≡ weave (take m es) (take (m + 1) cs) ++ (e ∷ weave (drop (m + 1) es) (drop (m + 1) cs))
+  halved m [] cs e at is = absurd (let b = at_bound [] m at in omega only (b))
+  halved m (x ∷ es) [] e at is = absurd (omega only (is))
+  halved zero (x ∷ es) (c ∷ cs) e at is = ap (λ x. c ++ (x ∷ weave es cs)) (some_is at)
+  halved (suc m) (x ∷ es) (c ∷ cs) e at is =
+    ap (λ l. c ++ (x ∷ l)) (halved m es cs e at (omega only (is))) ∙ sym (append_assoc c (x ∷ weave (take m es) (take (m + 1) cs)) (e ∷ weave (drop (m + 1) es) (drop (m + 1) cs)))
+    ∙ ap (λ n. weave (x ∷ take m es) (take n (c ∷ cs)) ++ (e ∷ weave (drop n (x ∷ es)) (drop n (c ∷ cs)))) (next m)
+
+  pub halved_leaf : (m : ℕ) (es : List A) (e : A) → get_elem? es m ≡ Some e → es ≡ take m es ++ (e ∷ drop (m + 1) es)
+  halved_leaf m [] e at = absurd (let b = at_bound [] m at in omega only (b))
+  halved_leaf zero (x ∷ es) e at = ap (λ x. x ∷ es) (some_is at)
+  halved_leaf (suc m) (x ∷ es) e at = ap (λ l. x ∷ l) (halved_leaf m es e at) ∙ ap (λ n. (x ∷ take m es) ++ (e ∷ drop n (x ∷ es))) (next m)
+
+-- The first `h + 1` in two parts.
+pub cut : {A : Type 0} (h : ℕ) (l : List A) → take h (take (h + 1) l) ++ drop (h + 1) (take (h + 1) l) ≡ take h l
+cut zero [] = refl
+cut zero (x ∷ l) = refl
+cut {A} (suc h) [] = ap (λ n. take (suc h) (take n none) ++ drop n (take n none)) (sym (next h))
+  where
+    none : List A
+    none = []
+    next : (m : ℕ) → suc (m + 1) ≡ suc m + 1
+    next m = omega
+cut (suc h) (x ∷ l) = ap (λ n. take (suc h) (take n (x ∷ l)) ++ drop n (take n (x ∷ l))) (sym (next h)) ∙ ap (λ l. x ∷ l) (cut h l)
+  where
+    next : (m : ℕ) → suc (m + 1) ≡ suc m + 1
+    next m = omega
+
+-- One more item.
+pub one_put : {A : Type 0} (l : List A) (i : ℕ) (x : A) → i ≤ length l → length (take i l ++ (x ∷ drop i l)) ≡ length l + 1
+one_put l i x within = let a = length-append (take i l) (x ∷ drop i l) in let b = length-take i l in let c = length-drop i l in omega only (a, b, c, within)
+
+-- The list without item `i`.
+abbrev pub out : {A : Type 0} → ℕ → List A → List A
+out i l = take i l ++ drop (suc i) l
+
+mod _ {A : Type 0} where
+  -- What is left from child `i` on.
+  abbrev pub rest : (i : ℕ) (es : List A) (cs : List (List A)) → List A
+  rest i es cs = weave (drop i es) (drop i cs)
+
+  pub at_mid : (a c b : List A) (r : ℕ) → r < length c → get_elem? (a ++ (c ++ b)) (length a + r) ≡ get_elem? c r
+  at_mid a c b r less = at_back a (c ++ b) (length a + r) r refl ∙ at_front c b r less
+
+  set_front : (c b : List A) (r : ℕ) (x : A) → r < length c → set c r x ++ b ≡ set (c ++ b) r x
+  set_front [] b r x less = absurd (omega only (less))
+  set_front (y ∷ c) b zero x less = refl
+  set_front (y ∷ c) b (suc r) x less = ap (λ l. y ∷ l) (set_front c b r x (omega only (less)))
+
+  pub set_mid : (a c b : List A) (r : ℕ) (x : A) → r < length c → a ++ (set c r x ++ b) ≡ set (a ++ (c ++ b)) (length a + r) x
+  set_mid [] c b r x less = set_front c b r x less ∙ ap (λ n. set (c ++ b) n x) (let e : r ≡ 0 + r = omega in e)
+  set_mid (y ∷ a) c b r x less = ap (λ l. y ∷ l) (set_mid a c b r x less) ∙ ap (λ n. set (y ∷ (a ++ (c ++ b))) n x) (let e : suc (length a + r) ≡ suc (length a) + r = omega in e)
+
+  -- Another child and another entry after it.
+  pub both : (i : ℕ) (es : List A) (cs : List (List A)) (d : List A) (x : A) → Inner es cs → i < length es
+      → weave (set es i x) (set cs i d) ≡ front i es cs ++ (d ++ (x ∷ rest (suc i) es cs))
+  both i [] cs d x is less = absurd (omega only (less))
+  both i (y ∷ es) [] d x is less = absurd (omega only (is))
+  both zero (y ∷ es) (c ∷ cs) d x is less = refl
+  both (suc i) (y ∷ es) (c ∷ cs) d x is less =
+    ap (λ l. c ++ (y ∷ l)) (both i es cs d x (omega only (is)) (omega only (less))) ∙ sym (append_assoc c (y ∷ front i es cs) (d ++ (x ∷ rest (suc i) es cs)))
+
+  same_set : (l : List A) (i : ℕ) (x : A) → get_elem? l i ≡ Some x → set l i x ≡ l
+  same_set [] i x at = refl
+  same_set (y ∷ l) zero x at = ap (λ z. z ∷ l) (sym (some_is at))
+  same_set (y ∷ l) (suc i) x at = ap (λ l. y ∷ l) (same_set l i x at)
+
+  pub at_entry : (i : ℕ) (es : List A) (cs : List (List A)) (c : List A) (e : A) → Inner es cs → get_elem? es i ≡ Some e → get_elem? cs i ≡ Some c
+      → weave es cs ≡ front i es cs ++ (c ++ (e ∷ rest (suc i) es cs))
+  at_entry i es cs c e is here at = sym (λ k. weave (same_set es i e here k) (set_same cs i c at k)) ∙ both i es cs c e is (at_bound es i here)
+
+  pub entry_set : (i : ℕ) (es : List A) (cs : List (List A)) (c : List A) (x : A) → Inner es cs → i < length es → get_elem? cs i ≡ Some c
+      → weave (set es i x) cs ≡ front i es cs ++ (c ++ (x ∷ rest (suc i) es cs))
+  entry_set i es cs c x is less at = sym (ap (weave (set es i x)) (set_same cs i c at)) ∙ both i es cs c x is less
+
+  pub after_nil : (i : ℕ) (es : List A) (cs : List (List A)) → length es ≤ i → after i es cs ≡ []
+  after_nil i [] cs past = refl
+  after_nil zero (e ∷ es) cs past = absurd (omega only (past))
+  after_nil (suc i) (e ∷ es) [] past = refl
+  after_nil (suc i) (e ∷ es) (c ∷ cs) past = after_nil i es cs (omega only (past))
+
+  pub front_next : (i : ℕ) (es : List A) (cs : List (List A)) (c : List A) → Inner es cs → i < length es → get_elem? cs i ≡ Some c
+      → length (front (suc i) es cs) ≡ length (front i es cs) + length c + 1
+  front_next i [] cs c is less at = absurd (omega only (less))
+  front_next i (e ∷ es) [] c is less at = absurd (omega only (is))
+  front_next zero (e ∷ es) (d ∷ cs) c is less at = let n = length-append d (e ∷ []) in let s = ap length (some_is at) in omega only (n, s)
+  front_next (suc i) (e ∷ es) (d ∷ cs) c is less at =
+    let r = front_next i es cs c (omega only (is)) (omega only (less)) at in let n = length-append d (e ∷ front (suc i) es cs) in
+    let m = length-append d (e ∷ front i es cs) in omega only (r, n, m)
+
+  pub front_size : (i : ℕ) (es : List A) (cs : List (List A)) → Inner es cs → i ≤ length es → length (front i es cs) ≡ i + all_lengths (take i cs)
+  front_size zero es cs is less = refl
+  front_size (suc i) [] cs is less = absurd (omega only (less))
+  front_size (suc i) (e ∷ es) [] is less = absurd (omega only (is))
+  front_size (suc i) (e ∷ es) (c ∷ cs) is less =
+    let r = front_size i es cs (omega only (is)) (omega only (less)) in let n = length-append c (e ∷ front i es cs) in omega only (r, n)
+
+  pub all_before : (n : ℕ) (cs : List (List A)) → all_lengths (take n cs) ≤ all_lengths cs
+  all_before zero cs = omega
+  all_before (suc n) [] = omega
+  all_before (suc n) (c ∷ cs) = let r = all_before n cs in omega only (r)
+
+  pub all_next : (i : ℕ) (cs : List (List A)) (c : List A) → get_elem? cs i ≡ Some c → all_lengths (take (suc i) cs) ≡ all_lengths (take i cs) + length c
+  all_next i [] c at = absurd (let b = at_bound [] i at in omega only (b))
+  all_next zero (d ∷ cs) c at = let e = ap length (some_is at) in omega only (e)
+  all_next (suc i) (d ∷ cs) c at = let r = all_next i cs c at in omega only (r)
+
+  -- Two children and the entry between them, taken as one child.
+  pub merged : (i : ℕ) (es : List A) (cs : List (List A)) (l r : List A) (e : A) → Inner es cs → get_elem? es i ≡ Some e → get_elem? cs i ≡ Some l → get_elem? cs (suc i) ≡ Some r
+      → weave es cs ≡ front i (out i es) (out (suc i) cs) ++ ((l ++ (e ∷ r)) ++ after i (out i es) (out (suc i) cs))
+  merged i [] cs l r e is here one two = absurd (let b = at_bound [] i here in omega only (b))
+  merged i (x ∷ es) [] l r e is here one two = absurd (omega only (is))
+  merged i (x ∷ es) (c ∷ []) l r e is here one two = absurd (omega only (is))
+  merged zero (x ∷ []) (c ∷ (d ∷ [])) l r e is here one two =
+    (λ k. some_is one k ++ (some_is here k ∷ some_is two k)) ∙ sym (append-nil (l ++ (e ∷ r)))
+  merged zero (x ∷ []) (c ∷ (d ∷ (_ ∷ _))) l r e is here one two = absurd (omega only (is))
+  merged zero (x ∷ (y ∷ es)) (c ∷ (d ∷ cs)) l r e is here one two =
+    (λ k. some_is one k ++ (some_is here k ∷ (some_is two k ++ (y ∷ weave es cs)))) ∙ sym (append_assoc l (e ∷ r) (y ∷ weave es cs))
+  merged (suc i) (x ∷ es) (c ∷ (d ∷ cs)) l r e is here one two =
+    ap (λ l. c ++ (x ∷ l)) (merged i es (d ∷ cs) l r e (omega only (is)) here one two)
+    ∙ sym (append_assoc c (x ∷ front i (out i es) (out (suc i) (d ∷ cs))) ((l ++ (e ∷ r)) ++ after i (out i es) (out (suc i) (d ∷ cs))))
+
+  pub out_length : (i : ℕ) (l : List A) → i < length l → length l ≡ length (out i l) + 1
+  out_length i l less = let a = length-append (take i l) (drop (suc i) l) in let b = length-take i l in let c = length-drop (suc i) l in omega only (a, b, c, less)
+
+  pub out_before : (i j : ℕ) (l : List A) → j < i → get_elem? (out i l) j ≡ get_elem? l j
+  out_before zero j l less = absurd (omega only (less))
+  out_before (suc i) j [] less = refl
+  out_before (suc i) zero (x ∷ l) less = refl
+  out_before (suc i) (suc j) (x ∷ l) less = out_before i j l (omega only (less))
+
+mod _ {A : Type 0} where
+  -- What an item of a child is in the node.
+  pub reach_in : (es : List A) (cs : List (List A)) (i r rank : ℕ) (c : List A) → Inner es cs → get_elem? cs i ≡ Some c → r < length c → rank ≡ length (front i es cs) + r
+      → Reaches es cs rank (In i r)
+  reach_in es cs i r rank c is at less rank_is =
+    let w = at_child i es cs c is at in let b = at_bound cs i at in let a = front i es cs in let z = after i es cs in
+    (c, at, less, (λ k. get_elem? (w k) (rank_is k)) ∙ at_mid a c z r less,
+      λ x. changed_child i es cs (set c r x) is b ∙ set_mid a c z r x less ∙ sym (λ k. set (w k) (rank_is k) x))
+
+  pub reach_on : (es : List A) (cs : List (List A)) (i rank : ℕ) (c : List A) (e : A) → Inner es cs → get_elem? cs i ≡ Some c → get_elem? es i ≡ Some e
+      → rank ≡ length (front i es cs) + length c → Reaches es cs rank (On i)
+  reach_on es cs i rank c e is at here rank_is =
+    let a = front i es cs in let z = rest (suc i) es cs in let w = at_entry i es cs c e is here at ∙ sym (append_assoc a c (e ∷ z)) in
+    let n = length-append a c in let there : rank ≡ length (a ++ c) + 0 = omega only (n, rank_is) in
+    (e, here, (λ k. get_elem? (w k) (there k)) ∙ at_mid (a ++ c) (e ∷ []) z 0 omega,
+      λ x. entry_set i es cs c x is (at_bound es i here) at ∙ sym (append_assoc a c (x ∷ z)) ∙ set_mid (a ++ c) (e ∷ []) z 0 x omega ∙ sym (λ k. set (w k) (there k) x))
+
+  pub reach_leaf : (es : List A) (cs : List (List A)) (rank : ℕ) → cs ≡ [] → rank < length es → Reaches es cs rank (On rank)
+  reach_leaf es cs rank leaf less = subst (λ cs. Reaches es cs rank (On rank)) (sym leaf) (let h = has_some es rank less in (h.0, h.1, h.1, λ x. refl))
+
+  pub reach_past : (es : List A) (cs : List (List A)) (i rank left : ℕ) (c : List A) → Inner es cs → get_elem? cs i ≡ Some c → length es ≤ i → length c ≤ left
+      → rank ≡ length (front i es cs) + left → length (weave es cs) ≤ rank
+  reach_past es cs i rank left c is at past more rank_is =
+    let w = ap length (at_child i es cs c is at ∙ ap (λ z. front i es cs ++ (c ++ z)) (after_nil i es cs past)) in
+    let n = length-append (front i es cs) (c ++ []) in let m = length-append c [] in omega only (w, n, m, more, rank_is)
+
+  -- Another child or entry in place of one keeps the shape.
+  pub shaped_child : (es : List A) (cs ds : List (List A)) (i : ℕ) (d : List A) → Shaped es cs → ds ≡ set cs i d → Shaped es ds
+  shaped_child es cs ds i d (inl leaf) is = inl (is ∙ ap (λ cs. set cs i d) leaf)
+  shaped_child es cs ds i d (inr (some, inner)) is = inr (some, ap length is ∙ length-set cs i d ∙ inner)
+
+  pub shaped_entry : (es fs : List A) (cs : List (List A)) (i : ℕ) (x : A) → Shaped es cs → fs ≡ set es i x → Shaped fs cs
+  shaped_entry es fs cs i x (inl leaf) is = inl leaf
+  shaped_entry es fs cs i x (inr (some, inner)) is = let n = ap length is ∙ length-set es i x in inr (omega only (n, some), omega only (n, inner))
+
+  pub lent_length : (old new : List A) (r : ℕ) (v : Option (MutValue A)) → LendsAt old new r v → length new ≡ length old
+  lent_length old new r None is = ap length is.1
+  lent_length old new r (Some v) is = ap length is.1 ∙ length-set old r v.new
+
+  pub lent_child : (es : List A) (cs ds : List (List A)) (rank i r : ℕ) (c d : List A) (v : Option (MutValue A)) → Reaches es cs rank (In i r) → get_elem? cs i ≡ Some c
+      → ds ≡ set cs i d → LendsAt c d r v → LendsAt (weave es cs) (weave es ds) rank v
+  lent_child es cs ds rank i r c d None (c', at, less, looks, sets) there is lent = 
+    let same = some_is (sym at ∙ there) in (looks ∙ ap (λ c. get_elem? c r) same ∙ lent.0, ap (weave es) (is ∙ ap (set cs i) lent.1 ∙ set_same cs i c there))
+  lent_child es cs ds rank i r c d (Some v) (c', at, less, looks, sets) there is lent =
+    let same = some_is (sym at ∙ there) in
+    (looks ∙ ap (λ c. get_elem? c r) same ∙ lent.0, ap (weave es) (is ∙ ap (set cs i) (lent.1 ∙ ap (λ c. set c r v.new) (sym same))) ∙ sets v.new)
+
+  pub lent_entry : (es fs : List A) (cs : List (List A)) (rank i : ℕ) (v : MutValue A) → Reaches es cs rank (On i) → get_elem? es i ≡ Some v.old
+      → fs ≡ set es i v.new → LendsAt (weave es cs) (weave fs cs) rank (Some v)
+  lent_entry es fs cs rank i v (e, here, looks, sets) there is = (looks ∙ sym here ∙ there, ap (λ es. weave es cs) is ∙ sets v.new)
+
+mod _ {A : Type 0} where
+  popped_front : (l : List A) (x : A) (n : ℕ) → n + 1 ≡ length l → get_elem? l n ≡ Some x → l ≡ take n l ++ (x ∷ [])
+  popped_front [] x n is at = absurd (omega only (is))
+  popped_front (y ∷ []) x zero is at = ap (λ y. y ∷ []) (some_is at)
+  popped_front (y ∷ (z ∷ l)) x zero is at = absurd (omega only (is))
+  popped_front (y ∷ l) x (suc n) is at = ap (λ l. y ∷ l) (popped_front l x n (omega only (is)) at)
+
+  pub popped_leaf : (l new : List A) (r : Option A) → r ≡ get_elem? l (length l - 1) → new ≡ take (length l - 1) l → (r ≡ None → length l ≡ 0) → Popped l new r
+  popped_leaf l new None last is none = let e = is_nil l (none refl) in (e, is ∙ ap (λ l. take (length l - 1) l) e)
+  popped_leaf [] new (Some x) last is none = absurd (grind_qf only (last))
+  popped_leaf (y ∷ l) new (Some x) last is none =
+    popped_front (y ∷ l) x (length (y ∷ l) - 1) omega (sym last) ∙ ap (λ l. l ++ (x ∷ [])) (sym is)
+
+  pub popped_length : (old new : List A) (x : A) → Popped old new (Some x) → length old ≡ length new + 1
+  popped_length old new x is = let a = ap length is in let b = length-append new (x ∷ []) in omega only (a, b)
+
+  -- The last child without its last item.
+  pub pop_child : (es : List A) (cs ds : List (List A)) (i : ℕ) (c d : List A) (x : A) → Inner es cs → i + 1 ≡ length cs → get_elem? cs i ≡ Some c → ds ≡ set cs i d
+      → c ≡ d ++ (x ∷ []) → weave es cs ≡ weave es ds ++ (x ∷ [])
+  pop_child es cs ds i c d x is last at put popped =
+    let f = front i es cs in let none = after_nil i es cs (omega only (is, last)) in
+    at_child i es cs c is at ∙ (λ k. f ++ (popped k ++ none k)) ∙ ap (λ l. f ++ l) (append-nil (d ++ (x ∷ []))) ∙ sym (append_assoc f d (x ∷ []))
+    ∙ ap (λ l. l ++ (x ∷ [])) (sym (ap (weave es) put ∙ changed_child i es cs d is (at_bound cs i at) ∙ (λ k. f ++ (d ++ none k)) ∙ ap (λ l. f ++ l) (append-nil d)))
+
+  -- One entry and the child after it taken out.
+  mod _ (i : ℕ) (es : List A) (cs : List (List A)) (l r : List A) (e : A) (is : Inner es cs) (here : get_elem? es i ≡ Some e)
+      (one : get_elem? cs i ≡ Some l) (two : get_elem? cs (suc i) ≡ Some r) where
+    pub inner_out : Inner (out i es) (out (suc i) cs)
+    inner_out = let a = out_length i es (at_bound es i here) in let b = out_length (suc i) cs (at_bound cs (suc i) two) in omega only (a, b, is)
+
+    pub left_out : get_elem? (out (suc i) cs) i ≡ Some l
+    left_out = out_before (suc i) i cs omega ∙ one
+
+    pub merged_set : (d : List A) → weave (out i es) (set (out (suc i) cs) i d) ≡ front i (out i es) (out (suc i) cs) ++ (d ++ after i (out i es) (out (suc i) cs))
+    merged_set d = changed_child i (out i es) (out (suc i) cs) d inner_out (at_bound (out (suc i) cs) i left_out)
+
+    -- The two joined.
+    pub mended_one : (d : List A) → d ≡ l ++ (e ∷ r) → weave (out i es) (set (out (suc i) cs) i d) ≡ weave es cs
+    mended_one d joined = merged_set d ∙ ap (λ d. front i (out i es) (out (suc i) cs) ++ (d ++ after i (out i es) (out (suc i) cs))) joined ∙ sym (merged i es cs l r e is here one two)
+
+    -- The two joined and split again.
+    pub mended_two : (d q : List A) (m : A) → d ++ (m ∷ q) ≡ l ++ (e ∷ r)
+        → weave (take i (out i es) ++ (m ∷ drop i (out i es))) (take (i + 1) (set (out (suc i) cs) i d) ++ (q ∷ drop (i + 1) (set (out (suc i) cs) i d))) ≡ weave es cs
+    mended_two d q m joined = split_child i (out i es) (out (suc i) cs) m d q inner_out (at_bound (out (suc i) cs) i left_out)
+      ∙ ap (λ d. front i (out i es) (out (suc i) cs) ++ (d ++ after i (out i es) (out (suc i) cs))) joined ∙ sym (merged i es cs l r e is here one two)
+
+  -- The last entry, if the last child is empty.
+  pub pop_entry : (es : List A) (cs : List (List A)) (i : ℕ) (e : A) → Inner es cs → i + 1 ≡ length es → get_elem? es i ≡ Some e → get_elem? cs (suc i) ≡ Some []
+      → weave es cs ≡ weave (out i es) (out (suc i) cs) ++ (e ∷ [])
+  pop_entry es cs i e is last here two =
+    let h = has_some cs i (omega only (is, last)) in let l = h.0 in let one = h.1 in let f = front i (out i es) (out (suc i) cs) in
+    let n = out_length i es (at_bound es i here) in let none = after_nil i (out i es) (out (suc i) cs) (omega only (n, last)) in
+    merged i es cs l [] e is here one two ∙ (λ k. f ++ ((l ++ (e ∷ [])) ++ none k)) ∙ ap (λ l. f ++ l) (append-nil (l ++ (e ∷ []))) ∙ sym (append_assoc f l (e ∷ []))
+    ∙ ap (λ l. l ++ (e ∷ [])) (sym (at_child i (out i es) (out (suc i) cs) l (inner_out i es cs l [] e is here one two) (left_out i es cs l [] e is here one two)
+      ∙ (λ k. f ++ (l ++ none k)) ∙ ap (λ l. f ++ l) (append-nil l)))
+
+  -- One node after another.
+  joined_inner : (es fs : List A) (cs ds : List (List A)) (e : A) → Inner es cs → 0 < length ds → weave ((es ++ (e ∷ [])) ++ fs) (cs ++ ds) ≡ weave es cs ++ (e ∷ weave fs ds)
+  joined_inner es fs [] ds e is some = absurd (omega only (is))
+  joined_inner [] fs (c ∷ (_ ∷ _)) ds e is some = absurd (omega only (is))
+  joined_inner [] fs (c ∷ []) ds e is some = refl
+  joined_inner (x ∷ es) fs (c ∷ cs) ds e is some = ap (λ l. c ++ (x ∷ l)) (joined_inner es fs cs ds e (omega only (is)) some) ∙ sym (append_assoc c (x ∷ weave es cs) (e ∷ weave fs ds))
+
+  alike : (a b : ℕ) → beq (eqb a 0) (eqb b 0) ≡ true → ((a ≡ 0) × (b ≡ 0)) ⊎ ((0 < a) × (0 < b))
+  alike zero zero is = inl (refl, refl)
+  alike zero (suc b) is = absurd (grind_qf only (is))
+  alike (suc a) zero is = absurd (grind_qf only (is))
+  alike (suc a) (suc b) is = inr (omega, omega)
+
+  pub joined : (es fs gs : List A) (cs ds hs : List (List A)) (e : A) (a b : ℕ) → Shaped es cs → Shaped fs ds → a ≡ length cs → b ≡ length ds → beq (eqb a 0) (eqb b 0) ≡ true
+      → gs ≡ (es ++ (e ∷ [])) ++ fs → hs ≡ cs ++ ds → Shaped gs hs × (weave gs hs ≡ weave es cs ++ (e ∷ weave fs ds))
+  joined es fs gs cs ds hs e a b one two a_is b_is same g h = subst2 (λ gs hs. Shaped gs hs × (weave gs hs ≡ weave es cs ++ (e ∷ weave fs ds))) (sym g) (sym h) (elim (alike a b same) [
+        inl none ↦ (let c = is_nil cs (sym a_is ∙ none.0) in let d = is_nil ds (sym b_is ∙ none.1) in
+          subst2 (λ cs ds. Shaped ((es ++ (e ∷ [])) ++ fs) (cs ++ ds) × (weave ((es ++ (e ∷ [])) ++ fs) (cs ++ ds) ≡ weave es cs ++ (e ∷ weave fs ds))) (sym c) (sym d)
+            (inl refl, append_assoc es (e ∷ []) fs))
+      | inr some ↦ (let i = inner es cs one (let s = some.0 in omega only (s, a_is)) in let j = inner fs ds two (let s = some.1 in omega only (s, b_is)) in
+          let n = length-append (es ++ (e ∷ [])) fs in let m = length-append es (e ∷ []) in let k = length-append cs ds in
+          (inr (omega only (n, m), omega only (n, m, k, i, j)), joined_inner es fs cs ds e i (omega only (j)))) ])
+    where
+      inner : (es : List A) (cs : List (List A)) → Shaped es cs → 0 < length cs → Inner es cs
+      inner es cs (inl leaf) some = absurd (let e = ap length leaf in omega only (e, some))
+      inner es cs (inr is) some = is.1
+
+drop_all : {A : Type 0} (n : ℕ) (l : List A) → length l ≤ n → drop n l ≡ []
+drop_all zero [] less = refl
+drop_all zero (x ∷ l) less = absurd (omega only (less))
+drop_all (suc n) [] less = refl
+drop_all (suc n) (x ∷ l) less = drop_all n l (omega only (less))
+
+-- Slices
+mod _ {A : Type 0} where
+  pub take_all : (n : ℕ) (l : List A) → length l ≤ n → take n l ≡ l
+  take_all zero [] less = refl
+  take_all zero (x ∷ l) less = absurd (omega only (less))
+  take_all (suc n) [] less = refl
+  take_all (suc n) (x ∷ l) less = ap (λ l. x ∷ l) (take_all n l (omega only (less)))
+
+  pub part_step : (i n : ℕ) (l : List A) (x : A) → i < n → get_elem? l i ≡ Some x → part i n l ≡ x ∷ part (i + 1) n l
+  part_step i n l x less at = drop_next (take n l) i (at_take l n i less ∙ at)
+
+  pub part_one : (f t : ℕ) (x : A) → f ≡ 0 → 0 < t → part f t (x ∷ []) ≡ x ∷ []
+  part_one f zero x none some = absurd (omega only (some))
+  part_one f (suc t) x none some = ap (λ f. drop f (x ∷ take t [])) none ∙ ap (λ l. x ∷ l) (take_all t [] omega)
+
+  pub rest_step : (i : ℕ) (es : List A) (cs : List (List A)) (c : List A) (e : A) → get_elem? cs i ≡ Some c → get_elem? es i ≡ Some e
+      → rest i es cs ≡ c ++ (e ∷ rest (suc i) es cs)
+  rest_step i es cs c e at here = (λ k. weave (drop_at es i here k) (drop_at cs i at k))
+
+  pub rest_last : (i : ℕ) (es : List A) (cs : List (List A)) (c : List A) → get_elem? cs i ≡ Some c → length es ≤ i → rest i es cs ≡ c
+  rest_last i es cs c at past = (λ k. weave (drop_all i es past k) (drop_at cs i at k))
+
+  pub rest_none : (i : ℕ) (es : List A) (cs : List (List A)) → length es ≤ i → length cs ≤ i → rest i es cs ≡ []
+  rest_none i es cs one two = (λ k. weave (drop_all i es one k) (drop_all i cs two k))
+
+  -- What is seen in one child, and then in the entry after it.
+  pub part_child : (f t : ℕ) (c r out one : List A) → (f < length c → one ≡ out ++ part f t c) → (length c ≤ f → one ≡ out)
+      → one ++ part (f - length c) (t - length c) r ≡ out ++ part f t (c ++ r)
+  part_child f t c r out one seen past =
+    ap (λ l. l ++ part (f - length c) (t - length c) r) (elim (less_or_not f (length c)) [
+        inl less ↦ seen less
+      | inr more ↦ past more ∙ sym (append-nil out) ∙ ap (λ l. out ++ l) (sym (part_past f t c more)) ])
+    ∙ append_assoc out (part f t c) (part (f - length c) (t - length c) r) ∙ ap (λ l. out ++ l) (sym (part_over f t c r))
+    where
+      less_or_not : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+      less_or_not a zero = inr omega
+      less_or_not zero (suc b) = inl omega
+      less_or_not (suc a) (suc b) = elim (less_or_not a b) [ inl z ↦ inl (omega only (z)) | inr z ↦ inr (omega only (z)) ]
+
+-- Taking out, with the second index in either form.
+pub out_is : {A : Type 0} (a b i : ℕ) (l : List A) → a ≡ i → b ≡ suc i → take a l ++ drop b l ≡ out i l
+out_is a b i l one two = λ k. take (one k) l ++ drop (two k) l
+
+pub some_if : {A : Type 0} (r : Option A) → elim r [ Some _ ↦ true | None ↦ false ] ≡ true → (x : A) × (r ≡ Some x)
+some_if None is = absurd (grind_qf only (is))
+some_if (Some x) is = (x, refl)
+
+pub none_if : {A : Type 0} (r : Option A) → elim r [ Some _ ↦ true | None ↦ false ] ≡ false → r ≡ None
+none_if None is = refl
+none_if (Some x) is = absurd (grind_qf only (is))
+
+-- Which of three lists an item is in.
+three : {A : Type 0} (a c b : List A) (i : ℕ) (x : A) → get_elem? (a ++ (c ++ b)) i ≡ Some x
+    → ((i < length a) × (get_elem? a i ≡ Some x)) ⊎ (((j : ℕ) × (i ≡ length a + j) × (j < length c) × (get_elem? c j ≡ Some x)) ⊎ ((j : ℕ) × (i ≡ length a + length c + j) × (get_elem? b j ≡ Some x)))
+three [] [] b i x at = inr (inr (i, omega, at))
+three [] (y ∷ c) b zero x at = inr (inl (0, omega, omega, at))
+three [] (y ∷ c) b (suc i) x at = elim (three [] c b i x at) [
+    inl z ↦ absurd (let l = z.0 in omega only (l))
+  | inr (inl z) ↦ inr (inl (suc z.0, (let e = z.1 in omega only (e)), (let l = z.2 in omega only (l)), z.3))
+  | inr (inr z) ↦ inr (inr (z.0, (let e = z.1 in omega only (e)), z.2)) ]
+three (y ∷ a) c b zero x at = inl (omega, at)
+three (y ∷ a) c b (suc i) x at = elim (three a c b i x at) [
+    inl z ↦ inl ((let l = z.0 in omega only (l)), z.1)
+  | inr (inl z) ↦ inr (inl (z.0, (let e = z.1 in omega only (e)), z.2, z.3))
+  | inr (inr z) ↦ inr (inr (z.0, (let e = z.1 in omega only (e)), z.2)) ]
+
+mod _ {K V : Type 0} (query : K → Ordering) where
+  -- What comes first has a greater key, if there is anything.
+  abbrev pub Starts : List (K × V) → Type 0
+  Starts [] = Unit
+  Starts (x ∷ _) = query x.0 ≡ Less
+
+  abbrev pub Lower : List (K × V) → Type 0
+  Lower = Each (λ (it : K × V). query it.0 ≡ Greater)
+
+  look_first : (c b : List (K × V)) → Starts b → lookup query (c ++ b) ≡ lookup query c
+  look_first [] [] s = refl
+  look_first [] (x ∷ b) s = grind_qf only (s)
+  look_first (x ∷ c) b s = let e = look_first c b s in grind_qf only (e)
+
+  pub look_mid : (a c b : List (K × V)) → Lower a → Starts b → lookup query (a ++ (c ++ b)) ≡ lookup query c
+  look_mid [] c b low s = look_first c b s
+  look_mid (x ∷ a) c b low s = let e = look_mid a c b low.1 s in let g = low.0 in grind_qf only (e, g)
+
+  pub look_hit : (a b : List (K × V)) (e : K × V) → Lower a → query e.0 ≡ Equal → lookup query (a ++ (e ∷ b)) ≡ Some e.1
+  look_hit [] b e low is = grind_qf only (is)
+  look_hit (x ∷ a) b e low is = let r = look_hit a b e low.1 is in let g = low.0 in grind_qf only (r, g)
+
+  mod _ (added : Option (K × V)) (value : Option V) where
+    alter_first : (c b : List (K × V)) → Starts b → altered query added value (c ++ b) ≡ altered query added value c ++ b
+    alter_first [] [] s = sym (append-nil (put added []))
+    alter_first [] (x ∷ b) s = grind_qf only (s, joined added (x ∷ b))
+      where
+        joined : (o : Option (K × V)) (l : List (K × V)) → put o [] ++ l ≡ put o l
+        joined None l = refl
+        joined (Some _) l = refl
+    alter_first (x ∷ c) b s = by_order (query x.0) refl (alter_first c b s)
+      where
+        put_on : (o : Option (K × V)) (l : List (K × V)) → put o (l ++ b) ≡ put o l ++ b
+        put_on None l = refl
+        put_on (Some _) l = refl
+        by_order : (o : Ordering) → query x.0 ≡ o → altered query added value (c ++ b) ≡ altered query added value c ++ b → altered query added value ((x ∷ c) ++ b) ≡ altered query added value (x ∷ c) ++ b
+        by_order Less is _ = let e = put_on added (x ∷ c) in grind_qf only (is, e)
+        by_order Equal is _ = let e = put_on (elim value [ None ↦ None | Some v ↦ Some (x.0, v) ]) c in grind_qf only (is, e)
+        by_order Greater is e = grind_qf only (is, e)
+
+    pub alter_mid : (a c b : List (K × V)) → Lower a → Starts b → altered query added value (a ++ (c ++ b)) ≡ a ++ (altered query added value c ++ b)
+    alter_mid [] c b low s = alter_first c b s
+    alter_mid (x ∷ a) c b low s = let e = alter_mid a c b low.1 s in let g = low.0 in grind_qf only (e, g)
+
+  pub alter_hit : (added : Option (K × V)) (v : V) (a b : List (K × V)) (e : K × V) → Lower a → query e.0 ≡ Equal
+      → altered query added (Some v) (a ++ (e ∷ b)) ≡ a ++ ((e.0, v) ∷ b)
+  alter_hit added v [] b e low is = grind_qf only (is)
+  alter_hit added v (x ∷ a) b e low is = let r = alter_hit added v a b e low.1 is in let g = low.0 in grind_qf only (r, g)
+
+  pub alter_out : (a b : List (K × V)) (e : K × V) → Lower a → query e.0 ≡ Equal → altered query None None (a ++ (e ∷ b)) ≡ a ++ b
+  alter_out [] b e low is = grind_qf only (is)
+  alter_out (x ∷ a) b e low is = let r = alter_out a b e low.1 is in let g = low.0 in grind_qf only (r, g)
+
+  -- One less, if it was there, and as many if it wasn't.
+  pub one_less : (l : List (K × V)) (v : V) → lookup query l ≡ Some v → length l ≡ length (altered query None None l) + 1
+  one_less [] v had = absurd (grind_qf only (had))
+  one_less (x ∷ l) v had = by_order (query x.0) refl (one_less l v)
+    where
+      by_order : (o : Ordering) → query x.0 ≡ o → (lookup query l ≡ Some v → length l ≡ length (altered query None None l) + 1) → length (x ∷ l) ≡ length (altered query None None (x ∷ l)) + 1
+      by_order Less is _ = absurd (let h : lookup query (x ∷ l) ≡ None = grind_qf only (is) in grind_qf only (h, had))
+      by_order Equal is _ = let g : altered query None None (x ∷ l) ≡ l = grind_qf only (is) in let n = ap length g in omega only (n)
+      by_order Greater is more =
+        let g : altered query None None (x ∷ l) ≡ x ∷ altered query None None l = grind_qf only (is) in
+        let h : lookup query (x ∷ l) ≡ lookup query l = grind_qf only (is) in
+        let n = ap length g in let r = more (sym h ∙ had) in omega only (n, r)
+
+  pub none_less : (l : List (K × V)) → lookup query l ≡ None → altered query None None l ≡ l
+  none_less [] none = refl
+  none_less (x ∷ l) none = by_order (query x.0) refl (none_less l)
+    where
+      by_order : (o : Ordering) → query x.0 ≡ o → (lookup query l ≡ None → altered query None None l ≡ l) → altered query None None (x ∷ l) ≡ x ∷ l
+      by_order Less is _ = grind_qf only (is)
+      by_order Equal is _ = absurd (let h : lookup query (x ∷ l) ≡ Some x.1 = grind_qf only (is) in grind_qf only (h, none))
+      by_order Greater is more = let h : lookup query (x ∷ l) ≡ lookup query l = grind_qf only (is) in let r = more (sym h ∙ none) in grind_qf only (is, r)
+
+  -- One more, if it wasn't there.
+  pub one_more : (e : K × V) (v : Option V) (l : List (K × V)) → lookup query l ≡ None → length (altered query (Some e) v l) ≡ length l + 1
+  one_more e v [] none = refl
+  one_more e v (x ∷ l) none = by_order (query x.0) refl (one_more e v l)
+    where
+      by_order : (o : Ordering) → query x.0 ≡ o → (lookup query l ≡ None → length (altered query (Some e) v l) ≡ length l + 1) → length (altered query (Some e) v (x ∷ l)) ≡ length (x ∷ l) + 1
+      by_order Less is _ = let g : altered query (Some e) v (x ∷ l) ≡ e ∷ (x ∷ l) = grind_qf only (is) in let n = ap length g in omega only (n)
+      by_order Equal is _ = absurd (let g : Some x.1 ≡ None = (let h : lookup query (x ∷ l) ≡ Some x.1 = grind_qf only (is) in sym h ∙ none) in grind_qf only (g))
+      by_order Greater is more =
+        let g : altered query (Some e) v (x ∷ l) ≡ x ∷ altered query (Some e) v l = grind_qf only (is) in
+        let h : lookup query (x ∷ l) ≡ lookup query l = grind_qf only (is) in
+        let n = ap length g in let r = more (sym h ∙ none) in omega only (n, r)
+
+  -- As many, if it was there.
+  pub as_long : (added : Option (K × V)) (value w : V) (l : List (K × V)) → lookup query l ≡ Some w → length (altered query added (Some value) l) ≡ length l
+  as_long added value w [] had = absurd (grind_qf only (had))
+  as_long added value w (x ∷ l) had = by_order (query x.0) refl (as_long added value w l)
+    where
+      by_order : (o : Ordering) → query x.0 ≡ o → (lookup query l ≡ Some w → length (altered query added (Some value) l) ≡ length l)
+          → length (altered query added (Some value) (x ∷ l)) ≡ length (x ∷ l)
+      by_order Less is _ = absurd (let h : lookup query (x ∷ l) ≡ None = grind_qf only (is) in grind_qf only (h, had))
+      by_order Equal is _ = let g : altered query added (Some value) (x ∷ l) ≡ (x.0, value) ∷ l = grind_qf only (is) in ap length g
+      by_order Greater is more =
+        let g : altered query added (Some value) (x ∷ l) ≡ x ∷ altered query added (Some value) l = grind_qf only (is) in
+        let h : lookup query (x ∷ l) ≡ lookup query l = grind_qf only (is) in
+        let n = ap length g in let r = more (sym h ∙ had) in omega only (n, r)
+
+  -- What is after child `i`, if the next entry is greater.
+  pub starts_after : (i : ℕ) (es : List (K × V)) (cs : List (List (K × V))) → ((it : K × V) → get_elem? es i ≡ Some it → query it.0 ≡ Less) → Starts (after i es cs)
+  starts_after i [] cs next = tt
+  starts_after i (e ∷ es) [] next = tt
+  starts_after zero (e ∷ es) (c ∷ cs) next = next e refl
+  starts_after (suc i) (e ∷ es) (c ∷ cs) next = starts_after i es cs next
+
+mod _ {K V : Type 0} {cmp : K → K → Ordering} (order : IsTotalOrder cmp) (key : K) where
+  each_and : {P : K × V → Type 0} (a b : List (K × V)) → Each P a → Each P b → Each P (a ++ b)
+  each_and [] b x y = y
+  each_and (_ ∷ a) b x y = (x.0, each_and a b x.1 y)
+
+  -- What is before an entry that isn't greater than the key.
+  pub lower_before : (a b : List (K × V)) (e : K × V) → Ascends cmp (a ++ (e ∷ b)) → cmp key e.0 ≢ Less → Lower (cmp key) a
+  lower_before [] b e up is = tt
+  lower_before (x ∷ a) b e up is = (past (cmp key e.0) refl (one_of a b e up.0), lower_before a b e up.1 is)
+    where
+      one_of : {P : K × V → Type 0} (a b : List (K × V)) (e : K × V) → Each P (a ++ (e ∷ b)) → P e
+      one_of [] b e all = all.0
+      one_of (_ ∷ a) b e all = one_of a b e all.1
+      past : (o : Ordering) → cmp key e.0 ≡ o → cmp x.0 e.0 ≡ Less → cmp key x.0 ≡ Greater
+      past Less way less = absurd (is way)
+      past Equal way less = order.congr key e.0 x.0 way ∙ flipped order less
+      past Greater way less = flipped order (order.trans x.0 e.0 key less (flipped order way))
+
+  pub lower_front : (i : ℕ) (es : List (K × V)) (cs : List (List (K × V))) → Inner es cs → Ascends cmp (weave es cs)
+      → ((j : ℕ) (it : K × V) → j < i → get_elem? es j ≡ Some it → cmp key it.0 ≡ Greater) → Lower (cmp key) (front i es cs)
+  lower_front zero es cs is up before = tt
+  lower_front (suc i) [] cs is up before = tt
+  lower_front (suc i) (e ∷ es) [] is up before = tt
+  lower_front (suc i) (e ∷ es) (c ∷ cs) is up before = let g = before 0 e omega refl in
+    each_and c (e ∷ front i es cs) (lower_before c (weave es cs) e up (λ less. grind_qf only (less, g)))
+      (g, lower_front i es cs (omega only (is)) (up_right c (weave es cs) e up) (λ j it less at. before (suc j) it (omega only (less)) at))
+
+  up_mid : (a c b : List (K × V)) → Ascends cmp (a ++ (c ++ b)) → Ascends cmp c
+  up_mid [] c b up = up_left c b up
+  up_mid (x ∷ a) c b up = up_mid a c b up.1
+
+  -- The child in which the key belongs, and what is around it.
+  pub record Inside (es : List (K × V)) (cs : List (List (K × V))) (at : ℕ) (c : List (K × V)) : Type 0 where
+    pub a : List (K × V)
+    pub b : List (K × V)
+    pub low : Lower (cmp key) a
+    pub next : Starts (cmp key) b
+    pub was : weave es cs ≡ a ++ (c ++ b)
+    pub is : (d : List (K × V)) → weave es (set cs at d) ≡ a ++ (d ++ b)
+    pub halves : (e : K × V) (l r : List (K × V)) → weave (take at es ++ (e ∷ drop at es)) (take (at + 1) (set cs at l) ++ (r ∷ drop (at + 1) (set cs at l))) ≡ a ++ ((l ++ (e ∷ r)) ++ b)
+    pub less : length c < length (weave es cs)
+    pub up : Ascends cmp c
+    pub some : 0 < length es
+    pub inner : Inner es cs
+
+  pub inside : (es : List (K × V)) (cs : List (List (K × V))) (at : ℕ) (c : List (K × V)) → Shaped es cs → Ascends cmp (weave es cs) → Found (cmp key) es (Err at)
+      → get_elem? cs at ≡ Some c → Inside es cs at c
+  inside es cs at c (inl leaf) up found there = absurd (let b = at_bound cs at there in let e = ap length leaf in omega only (b, e))
+  inside es cs at c (inr (some, inner)) up found there =
+    let was = at_child at es cs c inner there in record {
+      a = front at es cs; b = after at es cs;
+      low = lower_front at es cs inner up found.0;
+      next = starts_after (cmp key) at es cs found.2;
+      was = was;
+      is = λ d. changed_child at es cs d inner (at_bound cs at there);
+      halves = λ e l r. split_child at es cs e l r inner (at_bound cs at there);
+      less = smaller es cs at c some inner there;
+      up = up_mid (front at es cs) c (after at es cs) (subst (Ascends cmp) was up);
+      some = some; inner = inner }
+
+  mod _ {es : List (K × V)} {cs : List (List (K × V))} {at : ℕ} {c : List (K × V)} (i : Inside es cs at c) where
+    pub looks : lookup (cmp key) (weave es cs) ≡ lookup (cmp key) c
+    looks = ap (lookup (cmp key)) i.was ∙ look_mid (cmp key) i.a c i.b i.low i.next
+
+    pub alters_to : (added : Option (K × V)) (value : Option V) → altered (cmp key) added value (weave es cs) ≡ i.a ++ (altered (cmp key) added value c ++ i.b)
+    alters_to added value = ap (altered (cmp key) added value) i.was ∙ alter_mid (cmp key) added value i.a c i.b i.low i.next
+
+    pub in_child : (added : Option (K × V)) (value : Option V) (d : List (K × V)) → d ≡ altered (cmp key) added value c → weave es (set cs at d) ≡ altered (cmp key) added value (weave es cs)
+    in_child added value d is = i.is d ∙ ap (λ d. i.a ++ (d ++ i.b)) is ∙ sym (alters_to added value)
+
+  -- The key is one of the node's own.
+  pub record Hit (es : List (K × V)) (cs : List (List (K × V))) (at : ℕ) (e : K × V) : Type 0 where
+    pub looks : lookup (cmp key) (weave es cs) ≡ Some e.1
+    pub is : (added : Option (K × V)) (v : V) → weave (set es at (e.0, v)) cs ≡ altered (cmp key) added (Some v) (weave es cs)
+
+  pub hit : (es : List (K × V)) (cs : List (List (K × V))) (at : ℕ) (e : K × V) → Shaped es cs → Ascends cmp (weave es cs) → cmp key e.0 ≡ Equal
+      → get_elem? es at ≡ Some e → Hit es cs at e
+  hit es cs at e shaped up same there =
+    let o = own at es cs e shaped there in
+    let low = lower_before o.a o.b e (subst (Ascends cmp) o.was up) (λ less. grind_qf only (less, same)) in record {
+      looks = ap (lookup (cmp key)) o.was ∙ look_hit (cmp key) o.a o.b e low same;
+      is = λ added v. o.is (e.0, v) ∙ sym (ap (altered (cmp key) added (Some v)) o.was ∙ alter_hit (cmp key) added v o.a o.b e low same) }
+
+  -- What a new entry has made of a node, before it splits.
+  pub record Grown (e : K × V) (old : List (K × V)) (es : List (K × V)) (cs : List (List (K × V))) : Type 0 where
+    pub shaped : Shaped es cs
+    pub none : lookup (cmp key) old ≡ None
+    pub now : weave es cs ≡ altered (cmp key) (Some e) (Some e.1) old
+    pub more : length (weave es cs) ≡ length old + 1
+
+  grown : {e : K × V} {old es : List (K × V)} {cs : List (List (K × V))} → Shaped es cs → lookup (cmp key) old ≡ None → weave es cs ≡ altered (cmp key) (Some e) (Some e.1) old → Grown e old es cs
+  grown {e} {old} shaped none now = record { shaped = shaped; none = none; now = now; more = ap length now ∙ one_more (cmp key) e (Some e.1) old none }
+
+  pub in_leaf : (e : K × V) (es fs : List (K × V)) (cs : List (List (K × V))) (at : ℕ) → length cs ≡ 0 → Found (cmp key) es (Err at) → fs ≡ take at es ++ (e ∷ drop at es)
+      → Grown e (weave es cs) fs cs
+  in_leaf e es fs (_ ∷ _) at none found is = absurd (omega only (none))
+  in_leaf e es fs [] at none found is =
+    grown (inl refl) (lookup_none (cmp key) es at found.1 found.0 found.2) (is ∙ sym (altered_in (cmp key) (Some e) (Some e.1) es at found.1 found.0 found.2))
+
+  pub fits : (e : K × V) {es : List (K × V)} {cs ds : List (List (K × V))} {at : ℕ} {c d : List (K × V)} → Inside es cs at c → ds ≡ set cs at d
+      → (lookup (cmp key) c ≡ None) × (d ≡ altered (cmp key) (Some e) (Some e.1) c) → Grown e (weave es cs) es ds
+  fits e {es} {cs} {ds} {at} {c} {d} i is (none, now) =
+    grown (inr (i.some, ap length is ∙ length-set cs at d ∙ i.inner)) (looks i ∙ none) (ap (weave es) is ∙ in_child i (Some e) (Some e.1) d now)
+
+  pub splits : (e : K × V) {es fs : List (K × V)} {cs ds hs : List (List (K × V))} {at : ℕ} {c d r : List (K × V)} (m : K × V) → Inside es cs at c → at ≤ length es → ds ≡ set cs at d
+      → fs ≡ take at es ++ (m ∷ drop at es) → hs ≡ take (at + 1) ds ++ (r ∷ drop (at + 1) ds)
+      → (lookup (cmp key) c ≡ None) × (d ++ (m ∷ r) ≡ altered (cmp key) (Some e) (Some e.1) c) → Grown e (weave es cs) fs hs
+  splits e {es} {fs} {cs} {ds} {hs} {at} {c} {d} {r} m i within is one two (none, now) =
+    let n = ap length one ∙ one_put es at m within in
+    let k = ap length two ∙ one_put ds (at + 1) r (let l = ap length is ∙ length-set cs at d in let j = i.inner in omega only (l, j, within)) in
+    let l = ap length is ∙ length-set cs at d in let j = i.inner in
+    grown (inr (omega only (n), omega only (n, k, l, j))) (looks i ∙ none)
+      (subst2 (λ fs hs. weave fs hs ≡ i.a ++ ((d ++ (m ∷ r)) ++ i.b)) (sym one) (sym (two ∙ ap (λ ds. take (at + 1) ds ++ (r ∷ drop (at + 1) ds)) is)) (i.halves m d r)
+        ∙ ap (λ d. i.a ++ (d ++ i.b)) now ∙ sym (alters_to i (Some e) (Some e.1)))
+
+  pub lent_long : (q : K → Ordering) (old new : List (K × V)) (v : Option (MutValue V)) → Lent q old new v → length new ≡ length old
+  lent_long q old new None is = ap length is.1
+  lent_long q old new (Some v) is = ap length is.1 ∙ as_long q None v.new v.old old is.0
+
+  pub lent_in : (es : List (K × V)) (cs ds : List (List (K × V))) (at : ℕ) (c d : List (K × V)) (v : Option (MutValue V)) → Inside es cs at c → get_elem? cs at ≡ Some c
+      → ds ≡ set cs at d → Lent (cmp key) c d v → Lent (cmp key) (weave es cs) (weave es ds) v
+  lent_in es cs ds at c d None i there put lent = (looks i ∙ lent.0, ap (weave es) (put ∙ ap (set cs at) lent.1 ∙ set_same cs at c there))
+  lent_in es cs ds at c d (Some v) i there put lent = (looks i ∙ lent.0, ap (weave es) put ∙ in_child i None (Some v.new) d lent.1)
+
+  pub removed_in : (es : List (K × V)) (cs ds : List (List (K × V))) (at : ℕ) (c d : List (K × V)) (r : Option (K × V)) → Inside es cs at c → ds ≡ set cs at d
+      → Removed (cmp key) c d r → Removed (cmp key) (weave es cs) (weave es ds) r
+  removed_in es cs ds at c d None i put gone = (looks i ∙ gone.0, ap (weave es) put ∙ in_child i None None d gone.1)
+  removed_in es cs ds at c d (Some r) i put gone = (looks i ∙ gone.0, ap (weave es) put ∙ in_child i None None d gone.1)
+
+  pub removed_leaf : (es fs : List (K × V)) (cs : List (List (K × V))) (at : ℕ) (e : K × V) → length cs ≡ 0 → Found (cmp key) es (Ok at) → get_elem? es at ≡ Some e
+      → fs ≡ take at es ++ drop (at + 1) es → Removed (cmp key) (weave es cs) (weave fs cs) (Some e)
+  removed_leaf es fs (_ ∷ _) at e none found there is = absurd (omega only (none))
+  removed_leaf es fs [] at e none found there is =
+    let same = some_is (sym found.1.1 ∙ there) in let equal = ap (λ (it : K × V). cmp key it.0) (sym same) ∙ found.1.2 in
+    (lookup_at (cmp key) es at e found.0 there equal, is ∙ sym (altered_out (cmp key) None es at e found.0 there equal))
+
+  -- One of the node's own, for which the last of the child before it comes.
+  pub removed_own : (es fs : List (K × V)) (cs ds : List (List (K × V))) (at : ℕ) (e p : K × V) (c d : List (K × V)) → Inner es cs → Ascends cmp (weave es cs) → cmp key e.0 ≡ Equal
+      → get_elem? es at ≡ Some e → get_elem? cs at ≡ Some c → fs ≡ set es at p → ds ≡ set cs at d → c ≡ d ++ (p ∷ []) → Removed (cmp key) (weave es cs) (weave fs ds) (Some e)
+  removed_own es fs cs ds at e p c d is up same here there f g popped =
+    let a = front at es cs in let z = rest (suc at) es cs in let w = at_entry at es cs c e is here there ∙ sym (append_assoc a c (e ∷ z)) in
+    let low = lower_before (a ++ c) z e (subst (Ascends cmp) w up) (λ less. grind_qf only (less, same)) in
+    (ap (lookup (cmp key)) w ∙ look_hit (cmp key) (a ++ c) z e low same,
+      (λ k. weave (f k) (g k)) ∙ both at es cs d p is (at_bound es at here) ∙ ap (λ l. a ++ l) (sym (append_assoc d (p ∷ []) z)) ∙ sym (append_assoc a (d ++ (p ∷ [])) z)
+      ∙ ap (λ c. (a ++ c) ++ z) (sym popped) ∙ sym (ap (altered (cmp key) None None) w ∙ alter_out (cmp key) (a ++ c) z e low same))
+
+  -- One of the node's own, and the child before it, which is empty.
+  pub removed_two : (es : List (K × V)) (cs : List (List (K × V))) (at : ℕ) (e : K × V) (r : List (K × V)) → Inner es cs → Ascends cmp (weave es cs) → cmp key e.0 ≡ Equal
+      → get_elem? es at ≡ Some e → get_elem? cs at ≡ Some [] → get_elem? cs (suc at) ≡ Some r → Removed (cmp key) (weave es cs) (weave (out at es) (set (out (suc at) cs) at r)) (Some e)
+  removed_two es cs at e r is up same here one two =
+    let a = front at (out at es) (out (suc at) cs) in let z = after at (out at es) (out (suc at) cs) in let w = merged at es cs [] r e is here one two in
+    let low = lower_before a (r ++ z) e (subst (Ascends cmp) w up) (λ less. grind_qf only (less, same)) in
+    (ap (lookup (cmp key)) w ∙ look_hit (cmp key) a (r ++ z) e low same,
+      merged_set at es cs [] r e is here one two r ∙ sym (ap (altered (cmp key) None None) w ∙ alter_out (cmp key) a (r ++ z) e low same))
+
+  pub removed_length : (q : K → Ordering) (old new : List (K × V)) (e : K × V) → Removed q old new (Some e) → length old ≡ length new + 1
+  removed_length q old new e gone = let a = one_less q old e.1 gone.0 in let b = ap length gone.1 in omega only (a, b)
+
+  pub removed_none : (q : K → Ordering) (old new : List (K × V)) → Removed q old new None → new ≡ old
+  removed_none q old new gone = gone.1 ∙ none_less q old gone.0
+
+  -- Where the key is, among a node's own entries in a leaf.
+  pub located : (es : List (K × V)) (r : Result ℕ ℕ) → Ascends cmp es → Found (cmp key) es r → Located (cmp key) es r
+  located es (Ok at) up (before, (e, here, same)) =
+    (record { within = (let b = at_bound es at here in omega only (b)); before = before;
+        from = λ i it le there. elim (same_or_past at i le) [
+            inl z ↦ (let x = some_is (sym here ∙ ap (get_elem? es) z ∙ there) in λ more. grind_qf only (same, x, more))
+          | inr z ↦ (let l = all_less order key es up at e here (λ more. grind_qf only (same, more)) i it z there in λ more. grind_qf only (l, more)) ]; },
+      (e, here, same))
+    where
+      same_or_past : (a i : ℕ) → a ≤ i → (a ≡ i) ⊎ (a < i)
+      same_or_past a i le = elim (same_or_not a i) [ inl z ↦ inl z | inr z ↦ inr (omega only (le, z)) ]
+  located es (Err at) up (before, within, next) =
+    let less = after_all next in (record { within = within; before = before; from = λ i it le there. let l = less i it le there in λ more. grind_qf only (l, more); }, less)
+    where
+      after_all : NextIsMore (cmp key) es at → (i : ℕ) (it : K × V) → at ≤ i → get_elem? es i ≡ Some it → cmp key it.0 ≡ Less
+      after_all next i it le there =
+        let first = has_some es at (let b = at_bound es i there in omega only (b, le)) in
+        elim (same_or_not at i) [
+            inl z ↦ next it (ap (get_elem? es) z ∙ there)
+          | inr z ↦ all_less order key es up at first.0 first.1 (λ more. let l = next first.0 first.1 in grind_qf only (l, more)) i it (omega only (le, z)) there ]
+
+  up_last : (a b : List (K × V)) → Ascends cmp (a ++ b) → Ascends cmp b
+  up_last [] b up = up
+  up_last (x ∷ a) b up = up_last a b up.1
+
+  all_after_less : (b : List (K × V)) → Ascends cmp b → Starts (cmp key) b → (j : ℕ) (it : K × V) → get_elem? b j ≡ Some it → cmp key it.0 ≡ Less
+  all_after_less [] up next j it at = absurd (let l = at_bound [] j at in omega only (l))
+  all_after_less (x ∷ b) up next zero it at = let e = some_is at in ap (λ (it : K × V). cmp key it.0) (sym e) ∙ next
+  all_after_less (x ∷ b) up next (suc j) it at = all_less order key (x ∷ b) up 0 x refl (λ more. grind_qf only (more, next)) (suc j) it omega at
+
+  mod _ (a c b : List (K × V)) (up : Ascends cmp (a ++ (c ++ b))) (low : Lower (cmp key) a) (next : Starts (cmp key) b) (n : ℕ) (n_is : n ≡ length a) where
+    reached_mid : (x : ℕ) → Reached (cmp key) c x → Reached (cmp key) (a ++ (c ++ b)) (n + x)
+    reached_mid x r = record {
+      within = (let w = r.within in let m = length-append a (c ++ b) in let k = length-append c b in omega only (w, m, k, n_is));
+      before = λ i it lt at. elim (three a c b i it at) [
+          inl z ↦ each_at a i it low z.1
+        | inr (inl z) ↦ (let e = z.1 in r.before z.0 it (omega only (e, lt, n_is)) z.3)
+        | inr (inr z) ↦ absurd (let e = z.1 in let w = r.within in omega only (e, lt, n_is, w)) ];
+      from = λ i it le at. elim (three a c b i it at) [
+          inl z ↦ absurd (let l = z.0 in omega only (l, le, n_is))
+        | inr (inl z) ↦ (let e = z.1 in r.from z.0 it (omega only (e, le, n_is)) z.3)
+        | inr (inr z) ↦ (let l = all_after_less b (up_last c b (up_last a (c ++ b) up)) next z.0 it z.2 in λ more. grind_qf only (l, more)) ]; }
+
+    pub located_mid : (r : Result ℕ ℕ) → Located (cmp key) c r → Located (cmp key) (a ++ (c ++ b)) (elim r [ Ok x ↦ Ok (n + x) | Err x ↦ Err (n + x) ])
+    located_mid (Ok x) (r, (e, here, same)) =
+      (reached_mid x r, (e, ap (λ n. get_elem? (a ++ (c ++ b)) (n + x)) n_is ∙ at_mid a c b x (at_bound c x here) ∙ here, same))
+    located_mid (Err x) (r, less) = (reached_mid x r, λ i it le at. elim (three a c b i it at) [
+        inl z ↦ absurd (let l = z.0 in omega only (l, le, n_is))
+      | inr (inl z) ↦ (let e = z.1 in less z.0 it (omega only (e, le, n_is)) z.3)
+      | inr (inr z) ↦ all_after_less b (up_last c b (up_last a (c ++ b) up)) next z.0 it z.2 ])
+
+  -- Where it is, given where it is in the child in which it belongs.
+  pub located_in : (es : List (K × V)) (cs : List (List (K × V))) (at n : ℕ) (c : List (K × V)) → Shaped es cs → Ascends cmp (weave es cs) → Found (cmp key) es (Err at)
+      → get_elem? cs at ≡ Some c → n ≡ at + all_lengths (take at cs)
+      → (r : Result ℕ ℕ) → Located (cmp key) c r → Located (cmp key) (weave es cs) (elim r [ Ok x ↦ Ok (n + x) | Err x ↦ Err (n + x) ])
+  located_in es cs at n c (inl leaf) up found there n_is r is = absurd (let b = at_bound cs at there in let e = ap length leaf in omega only (b, e))
+  located_in es cs at n c (inr (some, inner)) up found there n_is r is =
+    let w = at_child at es cs c inner there in
+    subst (λ l. Located (cmp key) l (elim r [ Ok x ↦ Ok (n + x) | Err x ↦ Err (n + x) ])) (sym w)
+      (located_mid (front at es cs) c (after at es cs) (subst (Ascends cmp) w up) (lower_front at es cs inner up found.0) (starts_after (cmp key) at es cs found.2)
+        n (n_is ∙ sym (front_size at es cs inner found.1)) r is)
+
+  -- Where one of the node's own is.
+  pub located_own : (es : List (K × V)) (cs : List (List (K × V))) (at n : ℕ) (c : List (K × V)) (e : K × V) → Inner es cs → Ascends cmp (weave es cs) → cmp key e.0 ≡ Equal
+      → get_elem? es at ≡ Some e → get_elem? cs at ≡ Some c → n ≡ length (front at es cs) + length c → Located (cmp key) (weave es cs) (Ok n)
+  located_own es cs at n c e is up same here there n_is =
+    let a = front at es cs in let z = rest (suc at) es cs in let w = at_entry at es cs c e is here there ∙ sym (append_assoc a c (e ∷ z)) in
+    subst (λ l. Located (cmp key) l (Ok n)) (sym w) (down_here order key (a ++ c) z e (subst (Ascends cmp) w up) same n (n_is ∙ sym (length-append a c)))
+
+  pub removed_less : (q : K → Ordering) (old new : List (K × V)) (r : Option (K × V)) → Removed q old new r → length new ≤ length old
+  removed_less q old new None gone = let a = ap length (removed_none q old new gone) in omega only (a)
+  removed_less q old new (Some e) gone = let a = removed_length q old new e gone in omega only (a)

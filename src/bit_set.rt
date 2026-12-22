@@ -1,8 +1,8 @@
 //! A set of numbers below a fixed size, with one bit for each.
 //!
-//! `insert`, `remove` and `contains` take constant time. Whole-set operations go 64 numbers at a time,
-//! and so does `next`, which finds the members in order. It takes one bit of memory for each number
-//! below the size, whether it is a member or not.
+//! `insert`, `remove` and `contains` take constant time. Whole-set operations go 64 numbers at a time.
+//! So does `members`, which gives the members in order, and `next`, which finds the next one from
+//! anywhere. It takes one bit of memory for each number below the size, whether it is a member or not.
 //!
 //! ```
 //! let mut set = BitSet::new(100);
@@ -10,16 +10,18 @@
 //! set.insert(7);                 // false, since it was there
 //! set.insert(100);               // false, since it is too large
 //! set.contains(7);               // true
-//! let mut from = 0;
-//! while let Some(member) = set.next(from) {
-//!     from = member + 1;
+//! set.next(8);                   // None
+//! for member in set.members() {  // just 7
+//!     println!("{member}");
 //! }
 //! ```
 
 use core::marker::Model;
 use std::vec::Vec;
 
-ghost { from Rattle.rattle_ds.specs.BitSet use Bits, Clears, IsNext, bit_of, count_below, members };
+ghost { from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirst };
+ghost { from Rattle.core.specs.Traits.Iterator.Remaining use from_first };
+ghost { from Rattle.rattle_ds.specs.BitSet use Bits, Clears, IsNext, bit_of, count_below, left_of, listed, members };
 ghost { from native.List use get_or };
 ghost { from native.Bits use test_bit };
 
@@ -137,6 +139,14 @@ impl BitSet {
         Some(64 * at + word.trailing_zeros() as usize)
     }
 
+    /// The members in order, for a `for` loop. It is faster than asking `next` for each.
+    pub fn members(&self) -> Members<'_>
+        ensures { result ≡ listed self.now.has 0 self.now.size }
+    {
+        let words = self.words.as_slice();
+        Members { words, at: 0, word: words[0], size: self.size }
+    }
+
     /// Adds the members of `other`, but for those that are too large for this set.
     pub fn union_with(&mut self, other: &BitSet)
         ensures has { (i : ℕ) → self.new.has i ≡ (self.old.has i || (ltb i self.old.size && other.now.has i)) }
@@ -160,6 +170,49 @@ impl BitSet {
         ensures size { self.new.size ≡ self.old.size }
     {
         minus_words(self.words.as_mut_slice(), other.words.as_slice());
+    }
+}
+
+/// The members of a set that are still to come, from the least on. Contracts see them as a list.
+#[derive(Drop)]
+pub struct Members<'a> {
+    words: &'a [u64],
+    at: usize,
+    word: u64,
+    size: usize,
+    ghost inside: { at < length words.now },
+    ghost clears: { (i : ℕ) → size ≤ i → left_of words.now at word i ≡ false },
+}
+
+impl<'a> Model for Members<'a> {
+    ghost Value = { List ℕ };
+    ghost Members = { λ words at word size. listed (left_of words.now at word) 0 size };
+}
+
+impl<'a> Iterator for Members<'a> {
+    type Item = usize;
+
+    ghost next_gives = { Lifted YieldsFirst };
+    ghost remaining = { from_first λ it. it };
+
+    /// The least member that is left, which is then gone from here.
+    fn next(&mut self) -> Option<usize> {
+        let words = self.words;
+        let mut at = self.at;
+        let mut word = self.word;
+        while word == 0 {
+            if at + 1 >= words.len() {
+                self.at = at;
+                self.word = 0;
+                return None;
+            }
+            at += 1;
+            word = words[at];
+        }
+        let bit = word.trailing_zeros();
+        self.at = at;
+        self.word = word & (word - 1);
+        Some(64 * at + bit as usize)
     }
 }
 
