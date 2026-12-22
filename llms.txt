@@ -2500,8 +2500,9 @@ The arcs that leave `u`: where each leads, and its weight. There are none if `u`
     ensures outside { self.now.size ≤ u → self.now.row u ≡ [] }
 
 Graph: pub fn reversed(&self) -> Graph
-The same graph with every arc turned round, in time proportional to the nodes and arcs.
-    ensures { Flipped self.now result }
+The same graph with every arc turned round, in time proportional to the nodes and arcs. Proved: for each arc from `u` to `v` there is one from `v` to `u` with its weight, and as many as there were if there are several. The order of a node's arcs isn't part of the contract.
+    ensures flipped { Flipped self.now result }
+    ensures counts { (u v w : ℕ) → copies (is_arc v w) (self.now.row u) ≡ copies (is_arc u w) (result.row v) }
 
 ## rattle_ds::bfs
 
@@ -2517,7 +2518,7 @@ reaches(&graph, 2, 0)          // false
 ```
 
 pub fn steps_from(graph: &Graph, source: usize) -> Vec<Option<usize>>
-The fewest steps from `source` to each node, or `None` for a node that can't be reached. Proved over every path: one with that many arcs exists, and none has fewer; or there is no path at all.
+The fewest steps from `source` to each node, or `None` for a node that can't be reached. Proved over every path: one with that many arcs exists, and none has fewer; or there is no path at all, as when `source` isn't a node.
     ensures size { length result ≡ graph.now.size }
     ensures steps {
         (v : ℕ) (answer : Option ℕ) → item_at result v ≡ Some answer → Fewest graph.now source v answer
@@ -2530,11 +2531,13 @@ A path with the fewest arcs, as the nodes it visits, both ends included. `None` 
         → (path : List (ℕ × ℕ)) × Shortest graph.now from path to × (nodes ≡ from ∷ stops path)
     }
     ensures none { result ≡ None → to < graph.now.size → Unreachable graph.now from to }
+    ensures outside { graph.now.size ≤ to → result ≡ None }
 
 pub fn reaches(graph: &Graph, from: usize, to: usize) -> bool
 Whether a path leads from `from` to `to`. A `to` that isn't a node can't be reached.
     ensures yes { result ≡ true → Reaches graph.now from to }
     ensures no { result ≡ false → to < graph.now.size → Unreachable graph.now from to }
+    ensures outside { graph.now.size ≤ to → result ≡ false }
 
 ## rattle_ds::dfs
 
@@ -2550,16 +2553,18 @@ Both take time proportional to the graph's nodes and arcs, and keep their own st
 can't overflow the program's. Weights play no part.
 
 pub fn postorder(graph: &Graph) -> Vec<usize>
-Every node once, each after the nodes that the search found from it. Proved: if an arc leads from `u` to a `v` that comes later in the order, then paths lead from `v` to `u` and to every node between them. So in a graph without cycles each arc leads to an earlier node.
+Every node once, in the order in which the search leaves them. Proved: every node is there once, and if an arc leads from `u` to a `v` that comes later in the order, then paths lead from `v` to `u` and to every node between them. So in a graph without cycles each arc leads to an earlier node.
     ensures order { IsPostorder graph.now result }
     ensures size { length result ≡ graph.now.size }
     ensures every { (v : ℕ) → v < graph.now.size → (k : ℕ) × (item_at result k ≡ Some v) }
 
 pub fn postorder_from(graph: &Graph, source: usize) -> Vec<usize>
-The nodes that a path from `source` leads to, each once, in the same kind of order; `source` is the last. There are none if `source` isn't a node.
+The nodes that a path from `source` leads to, each once, with the same proved order; `source` is the last. There are none if `source` isn't a node.
     ensures order { IsPostorder graph.now result }
     ensures sound { (k v : ℕ) → item_at result k ≡ Some v → Reaches graph.now source v }
     ensures every { (v : ℕ) → source < graph.now.size → Reaches graph.now source v → (k : ℕ) × (item_at result k ≡ Some v) }
+    ensures last { source < graph.now.size → item_at result (length result - 1) ≡ Some source }
+    ensures outside { graph.now.size ≤ source → result ≡ [] }
 
 ## rattle_ds::components
 
@@ -2672,6 +2677,7 @@ A path of least cost, as that cost and the nodes it visits, both ends included. 
         → (path : List (ℕ × ℕ)) × Lightest graph.now from path to × (cost_of path ≡ total) × (nodes ≡ from ∷ stops path)
     }
     ensures none { result ≡ None → to < graph.now.size → Costly (2 ^ 64) graph.now from to }
+    ensures outside { graph.now.size ≤ to → result ≡ None }
 
 ## rattle_ds::bellman_ford
 
@@ -2772,6 +2778,9 @@ Edges `(a, b, weight)` that join all the nodes `0..len` that `edges` joins, ligh
     ensures chosen {
         (k : ℕ) (e : ℕ × ℕ × ℕ) → item_at result k ≡ Some e
         → Real len e × ((j : ℕ) × (item_at edges.now j ≡ Some e))
+    }
+    ensures order {
+        (i j : ℕ) (d e : ℕ × ℕ × ℕ) → i < j → item_at result i ≡ Some d → item_at result j ≡ Some e → d.2 ≤ e.2
     }
     ensures forest { Forest len result }
     ensures spans { Spans len result edges.now }

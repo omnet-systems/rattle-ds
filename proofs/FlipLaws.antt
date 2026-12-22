@@ -1,11 +1,11 @@
 -- Turning every arc of a graph round.
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use Bool, List, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, same_or_not
-from Rattle.rattle_ds.crate.proofs.GraphLaws use leaves_ends, leaves_mine, tested
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, eqb, false, inl, inr, length, ltb, refl, true, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, same_or_not, take_at
+from Rattle.rattle_ds.crate.proofs.GraphLaws use leaves_ends, leaves_mine, leaving_inside, leaving_none, tested
 from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed
-from Rattle.rattle_ds.specs.Graph use Closed, Flipped, Flipping, Joins, Net, leaves, leaving
-from native.List use get_elem?
+from Rattle.rattle_ds.specs.Graph use Closed, Flipped, Flipping, Joins, Net, Turning, copies, is_arc, is_edge, leaves, leaving
+from native.List use get_elem?, take
 from std.Path use ap, subst, sym, ◌∙◌
 
 -- Every arc that leaves `u` comes from an edge of the list,
@@ -92,3 +92,119 @@ mod _ (net : Net) where
       node : (u i : ℕ) (arc : ℕ × ℕ) → get_elem? (net.row u) i ≡ Some arc → u < net.size
       node u i arc at = let cases : (u < net.size) ⊎ (net.size ≤ u) = omega in elim cases [
           inl lt ↦ lt | inr far ↦ absurd (let e = ap (λ r. get_elem? r i) (closed.outside u far) in grind_qf only (e, at)) ]
+
+-- ---- How often each arc is there
+
+copies_append : {A : Type 0} (test : A → Bool) (one other : List A) → copies test (one ++ other) ≡ copies test one + copies test other
+copies_append test [] other = omega
+copies_append test (x ∷ rest) other = elim (tested (test x)) [
+    inl so ↦ let e = copies_append test rest other in grind_qf only (so, e)
+  | inr un ↦ let e = copies_append test rest other in grind_qf only (un, e)
+  ]
+
+copies_none : {A : Type 0} (test : A → Bool) (list : List A) → ((k : ℕ) (x : A) → get_elem? list k ≡ Some x → test x ≡ false) → copies test list ≡ 0
+copies_none test [] none = refl
+copies_none test (x ∷ rest) none =
+  ap (λ b. cond b (suc (copies test rest)) (copies test rest)) (none 0 x refl) ∙ copies_none test rest (λ k y at. none (suc k) y at)
+
+-- Of the arcs of `v`, as many are `(u, w)` as edges are `(v, u, w)`.
+copies_leaving : (len v u w : ℕ) (edges : List (ℕ × ℕ × ℕ)) → u < len → v < len → copies (is_arc u w) (leaving len v edges) ≡ copies (is_edge v u w) edges
+copies_leaving len v u w [] _ _ = refl
+copies_leaving len v u w (e ∷ rest) one two = elim (tested (leaves len v e)) [
+    inl so ↦
+      let is = (leaves_ends len v e so).0 in
+      ap (λ b. copies (is_arc u w) (cond b ((e.1, e.2) ∷ leaving len v rest) (leaving len v rest))) so
+        ∙ ap (λ n. cond (is_arc u w (e.1, e.2)) (suc n) n) (copies_leaving len v u w rest one two)
+        ∙ ap (λ b. cond b (suc (copies (is_edge v u w) rest)) (copies (is_edge v u w) rest)) (let f : is_arc u w (e.1, e.2) ≡ is_edge v u w e = grind_qf only (is) in f)
+  | inr un ↦
+      ap (λ b. copies (is_arc u w) (cond b ((e.1, e.2) ∷ leaving len v rest) (leaving len v rest))) un ∙ copies_leaving len v u w rest one two
+        ∙ ap (λ b. cond b (suc (copies (is_edge v u w) rest)) (copies (is_edge v u w) rest)) (sym (other (is_edge v u w e) refl un))
+  ]
+  where
+    other : (b : Bool) → is_edge v u w e ≡ b → leaves len v e ≡ false → is_edge v u w e ≡ false
+    other false is _ = is
+    other true is un = absurd (let f : (e.0 ≡ v) × (e.1 ≡ u) = grind_qf only (is) in grind_qf only (f, un, one, two))
+
+mod _ (net : Net) where
+  -- What `Turning` says of the arc from `s` to `v`.
+  abbrev there_are : (v s w u upto : ℕ) → ℕ
+  there_are v s w u upto = cond (ltb s u) (copies (is_arc v w) (net.row s)) (cond (eqb s u) (copies (is_arc v w) (take upto (net.row u))) 0)
+
+  counted_below : (v s w u upto : ℕ) → s < u → there_are v s w u upto ≡ copies (is_arc v w) (net.row s)
+  counted_below v s w u upto lt = grind_qf only (lt)
+
+  counted_here : (v s w u upto : ℕ) → s ≡ u → there_are v s w u upto ≡ copies (is_arc v w) (take upto (net.row u))
+  counted_here v s w u upto is = grind_qf only (is)
+
+  counted_after : (v s w u upto : ℕ) → u < s → there_are v s w u upto ≡ 0
+  counted_after v s w u upto lt = grind_qf only (lt)
+
+  placed_as : (s u : ℕ) → (s < u) ⊎ ((s ≡ u) ⊎ (u < s))
+  placed_as s u = omega
+
+  pub turning_starts : Turning net [] 0 0
+  turning_starts v s w = elim (placed_as s 0) [
+      inl lt ↦ absurd (omega only (lt))
+    | inr rest ↦ elim rest [ inl is ↦ sym (counted_here v s w 0 0 is) | inr gt ↦ sym (counted_after v s w 0 0 gt) ]
+    ]
+
+  pub turning_next : (edges : List (ℕ × ℕ × ℕ)) (u upto to weight : ℕ) → Turning net edges u upto → get_elem? (net.row u) upto ≡ Some (to, weight)
+      → Turning net (edges ++ [ (to, u, weight) ]) u (upto + 1)
+  turning_next edges u upto to weight it at v s w =
+    let new = copies_append (is_edge v s w) edges [ (to, u, weight) ] in
+    elim (placed_as s u) [
+      inl lt ↦ let none = apart v s w (λ e. omega only (e, lt)) in
+        let e : copies (is_edge v s w) (edges ++ [ (to, u, weight) ]) ≡ copies (is_edge v s w) edges = omega only (new, none) in
+        e ∙ it v s w ∙ counted_below v s w u upto lt ∙ sym (counted_below v s w u (upto + 1) lt)
+    | inr rest ↦ elim rest [
+        inr gt ↦ let none = apart v s w (λ e. omega only (e, gt)) in
+          let e : copies (is_edge v s w) (edges ++ [ (to, u, weight) ]) ≡ copies (is_edge v s w) edges = omega only (new, none) in
+          e ∙ it v s w ∙ counted_after v s w u upto gt ∙ sym (counted_after v s w u (upto + 1) gt)
+      | inl is ↦
+          let old = it v s w ∙ counted_here v s w u upto is in
+          let taken = ap (copies (is_arc v w)) (ap (λ n. take n (net.row u)) (let e : upto + 1 ≡ suc upto = omega in e) ∙ take_at (net.row u) upto at)
+            ∙ copies_append (is_arc v w) (take upto (net.row u)) [ (to, weight) ] in
+          let one : copies (is_edge v s w) [ (to, u, weight) ] ≡ copies (is_arc v w) [ (to, weight) ] =
+            ap (λ b. cond b 1 0) (let f : is_edge v s w (to, u, weight) ≡ is_arc v w (to, weight) = grind_qf only (is) in f) in
+          let e : copies (is_edge v s w) (edges ++ [ (to, u, weight) ]) ≡ copies (is_arc v w) (take (upto + 1) (net.row u)) = omega only (new, old, taken, one) in
+          e ∙ sym (counted_here v s w u (upto + 1) is)
+      ]
+    ]
+    where
+      apart : (v s w : ℕ) → s ≢ u → copies (is_edge v s w) [ (to, u, weight) ] ≡ 0
+      apart v s w other = ap (λ b. cond b 1 0) (let f : is_edge v s w (to, u, weight) ≡ false = grind_qf only (other) in f)
+
+  taken_all : (l : List (ℕ × ℕ)) (n : ℕ) → length l ≤ n → take n l ≡ l
+  taken_all [] zero le = refl
+  taken_all [] (suc n) le = refl
+  taken_all (x ∷ rest) zero le = absurd (omega only (le))
+  taken_all (x ∷ rest) (suc n) le = ap (λ l. x ∷ l) (taken_all rest n (omega only (le)))
+
+  pub turning_turn : (edges : List (ℕ × ℕ × ℕ)) (u upto : ℕ) → Turning net edges u upto → length (net.row u) ≤ upto → Turning net edges (u + 1) 0
+  turning_turn edges u upto it all v s w = it v s w ∙ elim (placed_as s u) [
+      inl lt ↦ counted_below v s w u upto lt ∙ sym (counted_below v s w (u + 1) 0 (omega only (lt)))
+    | inr rest ↦ elim rest [
+        inl is ↦ counted_here v s w u upto is ∙ ap (copies (is_arc v w)) (taken_all (net.row u) upto all ∙ ap net.row (sym is)) ∙ sym (counted_below v s w (u + 1) 0 (omega only (is)))
+      | inr gt ↦ counted_after v s w u upto gt ∙ sym (elim (placed_as s (u + 1)) [
+            inl lt ↦ absurd (omega only (lt, gt))
+          | inr more ↦ elim more [ inl is ↦ counted_here v s w (u + 1) 0 is | inr far ↦ counted_after v s w (u + 1) 0 far ]
+          ])
+      ]
+    ]
+
+  pub counted : (edges : List (ℕ × ℕ × ℕ)) (back : Net) → Turning net edges net.size 0 → Closed net → ((u : ℕ) → back.row u ≡ leaving net.size u edges)
+      → (u v w : ℕ) → copies (is_arc v w) (net.row u) ≡ copies (is_arc u w) (back.row v)
+  counted edges back it closed rows u v w =
+    let cases : ((u < net.size) × (v < net.size)) ⊎ ((net.size ≤ u) ⊎ (net.size ≤ v)) = omega in elim cases [
+      inl both ↦ sym (ap (copies (is_arc u w)) (rows v) ∙ copies_leaving net.size v u w edges both.0 both.1 ∙ it v u w ∙ counted_below v u w net.size 0 both.0)
+    | inr out ↦ elim out [
+        inl far ↦ ap (copies (is_arc v w)) (closed.outside u far)
+          ∙ sym (copies_none (is_arc u w) (back.row v) (λ k arc at.
+              let small = leaving_inside net.size v edges k arc (ap (λ r. get_elem? r k) (sym (rows v)) ∙ at) in
+              let other : arc.0 ≢ u = (λ e. omega only (e, small, far)) in grind_qf only (other)))
+      | inr far ↦ copies_none (is_arc v w) (net.row u) (λ k arc at.
+            let small = closed.inside u k arc at in
+            let other : arc.0 ≢ v = (λ e. omega only (e, small, far)) in grind_qf only (other))
+          ∙ sym (ap (copies (is_arc u w)) (rows v ∙ leaving_none net.size v edges far))
+      ]
+    ]

@@ -13,7 +13,7 @@
 use std::vec::Vec;
 use core::marker::Model;
 
-ghost { from Rattle.rattle_ds.specs.Graph use Closed, Net, net, sum_to, Stored, leaving, Points, leaves, Filling, Flipped, Flipping };
+ghost { from Rattle.rattle_ds.specs.Graph use Closed, Net, net, sum_to, Stored, leaving, Points, leaves, Filling, Flipped, Flipping, Turning, copies, is_arc };
 ghost { from native.List use get_or, replicate };
 ghost { from native.List use get_elem? as item_at };
 
@@ -77,9 +77,12 @@ impl Graph {
         &[]
     }
 
-    /// The same graph with every arc turned round, in time proportional to the nodes and arcs.
+    /// The same graph with every arc turned round, in time proportional to the nodes and arcs. Proved: for each arc
+    /// from `u` to `v` there is one from `v` to `u` with its weight, and as many as there were if there are several.
+    /// The order of a node's arcs isn't part of the contract.
     pub fn reversed(&self) -> Graph
-        ensures { Flipped self.now result }
+        ensures flipped { Flipped self.now result }
+        ensures counts { (u v w : ℕ) → copies (is_arc v w) (self.now.row u) ≡ copies (is_arc u w) (result.row v) }
     {
         let len = self.len();
         let mut edges = Vec::with_capacity(self.arc_count());
@@ -92,8 +95,10 @@ impl Graph {
 
 /// Adds the arcs of `u` to `edges`, turned round.
 fn turn_row(graph: &Graph, u: usize, edges: &mut Vec<(usize, usize, u64)>)
-    requires { Flipping graph.now edges.old u 0 }
-    ensures { Flipping graph.now edges.new (u + 1) 0 }
+    requires real { Flipping graph.now edges.old u 0 }
+    requires counts { Turning graph.now edges.old u 0 }
+    ensures real { Flipping graph.now edges.new (u + 1) 0 }
+    ensures counts { Turning graph.now edges.new (u + 1) 0 }
 {
     let arcs = graph.arcs(u);
     let mut upto = 0;

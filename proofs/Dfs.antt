@@ -3,12 +3,13 @@ mod Dfs ⦃this_target : ThisTarget⦄ where
 
 use Rattle.rattle_ds.crate.needs as needs
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_set_same, is_nil, with_last
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_same, is_nil, with_last
 from Rattle.rattle_ds.crate.proofs.DijkstraLaws use none_done, undone_set
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed
 from Rattle.rattle_ds.crate.proofs.DfsLaws use
     done_more, reaches_arc, reaches_self, rooted_less, rooted_next, rooted_one, since_more, since_same, walk_along, walk_below, walk_covers, walk_enter, walk_leads, walk_leave, walk_left,
     walk_order, walk_size, walk_starts
-from Rattle.rattle_ds.specs.Dfs use IsPostorder, Rooted, Since, Walk
+from Rattle.rattle_ds.specs.Dfs use Began, IsPostorder, Rooted, Since, Walk
 from Rattle.rattle_ds.specs.Dijkstra use Done
 from Rattle.rattle_ds.specs.Graph use Joins, Net, Reaches
 from native.List use get_elem?, length-append, replicate, set, take
@@ -24,6 +25,21 @@ pub dfs-first_unseen-returns-clause-here {𝓁} : needs.dfs-first_unseen-returns
 dfs-first_unseen-returns-clause-here known arc at = absurd (omega (at_bound known.args.arcs.now known.loop-at.at at, known.loop-at-test.is, known.len.ensures.value))
 
 -- ---- explore
+
+began_push : (root : ℕ) (stack : List (ℕ × ℕ)) (node next upto : ℕ) → Began root stack node → Began root (stack ++ [ (node, upto) ]) next
+began_push root stack node next upto it = inr (elim it [
+    inl low ↦ (upto, ap (get_elem? (stack ++ [ (node, upto) ])) (sym low.0) ∙ at_end stack (node, upto) ∙ ap (λ n. Some (n, upto)) low.1)
+  | inr up ↦ (up.0, at_front stack [ (node, upto) ] 0 (at_bound stack 0 up.1) ∙ up.1)
+  ])
+
+began_pop : (root : ℕ) (rest : List (ℕ × ℕ)) (before from node : ℕ) → Began root (rest ++ [ (before, from) ]) node → Began root rest before
+began_pop root rest before from node it = elim it [
+    inl low ↦ absurd (omega only (low.0, length-append rest [ (before, from) ]))
+  | inr up ↦ elim (at_pushed rest (before, from) 0 (root, up.0) up.1) [
+      inl old ↦ inr (up.0, old.1)
+    | inr new ↦ inl (sym new.0, sym (ap (λ (x : ℕ × ℕ). x.0) new.1))
+    ]
+  ]
 
 passed : (seen : List Bool) (arc a : ℕ × ℕ) (i place : ℕ) → arc.0 < length seen → i ≤ place → (i < place → Done seen a.0) → (i ≡ place → a ≡ arc)
     → Done (set seen arc.0 true) a.0
@@ -41,13 +57,14 @@ dfs-explore-loop-stack-init known =
       (walk_enter net seen known.args.order.old [] root known.requires.walk blank (λ k a u at. absurd (grind_qf only (at)))),
     since_more net root seen seen root (since_same net root seen) small (reaches_self net root),
     at_set_same seen root true small,
-    subst (λ s. Rooted net root (s ++ [ (root, 0) ])) (sym known.new-stack.ensures.value) (rooted_one net root 0))
+    subst (λ s. Rooted net root (s ++ [ (root, 0) ])) (sym known.new-stack.ensures.value) (rooted_one net root 0),
+    inl (ap length known.new-stack.ensures.value, refl))
 
 pub dfs-explore-loop-stack-preserved {𝓁} : needs.dfs-explore-loop-stack-preserved-goal {𝓁}
 dfs-explore-loop-stack-preserved known =
   let net = known.args.graph.now in let seen = known.loop-stack.seen in let order = known.loop-stack.order in
   let node = known.loop-stack.node in let upto = known.loop-stack.upto in let stack = known.loop-stack.stack in
-  let (walk, since, seen_root, rooted) = known.loop-stack.invariant in
+  let (walk, since, seen_root, rooted, began) = known.loop-stack.invariant in
   let place = known.first_unseen-at.result in let arc = known.element-arcs.value in let row = known.arcs-arcs.ensures.value in
   let at = ap (λ r. get_elem? r place) (sym row) ∙ known.element-arcs.is in
   let blank = known.first_unseen-at.ensures.here arc known.element-arcs.is in
@@ -63,7 +80,8 @@ dfs-explore-loop-stack-preserved known =
       (reaches_arc net known.args.root node arc.0 arc.1 (rooted (length stack) node upto (at_end stack (node, upto))) (place, at)),
     done_more seen arc.0 known.args.root small seen_root,
     subst (λ s. Rooted net known.args.root (s ++ [ (arc.0, 0) ])) (sym known.push.ensures.value)
-      (rooted_next net known.args.root stack node upto (place + 1) arc.0 arc.1 rooted (place, at)))
+      (rooted_next net known.args.root stack node upto (place + 1) arc.0 arc.1 rooted (place, at)),
+    subst (λ s. Began known.args.root s arc.0) (sym known.push.ensures.value) (began_push known.args.root stack node arc.0 (place + 1) began))
 
 pub dfs-explore-loop-stack-smaller {𝓁} : needs.dfs-explore-loop-stack-smaller-goal {𝓁}
 dfs-explore-loop-stack-smaller known =
@@ -99,13 +117,26 @@ dfs-explore-returns-in-None-clause-walk known =
 pub dfs-explore-loop-stack-preserved-2 {𝓁} : needs.dfs-explore-loop-stack-preserved-2-goal {𝓁}
 dfs-explore-loop-stack-preserved-2 known =
   let net = known.args.graph.now in let seen = known.loop-stack.seen in let row = known.arcs-arcs.ensures.value in
-  let (walk, since, seen_root, rooted) = known.loop-stack.invariant in let node = known.loop-stack.node in let stack = known.loop-stack.stack in
+  let (walk, since, seen_root, rooted, began) = known.loop-stack.invariant in let node = known.loop-stack.node in let stack = known.loop-stack.stack in
   let done = left_last net seen known.loop-stack.order stack node known.loop-stack.upto known.first_unseen-at.result walk
     (omega (known.if-at-len.is, known.len-2.ensures.value, ap length row))
     (λ k arc ge lt at. known.first_unseen-at.ensures.passed k arc ge lt (ap (λ r. get_elem? r k) row ∙ at)) in
   let whole = popped stack known.borrow-pop.new known.in-Some.field-0 known.pop.ensures.rest (sym known.pop.ensures.last ∙ known.in-Some.is) in
   (subst (Walk net seen known.borrow-push-2.new) whole (subst (λ o. Walk net seen o stack) (sym known.push-2.ensures.value) done),
-    since, seen_root, subst (Rooted net known.args.root) whole (rooted_less net known.args.root stack (node, known.loop-stack.upto) rooted))
+    since, seen_root, subst (Rooted net known.args.root) whole (rooted_less net known.args.root stack (node, known.loop-stack.upto) rooted),
+    began_pop known.args.root known.borrow-pop.new known.in-Some.field-0.0 known.in-Some.field-0.1 node (subst (λ s. Began known.args.root s node) whole began))
+
+pub dfs-explore-returns-then-seen-clause-last {𝓁} : needs.dfs-explore-returns-then-seen-clause-last-goal {𝓁}
+dfs-explore-returns-then-seen-clause-last known blank = absurd (blank (known.element-seen.is ∙ ap Some known.if-seen.is))
+
+pub dfs-explore-returns-in-None-clause-last {𝓁} : needs.dfs-explore-returns-in-None-clause-last-goal {𝓁}
+dfs-explore-returns-in-None-clause-last known _ =
+  let empty = is_nil known.loop-stack.stack (known.pop.ensures.some known.in-None.is) in
+  let is : known.loop-stack.node ≡ known.args.root = elim known.loop-stack.invariant.4 [
+      inl low ↦ low.1
+    | inr up ↦ absurd (let e = ap (λ s. get_elem? s 0) empty in grind_qf only (e, up.1))
+    ] in
+  (known.loop-stack.order, known.end-order ∙ known.push-2.ensures.value ∙ ap (λ n. known.loop-stack.order ++ [ n ]) is)
 
 -- ---- postorder
 
@@ -146,3 +177,11 @@ dfs-postorder_from-returns-clause-every known v small there =
   let (path, leads) = there in let net = known.args.graph.now in
   walk_left net known.borrow.new known.borrow-explore.new known.explore.ensures.walk v
     (walk_covers net known.borrow.new known.borrow-explore.new known.explore.ensures.walk known.args.source path v known.explore.ensures.root leads)
+
+pub dfs-postorder_from-returns-clause-last {𝓁} : needs.dfs-postorder_from-returns-clause-last-goal {𝓁}
+dfs-postorder_from-returns-clause-last known _ =
+  let source = known.args.source in
+  let (rest, is) = known.explore.ensures.last (λ old.
+    none_done known.len-size.result source (subst (λ s. Done s source) (known.as_mut_slice.ensures.before ∙ known.unseen-seen.ensures.value) old)) in
+  ap (λ l. get_elem? l (length l - 1)) is
+    ∙ ap (get_elem? (rest ++ [ source ])) (let e : length (rest ++ [ source ]) - 1 ≡ length rest = omega only (length-append rest [ source ]) in e) ∙ at_end rest source
