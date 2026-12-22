@@ -34,6 +34,7 @@ mod quick_sort;
 mod ring_buffer;
 mod search;
 mod segment_tree;
+mod select;
 mod sieve;
 mod slab;
 mod spanning_tree;
@@ -78,6 +79,7 @@ fn main() {
     support::run("ring_buffer", &only, ring_buffer::test);
     support::run("search", &only, search::test);
     support::run("segment_tree", &only, segment_tree::test);
+    support::run("select", &only, select::test);
     support::run("sieve", &only, sieve::test);
     support::run("slab", &only, slab::test);
     support::run("spanning_tree", &only, spanning_tree::test);

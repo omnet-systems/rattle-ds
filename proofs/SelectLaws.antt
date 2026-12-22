@@ -1,0 +1,71 @@
+-- Selecting within a part of a split.
+from RattleGenerated.Prelude use List, length, Option, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌-◌, ◌+◌, ◌⊎◌, inl, inr, take, drop, ◌++◌, [], ◌∷◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_itself, at_most_trans
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_take
+from Rattle.core.specs.Traits.Cmp use Greater, IsAtMost, IsSorted, IsTotalOrder, Ordering, Perm
+from Rattle.rattle_ds.crate.proofs.HeapSortLaws use elsewhere, in_take, rest_stays
+from Rattle.rattle_ds.crate.proofs.QuickSortLaws use back_moved, front_moved, in_drop
+from Rattle.rattle_ds.specs.QuickSort use IsSplit
+from Rattle.rattle_ds.specs.Select use HasLeast, IsSelected
+from native.List use get_elem?, length-take_of_le, lengths, Perm-length-eq, take-append-drop
+use std.List.Perm
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
+  -- The place is among the lesser ones.
+  pub select_low : (list front : List A) (low high k : ℕ) → low < high → high ≤ length list → k < low → IsSplit cmp low high high list
+      → Perm front (take low list) → IsSelected cmp k front → IsSelected cmp k (front ++ drop low list)
+  select_low list front low high k some inside below s moved selected i j x y before after at_x at_y =
+    let count : length front ≡ low = Perm-length-eq moved ∙ length-take_of_le low list omega in
+    let x_at = sym (at_front front (drop low list) i omega) ∙ at_x in
+    let most : IsAtMost cmp x s.pivot = elsewhere front (take low list) i x {Q = λ x. cmp x s.pivot ≡ Greater} moved x_at
+        (λ m at. let t = in_take list low m at in s.at_most m x (omega (t.0, some)) t.1) in
+    let split : (j < low) ⊎ (low ≤ j) = omega in elim split [
+      inl l ↦ selected i j x y before after x_at (sym (at_front front (drop low list) j omega) ∙ at_y)
+    | inr h ↦
+        let y_at = sym (rest_stays front list low j count omega h) ∙ at_y in
+        let where_j : (j < high) ⊎ (high ≤ j) = omega in
+        at_most_trans order x s.pivot y most (s.at_least j y h where_j y_at)
+    ]
+
+  -- It is among the greater ones.
+  pub select_high : (list back : List A) (low high k : ℕ) → low < high → high ≤ length list → high ≤ k → IsSplit cmp low high high list
+      → Perm back (drop high list) → IsSelected cmp (k - high) back → IsSelected cmp k (take high list ++ back)
+  select_high list back low high k some inside past s moved selected i j x y before after at_x at_y =
+    let count : length (take high list) ≡ high = length-take_of_le high list inside in
+    let y_at = sym (at_back (take high list) back j (j - high) (omega (count, past, after))) ∙ at_y in
+    let least : IsAtMost cmp s.pivot y = elsewhere back (drop high list) (j - high) y {Q = λ y. cmp s.pivot y ≡ Greater} moved y_at
+        (λ m at. s.at_least (high + m) y (omega some) (inr omega) (in_drop list high m inside at)) in
+    let split : (i < high) ⊎ (high ≤ i) = omega in elim split [
+      inl l ↦ let t = in_take list high i (sym (at_front (take high list) back i (omega (count, l))) ∙ at_x) in
+        at_most_trans order x s.pivot y (s.at_most i x l t.1) least
+    | inr h ↦ selected (i - high) (j - high) x y (omega (before, h)) (omega (after, past))
+        (sym (at_back (take high list) back i (i - high) (omega (count, h))) ∙ at_x) y_at
+    ]
+
+  pub nothing_selected : (list : List A) (k : ℕ) → length list ≤ k → IsSelected cmp k list
+  nothing_selected list k outside i j x y _ after _ at_y = let b = at_bound list j at_y in absurd (omega (b, after, outside))
+
+  pub whole_list : (items list : List A) (k : ℕ) → length items ≤ k → Perm list items → HasLeast cmp k items list
+  whole_list items list k few moved = record {
+    others = [];
+    all = subst (λ l. Perm l items) (sym (append_nil list)) moved;
+    count = inr (let c = Perm-length-eq moved in omega (c, few), refl);
+    below = λ i j x y _ at. let b = at_bound [] j at in absurd (omega b);
+  }
+    where
+      append_nil : (l : List A) → l ++ [] ≡ l
+      append_nil [] = refl
+      append_nil (x ∷ l) = λ i. x ∷ append_nil l i
+
+  pub first_ones : (items all list : List A) (k : ℕ) → k < length items → Perm all items → IsSelected cmp k all → Perm list (take k all)
+      → HasLeast cmp k items list
+  first_ones items all list k inside moved selected ordered =
+    let count : length all ≡ length items = Perm-length-eq moved in record {
+      others = drop k all;
+      all = Perm.trans (front_moved all list k ordered) moved;
+      count = inl (Perm-length-eq ordered ∙ length-take_of_le k all (omega (count, inside)));
+      below = λ i j x y at_x at_y. elsewhere list (take k all) i x {Q = λ x. cmp x y ≡ Greater} ordered at_x
+        (λ m at. let t = in_take all k m at in
+          selected m (k + j) x y (omega (t.0)) omega t.1 (in_drop all k j (omega (count, inside)) at_y));
+    }

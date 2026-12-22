@@ -1,0 +1,78 @@
+//! The k-th least element, and the k least, without sorting everything.
+//!
+//! `select` takes O(n) steps on average and O(n log n) at worst, and `least` also sorts the `k` that it gives.
+//! For the median, select `items.len() / 2`.
+//!
+//! ```
+//! let mut items = vec![5u32, 1, 4, 2];
+//! select(&mut items, 1);         // true, and now items[1] is 2
+//! least(&[5, 1, 4, 2], 2);       // [1, 2]
+//! ```
+
+use core::cmp::Ord;
+use core::marker::Copy;
+use std::vec::Vec;
+
+use crate::heap_sort::heap_sort;
+use crate::insertion_sort::insertion_sort;
+use crate::merge_sort::copy;
+use crate::quick_sort::{depth, quick_sort, split};
+
+ghost { from Rattle.rattle_ds.specs.Select use HasLeast, IsSelected };
+
+/// Moves the element that would be at `k` if `items` were sorted there. What is before it is no greater, and
+/// what is after it is no less. It gives `false`, and changes nothing, if `k` isn't below the length.
+pub fn select<T: Ord>(items: &mut [T], k: usize) -> bool
+    ensures inside { result ≡ ltb k (length items.old) }
+    ensures permutes { specs.Perm items.new items.old }
+    ensures selects { IsSelected T-Ord.cmp k items.new }
+    ensures outside { result ≡ false → items.new ≡ items.old }
+{
+    if k >= items.len() {
+        return false;
+    }
+    let levels = depth(items.len());
+    seek(items, k, levels);
+    true
+}
+
+/// The `k` least elements in order, or all of them if there are fewer.
+pub fn least<T: Ord + Copy>(items: &[T], k: usize) -> Vec<T>
+    ensures sorted { specs.IsSorted T-Ord.cmp result }
+    ensures least { HasLeast T-Ord.cmp k items.now result }
+{
+    let mut all = copy(items);
+    if k >= items.len() {
+        quick_sort(all.as_mut_slice());
+        return all;
+    }
+    let levels = depth(items.len());
+    seek(all.as_mut_slice(), k, levels);
+    all.truncate(k);
+    quick_sort(all.as_mut_slice());
+    all
+}
+
+fn seek<T: Ord>(items: &mut [T], k: usize, levels: usize)
+    requires { k < length items.old }
+    ensures permutes { specs.Perm items.new items.old }
+    ensures selects { IsSelected T-Ord.cmp k items.new }
+{
+    if items.len() <= 16 {
+        insertion_sort(items);
+        return;
+    }
+    if levels == 0 {
+        heap_sort(items);
+        return;
+    }
+    let (low, high) = split(items);
+    if k < low {
+        seek(&mut items[..low], k, levels - 1);
+        return;
+    }
+    if k < high {
+        return;
+    }
+    seek(&mut items[high..], k - high, levels - 1);
+}
