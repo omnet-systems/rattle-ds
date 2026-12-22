@@ -56,6 +56,7 @@ mod slab;
 mod spanning_tree;
 mod sparse_set;
 mod sparse_table;
+mod strong_components;
 mod suffix_array;
 mod topological_sort;
 mod union_find;
@@ -119,6 +120,7 @@ fn main() {
     support::run("spanning_tree", &only, spanning_tree::test);
     support::run("sparse_set", &only, sparse_set::test);
     support::run("sparse_table", &only, sparse_table::test);
+    support::run("strong_components", &only, strong_components::test);
     support::run("suffix_array", &only, suffix_array::test);
     support::run("topological_sort", &only, topological_sort::test);
     support::run("union_find", &only, union_find::test);

@@ -1,0 +1,53 @@
+-- What holds while the strongly connected parts of a graph get their numbers. The number of nodes stands for none.
+from RattleGenerated.Prelude use List, Some, [], cond, eqb, length, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Prim.Native.Nat use suc
+from Rattle.rattle_ds.specs.Graph use Joins, Net, Reaches
+from native.List use get_elem?
+
+-- A path whose nodes after the first have no name.
+abbrev pub Opens : Net → List ℕ → (from : ℕ) → List (ℕ × ℕ) → (to : ℕ) → Type 0
+Opens _ _ from [] to = from ≡ to
+Opens net names from (arc ∷ rest) to = Joins net from arc.0 arc.1 × (get_elem? names arc.0 ≡ Some net.size) × Opens net names arc.0 rest to
+
+-- How many of the names are `none`.
+abbrev pub vacant : (none : ℕ) → List ℕ → ℕ
+vacant none [] = 0
+vacant none (x ∷ rest) = cond (eqb x none) (suc (vacant none rest)) (vacant none rest)
+
+-- What was reached from `root` has the name.
+pub record Gathered (net : Net) (first names : List ℕ) (name root : ℕ) : Type 0 where
+  pub long : length names ≡ net.size
+  pub kept : (v a : ℕ) → get_elem? first v ≡ Some a → a ≢ net.size → get_elem? names v ≡ Some a
+  pub fresh : (v a : ℕ) → get_elem? names v ≡ Some a → (get_elem? first v ≡ Some a)
+      ⊎ ((a ≡ name) × (get_elem? first v ≡ Some net.size) × ((path : List (ℕ × ℕ)) × Opens net first root path v))
+  pub root_named : get_elem? names root ≡ Some name
+  pub closed : (u v w : ℕ) → get_elem? first u ≡ Some net.size → get_elem? names u ≡ Some name → Joins net u v w
+      → get_elem? names v ≢ Some net.size
+
+-- ... while the nodes of `queue` before `head` are done, and the first `upto` arcs of the one there.
+pub record Gathering (net : Net) (first names queue : List ℕ) (name root head upto : ℕ) : Type 0 where
+  pub long : length names ≡ net.size
+  pub full : vacant net.size names + length queue ≡ vacant net.size first
+  pub kept : (v a : ℕ) → get_elem? first v ≡ Some a → a ≢ net.size → get_elem? names v ≡ Some a
+  pub fresh : (v a : ℕ) → get_elem? names v ≡ Some a → (get_elem? first v ≡ Some a)
+      ⊎ ((a ≡ name) × (get_elem? first v ≡ Some net.size) × ((path : List (ℕ × ℕ)) × Opens net first root path v))
+  pub root_named : get_elem? names root ≡ Some name
+  pub queued : (k v : ℕ) → get_elem? queue k ≡ Some v → (get_elem? first v ≡ Some net.size) × ((path : List (ℕ × ℕ)) × Opens net first root path v)
+  pub found : (v : ℕ) → get_elem? first v ≡ Some net.size → get_elem? names v ≡ Some name → (k : ℕ) × (get_elem? queue k ≡ Some v)
+  pub done : (k v i : ℕ) (arc : ℕ × ℕ) → k < head → get_elem? queue k ≡ Some v → get_elem? (net.row v) i ≡ Some arc
+      → get_elem? names arc.0 ≢ Some net.size
+  pub part : (v i : ℕ) (arc : ℕ × ℕ) → get_elem? queue head ≡ Some v → i < upto → get_elem? (net.row v) i ≡ Some arc
+      → get_elem? names arc.0 ≢ Some net.size
+
+-- The nodes of `order` from `left` on have their parts' numbers, all below `count`.
+pub record Parting (net : Net) (order names : List ℕ) (count left : ℕ) : Type 0 where
+  pub long : length names ≡ net.size
+  pub least : count + left ≤ net.size
+  pub begun : left ≤ length order
+  pub small : (v a : ℕ) → get_elem? names v ≡ Some a → (a ≡ net.size) ⊎ (a < count)
+  pub late : (k v : ℕ) → left ≤ k → get_elem? order k ≡ Some v → get_elem? names v ≢ Some net.size
+  pub same : (u v a : ℕ) → a ≢ net.size → get_elem? names u ≡ Some a → get_elem? names v ≡ Some a → Reaches net u v
+  pub all : (u v a : ℕ) → a ≢ net.size → get_elem? names u ≡ Some a → Reaches net u v → Reaches net v u → get_elem? names v ≡ Some a
+  pub ahead : (u v w b : ℕ) → Joins net u v w → get_elem? names v ≡ Some b → b ≢ net.size
+      → (a : ℕ) × (get_elem? names u ≡ Some a) × (a ≢ net.size) × (a ≤ b)
+  pub used : (c : ℕ) → c < count → (v : ℕ) × (get_elem? names v ≡ Some c)

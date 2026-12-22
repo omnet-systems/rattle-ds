@@ -1,0 +1,96 @@
+//! The strongly connected parts of a graph: the largest groups of nodes that all lead to each other.
+//!
+//! ```text
+//! let graph = Graph::from_edges(4, &[(0, 1, 1), (1, 0, 1), (1, 2, 1), (2, 3, 1)]);
+//! strong_components(&graph)      // [0, 0, 1, 2]
+//! ```
+//!
+//! It takes time proportional to the graph's nodes and arcs. The parts are numbered in the order in which arcs lead,
+//! so they can be handled one by one as the nodes of a graph without cycles.
+
+use crate::dfs::postorder;
+use crate::graph::Graph;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Graph use Joins, Reaches };
+ghost { from Rattle.rattle_ds.specs.StrongComponents use Gathered, Gathering };
+ghost { from native.List use get_elem? as item_at, replicate };
+
+/// The number of each node's part. Proved: two nodes get the same number exactly if a path leads from each to the
+/// other; an arc never leads to a part with a lesser number; and no number is left out.
+pub fn strong_components(graph: &Graph) -> Vec<usize>
+    ensures size { length result ≡ graph.now.size }
+    ensures same {
+        (u v a b : ℕ) → item_at result u ≡ Some a → item_at result v ≡ Some b
+        → (a ≡ b → Reaches graph.now u v × Reaches graph.now v u) × (Reaches graph.now u v → Reaches graph.now v u → a ≡ b)
+    }
+    ensures forward { (u v w a b : ℕ) → Joins graph.now u v w → item_at result u ≡ Some a → item_at result v ≡ Some b → a ≤ b }
+    ensures dense { (u a b : ℕ) → item_at result u ≡ Some a → b ≤ a → (v : ℕ) × (item_at result v ≡ Some b) }
+{
+    let size = graph.len();
+    let order = postorder(graph);
+    let back = graph.reversed();
+    let mut names = filled(size, size);
+    let mut count = 0;
+    let mut left = order.len();
+    while left > 0 {
+        left -= 1;
+        let root = order[left];
+        if names[root] != size {
+            continue;
+        }
+        gather(&back, root, count, names.as_mut_slice());
+        count += 1;
+    }
+    names
+}
+
+/// `count` times `value`.
+fn filled(count: usize, value: usize) -> Vec<usize>
+    ensures { result ≡ replicate count value }
+{
+    vec![value; count]
+}
+
+/// Gives the name to all that can be reached from `root` through nodes without one. The number of nodes stands for none.
+fn gather(graph: &Graph, root: usize, name: usize, names: &mut [usize])
+    requires long { length names.old ≡ graph.now.size }
+    requires root { item_at names.old root ≡ Some graph.now.size }
+    requires name { name < graph.now.size }
+    ensures { Gathered graph.now names.old names.new name root }
+{
+    let _ = graph.len();
+    names[root] = name;
+    let mut queue = Vec::new();
+    queue.push(root);
+    let mut head = 0;
+    while head < queue.len() {
+        let node = queue[head];
+        pull(graph, node, head, name, names, &mut queue);
+        head += 1;
+    }
+}
+
+/// Gives the name to the nodes one arc away from the one at `head`, and puts them in the queue.
+fn pull(graph: &Graph, node: usize, head: usize, name: usize, names: &mut [usize], queue: &mut Vec<usize>)
+    requires long { length names.old ≡ graph.now.size }
+    requires node { item_at queue.old head ≡ Some node }
+    requires name { name < graph.now.size }
+    ensures {
+        (first : List ℕ) (root : ℕ) → Gathering graph.now first names.old queue.old name root head 0
+        → Gathering graph.now first names.new queue.new name root (head + 1) 0
+    }
+{
+    let size = graph.len();
+    let arcs = graph.arcs(node);
+    let mut upto = 0;
+    while upto < arcs.len() {
+        let next = arcs[upto].0;
+        upto += 1;
+        if names[next] != size {
+            continue;
+        }
+        names[next] = name;
+        queue.push(next);
+    }
+}

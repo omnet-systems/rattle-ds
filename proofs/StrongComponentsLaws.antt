@@ -1,0 +1,303 @@
+-- Numbering the strongly connected parts of a graph.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, eqb, false, true, inl, inr, length, refl, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, has_some, same_or_not
+from Rattle.rattle_ds.crate.proofs.DfsLaws use reaches_arc, reaches_on, reaches_self
+from Rattle.rattle_ds.crate.proofs.GraphPaths use at_copies
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed
+from Rattle.rattle_ds.specs.Dfs use IsPostorder
+from Rattle.rattle_ds.specs.Graph use Closed, Flipped, Joins, Leads, Net, Reaches
+from Rattle.rattle_ds.specs.StrongComponents use Gathered, Gathering, Opens, Parting, vacant
+from native.List use get_elem?, length-append, length-replicate, length-set, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+vacant_set : (none : ℕ) (l : List ℕ) (v c : ℕ) → get_elem? l v ≡ Some none → c ≢ none → suc (vacant none (set l v c)) ≡ vacant none l
+vacant_set none [] v c at un = absurd (grind_qf only (at))
+vacant_set none (x ∷ rest) zero c at un = let is : x ≡ none = grind_qf only (at) in grind
+vacant_set none (x ∷ rest) (suc v) c at un = go (eqb x none) (vacant_set none rest v c at un)
+  where
+    go : (b : Bool) → suc (vacant none (set rest v c)) ≡ vacant none rest
+        → suc (cond b (suc (vacant none (set rest v c))) (vacant none (set rest v c))) ≡ cond b (suc (vacant none rest)) (vacant none rest)
+    go true deeper = ap suc deeper
+    go false deeper = deeper
+
+opened : (net : Net) (names : List ℕ) (a : ℕ) (p : List (ℕ × ℕ)) (b c w : ℕ) → Opens net names a p b → Joins net b c w
+    → get_elem? names c ≡ Some net.size → Opens net names a (p ++ [ (c, w) ]) c
+opened net names a [] b c w is arc blank = (subst (λ x. Joins net x c w) (sym is) arc, blank, refl)
+opened net names a (x ∷ rest) b c w (one, two, more) arc blank = (one, two, opened net names x.0 rest b c w more arc blank)
+
+-- ---- Gathering one part
+
+mod _ (net : Net) (first : List ℕ) (name root : ℕ) (small : name < net.size) where
+  named : name ≢ net.size
+  named is = omega only (is, small)
+
+  pub gathering_starts : length first ≡ net.size → get_elem? first root ≡ Some net.size
+      → Gathering net first (set first root name) [ root ] name root 0 0
+  gathering_starts long blank = record {
+    long = length-set first root name ∙ long;
+    full = omega (vacant_set net.size first root name blank named);
+    kept = λ v a at un. at_set_other first root v name (λ is. un (let c = ap (get_elem? first) is in grind_qf only (c, at, blank))) ∙ at;
+    fresh = λ v a at. elim (same_or_not v root) [
+        inr other ↦ inl (sym (at_set_other first root v name other) ∙ at)
+      | inl is ↦ inr ((let c = ap (get_elem? (set first root name)) is in grind_qf only (c, at, itself)), ap (get_elem? first) is ∙ blank, ([], sym is))
+      ];
+    root_named = itself;
+    queued = λ k v at. elim (at_pushed [] root k v at) [
+        inl old ↦ absurd (grind_qf only (old.1))
+      | inr new ↦ (ap (get_elem? first) new.1 ∙ blank, ([], sym new.1))
+      ];
+    found = λ v un at. elim (same_or_not v root) [
+        inl is ↦ (0, ap Some (sym is))
+      | inr other ↦ absurd (named (let c = sym (at_set_other first root v name other) ∙ at in grind_qf only (c, un)))
+      ];
+    done = λ k v i arc lt. absurd (omega only (lt)); part = λ v i arc at lt. absurd (omega only (lt));
+  }
+    where
+      itself : get_elem? (set first root name) root ≡ Some name
+      itself = at_set_same first root name (at_bound first root blank)
+
+  mod _ (names queue : List ℕ) (head upto node : ℕ) (it : Gathering net first names queue name root head upto) (here : get_elem? queue head ≡ Some node) where
+    same_node : (v : ℕ) → get_elem? queue head ≡ Some v → v ≡ node
+    same_node v at = grind_qf only (at, here)
+
+    pub gathering_skip : (arc : ℕ × ℕ) → get_elem? (net.row node) upto ≡ Some arc → get_elem? names arc.0 ≢ Some net.size
+        → Gathering net first names queue name root head (upto + 1)
+    gathering_skip arc at un = record {
+      long = it.long; full = it.full; kept = it.kept; fresh = it.fresh; root_named = it.root_named; queued = it.queued; found = it.found; done = it.done;
+      part = λ v i a v_at lt there. elim (same_or_not i upto) [
+          inr other ↦ it.part v i a v_at (omega only (lt, other)) there
+        | inl is ↦ let c = ap (λ v. get_elem? (net.row v) i) (same_node v v_at) in let d = ap (get_elem? (net.row node)) is in
+            let e : a ≡ arc = grind_qf only (c, d, there, at) in subst (λ a. get_elem? names a.0 ≢ Some net.size) (sym e) un
+        ];
+    }
+
+    pub gathering_take : (arc : ℕ × ℕ) → get_elem? (net.row node) upto ≡ Some arc → get_elem? names arc.0 ≡ Some net.size
+        → Gathering net first (set names arc.0 name) (queue ++ [ arc.0 ]) name root head (upto + 1)
+    gathering_take arc at blank = record {
+      long = length-set names t name ∙ it.long;
+      full = omega (it.full, vacant_set net.size names t name blank named, length-append queue [ t ]);
+      kept = λ v a was un. changes v a (it.kept v a was un) un;
+      fresh = λ v a now. elim (same_or_not v t) [
+          inr other ↦ it.fresh v a (sym (at_set_other names t v name other) ∙ now)
+        | inl is ↦ let (un, way) = subst (λ v. (get_elem? first v ≡ Some net.size) × ((path : List (ℕ × ℕ)) × Opens net first root path v)) (sym is) reached in
+            inr ((let c = ap (get_elem? (set names t name)) is in grind_qf only (c, now, itself)), un, way)
+        ];
+      root_named = changes root name it.root_named named;
+      queued = λ k v v_at. elim (at_pushed queue t k v v_at) [
+          inl old ↦ it.queued k v old.1
+        | inr new ↦ subst (λ v. (get_elem? first v ≡ Some net.size) × ((path : List (ℕ × ℕ)) × Opens net first root path v)) (sym new.1) reached
+        ];
+      found = λ v un now. elim (same_or_not v t) [
+          inl is ↦ (length queue, at_end queue t ∙ ap Some (sym is))
+        | inr other ↦ let (k, found) = it.found v un (sym (at_set_other names t v name other) ∙ now) in
+            (k, at_front queue [ t ] k (at_bound queue k found) ∙ found)
+        ];
+      done = λ k v i a lt v_at there. filled a.0 (it.done k v i a lt (older k v (omega only (lt, at_bound queue head here)) v_at) there);
+      part = λ v i a v_at lt there. let v_was = older head v (at_bound queue head here) v_at in elim (same_or_not i upto) [
+          inr other ↦ filled a.0 (it.part v i a v_was (omega only (lt, other)) there)
+        | inl is ↦ let c = ap (λ v. get_elem? (net.row v) i) (same_node v v_was) in let d = ap (get_elem? (net.row node)) is in
+            let e : a ≡ arc = grind_qf only (c, d, there, at) in
+            λ now. named (let f = ap (λ a. get_elem? (set names t name) a.0) e in grind_qf only (f, now, itself))
+        ];
+    }
+      where
+        t : ℕ
+        t = arc.0
+        itself : get_elem? (set names arc.0 name) arc.0 ≡ Some name
+        itself = at_set_same names arc.0 name (at_bound names arc.0 blank)
+        changes : (v a : ℕ) → get_elem? names v ≡ Some a → a ≢ net.size → get_elem? (set names arc.0 name) v ≡ Some a
+        changes v a was un = at_set_other names arc.0 v name (λ is. un (let c = ap (get_elem? names) is in grind_qf only (c, was, blank))) ∙ was
+        filled : (v : ℕ) → get_elem? names v ≢ Some net.size → get_elem? (set names arc.0 name) v ≢ Some net.size
+        filled v un now = elim (same_or_not v arc.0) [
+            inl is ↦ un (ap (get_elem? names) is ∙ blank)
+          | inr other ↦ un (sym (at_set_other names arc.0 v name other) ∙ now)
+          ]
+        older : (k v : ℕ) → k < length queue → get_elem? (queue ++ [ arc.0 ]) k ≡ Some v → get_elem? queue k ≡ Some v
+        older k v lt now = sym (at_front queue [ arc.0 ] k lt) ∙ now
+        blank_first : get_elem? first arc.0 ≡ Some net.size
+        blank_first = elim (it.fresh arc.0 net.size blank) [ inl was ↦ was | inr new ↦ absurd (named (sym new.0)) ]
+        reached : (get_elem? first arc.0 ≡ Some net.size) × ((path : List (ℕ × ℕ)) × Opens net first root path arc.0)
+        reached = let (_, way) = it.queued head node here in let (path, opens) = way in
+          (blank_first, (path ++ [ (arc.0, arc.1) ], opened net first root path node arc.0 arc.1 opens (upto, at) blank_first))
+
+    pub gathering_turn : length (net.row node) ≤ upto → Gathering net first names queue name root (head + 1) 0
+    gathering_turn all = record {
+      long = it.long; full = it.full; kept = it.kept; fresh = it.fresh; root_named = it.root_named; queued = it.queued; found = it.found;
+      done = λ k v i arc lt at there. elim (same_or_not k head) [
+          inr other ↦ it.done k v i arc (omega only (lt, other)) at there
+        | inl is ↦ let at' = subst (λ k. get_elem? queue k ≡ Some v) is at in
+            let there' = subst (λ v. get_elem? (net.row v) i ≡ Some arc) (same_node v at') there in
+            it.part v i arc at' (omega only (at_bound (net.row node) i there', all)) there
+        ];
+      part = λ v i arc at lt. absurd (omega only (lt));
+    }
+
+  pub gathering_ends : (names queue : List ℕ) (head : ℕ) → Gathering net first names queue name root head 0 → length queue ≤ head
+      → Gathered net first names name root
+  gathering_ends names queue head it all = record {
+    long = it.long; kept = it.kept; fresh = it.fresh; root_named = it.root_named;
+    closed = λ u v w blank now joins. let (i, there) = joins in let (k, at) = it.found u blank now in
+      it.done k u i (v, w) (omega only (at_bound queue k at, all)) at there;
+  }
+
+-- ---- One part after another
+
+mod _ (net : Net) (order : List ℕ) (closed : Closed net) (post : IsPostorder net order) (every : (v : ℕ) → v < net.size → (k : ℕ) × (get_elem? order k ≡ Some v)) where
+  -- If a path leads to a later node, paths lead to all that lies between.
+  between : (a : ℕ) (path : List (ℕ × ℕ)) (b i j k z : ℕ) → Leads net a path b → get_elem? order i ≡ Some a → get_elem? order k ≡ Some b
+      → i ≤ j → j ≤ k → get_elem? order j ≡ Some z → Reaches net a z
+  between a [] b i j k z is at_a at_b le le' at_z =
+    let same = post.once i k b (at_a ∙ ap Some is) at_b in
+    ([], (let c = ap (get_elem? order) (let e : i ≡ j = omega only (same, le, le') in e) in grind_qf only (c, at_a, at_z)))
+  between a (arc ∷ rest) b i j k z (one, more) at_a at_b le le' at_z =
+    let (m, at_c) = post.closed i a arc.0 arc.1 at_a one in
+    let cases : (j ≤ m) ⊎ (m < j) = omega in
+    let step = reaches_arc net a a arc.0 arc.1 (reaches_self net a) one in
+    reaches_on net a arc.0 z step (elim cases [
+        inl low ↦ post.back i j m a arc.0 arc.1 z at_a one at_c le low at_z
+      | inr high ↦ between arc.0 rest b m j k z more at_c at_b (omega only (high)) le' at_z
+      ])
+
+  pub parting_starts : length order ≡ net.size → Parting net order (replicate net.size net.size) 0 (length order)
+  parting_starts full = record {
+    long = length-replicate net.size net.size; least = omega (full); begun = omega;
+    small = λ v a at. inl (at_copies net.size net.size v a at);
+    late = λ k v le at. absurd (omega (at_bound order k at, le));
+    same = λ u v a un at. absurd (un (at_copies net.size net.size u a at));
+    all = λ u v a un at. absurd (un (at_copies net.size net.size u a at));
+    ahead = λ u v w b joins at un. absurd (un (at_copies net.size net.size v b at));
+    used = λ c lt. absurd (omega only (lt));
+  }
+
+  mod _ (names : List ℕ) (count left root : ℕ) (it : Parting net order names count (left + 1)) (at : get_elem? order left ≡ Some root) where
+    pub parting_skip : get_elem? names root ≢ Some net.size → Parting net order names count left
+    parting_skip un = record {
+      long = it.long; least = omega (it.least); begun = omega (it.begun); small = it.small; same = it.same; all = it.all; ahead = it.ahead; used = it.used;
+      late = λ k v le there. elim (same_or_not k left) [
+          inr other ↦ it.late k v (omega only (le, other)) there
+        | inl is ↦ let e : v ≡ root = (let c = ap (get_elem? order) is in grind_qf only (c, there, at)) in subst (λ v. get_elem? names v ≢ Some net.size) (sym e) un
+        ];
+    }
+
+    mod _ (back : Net) (names' : List ℕ) (flip : Flipped net back) (blank : get_elem? names root ≡ Some net.size)
+        (new : Gathered back names names' count root) where
+      early : (v k : ℕ) → get_elem? names v ≡ Some net.size → get_elem? order k ≡ Some v → k ≤ left
+      early v k un there = let cases : (k ≤ left) ⊎ (left + 1 ≤ k) = omega in elim cases [
+          inl le ↦ le | inr late ↦ absurd (it.late k v late there un) ]
+
+      -- All that is gathered from a node on a round with the root is on one too.
+      rounds : (u : ℕ) (path : List (ℕ × ℕ)) (v : ℕ) → Opens back names u path v → get_elem? names u ≡ Some net.size
+          → Reaches net root u → Reaches net u root → Reaches net root v × Reaches net v root
+      rounds u [] v is un to from = (subst (Reaches net root) is to, subst (λ u. Reaches net u root) is from)
+      rounds u (arc ∷ rest) v (one, clear, more) un to from =
+        let p = arc.0 in let joins = flip.here p u arc.1 one in
+        let p_blank : get_elem? names p ≡ Some net.size = clear ∙ ap Some flip.size in
+        let (i, at_p) = every p (omega (at_bound names p p_blank, it.long)) in
+        let (j, at_u) = every u (omega (at_bound names u un, it.long)) in
+        let le = early p i p_blank at_p in
+        let (path, leads) = from in
+        let cases : (i ≤ j) ⊎ (j < i) = omega in
+        let there : Reaches net u p = elim cases [
+            inl low ↦ post.back i i j p u arc.1 p at_p joins at_u omega low at_p
+          | inr high ↦ between u path root j i left p leads at_u at (omega only (high)) le at_p
+          ] in
+        rounds p rest v more p_blank (reaches_on net root u p to there)
+          (reaches_on net p u root (reaches_arc net p p u arc.1 (reaches_self net p) joins) from)
+
+      unlike : count ≢ net.size
+      unlike is = omega (is, it.least)
+
+      gathered : (v : ℕ) → get_elem? names' v ≡ Some count → (get_elem? names v ≡ Some net.size) × Reaches net root v × Reaches net v root
+      gathered v now = elim (new.fresh v count now) [
+          inl was ↦ absurd (elim (it.small v count was) [ inl is ↦ unlike is | inr lt ↦ omega only (lt) ])
+        | inr found ↦ let (_, un, way) = found in let (path, opens) = way in
+            let (to, from) = rounds root path v opens blank (reaches_self net root) (reaches_self net root) in (un ∙ ap Some flip.size, to, from)
+        ]
+
+      fresh_or : (v a : ℕ) → get_elem? names' v ≡ Some a → (get_elem? names v ≡ Some a) ⊎ (a ≡ count)
+      fresh_or v a now = elim (new.fresh v a now) [ inl was ↦ inl was | inr found ↦ inr found.0 ]
+
+      kept : (v a : ℕ) → get_elem? names v ≡ Some a → a ≢ net.size → get_elem? names' v ≡ Some a
+      kept v a was un = new.kept v a was (λ is. un (is ∙ flip.size))
+
+      closes : (x u w : ℕ) → get_elem? names' u ≡ Some count → Joins net x u w → get_elem? names' x ≢ Some net.size
+      closes x u w now joins un = new.closed u x w ((gathered u now).0 ∙ ap Some (sym flip.size)) now (flip.there x u w joins) (un ∙ ap Some (sym flip.size))
+
+      in_all : (v : ℕ) → v < net.size → (a : ℕ) × (get_elem? names' v ≡ Some a)
+      in_all v lt = has_some names' v (omega (lt, new.long, flip.size))
+
+      -- Every node on a round with the root is gathered.
+      complete : (x : ℕ) (path : List (ℕ × ℕ)) → Leads net x path root → Reaches net root x → get_elem? names' x ≡ Some count
+      complete x [] is to = ap (get_elem? names') is ∙ new.root_named
+      complete x (arc ∷ rest) (one, more) to =
+        let y_now = complete arc.0 rest more (reaches_arc net root x arc.0 arc.1 to one) in
+        let y_un = closes x arc.0 arc.1 y_now one in
+        let (k, at_x) = from_root x to in
+        let (a, now) = in_all x (post.nodes k x at_x) in
+        elim (fresh_or x a now) [
+            inr is ↦ now ∙ ap Some is
+          | inl was ↦ elim (same_or_not a net.size) [
+              inl is ↦ absurd (y_un (now ∙ ap Some is))
+            | inr un ↦ absurd (un (let c = it.all x root a un was (arc ∷ rest, (one, more)) to in grind_qf only (c, blank)))
+            ]
+          ]
+        where
+          covered : (a : ℕ) (path : List (ℕ × ℕ)) (b k : ℕ) → Leads net a path b → get_elem? order k ≡ Some a → (j : ℕ) × (get_elem? order j ≡ Some b)
+          covered a [] b k is there = (k, there ∙ ap Some is)
+          covered a (arc ∷ rest) b k (one, more) there = let (j, next) = post.closed k a arc.0 arc.1 there one in covered arc.0 rest b j more next
+          from_root : (x : ℕ) → Reaches net root x → (k : ℕ) × (get_elem? order k ≡ Some x)
+          from_root x (path, leads) = covered root path x left leads at
+
+      pub parting_take : Parting net order names' (count + 1) left
+      parting_take = record {
+        long = new.long ∙ flip.size; least = omega (it.least); begun = omega (it.begun);
+        small = λ v a now. elim (fresh_or v a now) [
+            inr is ↦ inr (omega only (is))
+          | inl was ↦ elim (it.small v a was) [ inl is ↦ inl is | inr lt ↦ inr (omega only (lt)) ]
+          ];
+        late = λ k v le there now. elim (same_or_not k left) [
+            inl is ↦ unlike (let c = ap (get_elem? order) is in let e : v ≡ root = grind_qf only (c, there, at) in
+              let d = ap (get_elem? names') e in let r = new.root_named in grind_qf only (d, now, r))
+          | inr other ↦ elim (fresh_or v net.size now) [
+                inr is ↦ unlike (sym is) | inl was ↦ it.late k v (omega only (le, other)) there was ]
+          ];
+        same = λ u v a un at_u at_v. elim (fresh_or u a at_u) [
+            inr is ↦ reaches_on net u root v (gathered u (at_u ∙ ap Some is)).2 (gathered v (at_v ∙ ap Some is)).1
+          | inl one ↦ elim (fresh_or v a at_v) [
+                inl two ↦ it.same u v a un one two
+              | inr is ↦ absurd (elim (it.small u a one) [ inl e ↦ un e | inr lt ↦ omega only (lt, is) ])
+              ]
+          ];
+        all = λ u v a un at_u to from. elim (fresh_or u a at_u) [
+            inl was ↦ kept v a (it.all u v a un was to from) un
+          | inr is ↦ let (_, one, two) = gathered u (at_u ∙ ap Some is) in
+              let (path, leads) = reaches_on net v u root from two in
+              complete v path leads (reaches_on net root u v one to) ∙ ap Some (sym is)
+          ];
+        ahead = λ u v w b joins at_v un. elim (fresh_or v b at_v) [
+            inl was ↦ let (a, found, a_un, le) = it.ahead u v w b joins was un in (a, kept u a found a_un, a_un, le)
+          | inr is ↦ let filled = closes u v w (at_v ∙ ap Some is) joins in
+              let (a, now) = in_all u (node u v w joins) in
+              let a_un : a ≢ net.size = λ e. filled (now ∙ ap Some e) in
+              (a, now, a_un, elim (fresh_or u a now) [
+                  inr e ↦ omega only (e, is)
+                | inl was ↦ elim (it.small u a was) [ inl e ↦ absurd (a_un e) | inr lt ↦ omega only (lt, is) ]
+                ])
+          ];
+        used = λ c lt. elim (same_or_not c count) [
+            inl is ↦ (root, new.root_named ∙ ap Some (sym is))
+          | inr other ↦ let (v, found) = it.used c (omega only (lt, other)) in
+              (v, kept v c found (λ is. omega (is, lt, it.least)))
+          ];
+      }
+        where
+          node : (u v w : ℕ) → Joins net u v w → u < net.size
+          node u v w (i, there) = let cases : (u < net.size) ⊎ (net.size ≤ u) = omega in elim cases [
+              inl lt ↦ lt | inr far ↦ absurd (let e = ap (λ r. get_elem? r i) (closed.outside u far) in grind_qf only (e, there)) ]
+
+  pub parts_done : (names : List ℕ) (count : ℕ) → Parting net order names count 0 → (v a : ℕ) → get_elem? names v ≡ Some a → a < count
+  parts_done names count it v a at = elim (it.small v a at) [
+      inr lt ↦ lt
+    | inl is ↦ let (k, there) = every v (omega (at_bound names v at, it.long)) in absurd (it.late k v omega there (at ∙ ap Some is))
+    ]

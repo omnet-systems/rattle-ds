@@ -1,6 +1,6 @@
 # Catalog
 
-62 modules with 287 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+63 modules with 288 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -60,6 +60,7 @@
 | [`components`](src/components.rt) | The connected parts of a graph, whatever way its arcs point. | `components` |
 | [`bipartite`](src/bipartite.rt) | Splits a graph's nodes into two sides, so that every arc leads from one side to the other. | `two_sides` |
 | [`topological_sort`](src/topological_sort.rt) | An order of a graph's nodes in which every arc leads forward, by taking away nodes that no arc leads to. | `topological_sort`, `has_cycle` |
+| [`strong_components`](src/strong_components.rt) | The strongly connected parts of a graph: the largest groups of nodes that all lead to each other. | `strong_components` |
 | [`dijkstra`](src/dijkstra.rt) | Shortest paths by weight, from one node to every other, by Dijkstra's algorithm. | `distances`, `shortest_path` |
 | [`union_find`](src/union_find.rt) | Disjoint sets of the numbers `0..n`, which can be joined but not split. | `new`, `len`, `find`, `union`, `same` |
 | [`spanning_tree`](src/spanning_tree.rt) | The lightest set of edges that keeps everything connected that can be, by Kruskal's algorithm. | `spanning_tree` |
