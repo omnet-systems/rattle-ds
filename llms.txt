@@ -3268,6 +3268,36 @@ The checksum of some bytes and then these, given the checksum of the first ones.
     }
     ensures joined { (before : List ℕ) → adler ≡ adler_of before → result ≡ adler_of (before ++ bytes.now) }
 
+## rattle_ds::run_length
+
+Run-length encoding: a list as its runs of equal items, each with its length.
+
+It makes lists short that repeat themselves, such as the rows of a drawing. Both ways take one pass. A
+run never stops before the items change. A few runs can stand for a list of any length, so `decode`
+takes a limit and stops before it is passed.
+
+```text
+use rattle_ds::run_length::{decode, encode};
+
+encode(b"aaab")                        // [(b'a', 3), (b'b', 1)]
+decode(&[(b'a', 3), (b'b', 1)], 100)   // Some(b"aaab")
+decode(&[(b'a', usize::MAX)], 100)     // None, as that is more than 100 items
+```
+
+pub fn encode<T: Copy + Eq>(items: &[T]) -> Vec<(T, usize)>
+The runs of the list, in order.  Proved: spread out again, they are the list, up to `==`. No run is empty, and no two neighbours are of equal items.
+    ensures same { Matches T-PartialEq.eq (spread result) items.now }
+    ensures longest { AreRuns T-PartialEq.eq result }
+
+pub fn decode<T: Copy>(runs: &[(T, usize)], limit: usize) -> Option<Vec<T>>
+The list that the runs stand for, or `None` if it has more than `limit` items. Empty runs are allowed, as are neighbours of equal items.  Proved: a `Some` is each run's item as often as it says, in order, and a `None` means that this is longer than the limit.
+    ensures {
+        elim result [
+        Some items ↦ (items ≡ spread runs.now) × (length items ≤ limit)
+        | None ↦ limit < length (spread runs.now)
+        ]
+    }
+
 ## rattle_ds::hashing
 
 Hashes that are the same on every machine and in every run, for the structures here that take a hash:

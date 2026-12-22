@@ -1,0 +1,65 @@
+-- Runs that grow at their end.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], false, length, refl, true, ℕ, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.rattle_ds.specs.RunLength use AreRuns, Matches, spread
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from native.List use drop, get_elem?, length-append, replicate, take, take-append-drop
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} where
+  pub spread_append : (one two : List (A × ℕ)) → spread (one ++ two) ≡ spread one ++ spread two
+  spread_append [] two = refl
+  spread_append ((x, n) ∷ one) two =
+    ap (λ l. replicate n x ++ l) (spread_append one two) ∙ sym (append_assoc (replicate n x) (spread one) (spread two))
+
+  pub replicate_more : (n : ℕ) (x : A) → replicate (n + 1) x ≡ replicate n x ++ [ x ]
+  unfolding replicate
+  replicate_more zero x = refl
+  replicate_more (suc n) x = ap (λ k. replicate k x) (let e : suc n + 1 ≡ suc (n + 1) = omega in e) ∙ ap (λ l. x ∷ l) (replicate_more n x)
+
+  pub spread_last : (runs : List (A × ℕ)) (x : A) (n : ℕ) → spread (runs ++ [ (x, n) ]) ≡ spread runs ++ replicate n x
+  spread_last runs x n = spread_append runs [ (x, n) ] ∙ ap (λ l. spread runs ++ l) (append-nil (replicate n x))
+
+  replicate_one : (x : A) → replicate 1 x ≡ [ x ]
+  unfolding replicate
+  replicate_one x = refl
+
+  pub spread_one : (runs : List (A × ℕ)) (x : A) → spread (runs ++ [ (x, 1) ]) ≡ spread runs ++ [ x ]
+  spread_one runs x = spread_last runs x 1 ∙ ap (λ l. spread runs ++ l) (replicate_one x)
+
+  pub replicate_none : (x : A) → replicate 0 x ≡ []
+  unfolding replicate
+  replicate_none x = refl
+
+  pub spread_grown : (runs : List (A × ℕ)) (x : A) (n : ℕ) → spread (runs ++ [ (x, n + 1) ]) ≡ spread (runs ++ [ (x, n) ]) ++ [ x ]
+  spread_grown runs x n =
+    spread_last runs x (n + 1) ∙ ap (λ l. spread runs ++ l) (replicate_more n x) ∙ sym (append_assoc (spread runs) (replicate n x) [ x ])
+      ∙ ap (λ l. l ++ [ x ]) (sym (spread_last runs x n))
+
+  pub spread_next : (runs : List (A × ℕ)) (i : ℕ) (x : A) (n : ℕ) → get_elem? runs i ≡ Some (x, n)
+      → spread (take (i + 1) runs) ≡ spread (take i runs) ++ replicate n x
+  spread_next runs i x n at_i = ap spread (take_next runs i at_i) ∙ spread_last (take i runs) x n
+
+  pub spread_front : (runs : List (A × ℕ)) (i : ℕ) → length (spread (take i runs)) ≤ length (spread runs)
+  spread_front runs i =
+    let e = ap (λ l. length (spread l)) (sym (take-append-drop i runs)) ∙ ap length (spread_append (take i runs) (drop i runs))
+      ∙ length-append (spread (take i runs)) (spread (drop i runs)) in omega only (e)
+
+  mod _ (eq : A → A → Bool) where
+    pub matches_more : (one other : List A) (x y : A) → Matches eq one other → eq x y ≡ true → Matches eq (one ++ [ x ]) (other ++ [ y ])
+    matches_more [] [] x y _ is = (is, tt)
+    matches_more (a ∷ one) (b ∷ other) x y (first, rest) is = (first, matches_more one other x y rest is)
+    matches_more [] (_ ∷ _) x y never is = absurd never
+    matches_more (_ ∷ _) [] x y never is = absurd never
+
+    pub runs_grown : (runs : List (A × ℕ)) (x : A) (n : ℕ) → AreRuns eq (runs ++ [ (x, n) ]) → AreRuns eq (runs ++ [ (x, n + 1) ])
+    runs_grown [] x n some = omega only (some)
+    runs_grown ((y, m) ∷ []) x n (some, other, more) = (some, other, omega only (more))
+    runs_grown ((y, m) ∷ (z, k) ∷ runs) x n (some, other, more) = (some, other, runs_grown ((z, k) ∷ runs) x n more)
+
+    pub runs_more : (runs : List (A × ℕ)) (x y : A) (n : ℕ) → AreRuns eq (runs ++ [ (x, n) ]) → eq x y ≡ false
+        → AreRuns eq ((runs ++ [ (x, n) ]) ++ [ (y, 1) ])
+    runs_more [] x y n some other = (some, other, omega)
+    runs_more ((z, m) ∷ []) x y n (some, apart, more) other = (some, apart, (more, other, omega))
+    runs_more ((z, m) ∷ (w, k) ∷ runs) x y n (some, apart, more) other = (some, apart, runs_more ((w, k) ∷ runs) x y n more other)

@@ -1,0 +1,72 @@
+//! Run-length encoding: a list as its runs of equal items, each with its length.
+//!
+//! It makes lists short that repeat themselves, such as the rows of a drawing. Both ways take one pass. A
+//! run never stops before the items change. A few runs can stand for a list of any length, so `decode`
+//! takes a limit and stops before it is passed.
+//!
+//! ```text
+//! use rattle_ds::run_length::{decode, encode};
+//!
+//! encode(b"aaab")                        // [(b'a', 3), (b'b', 1)]
+//! decode(&[(b'a', 3), (b'b', 1)], 100)   // Some(b"aaab")
+//! decode(&[(b'a', usize::MAX)], 100)     // None, as that is more than 100 items
+//! ```
+
+use core::cmp::Eq;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.RunLength use AreRuns, Matches, spread };
+
+/// The runs of the list, in order.
+///
+/// Proved: spread out again, they are the list, up to `==`. No run is empty, and no two neighbours are of
+/// equal items.
+pub fn encode<T: Copy + Eq>(items: &[T]) -> Vec<(T, usize)>
+    ensures same { Matches T-PartialEq.eq (spread result) items.now }
+    ensures longest { AreRuns T-PartialEq.eq result }
+{
+    let mut runs = Vec::new();
+    if items.len() == 0 {
+        return runs;
+    }
+    let mut value = items[0];
+    let mut count = 1usize;
+    for i in 1..items.len() {
+        let item = items[i];
+        if value == item {
+            count += 1;
+        } else {
+            runs.push((value, count));
+            value = item;
+            count = 1;
+        }
+    }
+    runs.push((value, count));
+    runs
+}
+
+/// The list that the runs stand for, or `None` if it has more than `limit` items. Empty runs are allowed,
+/// as are neighbours of equal items.
+///
+/// Proved: a `Some` is each run's item as often as it says, in order, and a `None` means that this is
+/// longer than the limit.
+pub fn decode<T: Copy>(runs: &[(T, usize)], limit: usize) -> Option<Vec<T>>
+    ensures {
+        elim result [
+          Some items ↦ (items ≡ spread runs.now) × (length items ≤ limit)
+        | None ↦ limit < length (spread runs.now)
+        ]
+    }
+{
+    let mut items = Vec::new();
+    for i in 0..runs.len() {
+        let (value, count) = runs[i];
+        if count > limit - items.len() {
+            return None;
+        }
+        for k in 0..count {
+            items.push(value);
+        }
+    }
+    Some(items)
+}

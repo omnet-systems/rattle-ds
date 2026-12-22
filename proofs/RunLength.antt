@@ -1,0 +1,89 @@
+from RattleGenerated.Prelude use ThisTarget
+mod RunLength ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, true, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.rattle_ds.crate.proofs.RunLengthLaws use
+    matches_more, replicate_more, replicate_none, runs_grown, runs_more, spread_front, spread_grown, spread_next, spread_one
+from Rattle.rattle_ds.specs.RunLength use AreRuns, Matches, spread
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, length-append, length-replicate, replicate, take, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub run_length-encode-loop-i-init {𝓁} : needs.run_length-encode-loop-i-init-goal {𝓁}
+run_length-encode-loop-i-init g known =
+  let eq = g.T-PartialEq.eq in let x = known.element-items.value in let items = known.args.items.now in
+  let none = known.new-runs.ensures.value in
+  subst (λ r. Matches eq (spread (r ++ [ (x, 1) ])) (take 1 items) × AreRuns eq (r ++ [ (x, 1) ]) × (1 ≤ 1)) (sym none)
+    (subst (λ s. Matches eq s (take 1 items)) (sym (spread_one [] x))
+       (subst (Matches eq [ x ]) (sym (take_next items 0 known.element-items.is)) (g.T-Eq.laws.refl x, tt)), omega, omega)
+
+pub run_length-encode-loop-i-preserved {𝓁} : needs.run_length-encode-loop-i-preserved-goal {𝓁}
+run_length-encode-loop-i-preserved g known =
+  let eq = g.T-PartialEq.eq in let laws = g.T-Eq.laws in let items = known.args.items.now in let i = known.loop-i.i in
+  let v = known.loop-i.value in let c = known.loop-i.count in let runs = known.loop-i.runs in let x = known.element-items-2.value in
+  let (same, are, few) = known.loop-i.invariant in let new = known.if-eq in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let more = take_next items i known.element-items-2.is in
+  let done : Matches eq (spread (new.runs ++ [ (new.value, new.count) ])) (take i items ++ [ x ]) × AreRuns eq (new.runs ++ [ (new.value, new.count) ]) × (new.count ≤ i + 1) =
+    elim new.branch [
+      inl way ↦
+        let is : new.runs ++ [ (new.value, new.count) ] ≡ runs ++ [ (v, c + 1) ] = grind_qf only (way.runs-is, way.value-is, way.count-is, way.count.is) in
+        subst (λ r. Matches eq (spread r) (take i items ++ [ x ]) × AreRuns eq r × (new.count ≤ i + 1)) (sym is)
+          (subst (λ s. Matches eq s (take i items ++ [ x ])) (sym (spread_grown runs v c))
+             (matches_more eq (spread (runs ++ [ (v, c) ])) (take i items) v x same (sym known.eq.ensures.value ∙ way.if-eq.is)),
+           runs_grown eq runs v c are, omega only (way.count-is, way.count.is, few))
+    | inr way ↦
+        let r = runs ++ [ (v, c) ] in
+        let is : new.runs ++ [ (new.value, new.count) ] ≡ r ++ [ (x, 1) ] = grind_qf only (way.runs-is, way.value-is, way.count-is, way.push.ensures.value) in
+        subst (λ r. Matches eq (spread r) (take i items ++ [ x ]) × AreRuns eq r × (new.count ≤ i + 1)) (sym is)
+          (subst (λ s. Matches eq s (take i items ++ [ x ])) (sym (spread_one r x))
+             (matches_more eq (spread r) (take i items) x x same (laws.refl x)),
+           runs_more eq runs v x c are (sym known.eq.ensures.value ∙ way.if-eq.is), omega only (way.count-is)) ] in
+  subst (λ n. Matches eq (spread (new.runs ++ [ (new.value, new.count) ])) (take n items) × AreRuns eq (new.runs ++ [ (new.value, new.count) ]) × (new.count ≤ n)) (sym next)
+    (subst (Matches eq (spread (new.runs ++ [ (new.value, new.count) ]))) (sym more) done.0, done.1, done.2)
+
+pub run_length-encode-returns-clause-same {𝓁} : needs.run_length-encode-returns-clause-same-goal {𝓁}
+run_length-encode-returns-clause-same g known =
+  let eq = g.T-PartialEq.eq in let items = known.args.items.now in
+  subst (λ r. Matches eq (spread r) items) (sym known.push-2.ensures.value)
+    (subst (Matches eq (spread (known.loop-i.runs ++ [ (known.loop-i.value, known.loop-i.count) ])))
+      (take_of_length-le items {i = known.loop-i.i} (omega only (known.loop-i-test.is, known.len-2.ensures.value))) known.loop-i.invariant.0)
+
+pub run_length-decode-returns-then-count-limit {𝓁} : needs.run_length-decode-returns-then-count-limit-goal {𝓁}
+run_length-decode-returns-then-count-limit g known =
+  let runs = known.args.runs.now in let i = known.loop-i.i in let (x, n) = known.element-runs.value in
+  let size = ap length (spread_next runs i x n known.element-runs.is) ∙ length-append (spread (take i runs)) (replicate n x) in
+  let read = ap length known.loop-i.invariant.0 in
+  omega only (size, read, length-replicate n x, spread_front runs (i + 1), known.if-count-limit.is, known.len-2.ensures.value, known.loop-i.invariant.1)
+
+pub run_length-decode-loop-k-init {𝓁} : needs.run_length-decode-loop-k-init-goal {𝓁}
+run_length-decode-loop-k-init g known =
+  let (is, small) = known.loop-i.invariant in let sofar = spread (take known.loop-i.i known.args.runs.now) in
+  (is ∙ sym (append-nil sofar) ∙ ap (λ l. sofar ++ l) (sym (replicate_none known.element-runs.value.0)),
+   omega only (small, known.if-count-limit.is, known.len-2.ensures.value))
+
+pub run_length-decode-loop-k-preserved {𝓁} : needs.run_length-decode-loop-k-preserved-goal {𝓁}
+run_length-decode-loop-k-preserved g known =
+  let k = known.loop-k.k in let (x, n) = known.element-runs.value in let (is, small) = known.loop-k.invariant in
+  let next : (k + 1) % address_space known.target ≡ k + 1 = grind_qf in let sofar = spread (take known.loop-i.i known.args.runs.now) in
+  let pushed = known.push.ensures.value in
+  let size = ap length pushed ∙ length-append known.loop-k.items [ x ] in
+  subst (λ m. (known.borrow-push.new ≡ sofar ++ replicate m x) × (length known.borrow-push.new + (n - m) ≤ known.args.limit)) (sym next)
+    (pushed ∙ ap (λ l. l ++ [ x ]) is ∙ append_assoc sofar (replicate k x) [ x ] ∙ ap (λ l. sofar ++ l) (sym (replicate_more k x)),
+     omega only (size, small, known.loop-k-test.is))
+
+pub run_length-decode-loop-i-preserved {𝓁} : needs.run_length-decode-loop-i-preserved-goal {𝓁}
+run_length-decode-loop-i-preserved g known =
+  let i = known.loop-i.i in let (x, n) = known.element-runs.value in let runs = known.args.runs.now in let (is, small) = known.loop-k.invariant in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let all : known.loop-k.k ≡ n = omega only (known.loop-k-test.is, known.loop-k.is-between) in
+  subst (λ m. (known.loop-k.items ≡ spread (take m runs)) × (length known.loop-k.items ≤ known.args.limit)) (sym next)
+    (is ∙ ap (λ k. spread (take i runs) ++ replicate k x) all ∙ sym (spread_next runs i x n known.element-runs.is), omega only (small))
+
+pub run_length-decode-returns {𝓁} : needs.run_length-decode-returns-goal {𝓁}
+run_length-decode-returns g known =
+  let (is, small) = known.loop-i.invariant in
+  (is ∙ ap spread (take_of_length-le known.args.runs.now {i = known.loop-i.i} (omega only (known.loop-i-test.is, known.len.ensures.value))), small)

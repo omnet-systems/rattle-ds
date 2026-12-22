@@ -1,6 +1,6 @@
 # Catalog
 
-82 modules with 387 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+83 modules with 389 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -105,6 +105,7 @@
 | [`varint`](src/varint.rt) | Numbers in as few bytes as they need, seven bits in each, as in LEB128 and Protocol Buffers. | `write`, `read`, `size`, `zigzag`, `unzigzag` |
 | [`crc32`](src/crc32.rt) | The CRC-32 checksum of zlib, gzip, PNG and Ethernet, to notice bytes that were damaged by accident. | `crc32`, `extend` |
 | [`adler32`](src/adler32.rt) | The Adler-32 checksum of zlib streams, to notice bytes that were damaged by accident. | `adler32`, `extend` |
+| [`run_length`](src/run_length.rt) | Run-length encoding: a list as its runs of equal items, each with its length. | `encode`, `decode` |
 | [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter` and `count_min`. | `hash_number`, `hash_bytes`, `place` |
 
 ## Numbers

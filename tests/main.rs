@@ -62,6 +62,7 @@ mod quick_sort;
 mod radix_sort;
 mod ring_buffer;
 mod rolling_hash;
+mod run_length;
 mod scheduling;
 mod search;
 mod segment_tree;
@@ -145,6 +146,7 @@ fn main() {
     support::run("radix_sort", &only, radix_sort::test);
     support::run("ring_buffer", &only, ring_buffer::test);
     support::run("rolling_hash", &only, rolling_hash::test);
+    support::run("run_length", &only, run_length::test);
     support::run("scheduling", &only, scheduling::test);
     support::run("search", &only, search::test);
     support::run("segment_tree", &only, segment_tree::test);
