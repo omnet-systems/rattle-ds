@@ -1,0 +1,158 @@
+from RattleGenerated.Prelude use ThisTarget
+mod AStar ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_front, at_set_other
+from Rattle.core.specs.Numbers.Int use SomeIf
+from Rattle.core.specs.Traits.Cmp use Perm
+from Rattle.rattle_ds.crate.proofs.AStarLaws use best, nothing_left, remaining_set, seeking_better, seeking_skip, seeking_starts, seeking_take, seeking_turn
+from Rattle.rattle_ds.crate.proofs.BfsLaws use clones_none
+from Rattle.rattle_ds.specs.AStar use Fair, Offer, Seeking, guess, remaining
+from Rattle.rattle_ds.specs.Bfs use Labelled, Within
+from Rattle.rattle_ds.specs.Graph use Joins, Leads, Net, cost, stops
+from native.List use Perm-length-eq, get_elem?, length-append, replicate, set
+from std.List use Mem, mem-cons_self, reverse, reverse-append
+from std.Path use ap, subst, sym, ◌∙◌
+use std.List.Perm
+
+pub a_star-unlabelled-returns {𝓁} : needs.a_star-unlabelled-returns-goal {𝓁}
+a_star-unlabelled-returns known = clones_none (λ c it. elim it [ inl e ↦ e | inr is ↦ is.0.0 ]) known.args.count known.vec!from_elem.result known.vec!from_elem.ensures.elements
+
+-- ---- trace
+
+pub a_star-trace-loop-at-preserved {𝓁} : needs.a_star-trace-loop-at-preserved-goal {𝓁}
+a_star-trace-loop-at-preserved known =
+  let net = known.args.graph.now in let log = known.args.log.now in let x = known.element-log.value in
+  let (_, ways) = known.loop-at.invariant in
+  let (z, (at_z, (lt, (w, (joins, sum))))) = known.requires.story.follows known.loop-at.at x known.loop-at-test.is known.element-log.is in
+  (at_bound log x.1 at_z, (λ end at_end.
+    let (y, (at_y, (path, (leads, (total, nodes))))) = ways end at_end in
+    let same : y ≡ x = (let b = known.element-log.is in grind_qf only (at_y, b)) in
+    let node = ap (λ (x : Offer). x.0) same in let price = ap (λ (x : Offer). x.2) same in
+    (z, (at_z, ((x.0, w) ∷ path, ((joins, subst (λ v. Leads net v path end.0) node leads), (omega only (total, sum, price),
+      ap reverse known.push.ensures.value ∙ reverse-append known.loop-at.nodes [ x.0 ] ∙ ap (λ l. x.0 ∷ l) nodes)))))))
+
+pub a_star-trace-returns {𝓁} : needs.a_star-trace-returns-goal {𝓁}
+a_star-trace-returns known end at_end =
+  let net = known.args.graph.now in let log = known.args.log.now in let x = known.element-log.value in
+  let (_, ways) = known.loop-at.invariant in let zeroed : known.loop-at.at ≡ 0 = omega only (known.loop-at-test.is) in
+  let (y, (at_y, (path, (leads, (total, nodes))))) = ways end at_end in
+  let there = ap (get_elem? log) (sym zeroed) ∙ at_y in
+  let same : x ≡ y = (let b = known.element-log.is in grind_qf only (there, b)) in
+  let (start, free) = known.requires.story.begins y there in
+  let first = ap (λ (x : Offer). x.0) same ∙ start in
+  (path, subst (λ v. Leads net v path end.0) start leads, omega only (total, free),
+    known.as_mut_slice.ensures.after ∙ known.end-value ∙ known.reverse.ensures.value ∙ ap reverse (known.as_mut_slice.ensures.before ∙ known.push-2.ensures.value)
+      ∙ reverse-append known.loop-at.nodes [ x.0 ] ∙ ap (λ l. x.0 ∷ l) nodes ∙ ap (λ v. v ∷ stops path) first)
+
+-- ---- seek
+
+pub a_star-seek-loop-heap-init {𝓁} : needs.a_star-seek-loop-heap-init-goal {𝓁}
+a_star-seek-loop-heap-init known =
+  let a = known.args in
+  let log : known.borrow-push.new ≡ [ (a.from, 0, 0) ] = known.push.ensures.value ∙ ap (λ l. l ++ [ (a.from, 0, 0) ]) known.new-log.ensures.value in
+  let heap : Perm known.borrow-push-2.new [ (guess a.estimates.now a.from 0, 0) ] =
+    subst (λ g. Perm known.borrow-push-2.new [ (g, 0) ]) known.guess.ensures.value (subst (λ l. Perm known.borrow-push-2.new ((known.guess.result, 0) ∷ l)) known.new-heap.ensures.value known.push-2.ensures.value) in
+  subst (λ l. (rest : ℕ) × ((length l ≤ rest) × Seeking a.graph.now a.from a.to a.estimates.now (set a.costs.old a.from (Some 0)) l known.borrow-push-2.new rest 0)) (sym log)
+    (1, (omega, seeking_starts a.graph.now a.from a.to a.estimates.now a.costs.old known.borrow-push-2.new known.requires.from known.requires.blank heap))
+
+-- What was taken from the heap is an offer in the log.
+taken : (net : Net) (source to : ℕ) (estimates : List ℕ) (costs : List (Option ℕ)) (log : List Offer) (heap heap' : List (ℕ × ℕ)) (rest : ℕ) (e : ℕ × ℕ)
+    → Seeking net source to estimates costs log heap rest 0 → Perm (e ∷ heap') heap → (x : Offer) × (get_elem? log e.1 ≡ Some x)
+taken net source to estimates costs log heap heap' rest e it moved = let (x, (at, _)) = it.holds e.0 e.1 (Perm.subset moved _ mem-cons_self) in (x, at)
+
+pub a_star-seek-in_bounds-value {𝓁} : needs.a_star-seek-in_bounds-value-goal {𝓁}
+a_star-seek-in_bounds-value known =
+  let a = known.args in let l = known.loop-heap in let (rest, (_, it)) = l.invariant in let e = known.in-Some.field-0 in
+  let (x, at) = taken a.graph.now a.from a.to a.estimates.now l.costs l.log l.heap known.borrow-nearest.new rest e it (known.nearest.ensures.contents e known.in-Some.is) in
+  omega only (at_bound l.log e.1 at, ap length known.deref-node.ensures.value)
+
+pub a_star-seek-in_bounds-costs-2 {𝓁} : needs.a_star-seek-in_bounds-costs-2-goal {𝓁}
+a_star-seek-in_bounds-costs-2 known =
+  let l = known.loop-heap in let (rest, (_, it)) = l.invariant in let e = known.in-Some.field-0 in let x = known.element-value.value in
+  let at : get_elem? l.log e.1 ≡ Some x = ap (λ l. get_elem? l e.1) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let (d, label, _) = it.known e.1 x at in at_bound l.costs x.0 label
+
+value_is : (l : List (Option ℕ)) (k : ℕ) (o : Option ℕ) (e : ℕ) → get_elem? l k ≡ Some o → get_elem? l k ≡ Some (Some e) → o ≡ Some e
+value_is l k o e a b = grind_qf only (a, b)
+
+pub a_star-seek-loop-heap-preserved {𝓁} : needs.a_star-seek-loop-heap-preserved-goal {𝓁}
+a_star-seek-loop-heap-preserved known =
+  let a = known.args in let l = known.loop-heap in let (rest, (rested, it)) = l.invariant in let e = known.in-Some.field-0 in let x = known.element-value.value in
+  let at : get_elem? l.log e.1 ≡ Some x = ap (λ l. get_elem? l e.1) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let (d, is, less) = known.stale.ensures.yes known.if-stale.is in
+  (rest, (rested, seeking_skip a.graph.now a.from a.to a.estimates.now l.costs l.log l.heap rest it rested e.0 e.1 x known.borrow-nearest.new at
+    (known.nearest.ensures.contents e known.in-Some.is) d (known.element-costs-2.is ∙ ap Some is) less))
+
+pub a_star-seek-loop-heap-smaller {𝓁} : needs.a_star-seek-loop-heap-smaller-goal {𝓁}
+a_star-seek-loop-heap-smaller known = omega only (Perm-length-eq (known.nearest.ensures.contents known.in-Some.field-0 known.in-Some.is))
+
+pub a_star-seek-loop-heap-smaller-2 {𝓁} : needs.a_star-seek-loop-heap-smaller-2-goal {𝓁}
+a_star-seek-loop-heap-smaller-2 known = omega only (Perm-length-eq (known.nearest.ensures.contents known.in-Some.field-0 known.in-Some.is), known.expand.ensures.less)
+
+pub a_star-seek-trace-requires-clause-place {𝓁} : needs.a_star-seek-trace-requires-clause-place-goal {𝓁}
+a_star-seek-trace-requires-clause-place known =
+  omega only (at_bound known.deref-node.result.now known.in-Some.field-0.1 known.element-value.is, ap length known.deref-node.ensures.value, ap length known.as_slice.ensures.value)
+
+pair_is : (x y : ℕ × List ℕ) → Some x ≡ Some y → x ≡ y
+pair_is x y is = grind_qf only (is)
+
+pub a_star-seek-returns-then-node-to-clause-least {𝓁} : needs.a_star-seek-returns-then-node-to-clause-least-goal {𝓁}
+a_star-seek-returns-then-node-to-clause-least known sum nodes is fair path leads =
+  let a = known.args in let l = known.loop-heap in let (rest, (rested, it)) = l.invariant in let e = known.in-Some.field-0 in let x = known.element-value.value in
+  let at : get_elem? l.log e.1 ≡ Some x = ap (λ l. get_elem? l e.1) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let (d, label, le) = it.known e.1 x at in
+  let least = known.stale.ensures.no known.if-stale.is d (value_is l.costs x.0 known.element-costs-2.value d known.element-costs-2.is label) in
+  let cheap = best a.graph.now a.from a.to a.estimates.now l.costs l.log l.heap rest it rested e.0 e.1 x known.borrow-nearest.new at
+    (known.nearest.ensures.contents e known.in-Some.is) known.if-node-to.is (omega only (it.under x.0 d label, least))
+    (λ f j. known.nearest.ensures.least e (f, j) known.in-Some.is) fair path leads in
+  omega only (cheap, ap (λ (p : ℕ × List ℕ). p.0) (pair_is (x.2, known.trace.result) (sum, nodes) is))
+
+pub a_star-seek-expand-requires-clause-seeking {𝓁} : needs.a_star-seek-expand-requires-clause-seeking-goal {𝓁}
+a_star-seek-expand-requires-clause-seeking known =
+  let a = known.args in let l = known.loop-heap in let (rest, (rested, it)) = l.invariant in let e = known.in-Some.field-0 in let x = known.element-value.value in
+  let at : get_elem? l.log e.1 ≡ Some x = ap (λ l. get_elem? l e.1) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  seeking_take a.graph.now a.from a.to a.estimates.now l.costs l.log l.heap rest it rested e.0 e.1 x known.borrow-nearest.new at
+    (known.nearest.ensures.contents e known.in-Some.is) known.if-node-to.is
+
+pub a_star-seek-returns-clause-none {𝓁} : needs.a_star-seek-returns-clause-none-goal {𝓁}
+a_star-seek-returns-clause-none known _ =
+  let a = known.args in let l = known.loop-heap in let (rest, (rested, it)) = l.invariant in
+  nothing_left a.graph.now a.from a.to a.estimates.now l.costs l.log l.heap rest it rested (known.nearest.ensures.none known.in-None.is)
+
+-- ---- expand
+
+pub a_star-expand-returns-clause-seeking {𝓁} : needs.a_star-expand-returns-clause-seeking-goal {𝓁}
+a_star-expand-returns-clause-seeking known =
+  let a = known.args in let net = a.graph.now in let l = known.loop-upto in let ((x, (at, (node, _))), (_, (it, _))) = l.invariant in
+  let turned = seeking_turn net a.from a.to a.estimates.now l.costs l.log l.heap a.place l.upto it x at
+    (omega only (known.loop-upto-test.is, known.len-2.ensures.value, ap length known.arcs-arcs.ensures.value, ap (λ v. length (net.row v)) node)) in
+  subst (λ c. (now : ℕ) × ((length a.log.new ≤ now) × Seeking net a.from a.to a.estimates.now c a.log.new a.heap.new now 0)) (sym known.end-costs)
+    (subst (λ g. (now : ℕ) × ((length g ≤ now) × Seeking net a.from a.to a.estimates.now l.costs g a.heap.new now 0)) (sym known.end-log)
+      (subst (λ h. (now : ℕ) × ((length l.log ≤ now) × Seeking net a.from a.to a.estimates.now l.costs l.log h now 0)) (sym known.end-heap)
+        (length l.log, (omega, turned))))
+
+pub a_star-expand-loop-upto-preserved-3 {𝓁} : needs.a_star-expand-loop-upto-preserved-3-goal {𝓁}
+a_star-expand-loop-upto-preserved-3 known =
+  let a = known.args in let net = a.graph.now in let l = known.loop-upto in let arc = known.element-arcs.value in let t = known.in-Some.field-0 in
+  let ((x, (at, (node, price))), (label, (it, less))) = l.invariant in
+  let row_at : get_elem? (net.row x.0) l.upto ≡ Some arc = ap (λ v. get_elem? (net.row v) l.upto) node ∙ ap (λ r. get_elem? r l.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let sum = subst (λ r. SomeIf r (a.cost + arc.1 < 2 ^ 64) (a.cost + arc.1)) known.in-Some.is known.checked_add.ensures.value in
+  let t_is : x.2 + arc.1 ≡ t = omega only (sum.1, price) in
+  let better : (e : ℕ) → Labelled l.costs arc.0 e → t < e = λ e e_at.
+    known.improves.ensures.yes known.if-not-improves.is e (value_is l.costs arc.0 known.element-costs.value e known.element-costs.is e_at) in
+  let better' : (e : ℕ) → Labelled l.costs arc.0 e → x.2 + arc.1 < e = λ e e_at. omega only (better e e_at, t_is) in
+  let place : known.len-last.result ≡ length l.log = known.len-last.ensures.value in
+  let moved : Perm known.borrow-push-2.new ((guess a.estimates.now arc.0 (x.2 + arc.1), length l.log) ∷ l.heap) =
+    subst (λ k. Perm known.borrow-push-2.new ((guess a.estimates.now arc.0 (x.2 + arc.1), k) ∷ l.heap)) place
+      (subst (λ g. Perm known.borrow-push-2.new ((g, known.len-last.result) ∷ l.heap)) (known.guess.ensures.value ∙ ap (guess a.estimates.now arc.0) (sym t_is)) known.push-2.ensures.value) in
+  let made = seeking_better net a.from a.to a.estimates.now l.costs l.log l.heap a.place l.upto it x at arc.0 arc.1 row_at known.borrow-push-2.new
+    (known.arcs-arcs.ensures.inside l.upto arc (ap (λ r. get_elem? r l.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is)) (omega only (sum.0, price)) better' moved in
+  let made' = subst (λ g. Seeking net a.from a.to a.estimates.now (set l.costs arc.0 (Some t)) g known.borrow-push-2.new a.place known.upto.result) (sym known.push.ensures.value)
+    (subst (λ t. Seeking net a.from a.to a.estimates.now (set l.costs arc.0 (Some t)) (l.log ++ [ (arc.0, a.place, t) ]) known.borrow-push-2.new a.place known.upto.result) t_is
+      (subst (Seeking net a.from a.to a.estimates.now (set l.costs arc.0 (Some (x.2 + arc.1))) (l.log ++ [ (arc.0, a.place, x.2 + arc.1) ]) known.borrow-push-2.new a.place) (sym known.upto.is) made)) in
+  let apart : a.node ≢ arc.0 = (λ is. let e = better a.cost (subst (λ v. Labelled l.costs v a.cost) is label) in omega only (e, sum.1)) in
+  let gain = remaining_set l.costs arc.0 t known.element-costs.value known.element-costs.is (omega only (sum.0, sum.1)) (λ e. known.improves.ensures.yes known.if-not-improves.is e) in
+  ((x, (ap (λ g. get_elem? g a.place) known.push.ensures.value ∙ at_front l.log [ (arc.0, a.place, t) ] a.place (at_bound l.log a.place at) ∙ at, (node, price))),
+    (at_set_other l.costs arc.0 a.node (Some t) apart ∙ label, (made', omega only (less, gain, Perm-length-eq known.push-2.ensures.value))))

@@ -1,0 +1,262 @@
+-- Why the first offer for the goal that isn't stale costs least, if the estimates are fair.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, length, min, refl, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same
+from Rattle.core.specs.Traits.Cmp use Perm
+from Rattle.rattle_ds.crate.proofs.BfsLaws use itself, none_at, none_labelled, same_label, was
+from Rattle.rattle_ds.crate.proofs.DijkstraLaws use same_pair
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, same_or
+from Rattle.rattle_ds.specs.AStar use Fair, Follows, Log, Offer, Open, Seeking, estimate, guess, remaining
+from Rattle.rattle_ds.specs.Bfs use Labelled, Within
+from Rattle.rattle_ds.specs.Dijkstra use Cheap
+from Rattle.rattle_ds.specs.Graph use Costly, Joins, Leads, Net, cost
+from native.List use get_elem?, length-replicate, length-set, replicate, set
+from std.List use Mem, not-mem-nil, mem-cons_of_mem, mem-cons_self, mem_of_ne_of_mem
+from std.Path use ap, subst, sym, ◌∙◌
+use std.List.Perm
+
+one : (o : Option Offer) (x y : Offer) → o ≡ Some x → o ≡ Some y → x ≡ y
+one o x y a b = grind_qf only (a, b)
+
+pub remaining_set : (l : List (Option ℕ)) (v d : ℕ) (o : Option ℕ) → get_elem? l v ≡ Some o → d < 2 ^ 64 → ((e : ℕ) → o ≡ Some e → d < e)
+    → remaining (set l v (Some d)) < remaining l
+remaining_set [] v d o at _ _ = absurd (grind_qf only (at))
+remaining_set (None ∷ rest) zero d o at lt better = omega only (lt)
+remaining_set (Some e ∷ rest) zero d o at lt better = let less = better e (grind_qf only (at)) in omega only (less)
+remaining_set (None ∷ rest) (suc v) d o at lt better = let r = remaining_set rest v d o at lt better in omega only (r)
+remaining_set (Some e ∷ rest) (suc v) d o at lt better = let r = remaining_set rest v d o at lt better in omega only (r)
+
+mod _ (net : Net) (source to : ℕ) (estimates : List ℕ) where
+  pub seeking_starts : (costs : List (Option ℕ)) (heap : List (ℕ × ℕ)) → source < net.size → costs ≡ replicate net.size None
+      → Perm heap [ (guess estimates source 0, 0) ] → Seeking net source to estimates (set costs source (Some 0)) [ (source, 0, 0) ] heap 1 0
+  seeking_starts costs heap small blank moved = subst (λ c. Seeking net source to estimates (set c source (Some 0)) first heap 1 0) (sym blank) record {
+      long = length-set (replicate net.size None) source (Some 0) ∙ length-replicate net.size None;
+      begun = start;
+      story = record {
+        begins = λ x at. let is : (source, 0, 0) ≡ x = grind_qf only (at) in (sym (ap (λ (x : Offer). x.0) is), sym (ap (λ (x : Offer). x.2) is));
+        follows = λ k x past at. absurd (omega only (past, at_bound first k at));
+      };
+      known = λ k x at. let is = only_one k x at in (0, subst (λ v. Labelled after v 0) (sym (ap (λ (x : Offer). x.0) is.1)) start, omega);
+      back = λ v d at. (0, ((source, 0, 0), (refl, elim (was (replicate net.size None) source 0 (none_at net.size source small) v d at) [
+          inl is ↦ (sym is.0, sym is.1) | inr old ↦ absurd (none_labelled net.size v d old) ])));
+      under = λ v d at. elim (was (replicate net.size None) source 0 (none_at net.size source small) v d at) [
+          inl is ↦ omega only (is.1) | inr old ↦ absurd (none_labelled net.size v d old) ];
+      holds = λ f k member. elim (same_pair f k (guess estimates source 0) 0) [
+          inl is ↦ ((source, 0, 0), (ap (get_elem? first) is.1, is.0))
+        | inr apart ↦ absurd (not-mem-nil (mem_of_ne_of_mem apart (Perm.subset moved _ member)))
+        ];
+      settled = λ k x at _. let is = only_one k x at in inl (Perm.subset (Perm.symm moved) _
+        (subst (λ (x : Offer). Mem (guess estimates x.0 x.2, k) [ (guess estimates source 0, 0) ]) (sym is.1)
+          (subst (λ k. Mem (guess estimates source 0, k) [ (guess estimates source 0, 0) ]) (sym is.0) mem-cons_self)));
+    }
+    where
+      first : List Offer
+      first = [ (source, 0, 0) ]
+      after : List (Option ℕ)
+      after = set (replicate net.size None) source (Some 0)
+      start : Labelled after source 0
+      start = itself (replicate net.size None) source 0 (none_at net.size source small)
+      only_one : (k : ℕ) (x : Offer) → get_elem? first k ≡ Some x → (k ≡ 0) × (x ≡ (source, 0, 0))
+      only_one k x at = let zeroed : k ≡ 0 = omega only (at_bound first k at) in
+        (zeroed, one (get_elem? first k) x (source, 0, 0) at (ap (get_elem? first) zeroed))
+
+  mod _ (costs : List (Option ℕ)) (log : List Offer) (heap : List (ℕ × ℕ)) (now : ℕ) (it : Seeking net source to estimates costs log heap now 0) (rested : length log ≤ now) where
+    -- Some offer waits that leads on to `to`, for no more than `most` in all.
+    abbrev pub Waits : (most : ℕ) → Type 0
+    Waits most = (x : Offer) × ((k : ℕ) × ((rest : List (ℕ × ℕ)) × (Mem (guess estimates x.0 x.2, k) heap × (Leads net x.0 rest to × (x.2 + cost rest ≤ most)))))
+
+    -- On every way from a node with a label to `to`, some offer waits, unless the way costs too much.
+    pub waiting : (path : List (ℕ × ℕ)) (v d most : ℕ) → Labelled costs v d → Leads net v path to → d + cost path ≤ most → Waits most ⊎ (2 ^ 64 ≤ most)
+    waiting [] v d most label leads le =
+      let (k, (x, (at, (x_v, x_d)))) = it.back v d label in
+      elim (it.settled k x at (subst (λ v. Labelled costs v x.2) (sym x_v) (subst (Labelled costs v) (sym x_d) label))) [
+        inl member ↦ inl (x, (k, ([], (member, (x_v ∙ leads, omega only (x_d, le))))))
+      | inr done ↦ absurd (done.0 (x_v ∙ leads))
+      ]
+    waiting (arc ∷ rest) v d most label leads le =
+      let (k, (x, (at, (x_v, x_d)))) = it.back v d label in let ((j, arc_at), more) = leads in
+      elim (it.settled k x at (subst (λ v. Labelled costs v x.2) (sym x_v) (subst (Labelled costs v) (sym x_d) label))) [
+        inl member ↦ inl (x, (k, (arc ∷ rest, (member, (subst (λ v. Leads net v (arc ∷ rest) to) (sym x_v) leads, omega only (x_d, le))))))
+      | inr done ↦ elim (done.1 j arc (λ is. absurd (omega only (is, rested, at_bound log k at))) (ap (λ v. get_elem? (net.row v) j) x_v ∙ arc_at)) [
+            inl within ↦ let (e, there, less) = within in waiting rest arc.0 e most there more (omega only (less, x_d, le))
+          | inr much ↦ inr (omega only (much, x_d, le))
+          ]
+      ]
+
+    pub nothing_left : heap ≡ [] → Costly (2 ^ 64) net source to
+    nothing_left empty path leads = elim (waiting path source 0 (cost path) it.begun leads omega) [
+        inl wait ↦ let (x, (k, (_, (member, _)))) = wait in absurd (not-mem-nil (subst (Mem (guess estimates x.0 x.2, k)) empty member))
+      | inr much ↦ much
+      ]
+
+    mod _ (f k : ℕ) (x : Offer) (heap' : List (ℕ × ℕ)) (at : get_elem? log k ≡ Some x) (moved : Perm ((f, k) ∷ heap') heap) where
+      f_is : f ≡ guess estimates x.0 x.2
+      f_is = let (y, (at_y, is)) = it.holds f k (Perm.subset moved _ mem-cons_self) in is ∙ ap (λ (x : Offer). guess estimates x.0 x.2) (one (get_elem? log k) y x at_y at)
+
+      pub best : x.0 ≡ to → x.2 < 2 ^ 64 → ((e j : ℕ) → Mem (e, j) heap → f ≤ e) → Fair net to estimates → (path : List (ℕ × ℕ)) → Leads net source path to → x.2 ≤ cost path
+      best here small least fair path leads =
+        let none = fair to [] refl in let e = ap (estimate estimates) here in
+        elim (waiting path source 0 (cost path) it.begun leads omega) [
+          inr much ↦ omega only (small, much)
+        | inl wait ↦ let (y, (j, (rest, (member, (goes, le))))) = wait in
+            omega only (least (guess estimates y.0 y.2) j member, f_is, none, e, small, le, fair y.0 rest goes)
+        ]
+
+      holds' : (e j : ℕ) → Mem (e, j) heap' → (x : Offer) × ((get_elem? log j ≡ Some x) × (e ≡ guess estimates x.0 x.2))
+      holds' e j member = it.holds e j (Perm.subset moved _ (mem-cons_of_mem (f, k) member))
+
+      -- What is still in the heap, if it isn't what was taken.
+      still : (e j : ℕ) → j ≢ k → Mem (e, j) heap → Mem (e, j) heap'
+      still e j other member = mem_of_ne_of_mem (λ same. other (ap (λ (p : ℕ × ℕ). p.1) same)) (Perm.subset (Perm.symm moved) _ member)
+
+      pub seeking_skip : (d : ℕ) → Labelled costs x.0 d → d < x.2 → Seeking net source to estimates costs log heap' now 0
+      seeking_skip d label less = record {
+        long = it.long; begun = it.begun; story = it.story; known = it.known; back = it.back; under = it.under; holds = holds';
+        settled = λ j y at_y label_y. elim (it.settled j y at_y label_y) [
+            inr done ↦ inr done
+          | inl member ↦ inl (still (guess estimates y.0 y.2) j (λ is.
+              let a = ap (get_elem? log) is in let same = one (get_elem? log k) y x (sym a ∙ at_y) at in
+              omega only (same_label costs x.0 y.2 d (subst (λ v. Labelled costs v y.2) (ap (λ (x : Offer). x.0) same) label_y) label, less, ap (λ (x : Offer). x.2) same)) member)
+          ];
+      }
+
+      pub seeking_take : x.0 ≢ to → Seeking net source to estimates costs log heap' k 0
+      seeking_take other = record {
+        long = it.long; begun = it.begun; story = it.story; known = it.known; back = it.back; under = it.under; holds = holds';
+        settled = λ j y at_y label_y. elim (same_or j k) [
+            inl is ↦
+              let a = ap (get_elem? log) is in let same = one (get_elem? log k) y x (sym a ∙ at_y) at in
+              inr ((λ e. other (sym (ap (λ (x : Offer). x.0) same) ∙ e)), (λ i arc within _. absurd (omega only (within is))))
+          | inr apart ↦ elim (it.settled j y at_y label_y) [
+                inl member ↦ inl (still (guess estimates y.0 y.2) j apart member)
+              | inr done ↦ inr (done.0, (λ i arc _ arc_at. done.1 i arc (λ is. absurd (omega only (is, rested, at_bound log j at_y))) arc_at))
+              ]
+          ];
+      }
+
+  mod _ (costs : List (Option ℕ)) (log : List Offer) (heap : List (ℕ × ℕ)) (now upto : ℕ) (it : Seeking net source to estimates costs log heap now upto)
+      (x : Offer) (at : get_elem? log now ≡ Some x) where
+    pub seeking_turn : length (net.row x.0) ≤ upto → Seeking net source to estimates costs log heap (length log) 0
+    seeking_turn all = record {
+      long = it.long; begun = it.begun; story = it.story; known = it.known; back = it.back; under = it.under; holds = it.holds;
+      settled = λ j y at_y label_y. elim (it.settled j y at_y label_y) [
+          inl member ↦ inl member
+        | inr done ↦ inr (done.0, (λ i arc _ arc_at. done.1 i arc (λ is.
+            let a = ap (get_elem? log) is in let same = one (get_elem? log now) y x (sym a ∙ at_y) at in
+            omega only (at_bound (net.row y.0) i arc_at, ap (λ (x : Offer). length (net.row x.0)) same, all)) arc_at))
+        ];
+    }
+
+    mod _ (t w : ℕ) (arc_at : get_elem? (net.row x.0) upto ≡ Some (t, w)) where
+      -- What the next arc offers is known, or costs too much.
+      pub seeking_seen : Cheap (2 ^ 64) costs t (x.2 + w) → Seeking net source to estimates costs log heap now (upto + 1)
+      seeking_seen cheap = record {
+        long = it.long; begun = it.begun; story = it.story; known = it.known; back = it.back; under = it.under; holds = it.holds;
+        settled = λ j y at_y label_y. elim (it.settled j y at_y label_y) [
+            inl member ↦ inl member
+          | inr done ↦ inr (done.0, (λ i arc within arc_y. elim (same_or i upto) [
+                inr other ↦ done.1 i arc (λ is. omega only (within is, other)) arc_y
+              | inl i_is ↦ elim (same_or j now) [
+                    inr other ↦ done.1 i arc (λ is. absurd (other is)) arc_y
+                  | inl is ↦ next j y at_y is i arc i_is arc_y
+                  ]
+              ]))
+          ];
+      }
+        where
+          next : (j : ℕ) (y : Offer) → get_elem? log j ≡ Some y → j ≡ now → (i : ℕ) (arc : ℕ × ℕ) → i ≡ upto → get_elem? (net.row y.0) i ≡ Some arc → Cheap (2 ^ 64) costs arc.0 (y.2 + arc.1)
+          next j y at_y is i arc i_is arc_y =
+            let a = ap (get_elem? log) is in let same = one (get_elem? log now) y x (sym a ∙ at_y) at in
+            let b = ap (λ (x : Offer). get_elem? (net.row x.0) i) same in let c = ap (get_elem? (net.row x.0)) i_is in
+            let arc_is : arc ≡ (t, w) = grind_qf only (b, c, arc_y, arc_at) in
+            subst (λ (a : ℕ × ℕ). Cheap (2 ^ 64) costs a.0 (y.2 + a.1)) (sym arc_is) (subst (λ d. Cheap (2 ^ 64) costs t (d + w)) (sym (ap (λ (x : Offer). x.2) same)) cheap)
+
+      mod _ (heap' : List (ℕ × ℕ)) (t_small : t < net.size) (small : x.2 + w < 2 ^ 64) (better : (e : ℕ) → Labelled costs t e → x.2 + w < e)
+          (moved : Perm heap' ((guess estimates t (x.2 + w), length log) ∷ heap)) where
+        abbrev offer : Offer
+        offer = (t, now, x.2 + w)
+        abbrev costs' : List (Option ℕ)
+        costs' = set costs t (Some (x.2 + w))
+
+        fresh : Labelled costs' t (x.2 + w)
+        fresh = at_set_same costs t (Some (x.2 + w)) (omega only (t_small, it.long))
+
+        away : (v d : ℕ) → v ≢ t → Labelled costs v d → Labelled costs' v d
+        away v d other label = at_set_other costs t v (Some (x.2 + w)) other ∙ label
+
+        home : (v d : ℕ) → v ≢ t → Labelled costs' v d → Labelled costs v d
+        home v d other label = sym (at_set_other costs t v (Some (x.2 + w)) other) ∙ label
+
+        here : (v d : ℕ) → v ≡ t → Labelled costs' v d → d ≡ x.2 + w
+        here v d is label = same_label costs' t d (x.2 + w) (subst (λ v. Labelled costs' v d) is label) fresh
+
+        lower : (v c : ℕ) → Within costs v c → Within costs' v c
+        lower v c (e, label, le) = elim (same_or v t) [
+            inl is ↦ (x.2 + w, subst (λ v. Labelled costs' v (x.2 + w)) (sym is) fresh, omega only (le, better e (subst (λ v. Labelled costs v e) is label)))
+          | inr other ↦ (e, away v e other label, le)
+          ]
+
+        cheaper : (v c : ℕ) → Cheap (2 ^ 64) costs v c → Cheap (2 ^ 64) costs' v c
+        cheaper v c it = elim it [ inl a ↦ inl (lower v c a) | inr much ↦ inr much ]
+
+        front : (k : ℕ) (y : Offer) → get_elem? log k ≡ Some y → get_elem? (log ++ [ offer ]) k ≡ Some y
+        front k y at_y = at_front log [ offer ] k (at_bound log k at_y) ∙ at_y
+
+        pub seeking_better : Seeking net source to estimates (set costs t (Some (x.2 + w))) (log ++ [ (t, now, x.2 + w) ]) heap' now (upto + 1)
+        seeking_better = record {
+            long = length-set costs t (Some (x.2 + w)) ∙ it.long;
+            begun = away source 0 (λ is. omega only (better 0 (subst (λ v. Labelled costs v 0) is it.begun))) it.begun;
+            story = record {
+              begins = λ y at_y. elim (at_pushed log offer 0 y at_y) [
+                  inl old ↦ it.story.begins y old.1
+                | inr is ↦ absurd (omega only (is.0, at_bound log now at))
+                ];
+              follows = λ k y past at_y. elim (at_pushed log offer k y at_y) [
+                  inl old ↦ let (z, (at_z, more)) = it.story.follows k y past old.1 in (z, (front y.1 z at_z, more))
+                | inr is ↦ subst (Follows net (log ++ [ offer ]) k) (sym is.1)
+                    (x, (front now x at, (omega only (is.0, at_bound log now at), (w, ((upto, arc_at), refl)))))
+                ];
+            };
+            known = λ k y at_y. elim (at_pushed log offer k y at_y) [
+                inl old ↦ lower y.0 y.2 (it.known k y old.1)
+              | inr is ↦ subst (λ (y : Offer). Within costs' y.0 y.2) (sym is.1) (x.2 + w, fresh, omega)
+              ];
+            back = λ v d label. elim (same_or v t) [
+                inl is ↦ (length log, (offer, (at_end log offer, (sym is, sym (here v d is label)))))
+              | inr other ↦ let (k, (y, (at_y, is))) = it.back v d (home v d other label) in (k, (y, (front k y at_y, is)))
+              ];
+            under = λ v d label. elim (same_or v t) [
+                inl is ↦ omega only (here v d is label, small)
+              | inr other ↦ it.under v d (home v d other label)
+              ];
+            holds = λ e j member. elim (same_pair e j (guess estimates t (x.2 + w)) (length log)) [
+                inl is ↦ (offer, (ap (get_elem? (log ++ [ offer ])) is.1 ∙ at_end log offer, is.0))
+              | inr other ↦ let (y, (at_y, is)) = it.holds e j (mem_of_ne_of_mem other (Perm.subset moved _ member)) in (y, (front j y at_y, is))
+              ];
+            settled = λ j y at_y label_y. elim (at_pushed log offer j y at_y) [
+                inr is ↦ inl (Perm.subset (Perm.symm moved) _
+                  (subst (λ (y : Offer). Mem (guess estimates y.0 y.2, j) ((guess estimates t (x.2 + w), length log) ∷ heap)) (sym is.1)
+                    (subst (λ j. Mem (guess estimates t (x.2 + w), j) ((guess estimates t (x.2 + w), length log) ∷ heap)) (sym is.0) mem-cons_self)))
+              | inl old ↦ elim (same_or y.0 t) [
+                    inl is ↦ absurd (let (e, label, le) = it.known j y old.1 in omega only (here y.0 y.2 is label_y, le, better e (subst (λ v. Labelled costs v e) is label)))
+                  | inr other ↦ elim (it.settled j y old.1 (home y.0 y.2 other label_y)) [
+                        inl member ↦ inl (Perm.subset (Perm.symm moved) _ (mem-cons_of_mem (guess estimates t (x.2 + w), length log) member))
+                      | inr done ↦ inr (done.0, (λ i arc within arc_y. elim (same_or i upto) [
+                            inr apart ↦ cheaper arc.0 (y.2 + arc.1) (done.1 i arc (λ is. omega only (within is, apart)) arc_y)
+                          | inl i_is ↦ elim (same_or j now) [
+                                inr apart ↦ cheaper arc.0 (y.2 + arc.1) (done.1 i arc (λ is. absurd (apart is)) arc_y)
+                              | inl is ↦ next j y old.1 is i arc i_is arc_y
+                              ]
+                          ]))
+                      ]
+                  ]
+              ];
+          }
+          where
+            next : (j : ℕ) (y : Offer) → get_elem? log j ≡ Some y → j ≡ now → (i : ℕ) (arc : ℕ × ℕ) → i ≡ upto → get_elem? (net.row y.0) i ≡ Some arc → Cheap (2 ^ 64) costs' arc.0 (y.2 + arc.1)
+            next j y at_y is i arc i_is arc_y =
+              let a = ap (get_elem? log) is in let same = one (get_elem? log now) y x (sym a ∙ at_y) at in
+              let b = ap (λ (x : Offer). get_elem? (net.row x.0) i) same in let c = ap (get_elem? (net.row x.0)) i_is in
+              let arc_is : arc ≡ (t, w) = grind_qf only (b, c, arc_y, arc_at) in
+              subst (λ (a : ℕ × ℕ). Cheap (2 ^ 64) costs' a.0 (y.2 + a.1)) (sym arc_is)
+                (inl (x.2 + w, fresh, omega only (ap (λ (x : Offer). x.2) same)))

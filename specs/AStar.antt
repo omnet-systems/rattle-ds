@@ -1,0 +1,53 @@
+-- What A*'s search holds while it runs. Every offer that it takes is written in a log, and points to the one before it.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, [], length, min, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌, ◌^◌
+from Rattle.rattle_ds.specs.Bfs use Labelled, Within
+from Rattle.rattle_ds.specs.Dijkstra use Cheap
+from Rattle.rattle_ds.specs.Graph use Joins, Leads, Net, cost
+from native.List use get_elem?, get_or
+from std.List use Mem
+
+-- The estimate for a node, which is 0 if there is none.
+abbrev pub estimate : List ℕ → ℕ → ℕ
+estimate estimates v = get_or estimates v 0
+
+-- No estimate is more than what some path from its node to `to` costs.
+abbrev pub Fair : Net → (to : ℕ) → (estimates : List ℕ) → Type 0
+Fair net to estimates = (v : ℕ) (path : List (ℕ × ℕ)) → Leads net v path to → estimate estimates v ≤ cost path
+
+-- An offer is a node, the place of the offer before, and what the way there costs.
+abbrev pub Offer : Type 0
+Offer = ℕ × ℕ × ℕ
+
+-- What the whole way is guessed to cost. The heap has the least in front.
+abbrev pub guess : (estimates : List ℕ) → (v c : ℕ) → ℕ
+guess estimates v c = min (c + estimate estimates v) 18446744073709551615
+
+abbrev pub Follows : Net → (log : List Offer) → (k : ℕ) → Offer → Type 0
+Follows net log k x = (y : Offer) × ((get_elem? log x.1 ≡ Some y) × ((x.1 < k) × ((w : ℕ) × (Joins net y.0 x.0 w × (y.2 + w ≡ x.2)))))
+
+pub record Log (net : Net) (source : ℕ) (log : List Offer) : Type 0 where
+  pub begins : (x : Offer) → get_elem? log 0 ≡ Some x → (x.0 ≡ source) × (x.2 ≡ 0)
+  pub follows : (k : ℕ) (x : Offer) → 0 < k → get_elem? log k ≡ Some x → Follows net log k x
+
+-- The offer `x` at place `k` still waits, or it isn't for `to` and its arcs are settled: all of them, or the first `upto` if
+-- its place is `now`.
+abbrev pub Open : (net : Net) (to : ℕ) (costs : List (Option ℕ)) (estimates : List ℕ) (heap : List (ℕ × ℕ)) (now upto k : ℕ) (x : Offer) → Type 0
+Open net to costs estimates heap now upto k x = Mem (guess estimates x.0 x.2, k) heap
+  ⊎ ((x.0 ≢ to) × ((i : ℕ) (arc : ℕ × ℕ) → (k ≡ now → i < upto) → get_elem? (net.row x.0) i ≡ Some arc → Cheap (2 ^ 64) costs arc.0 (x.2 + arc.1)))
+
+pub record Seeking (net : Net) (source to : ℕ) (estimates : List ℕ) (costs : List (Option ℕ)) (log : List Offer) (heap : List (ℕ × ℕ)) (now upto : ℕ) : Type 0 where
+  pub long : length costs ≡ net.size
+  pub begun : Labelled costs source 0
+  pub story : Log net source log
+  pub known : (k : ℕ) (x : Offer) → get_elem? log k ≡ Some x → Within costs x.0 x.2
+  pub back : (v d : ℕ) → Labelled costs v d → (k : ℕ) × ((x : Offer) × ((get_elem? log k ≡ Some x) × ((x.0 ≡ v) × (x.2 ≡ d))))
+  pub under : (v d : ℕ) → Labelled costs v d → d < 2 ^ 64
+  pub holds : (f k : ℕ) → Mem (f, k) heap → (x : Offer) × ((get_elem? log k ≡ Some x) × (f ≡ guess estimates x.0 x.2))
+  pub settled : (k : ℕ) (x : Offer) → get_elem? log k ≡ Some x → Labelled costs x.0 x.2 → Open net to costs estimates heap now upto k x
+
+-- What there is left to gain, which bounds the search.
+abbrev pub remaining : List (Option ℕ) → ℕ
+remaining [] = 0
+remaining (None ∷ rest) = 2 ^ 64 + remaining rest
+remaining (Some d ∷ rest) = d + remaining rest

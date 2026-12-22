@@ -1,0 +1,164 @@
+//! The least-cost path between two nodes, found sooner with the help of estimates, by the A* algorithm.
+//!
+//! For each node, give a guess of what the rest of the way costs, such as the distance as the crow flies. The search
+//! then tries first what looks best for the whole way, and often sees only a small part of the graph. If no estimate is
+//! too high, the path has the least cost. If one is, the path is still a real one with the cost that is given,
+//! but it may not be the best.
+//!
+//! ```text
+//! let roads = Graph::from_edges(4, &[(0, 1, 4), (0, 2, 1), (2, 1, 2), (1, 3, 5)]);
+//! a_star(&roads, 0, 3, &[7, 4, 6, 0])    // Some((8, [0, 2, 1, 3]))
+//! ```
+//!
+//! If the estimates never drop by more than an arc costs, each node is done once, and it takes at most time proportional
+//! to `n + m log m`, as `dijkstra` does. Otherwise nodes may be done again, which can take much longer. No running
+//! time is proved. With all estimates 0 it is Dijkstra's algorithm. Paths that cost `2^64` or more count as none.
+
+use crate::dijkstra::{improves, nearest};
+use crate::graph::Graph;
+use crate::heap::MinHeap;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.AStar use Fair, Log, Offer, Seeking, guess as guess_of, remaining };
+ghost { from Rattle.rattle_ds.specs.Bfs use Labelled, Within };
+ghost { from Rattle.rattle_ds.specs.Graph use Costly, Leads, cost as cost_of, stops };
+ghost { from native.List use get_elem? as item_at, replicate };
+
+/// A path from `from` to `to`, as its cost and the nodes it visits, both ends included. `estimates` has a guess for each
+/// node of what the way from there to `to` costs. A guess that is missing counts as 0.
+///
+/// Proved: the path is real and has that cost. If no path from any node to `to` costs less than that node's guess, no
+/// path from `from` to `to` costs less than this one. `None` means that no path costs less than `2^64`, whatever the
+/// guesses, or that `from` or `to` isn't a node.
+pub fn a_star(graph: &Graph, from: usize, to: usize, estimates: &[u64]) -> Option<(u64, Vec<usize>)>
+    ensures path {
+        (total : ℕ) (nodes : List ℕ) → result ≡ Some (total, nodes)
+        → (path : List (ℕ × ℕ)) × Leads graph.now from path to × (cost_of path ≡ total) × (nodes ≡ from ∷ stops path)
+    }
+    ensures least {
+        (total : ℕ) (nodes : List ℕ) → result ≡ Some (total, nodes) → Fair graph.now to estimates.now
+        → (path : List (ℕ × ℕ)) → Leads graph.now from path to → total ≤ cost_of path
+    }
+    ensures none { result ≡ None → from < graph.now.size → to < graph.now.size → Costly (2 ^ 64) graph.now from to }
+    ensures outside { (graph.now.size ≤ from) ⊎ (graph.now.size ≤ to) → result ≡ None }
+{
+    let size = graph.len();
+    if from >= size || to >= size {
+        return None;
+    }
+    let mut costs = unlabelled(size);
+    seek(graph, from, to, estimates, costs.as_mut_slice())
+}
+
+/// `count` times no label.
+fn unlabelled(count: usize) -> Vec<Option<u64>>
+    ensures { result ≡ replicate count None }
+{
+    vec![None; count]
+}
+
+fn seek(graph: &Graph, from: usize, to: usize, estimates: &[u64], costs: &mut [Option<u64>]) -> Option<(u64, Vec<usize>)>
+    requires from { from < graph.now.size }
+    requires blank { costs.old ≡ replicate graph.now.size None }
+    ensures path {
+        (total : ℕ) (nodes : List ℕ) → result ≡ Some (total, nodes)
+        → (path : List (ℕ × ℕ)) × Leads graph.now from path to × (cost_of path ≡ total) × (nodes ≡ from ∷ stops path)
+    }
+    ensures least {
+        (total : ℕ) (nodes : List ℕ) → result ≡ Some (total, nodes) → Fair graph.now to estimates.now
+        → (path : List (ℕ × ℕ)) → Leads graph.now from path to → total ≤ cost_of path
+    }
+    ensures none { result ≡ None → Costly (2 ^ 64) graph.now from to }
+{
+    costs[from] = Some(0);
+    let mut log = Vec::new();
+    log.push((from, 0, 0));
+    let mut heap = MinHeap::new();
+    heap.push((guess(estimates, from, 0), 0));
+    while let Some((_, place)) = nearest(&mut heap) {
+        let (node, _, cost) = log[place];
+        if stale(costs[node], cost) {
+            continue;
+        }
+        if node == to {
+            return Some((cost, trace(graph, from, log.as_slice(), place)));
+        }
+        expand(graph, from, to, estimates, place, node, cost, costs, &mut log, &mut heap);
+    }
+    None
+}
+
+/// Whether a lower cost than `cost` is known.
+#[inline]
+fn stale(known: Option<u64>, cost: u64) -> bool
+    ensures yes { result ≡ true → (e : ℕ) × (known ≡ Some e) × (e < cost) }
+    ensures no { result ≡ false → (e : ℕ) → known ≡ Some e → cost ≤ e }
+{
+    match known {
+        None => false,
+        Some(least) => least < cost,
+    }
+}
+
+/// What a way through `node` is guessed to cost in all, if the way there costs `cost`.
+#[inline]
+fn guess(estimates: &[u64], node: usize, cost: u64) -> u64
+    ensures { result ≡ guess_of estimates.now node cost }
+{
+    if node < estimates.len() {
+        return cost.saturating_add(estimates[node]);
+    }
+    cost
+}
+
+/// Offers every node one arc away from `node` the way through it.
+fn expand(
+    graph: &Graph, from: usize, to: usize, estimates: &[u64], place: usize, node: usize, cost: u64,
+    costs: &mut [Option<u64>], log: &mut Vec<(usize, usize, u64)>, heap: &mut MinHeap<(u64, usize)>,
+)
+    requires offer { (x : Offer) × ((item_at log.old place ≡ Some x) × ((x.0 ≡ node) × (x.2 ≡ cost))) }
+    requires label { Labelled costs.old node cost }
+    requires away { node ≢ to }
+    requires seeking { Seeking graph.now from to estimates.now costs.old log.old heap.old place 0 }
+    ensures seeking { (now : ℕ) × ((length log.new ≤ now) × Seeking graph.now from to estimates.now costs.new log.new heap.new now 0) }
+    ensures less { 2 * remaining costs.new + length heap.new ≤ 2 * remaining costs.old + length heap.old }
+{
+    let _ = graph.len();
+    let arcs = graph.arcs(node);
+    let mut upto = 0;
+    while upto < arcs.len() {
+        let (next, weight) = arcs[upto];
+        upto += 1;
+        let total = match cost.checked_add(weight) {
+            Some(total) => total,
+            None => continue,
+        };
+        if !improves(costs[next], total) {
+            continue;
+        }
+        costs[next] = Some(total);
+        let last = log.len();
+        log.push((next, place, total));
+        heap.push((guess(estimates, next, total), last));
+    }
+}
+
+/// The nodes on the way to the offer at `place`, from the start.
+fn trace(graph: &Graph, from: usize, log: &[(usize, usize, u64)], place: usize) -> Vec<usize>
+    requires story { Log graph.now from log.now }
+    requires place { place < length log.now }
+    ensures {
+        (x : Offer) → item_at log.now place ≡ Some x
+        → (path : List (ℕ × ℕ)) × Leads graph.now from path x.0 × (cost_of path ≡ x.2) × (result ≡ from ∷ stops path)
+    }
+{
+    let mut nodes = Vec::new();
+    let mut at = place;
+    while at > 0 {
+        nodes.push(log[at].0);
+        at = log[at].1;
+    }
+    nodes.push(log[0].0);
+    nodes.as_mut_slice().reverse();
+    nodes
+}
