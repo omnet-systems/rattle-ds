@@ -11,10 +11,11 @@
 //! best_items(&items, 15)    // [false, true, true, true, true]
 //! ```
 
+use std::mem;
 use std::vec::Vec;
 
 ghost { from native.List use drop, get_elem? as item_at };
-ghost { from Rattle.rattle_ds.specs.Knapsack use IsBest, IsRow, value_of, weight_of };
+ghost { from Rattle.rattle_ds.specs.Knapsack use IsBest, IsRow, sum_of, value_of, weight_of };
 
 /// The most that items of at most `capacity` in total weight can be worth.
 ///
@@ -23,6 +24,13 @@ ghost { from Rattle.rattle_ds.specs.Knapsack use IsBest, IsRow, value_of, weight
 pub fn best_value(items: &[(usize, u64)], capacity: usize) -> u128
     ensures best { IsBest items.now capacity result }
 {
+    let mut sum: u128 = 0;
+    for i in 0..items.len() {
+        sum += items[i].1 as u128;
+    }
+    if sum <= u64::MAX as u128 {
+        return small_value(items, capacity) as u128;
+    }
     let mut row = zeros(capacity);
     let mut i = items.len();
     while i > 0 {
@@ -30,6 +38,50 @@ pub fn best_value(items: &[(usize, u64)], capacity: usize) -> u128
         step(items, i, capacity, row.as_mut_slice());
     }
     row[capacity]
+}
+
+/// `best_value`, when all the values together fit in 64 bits.
+fn small_value(items: &[(usize, u64)], capacity: usize) -> u64
+    requires small { sum_of items.now < 2 ^ 64 }
+    ensures best { IsBest items.now capacity result }
+{
+    let mut row: Vec<u64> = Vec::new();
+    for _k in 0..capacity {
+        row.push(0);
+    }
+    row.push(0);
+    let mut next = row.clone();
+    let mut i = items.len();
+    while i > 0 {
+        i -= 1;
+        small_step(items, i, capacity, row.as_slice(), next.as_mut_slice());
+        mem::swap(&mut row, &mut next);
+    }
+    row[capacity]
+}
+
+/// From the row for the items after `i`, makes the row for those from `i` on.
+//
+// The loops go forward from one row to another, so that the compiler can do several entries at once.
+fn small_step(items: &[(usize, u64)], i: usize, capacity: usize, row: &[u64], next: &mut [u64])
+    requires small { sum_of items.now < 2 ^ 64 }
+    requires inside { i < length items.now }
+    requires row { IsRow (drop (i + 1) items.now) capacity row.now }
+    requires size { length next.old ≡ capacity + 1 }
+    ensures row { IsRow (drop i items.now) capacity next.new }
+{
+    let (weight, value) = items[i];
+    let mut c = 0;
+    while c <= capacity && c < weight {
+        next[c] = row[c];
+        c += 1;
+    }
+    while c <= capacity {
+        let with = value + row[c - weight];
+        let without = row[c];
+        next[c] = if with > without { with } else { without };
+        c += 1;
+    }
 }
 
 /// For each item, whether it is in a subset that is worth the most within `capacity`.

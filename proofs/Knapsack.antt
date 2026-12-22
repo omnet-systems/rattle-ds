@@ -8,9 +8,9 @@ from RattleGenerated.Prelude use
 from Rattle.core.specs.Lemmas.Auto use with_exact_clones
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, drop_next, has_some
 from Rattle.rattle_ds.crate.proofs.KnapsackLaws use
-    bounded, is_best, none_better, value_pushed, weight_pushed, with_room, without_room
+    bounded, is_best, none_better, sum_after, sum_bounded, sum_from, value_pushed, weight_pushed, with_room, within_sum, without_room
 from Rattle.rattle_ds.crate.proofs.ListLaws use at_dropped, below_or
-from Rattle.rattle_ds.specs.Knapsack use IsBest, IsRow, best, value_of, weight_of
+from Rattle.rattle_ds.specs.Knapsack use IsBest, IsRow, best, sum_of, value_of, weight_of
 from RattleLanguage.Target use address_space
 from native.List use drop, drop-length, drop_of_length-le, get_elem?, length-append, length-drop, length-set, set
 from std.Path use ap, subst, sym, ◌∙◌
@@ -20,6 +20,14 @@ one_more : (n : ℕ) (row : List ℕ) → length row ≡ n → ((k : ℕ) → k 
 one_more n row size zero k small = elim (below_or k n) [
     inl less ↦ at_front row [ 0 ] k (omega only (less, size)) ∙ zero k less
   | inr more ↦ ap (get_elem? (row ++ [ 0 ])) (let e : k ≡ length row = omega only (small, more, size) in e) ∙ at_end row 0 ]
+
+-- A row that is right before `c` is right up to it once entry `c` is set.
+filled : {capacity : ℕ} (row : List ℕ) (c v : ℕ) (f : ℕ → ℕ) → c < length row → Some v ≡ Some (f c)
+    → ((k : ℕ) → k < c → k ≤ capacity → get_elem? row k ≡ Some (f k)) → (k : ℕ) → k < c + 1 → k ≤ capacity → get_elem? (set row c v) k ≡ Some (f k)
+filled row c v f inside is before k less small = elim (below_or k c) [
+    inl under ↦ at_set_other row c k v (omega only (under)) ∙ before k under small
+  | inr over ↦ let e : k ≡ c = omega only (less, over) in
+      ap (get_elem? (set row c v)) e ∙ at_set_same row c v inside ∙ is ∙ ap (λ k. Some (f k)) (sym e) ]
 
 pub knapsack-zeros-loop-_k-preserved {𝓁} : needs.knapsack-zeros-loop-_k-preserved-goal {𝓁}
 knapsack-zeros-loop-_k-preserved known =
@@ -92,11 +100,103 @@ knapsack-step-returns-clause-row known =
 
 pub knapsack-best_value-returns-clause-best {𝓁} : needs.knapsack-best_value-returns-clause-best-goal {𝓁}
 knapsack-best_value-returns-clause-best known =
+  let items = known.args.items.now in let c = known.args.capacity in let old = known.loop-i-2.invariant in
+  let done : known.loop-i-2.i ≡ 0 = omega only (known.loop-i-2-test.is) in
+  let e : Some known.element-value.value ≡ Some (best items c) =
+    sym known.element-value.is ∙ ap (λ l. get_elem? l c) known.deref.ensures.value ∙ old.1.1 c omega ∙ ap (λ n. Some (best (drop n items) c)) done in
+  subst (IsBest items c) (let f : best items c ≡ known.element-value.value = grind_qf only e in f) (is_best items c)
+
+pub knapsack-best_value-overflow_add-sum {𝓁} : needs.knapsack-best_value-overflow_add-sum-goal {𝓁}
+knapsack-best_value-overflow_add-sum known =
+  let items = known.args.items.now in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let split = sum_from items i known.element-items.value known.element-items.is in
+  let all = sum_bounded items (λ k item at. known.ranges.items-items-field-1 k item at) in
+  let count = known.ranges.items-length in let wide = known.wide_words.address_space in
+  omega only (old, split, all, count, wide)
+
+pub knapsack-best_value-loop-i-preserved {𝓁} : needs.knapsack-best_value-loop-i-preserved-goal {𝓁}
+knapsack-best_value-loop-i-preserved known =
+  let items = known.args.items.now in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let split = sum_from items i known.element-items.value known.element-items.is in
+  subst (λ n. known.sum.result + sum_of (drop n items) ≡ sum_of items) (sym next) (omega only (old, split, known.sum.is))
+
+pub knapsack-small_value-loop-_k-preserved {𝓁} : needs.knapsack-small_value-loop-_k-preserved-goal {𝓁}
+knapsack-small_value-loop-_k-preserved known =
+  let old = known.loop-_k.invariant in let n = known.loop-_k._k in let row = known.loop-_k.row in
+  let next : (n + 1) % address_space known.target ≡ n + 1 = grind_qf in
+  let push = known.push.ensures.value in
+  (ap length push ∙ length-append row [ 0 ] ∙ ap (λ n. n + 1) old.0 ∙ sym next,
+   λ k small. ap (λ l. get_elem? l k) push ∙ one_more n row old.0 old.1 k (omega only (small, next)))
+
+pub knapsack-small_value-loop-i-init {𝓁} : needs.knapsack-small_value-loop-i-init-goal {𝓁}
+knapsack-small_value-loop-i-init known =
+  let items = known.args.items.now in let c = known.args.capacity in
+  let old = known.loop-_k.invariant in let n = known.loop-_k._k in let row = known.loop-_k.row in
+  let push = known.push-2.ensures.value in let now = known.borrow-push-2.new in
+  let copy : known.clone-next.result ≡ now = grind with_exact_clones in
+  let whole : n ≡ c = omega only (known.loop-_k-test.is, known.loop-_k.is-between) in
+  let size = ap length push ∙ length-append row [ 0 ] ∙ ap (λ n. n + 1) (old.0 ∙ whole) in
+  let empty : drop known.len-i.result items ≡ [] = drop_of_length-le items (omega only (known.len-i.ensures.value)) in
+  (omega only (known.len-i.ensures.value),
+   subst (λ l. IsRow l c now) (sym empty)
+     (size, λ k small. ap (λ l. get_elem? l k) push ∙ one_more n row old.0 old.1 k (omega only (small, whole))),
+   ap length copy ∙ size)
+
+pub knapsack-small_value-loop-i-preserved {𝓁} : needs.knapsack-small_value-loop-i-preserved-goal {𝓁}
+knapsack-small_value-loop-i-preserved known =
+  let items = known.args.items.now in let c = known.args.capacity in let old = known.loop-i.invariant in
+  let row : known.borrow-swap.new ≡ known.borrow.new = known.swap.ensures.value ∙ known.as_mut_slice.ensures.after ∙ known.end-value in
+  (omega only (old.0, known.i.is, known.loop-i-test.is),
+   subst (IsRow (drop known.i.result items) c) (sym row) known.small_step.ensures.row,
+   ap length known.swap.ensures.unnamed-2 ∙ old.1.0)
+
+pub knapsack-small_value-returns-clause-best {𝓁} : needs.knapsack-small_value-returns-clause-best-goal {𝓁}
+knapsack-small_value-returns-clause-best known =
   let items = known.args.items.now in let c = known.args.capacity in let old = known.loop-i.invariant in
   let done : known.loop-i.i ≡ 0 = omega only (known.loop-i-test.is) in
   let e : Some known.element-value.value ≡ Some (best items c) =
     sym known.element-value.is ∙ ap (λ l. get_elem? l c) known.deref.ensures.value ∙ old.1.1 c omega ∙ ap (λ n. Some (best (drop n items) c)) done in
   subst (IsBest items c) (let f : best items c ≡ known.element-value.value = grind_qf only e in f) (is_best items c)
+
+pub knapsack-small_step-loop-c-preserved {𝓁} : needs.knapsack-small_step-loop-c-preserved-goal {𝓁}
+knapsack-small_step-loop-c-preserved known =
+  let items = known.args.items.now in let i = known.args.i in let old = known.loop-c.invariant in
+  let item = known.element-items.value in let c = known.loop-c.c in let next = known.loop-c.next in let v = known.element-row.value in
+  let from : drop i items ≡ item ∷ drop (i + 1) items = drop_next items i known.element-items.is in
+  let e : Some v ≡ Some (best (drop i items) c) =
+    sym known.element-row.is ∙ known.requires.row.1 c (omega only (known.if-c-capacity.is))
+      ∙ ap Some (sym (ap (λ l. best l c) from ∙ without_room item (drop (i + 1) items) c known.if-c-weight.is)) in
+  (length-set next c v ∙ old.0, omega only (known.c.is, known.if-c-weight.is),
+   λ k less small. filled next c v (best (drop i items)) (omega only (old.0, known.if-c-capacity.is)) e (λ k less. old.2 k less) k (omega only (less, known.c.is)) small)
+
+pub knapsack-small_step-overflow_add-with {𝓁} : needs.knapsack-small_step-overflow_add-with-goal {𝓁}
+knapsack-small_step-overflow_add-with known =
+  let items = known.args.items.now in let i = known.args.i in
+  let item = known.element-items.value in let c = known.loop-c-2.c - item.0 in
+  let e : Some known.element-row.value ≡ Some (best (drop (i + 1) items) c) =
+    sym known.element-row.is ∙ known.requires.row.1 c (omega only (known.loop-c-2-test.is)) in
+  let is : known.element-row.value ≡ best (drop (i + 1) items) c = grind_qf only e in
+  let below = within_sum (drop (i + 1) items) c in let split = sum_from items i item known.element-items.is in
+  let all = sum_after items i in omega only (is, below, split, all, known.requires.small)
+
+pub knapsack-small_step-loop-c-2-preserved {𝓁} : needs.knapsack-small_step-loop-c-2-preserved-goal {𝓁}
+knapsack-small_step-loop-c-2-preserved known =
+  let items = known.args.items.now in let i = known.args.i in let old = known.loop-c-2.invariant in
+  let item = known.element-items.value in let c = known.loop-c-2.c in let next = known.loop-c-2.next in
+  let rest = drop (i + 1) items in let v = known.if-with-without.value in
+  let from : drop i items ≡ item ∷ rest = drop_next items i known.element-items.is in
+  let fits = old.1 known.loop-c-2-test.is in
+  let e : Some known.element-row.value ≡ Some (best rest (c - item.0)) = sym known.element-row.is ∙ known.requires.row.1 (c - item.0) (omega only (known.loop-c-2-test.is)) in
+  let f : Some known.element-row-2.value ≡ Some (best rest c) = sym known.element-row-2.is ∙ known.requires.row.1 c (omega only (known.loop-c-2-test.is)) in
+  let with : known.element-row.value ≡ best rest (c - item.0) = grind_qf only e in
+  let without : known.element-row-2.value ≡ best rest c = grind_qf only f in
+  let now : best (drop i items) c ≡ max (best rest c) (item.1 + best rest (c - item.0)) = ap (λ l. best l c) from ∙ with_room item rest c fits in
+  let value : v ≡ best (drop i items) c = elim known.if-with-without.branch [
+      inl way ↦ omega only (now, with, without, way.if-with-without.is, way.value-is, known.with.is)
+    | inr way ↦ omega only (now, with, without, way.if-with-without.is, way.value-is, known.with.is) ] in
+  (length-set next c v ∙ old.0, omega only (known.c.is, fits),
+   λ k less small. filled next c v (best (drop i items)) (omega only (old.0, known.loop-c-2-test.is)) (ap Some value) (λ k less. old.2 k less) k (omega only (less, known.c.is)) small)
 
 pub knapsack-best_items-loop-left-init {𝓁} : needs.knapsack-best_items-loop-left-init-goal {𝓁}
 knapsack-best_items-loop-left-init known =

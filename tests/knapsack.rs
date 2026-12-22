@@ -17,5 +17,10 @@ pub fn test() {
         let (weight, value) = total(taken.iter().enumerate().map(|(k, &t)| (t as u32) << k).sum());
         assert!(weight <= capacity && value == best);
     }
+    // Values that together just fit in 64 bits, and that just don't.
+    let half = 1 << 63;
+    assert_eq!(best_value(&[(1, half), (2, half - 1), (0, 0)], 3), u64::MAX as u128);
+    assert_eq!(best_value(&[(1, half), (2, half), (0, 0)], 3), 1 << 64);
+    assert_eq!(best_value(&[(1, half), (2, half - 1)], 0), 0);
     assert_eq!(best_value(&[(1, u64::MAX), (1, u64::MAX)], 2), 2 * u64::MAX as u128);
 }

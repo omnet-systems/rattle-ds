@@ -3,8 +3,8 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, Some, [], cond, false, inl, inr, leb, length, max, refl, true, ℕ,
     ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
-from Rattle.rattle_ds.specs.Knapsack use IsBest, best, value_of, weight_of
-from native.List use get_elem?
+from Rattle.rattle_ds.specs.Knapsack use IsBest, best, sum_of, value_of, weight_of
+from native.List use drop, get_elem?
 from std.Path use ap, subst, sym, ◌∙◌
 
 mod _ (item : ℕ × ℕ) (items : List (ℕ × ℕ)) (c : ℕ) where
@@ -60,6 +60,32 @@ bounded (item ∷ items) small c =
   elim (room_or item items c) [
     inl fits ↦ let e = with_room item items c fits in omega only (e, skip, take, one)
   | inr over ↦ let e = without_room item items c over in omega only (e, skip) ]
+
+-- What all the items together are worth bounds every entry, so that 64 bits can be enough.
+pub within_sum : (items : List (ℕ × ℕ)) (c : ℕ) → best items c ≤ sum_of items
+within_sum [] c = omega
+within_sum (item ∷ items) c =
+  let skip = within_sum items c in let take = within_sum items (c - item.0) in
+  elim (room_or item items c) [
+    inl fits ↦ let e = with_room item items c fits in omega only (e, skip, take)
+  | inr over ↦ let e = without_room item items c over in omega only (e, skip) ]
+
+pub sum_bounded : (items : List (ℕ × ℕ)) → ((i : ℕ) (item : ℕ × ℕ) → get_elem? items i ≡ Some item → item.1 < 2 ^ 64) → sum_of items ≤ length items * 2 ^ 64
+sum_bounded [] small = omega
+sum_bounded (item ∷ items) small =
+  let one = small 0 item refl in let rest = sum_bounded items (λ i. small (suc i)) in omega only (one, rest)
+
+pub sum_from : (items : List (ℕ × ℕ)) (i : ℕ) (item : ℕ × ℕ) → get_elem? items i ≡ Some item → item.1 + sum_of (drop (i + 1) items) ≡ sum_of (drop i items)
+sum_from [] i item at = absurd (grind_qf only at)
+sum_from (x ∷ items) zero item at =
+  let same : x ≡ item = grind_qf only at in ap (λ (x : ℕ × ℕ). x.1 + sum_of items) (sym same)
+sum_from (x ∷ items) (suc i) item at =
+  let e : suc i + 1 ≡ suc (i + 1) = omega in ap (λ n. item.1 + sum_of (drop n (x ∷ items))) e ∙ sum_from items i item at
+
+pub sum_after : (items : List (ℕ × ℕ)) (i : ℕ) → sum_of (drop i items) ≤ sum_of items
+sum_after items zero = omega
+sum_after [] (suc i) = omega
+sum_after (x ∷ items) (suc i) = let rest = sum_after items i in omega only (rest)
 
 no_weight : (items : List (ℕ × ℕ)) → weight_of items [] ≡ 0
 no_weight [] = refl
