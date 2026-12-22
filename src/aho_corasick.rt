@@ -1,0 +1,263 @@
+//! Finds many patterns in a text at once, by the Aho-Corasick machine.
+//!
+//! A search takes O(n + k) steps for a text of n bytes with k matches, however many patterns there are and
+//! however long they are. Building the machine takes O(m log m) steps for patterns of m bytes in all, and
+//! 2 KB for each different beginning of a pattern.
+//!
+//! ```text
+//! use rattle_ds::aho_corasick::AhoCorasick;
+//!
+//! let machine = AhoCorasick::new(vec![b"he".to_vec(), b"she".to_vec(), b"hers".to_vec()]);
+//! machine.find_all(b"ushers")    // [(1, 1), (2, 0), (2, 2)]: "she" at 1, "he" at 2, "hers" at 2
+//! ```
+
+use core::marker::Model;
+use std::vec::Vec;
+
+ghost { from native.List use get_elem? as item_at, get_or };
+ghost {
+    from Rattle.rattle_ds.specs.AhoCorasick use
+        ComesBefore, HasRows, IsFound, IsGrown, IsLinks, IsMachine, IsNext, IsOrder, IsPlaced, IsReport, IsState, Step, cell
+};
+
+/// A set of patterns, ready to be searched for. Contracts see it as the list of the patterns.
+#[derive(Drop)]
+pub struct AhoCorasick {
+    patterns: Vec<Vec<u8>>,
+    /// For each node and each byte the node that comes next.
+    table: Vec<usize>,
+    /// How long the word of each node is.
+    depths: Vec<usize>,
+    /// For each node the longest pattern that its word ends with, other than the word itself.
+    links: Vec<usize>,
+    /// The first pattern that is the word of each node, and for each pattern the next one that is the same.
+    first: Vec<usize>,
+    more: Vec<usize>,
+    ghost valid: { IsMachine patterns table depths links first more },
+}
+
+impl Model for AhoCorasick {
+    ghost Value = { List (List ℕ) };
+    ghost AhoCorasick = { λ patterns table depths links first more. patterns };
+}
+
+impl AhoCorasick {
+    /// Builds the machine. Patterns may be empty, and may be the same.
+    pub fn new(patterns: Vec<Vec<u8>>) -> AhoCorasick
+        ensures { result ≡ patterns }
+    {
+        // The root is the empty word, and has no children yet.
+        let mut table = Vec::new();
+        let mut depths = Vec::new();
+        add_row(&mut table);
+        depths.push(0);
+        let mut places = Vec::with_capacity(patterns.len());
+        for p in 0..patterns.len() {
+            places.push(insert(&mut table, &mut depths, patterns[p].as_slice()));
+        }
+        let (first, more) = chain(places.as_slice(), depths.len());
+        let links = connect(table.as_mut_slice(), depths.as_slice(), first.as_slice(), patterns.len());
+        AhoCorasick { patterns, table, depths, links, first, more }
+    }
+
+    /// Every match in the text: where it starts, and the number of the pattern. They are in the order in which
+    /// they end, and those that end together from the longest to the shortest. Matches may overlap.
+    ///
+    /// Proved: each is a match, every match of every pattern is there, and none is there twice.
+    pub fn find_all(&self, text: &[u8]) -> Vec<(usize, usize)>
+        ensures right { (k at p : ℕ) → item_at result k ≡ Some (at, p) → IsFound self.now text.now at p }
+        ensures complete { (at p : ℕ) → IsFound self.now text.now at p → (k : ℕ) × (item_at result k ≡ Some (at, p)) }
+        ensures ordered {
+            (i j : ℕ) (one other : ℕ × ℕ) → i < j → item_at result i ≡ Some one → item_at result j ≡ Some other
+              → ComesBefore self.now one other
+        }
+    {
+        search(
+            self.patterns.as_slice(), text, self.table.as_slice(), self.depths.as_slice(), self.links.as_slice(),
+            self.first.as_slice(), self.more.as_slice(),
+        )
+    }
+}
+
+fn search(
+    patterns: &[Vec<u8>],
+    text: &[u8],
+    table: &[usize],
+    depths: &[usize],
+    links: &[usize],
+    first: &[usize],
+    more: &[usize],
+) -> Vec<(usize, usize)>
+    requires machine { IsMachine patterns.now table.now depths.now links.now first.now more.now }
+    ensures found { IsReport patterns.now text.now (length text.now + 1) result }
+{
+    let mut found = Vec::new();
+    let mut state = 0;
+    report(patterns, text, table, depths, links, first, more, 0, 0, &mut found);
+    for j in 0..text.len() {
+        state = table[state * 256 + text[j] as usize];
+        report(patterns, text, table, depths, links, first, more, state, j + 1, &mut found);
+    }
+    found
+}
+
+/// Adds the matches that end at `end`, where the machine is in `state`.
+#[inline]
+fn report(
+    patterns: &[Vec<u8>],
+    text: &[u8],
+    table: &[usize],
+    depths: &[usize],
+    links: &[usize],
+    first: &[usize],
+    more: &[usize],
+    state: usize,
+    end: usize,
+    found: &mut Vec<(usize, usize)>,
+)
+    requires state { IsState patterns.now table.now depths.now links.now first.now more.now text.now end state }
+    requires found { IsReport patterns.now text.now end found.old }
+    ensures found { IsReport patterns.now text.now (end + 1) found.new }
+{
+    let mut node = state;
+    loop {
+        let start = end - depths[node];
+        let mut p = first[node];
+        while p < more.len() {
+            found.push((start, p));
+            p = more[p];
+        }
+        if node == 0 {
+            return;
+        }
+        node = links[node];
+    }
+}
+
+/// Adds 256 zeros.
+fn add_row(table: &mut Vec<usize>)
+    ensures size { length table.new ≡ length table.old + 256 }
+    ensures same { (i : ℕ) → get_or table.new i 0 ≡ get_or table.old i 0 }
+{
+    for _i in 0..256usize {
+        table.push(0);
+    }
+}
+
+/// Adds the nodes that a pattern needs, and gives its last one.
+fn insert(table: &mut Vec<usize>, depths: &mut Vec<usize>, pattern: &[u8]) -> usize
+    requires grown { (word : ℕ → List ℕ) × IsGrown word table.old depths.old }
+    ensures grown {
+        (word : ℕ → List ℕ) → IsGrown word table.old depths.old → (new : ℕ → List ℕ) × IsGrown new table.new depths.new
+          × (length depths.old ≤ length depths.new) × ((v : ℕ) → v < length depths.old → new v ≡ word v)
+          × (result < length depths.new) × (new result ≡ pattern.now)
+    }
+{
+    let mut node = 0;
+    for t in 0..pattern.len() {
+        let at = node * 256 + pattern[t] as usize;
+        let next = table[at];
+        if next == 0 {
+            node = depths.len();
+            table[at] = node;
+            add_row(table);
+            depths.push(t + 1);
+        } else {
+            node = next;
+        }
+    }
+    node
+}
+
+/// Links the patterns that have the same node, from the first to the last.
+fn chain(places: &[usize], len: usize) -> (Vec<usize>, Vec<usize>)
+    requires inside { (p : ℕ) → p < length places.now → get_or places.now p 0 < len }
+    ensures sizes { (length result.0 ≡ len) × (length result.1 ≡ length places.now) }
+    ensures first { (v : ℕ) → v < len → IsNext (λ p. get_or places.now p 0) (length places.now) v 0 (get_or result.0 v (length places.now)) }
+    ensures more {
+        (p : ℕ) → p < length places.now
+          → IsNext (λ p. get_or places.now p 0) (length places.now) (get_or places.now p 0) (p + 1) (get_or result.1 p (length places.now))
+    }
+{
+    let mut first = vec![places.len(); len];
+    let mut more = vec![places.len(); places.len()];
+    let mut p = places.len();
+    while p > 0 {
+        p -= 1;
+        let place = places[p];
+        more[p] = first[place];
+        first[place] = p;
+    }
+    (first, more)
+}
+
+/// Turns the tree into the machine, from the shortest words to the longest, and finds the links.
+fn connect(table: &mut [usize], depths: &[usize], first: &[usize], count: usize) -> Vec<usize>
+    requires grown { (word : ℕ → List ℕ) × IsGrown word table.old depths.now }
+    requires first { length first.now ≡ length depths.now }
+    ensures rows { (word : ℕ → List ℕ) → IsGrown word table.old depths.now → HasRows word (length depths.now) table.new }
+    ensures links { (word : ℕ → List ℕ) → IsGrown word table.old depths.now → IsLinks word (length depths.now) first.now count result }
+{
+    let order = by_depth(depths);
+    let mut below = vec![0; depths.len()];
+    let mut links = vec![0; depths.len()];
+    for k in 0..order.len() {
+        let node = order[k].1;
+        let next = below[node];
+        if next == 0 || first[next] < count {
+            links[node] = next;
+        } else {
+            links[node] = links[next];
+        }
+        finish_row(table, below.as_mut_slice(), node, next);
+    }
+    links
+}
+
+/// The nodes and how long their words are, from the shortest to the longest.
+fn by_depth(depths: &[usize]) -> Vec<(usize, usize)>
+    ensures order { IsOrder depths.now result }
+{
+    let mut order = Vec::with_capacity(depths.len());
+    for v in 0..depths.len() {
+        order.push((depths[v], v));
+    }
+    order.as_mut_slice().sort_unstable();
+    order
+}
+
+/// Where the node has no child, the machine goes on as from `next`, the longest word below it.
+fn finish_row(table: &mut [usize], below: &mut [usize], node: usize, next: usize)
+    requires sizes { (node < length below.old) × (next < length below.old) × (length table.old ≡ length below.old * 256) }
+    requires inside { (i : ℕ) → get_or table.old i 0 < length below.old }
+    requires other { (node ≢ 0) → next ≢ node }
+    ensures sizes { (length table.new ≡ length table.old) × (length below.new ≡ length below.old) }
+    ensures inside { (i : ℕ) → get_or table.new i 0 < length below.old }
+    ensures below_inside {
+        ((i : ℕ) → get_or below.old i 0 < length below.old) → (i : ℕ) → get_or below.new i 0 < length below.old
+    }
+    ensures others { (a c : ℕ) → c < 256 → a ≢ node → cell table.new a c ≡ cell table.old a c }
+    ensures none { (c : ℕ) → c < 256 → cell table.old node c ≡ 0 → Step table.old node next c (cell table.new node c) }
+    ensures some { (c : ℕ) → c < 256 → cell table.old node c ≢ 0 → cell table.new node c ≡ cell table.old node c }
+    ensures children {
+        ((c d : ℕ) → c < 256 → d < 256 → cell table.old node c ≢ 0 → cell table.old node c ≡ cell table.old node d → c ≡ d)
+          → (c : ℕ) → c < 256 → cell table.old node c ≢ 0 → Step table.old node next c (get_or below.new (cell table.old node c) 0)
+    }
+    ensures kept {
+        (v : ℕ) → ((c : ℕ) → c < 256 → cell table.old node c ≢ 0 → cell table.old node c ≢ v)
+          → get_or below.new v 0 ≡ get_or below.old v 0
+    }
+{
+    for c in 0..256 {
+        let mut step = 0;
+        if node != 0 {
+            step = table[next * 256 + c];
+        }
+        let child = table[node * 256 + c];
+        if child == 0 {
+            table[node * 256 + c] = step;
+        } else {
+            below[child] = step;
+        }
+    }
+}

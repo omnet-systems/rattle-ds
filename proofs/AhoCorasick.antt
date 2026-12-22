@@ -1,0 +1,518 @@
+from RattleGenerated.Prelude use ThisTarget
+mod AhoCorasick ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+use std.List.Permᴰ
+from RattleGenerated.Prelude use
+    List, Some, [], inl, inr, length, refl, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some, take_next
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or, same_or
+from Rattle.rattle_ds.crate.proofs.ConnectLaws use all_zero, below_known, connected, link_known, less_known, planted, sprouted, u_inside
+from Rattle.rattle_ds.crate.proofs.MachineLaws use all_below, entries, got, next_here, next_past, set_here, set_there, zero_end
+from Rattle.rattle_ds.crate.proofs.ReportLaws use ends_found, none_between, push_match, same_cover, size_is, to_all, to_end, to_link, to_state
+from Rattle.rattle_ds.crate.proofs.SchedulingLaws use moved
+from Rattle.rattle_ds.crate.proofs.SuffixArrayLaws use moved_two
+from Rattle.rattle_ds.crate.proofs.WordLaws use end_size, end_trans, longest_step
+from Rattle.rattle_ds.specs.AhoCorasick use
+    HasRows, IsBelow, IsBuilt, IsConnected, IsCovered, IsEnd, IsFound, IsGrown, IsLinks, IsLongest, IsMachine, IsNext, IsOrder, IsPlaced, IsReport,
+    IsReportOf, IsSeen, IsState, IsTrie, Owns, Step, cell, size_of
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, get_or, get_or-eq_default, length-append, length-set, length-take, replicate, set, take, take-length
+from std.List use Permᴰ
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- add_row
+
+pub aho_corasick-add_row-loop-_i-preserved {𝓁} : needs.aho_corasick-add_row-loop-_i-preserved-goal {𝓁}
+aho_corasick-add_row-loop-_i-preserved known =
+  let old = known.loop-_i.invariant in let i = known.loop-_i._i in let l = known.loop-_i.table in let push = known.push.ensures.value in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  (ap length push ∙ length-append l [ 0 ] ∙ omega only (old.0, next), λ k. ap (λ l. get_or l k 0) push ∙ zero_end l k ∙ old.1 k)
+
+-- ---- by_depth
+
+pub aho_corasick-by_depth-loop-v-preserved {𝓁} : needs.aho_corasick-by_depth-loop-v-preserved-goal {𝓁}
+aho_corasick-by_depth-loop-v-preserved known =
+  let old = known.loop-v.invariant in let i = known.loop-v.v in let order = known.loop-v.order in let push = known.push.ensures.value in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let v : ℕ × ℕ = (known.element-depths.value, i) in
+  (ap length push ∙ length-append order [ v ] ∙ ap (λ n. n + 1) old.0 ∙ sym next,
+   λ k small. elim (below_or k i) [
+      inl less ↦ let (one, at, is, here) = old.1 k less in
+        (one, ap (λ l. get_elem? l k) push ∙ at_front order [ v ] k (omega only (less, old.0)) ∙ at, is, here)
+    | inr more ↦ let e : k ≡ i = omega only (small, more, next) in
+        (v, ap (λ l. get_elem? l k) push ∙ ap (get_elem? (order ++ [ v ])) (e ∙ sym old.0) ∙ at_end order v,
+         ap (get_elem? known.args.depths.now) e ∙ known.element-depths.is, sym e) ])
+
+pub aho_corasick-by_depth-returns-clause-order {𝓁} : needs.aho_corasick-by_depth-returns-clause-order-goal {𝓁}
+aho_corasick-by_depth-returns-clause-order known =
+  let first = known.loop-v.invariant in let old = known.loop-v.order in let depths = known.args.depths.now in
+  let i_is : known.loop-v.v ≡ length depths = omega only (known.loop-v-test.is, known.loop-v.is-between, known.len-2.ensures.value) in
+  let is_new : known.borrow-as_mut_slice.new ≡ known.borrow.new = known.as_mut_slice.ensures.after ∙ known.end-value in
+  let moves = subst (λ l. Permᴰ l known.borrow.new) known.as_mut_slice.ensures.before known.sort_unstable.ensures.moves in
+  let size = known.borrow.length ∙ ap length known.as_mut_slice.ensures.before in
+  let place : (l : ℕ) (one : ℕ × ℕ) → get_elem? old l ≡ Some one → (one.1 ≡ l) × (get_elem? depths one.1 ≡ Some one.0) = λ l one at_l.
+    let (other, at_other, is, here) = first.1 l (let b = at_bound old l at_l in omega only (b, first.0)) in
+    let same : other ≡ one = grind_qf only (at_l, at_other) in
+    let e = ap (λ (k : ℕ × ℕ). k.1) (sym same) ∙ here in
+    (e, ap (get_elem? depths) e ∙ is ∙ ap (λ (k : ℕ × ℕ). Some k.0) same) in
+  let from : (k : ℕ) (one : ℕ × ℕ) → get_elem? known.borrow.new k ≡ Some one → (l : ℕ) × (get_elem? old l ≡ Some one) =
+    λ k one at. moved (Permᴰ.symm moves) k one at in
+  subst (IsOrder depths) (sym is_new)
+    (size ∙ first.0 ∙ i_is,
+     (λ k one at. let (l, at_l) = from k one at in (place l one at_l).1),
+     (λ v inside.
+        let (one, at, _, here) = first.1 v (omega only (inside, i_is)) in
+        let (k, at_k) = moved moves v one at in (k, one, at_k, here)),
+     (λ a b one other at at' same. elim (same_or a b) [
+         inl e ↦ e
+       | inr apart ↦
+           let (l, at_l) = from a one at in let (m, at_m) = from b other at' in
+           let e : l ≡ m = let x = (place l one at_l).0 in let y = (place m other at_m).0 in omega only (x, y, same) in
+           let equal : one ≡ other = let f = ap (get_elem? old) e in grind_qf only (f, at_l, at_m) in
+           let (p, q, away, at_p, at_q) = moved_two (Permᴰ.symm moves) a b other apart (at ∙ ap Some equal) at' in
+           absurd (away (sym (place p other at_p).0 ∙ (place q other at_q).0)) ]),
+     (λ a b one other less at at'. let s = known.sort_unstable.ensures.sorts a b one other less at at' in grind_qf only (s)))
+
+-- ---- chain
+
+pub aho_corasick-chain-loop-p-preserved {𝓁} : needs.aho_corasick-chain-loop-p-preserved-goal {𝓁}
+aho_corasick-chain-loop-p-preserved known =
+  let old = known.loop-p.invariant in let places = known.args.places.now in let count = length places in let i = known.p.result in
+  let first = known.loop-p.first in let more = known.loop-p.more in let v = known.element-places.value in
+  let was : known.loop-p.p ≡ i + 1 = omega only (known.p.is, known.loop-p-test.is) in
+  let new_more : known.borrow-deref_mut.new ≡ set more i known.element-value.value =
+    grind_qf only (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+  let new_first : known.borrow-deref_mut-2.new ≡ set first v i =
+    grind_qf only (known.deref_mut-2.ensures.before, known.deref_mut-2.ensures.after, known.end-value-2) in
+  let place : ℕ → ℕ = λ p. get_or places p 0 in
+  let here : place i ≡ v = got places i 0 known.element-places.is in
+  let i_in : i < count = at_bound places i known.element-places.is in
+  let v_in : v < known.args.len = let r = known.requires.inside i i_in in omega only (r, here) in
+  let head : get_or first v count ≡ known.element-value.value =
+    got first v count (ap (λ l. get_elem? l v) (sym known.deref-deref_mut.ensures.value) ∙ known.element-value.is) in
+  let was_first : (w : ℕ) → w < known.args.len → IsNext place count w (i + 1) (get_or first w count) = λ w inside.
+    subst (λ p. IsNext place count w p (get_or first w count)) was (old.3 w inside) in
+  (ap length new_first ∙ length-set first v i ∙ old.0, ap length new_more ∙ length-set more i known.element-value.value ∙ old.1, omega only (i_in),
+   (λ w inside. subst (λ l. IsNext place count w i (get_or l w count)) (sym new_first) (elim (same_or w v) [
+        inl e ↦ subst (IsNext place count w i) (sym (set_here first v w i count e (omega only (v_in, old.0))))
+          (subst (λ w. IsNext place count w i i) (here ∙ sym e) (next_here place count i i_in))
+      | inr other ↦ subst (IsNext place count w i) (sym (set_there first v w i count other))
+          (next_past place count w i _ (λ e. other (sym e ∙ here)) (was_first w inside)) ])),
+   (λ q from inside. subst (λ l. IsNext place count (place q) (q + 1) (get_or l q count)) (sym new_more) (elim (same_or q i) [
+        inl e ↦ subst (IsNext place count (place q) (q + 1)) (sym (set_here more i q known.element-value.value count e (omega only (i_in, old.1))))
+          (subst (λ q. IsNext place count (place q) (q + 1) known.element-value.value) (sym e)
+            (subst (λ w. IsNext place count w (i + 1) known.element-value.value) (sym here) (subst (IsNext place count v (i + 1)) head (was_first v v_in))))
+      | inr other ↦ subst (IsNext place count (place q) (q + 1)) (sym (set_there more i q known.element-value.value count other))
+          (old.4 q (omega only (from, other, was)) inside) ])))
+
+-- ---- report
+
+pub aho_corasick-report-loop-node-init {𝓁} : needs.aho_corasick-report-loop-node-init-goal {𝓁}
+aho_corasick-report-loop-node-init known =
+  let (word, place, built, inside, longest) = known.requires.state in
+  (word, place, built, inside, longest.0, longest.1,
+   to_state known.args.patterns.now known.args.text.now word place _ _ _ _ _ built known.args.found.old known.args.end known.args.state longest known.requires.found)
+
+pub aho_corasick-report-loop-p-preserved {𝓁} : needs.aho_corasick-report-loop-p-preserved-goal {𝓁}
+aho_corasick-report-loop-p-preserved known =
+  let (word, place, built, inside, v_in, ends, (q, next, reported)) = known.loop-p.invariant in
+  let patterns = known.args.patterns.now in let text = known.args.text.now in let e = known.args.end in let p = known.loop-p.p in
+  let v = known.loop-node.node in let start = known.start.result in let more = known.args.more.now in
+  let p_in : p < length patterns = omega only (known.loop-p-test.is, known.len.ensures.value, built.6.1) in
+  let (pattern, at) = has_some patterns p p_in in
+  let v_is : place p ≡ v = next.2 p_in in
+  let is : word v ≡ pattern = ap word (sym v_is) ∙ (built.5 p pattern at).1 in
+  let depth : known.element-depths.value ≡ length (word v) = let d = built.2 v v_in in grind_qf only (d, known.element-depths.is) in
+  let short = end_size _ _ ends in let cut = length-take e text in let l = ap length is in
+  let size = size_is patterns text p pattern at in
+  let sum : start + length pattern ≡ e = omega only (known.start.is, depth, short, cut, inside, l) in
+  let found = ends_found patterns text start p e pattern at inside sum (subst (λ w. IsEnd w (take e text)) is ends) in
+  let link = got more p (length patterns) known.element-more.is in
+  (word, place, built, inside, v_in, ends, (p + 1,
+    subst (IsNext place (length patterns) v (p + 1)) link (subst (λ v. IsNext place (length patterns) v (p + 1) (get_or more p (length patterns))) v_is (built.8 p p_in)),
+    subst (IsReportOf (IsCovered patterns e (length (word v)) (p + 1)) patterns text) (sym known.push.ensures.value)
+      (push_match patterns text known.loop-p.found e (length (word v)) q start p reported next.0 found (omega only (sum, size)) (omega only (size, l))
+        (λ a r low high f x y. none_between patterns text word place _ _ _ _ _ built e v q p a r v_in ends next low high f x y))))
+
+pub aho_corasick-report-returns-then-node-eq0-clause-found {𝓁} : needs.aho_corasick-report-returns-then-node-eq0-clause-found-goal {𝓁}
+aho_corasick-report-returns-then-node-eq0-clause-found known =
+  let (word, place, built, inside, v_in, ends, (q, next, reported)) = known.loop-p.invariant in
+  let patterns = known.args.patterns.now in let text = known.args.text.now in let e = known.args.end in
+  let far : length patterns ≤ known.loop-p.p = omega only (known.loop-p-test.is, known.len.ensures.value, built.6.1) in
+  let all = to_all patterns text word place _ _ _ _ _ built known.loop-p.found e known.loop-node.node q known.loop-p.p v_in ends next far reported in
+  subst (IsReport patterns text (e + 1)) (sym known.end-found)
+    (to_end patterns text word place _ _ _ _ _ built known.loop-p.found e
+      (subst (λ v. IsReportOf (IsCovered patterns e (length (word v)) (length patterns)) patterns text known.loop-p.found) known.if-node-eq0.is all))
+
+pub aho_corasick-report-loop-node-preserved {𝓁} : needs.aho_corasick-report-loop-node-preserved-goal {𝓁}
+aho_corasick-report-loop-node-preserved known =
+  let (word, place, built, inside, v_in, ends, (q, next, reported)) = known.loop-p.invariant in
+  let patterns = known.args.patterns.now in let text = known.args.text.now in let e = known.args.end in let v = known.loop-node.node in
+  let far : length patterns ≤ known.loop-p.p = omega only (known.loop-p-test.is, known.len.ensures.value, built.6.1) in
+  let all = to_all patterns text word place _ _ _ _ _ built known.loop-p.found e v q known.loop-p.p v_in ends next far reported in
+  let below : IsBelow word (length known.args.depths.now) (Owns known.args.first.now (length patterns)) v known.element-links.value =
+    subst (IsBelow word (length known.args.depths.now) (Owns known.args.first.now (length patterns)) v) (got known.args.links.now v 0 known.element-links.is) (built.4.1 v v_in) in
+  (word, place, built, inside, below.0, end_trans _ _ _ below.1 ends,
+   to_link patterns text word place _ _ _ _ _ built known.loop-p.found e v known.element-links.value known.if-node-eq0.is ends below all)
+
+-- ---- search
+
+pub aho_corasick-search-report-2-requires-clause-state {𝓁} : needs.aho_corasick-search-report-2-requires-clause-state-goal {𝓁}
+aho_corasick-search-report-2-requires-clause-state known =
+  let (word, place, built, inside, longest) = known.loop-j.invariant.0 in let text = known.args.text.now in let j = known.loop-j.j in
+  let c = known.element-text.value in let n = length known.args.depths.now in
+  let small : c < 256 = let r = known.ranges.text-items j c known.element-text.is in omega only (r) in
+  let x = got known.args.table.now _ 0 known.element-table.is in
+  let row = subst (IsLongest word n (word known.loop-j.state ++ [ c ])) x (built.3 known.loop-j.state c longest.0 small) in
+  (word, place, built, omega only (known.loop-j-test.is, known.len.ensures.value),
+   subst (λ s. IsLongest word n s known.element-table.value) (sym (take_next text j known.element-text.is))
+     (longest_step word n built.0.0 built.0.1 (take j text) known.loop-j.state c known.element-table.value longest row))
+
+pub aho_corasick-search-loop-j-preserved {𝓁} : needs.aho_corasick-search-loop-j-preserved-goal {𝓁}
+aho_corasick-search-loop-j-preserved known =
+  let (word, place, built, inside, longest) = known.loop-j.invariant.0 in let text = known.args.text.now in let j = known.loop-j.j in
+  let patterns = known.args.patterns.now in
+  let next : (j + 1) % address_space known.target ≡ j + 1 = grind_qf in
+  let c = known.element-text.value in let n = length known.args.depths.now in
+  let small : c < 256 = let r = known.ranges.text-items j c known.element-text.is in omega only (r) in
+  let x = got known.args.table.now _ 0 known.element-table.is in
+  let row = subst (IsLongest word n (word known.loop-j.state ++ [ c ])) x (built.3 known.loop-j.state c longest.0 small) in
+  ((word, place, built, omega only (known.loop-j-test.is, known.len.ensures.value, next),
+    subst (λ m. IsLongest word n (take m text) known.element-table.value) (sym next)
+     (subst (λ s. IsLongest word n s known.element-table.value) (sym (take_next text j known.element-text.is))
+      (longest_step word n built.0.0 built.0.1 (take j text) known.loop-j.state c known.element-table.value longest row))),
+   subst (λ m. IsReport patterns text (m + 1) known.borrow-report-2.new) (sym next) known.report-2.ensures.found)
+
+-- ---- finish_row
+
+pub aho_corasick-finish_row-loop-c-preserved {𝓁} : needs.aho_corasick-finish_row-loop-c-preserved-goal {𝓁}
+aho_corasick-finish_row-loop-c-preserved known =
+  let (sizes, inside, below_inside, others, none, some, children, kept) = known.loop-c.invariant in
+  let table = known.args.table.old in let node = known.args.node in let f = known.args.next in
+  let now = known.loop-c.table in let below = known.loop-c.below in let c = known.loop-c.c in let n = length known.args.below.old in
+  let step = known.if-node-ne0.step in let c_in = known.loop-c-test.is in
+  let next : (c + 1) % address_space known.target ≡ c + 1 = grind_qf in
+  let here = got now (node * 256 + c) 0 known.element-table.is in
+  let was : cell table node c ≡ known.element-table.value = sym (others node c c_in (λ _. omega)) ∙ here in
+  let i_in = at_bound now (node * 256 + c) known.element-table.is in
+  let (stepped, step_in) : Step table node f c step × (step < n) = elim known.if-node-ne0.branch [
+      inl way ↦
+        let some = way.if-node-ne0.is in let e = got now (f * 256 + c) 0 way.element-table.is in
+        let e' = others f c c_in (λ is. absurd (known.requires.other some is)) in let i = inside (f * 256 + c) in
+        (inr (some, omega only (way.step-is, e, e')), omega only (way.step-is, e, i))
+    | inr way ↦ let r = known.requires.sizes.0 in (inl (way.if-node-ne0.is, way.step-is), omega only (way.step-is, r)) ] in
+  let split : (d : ℕ) → d < (c + 1) % address_space known.target → (d < c) ⊎ (d ≡ c) = λ d less. omega only (less, next) in
+  elim known.if-child-eq0.branch [
+    inl way ↦
+      let zero_there = way.if-child-eq0.is in let t = way.table-is in let b = way.below-is in
+      let there : (a d : ℕ) → d < 256 → (a ≢ node) ⊎ (d ≢ c) → cell known.if-child-eq0.table a d ≡ cell now a d = λ a d d_in other.
+        ap (λ l. cell l a d) t ∙ set_there now (node * 256 + c) (a * 256 + d) step 0 (λ e. elim other [
+            inl x ↦ x (omega only (e, c_in, d_in)) | inr y ↦ y (omega only (e, c_in, d_in)) ]) in
+      ((ap length t ∙ length-set now (node * 256 + c) step ∙ sizes.0, ap length b ∙ sizes.1),
+       (λ i. subst (λ l. get_or l i 0 < n) (sym t) (all_below now (node * 256 + c) step n i_in step_in inside i)),
+       (λ all i. subst (λ l. get_or l i 0 < n) (sym b) (below_inside all i)),
+       (λ a d d_in far. elim (same_or a node) [
+          inl e ↦ let x = far e in there a d d_in (inr (λ y. omega only (x, y, next))) ∙ others a d d_in (λ _. omega only (x, next))
+        | inr other ↦ there a d d_in (inl other) ∙ others a d d_in (λ e. absurd (other e)) ]),
+       (λ d less d_in empty. elim (split d less) [
+          inl before ↦ subst (Step table node f d) (sym (there node d d_in (inr (λ y. omega only (y, before))))) (none d before d_in empty)
+        | inr e ↦ subst (λ d. Step table node f d (cell known.if-child-eq0.table node d)) (sym e)
+            (subst (Step table node f c) (sym (ap (λ l. cell l node c) t ∙ set_here now (node * 256 + c) (node * 256 + c) step 0 refl i_in)) stepped) ]),
+       (λ d less d_in there_is. elim (split d less) [
+          inl before ↦ there node d d_in (inr (λ y. omega only (y, before))) ∙ some d before d_in there_is
+        | inr e ↦ absurd (there_is (ap (cell table node) e ∙ was ∙ zero_there)) ]),
+       (λ apart d less d_in there_is. elim (split d less) [
+          inl before ↦ subst (λ l. Step table node f d (get_or l (cell table node d) 0)) (sym b) (children apart d before d_in there_is)
+        | inr e ↦ absurd (there_is (ap (cell table node) e ∙ was ∙ zero_there)) ]),
+       (λ v away. ap (λ l. get_or l v 0) b ∙ kept v (λ d less. away d (omega only (less, next)))))
+  | inr way ↦
+      let child = known.element-table.value in let t = way.table-is in let b = way.below-is in
+      let child_in = at_bound below child way.element-below.is in
+      ((ap length t ∙ sizes.0, ap length b ∙ length-set below child step ∙ sizes.1),
+       (λ i. subst (λ l. get_or l i 0 < n) (sym t) (inside i)),
+       (λ all i. subst (λ l. get_or l i 0 < n) (sym b) (all_below below child step n child_in step_in (below_inside all) i)),
+       (λ a d d_in far. ap (λ l. cell l a d) t ∙ others a d d_in (λ e. let x = far e in omega only (x, next))),
+       (λ d less d_in empty. elim (split d less) [
+          inl before ↦ subst (λ l. Step table node f d (cell l node d)) (sym t) (none d before d_in empty)
+        | inr e ↦ absurd (way.if-child-eq0.is (sym was ∙ ap (cell table node) (sym e) ∙ empty)) ]),
+       (λ d less d_in there_is. ap (λ l. cell l node d) t ∙ elim (split d less) [
+          inl before ↦ some d before d_in there_is
+        | inr e ↦ others node d d_in (λ _. omega only (e)) ]),
+       (λ apart d less d_in there_is. subst (λ l. Step table node f d (get_or l (cell table node d) 0)) (sym b) (elim (split d less) [
+          inl before ↦ subst (Step table node f d)
+            (sym (set_there below child (cell table node d) step 0 (λ y. let z = apart d c d_in c_in there_is (y ∙ sym was) in omega only (z, before))))
+            (children apart d before d_in there_is)
+        | inr e ↦ subst (Step table node f d) (sym (set_here below child (cell table node d) step 0 (ap (cell table node) e ∙ was) child_in))
+            (subst (λ d. Step table node f d step) (sym e) stepped) ])),
+       (λ v away. ap (λ l. get_or l v 0) b
+          ∙ set_there below child v step 0 (λ y. away c (omega only (next)) c_in (λ z. way.if-child-eq0.is (sym was ∙ z)) (was ∙ sym y))
+          ∙ kept v (λ d less. away d (omega only (less, next))))) ]
+
+-- ---- insert
+
+pub aho_corasick-insert-overflow_mul-at {𝓁} : needs.aho_corasick-insert-overflow_mul-at-goal {𝓁}
+aho_corasick-insert-overflow_mul-at known =
+  let (new, is_grown, _, _, node_in, _) = known.loop-t.invariant known.requires.grown.0 known.requires.grown.1 in
+  let room = known.ranges-loop-t.table-facts.0 in let size = is_grown.1 in omega only (node_in, size, room)
+
+pub aho_corasick-insert-overflow_add-at {𝓁} : needs.aho_corasick-insert-overflow_add-at-goal {𝓁}
+aho_corasick-insert-overflow_add-at known =
+  let (new, is_grown, _, _, node_in, _) = known.loop-t.invariant known.requires.grown.0 known.requires.grown.1 in
+  let c = known.ranges.pattern-items known.loop-t.t known.element-pattern.value known.element-pattern.is in
+  let room = known.ranges-loop-t.table-facts.0 in let size = is_grown.1 in omega only (node_in, size, room, c)
+
+pub aho_corasick-insert-in_bounds-value {𝓁} : needs.aho_corasick-insert-in_bounds-value-goal {𝓁}
+aho_corasick-insert-in_bounds-value known =
+  let (new, is_grown, _, _, node_in, _) = known.loop-t.invariant known.requires.grown.0 known.requires.grown.1 in
+  let c = known.ranges.pattern-items known.loop-t.t known.element-pattern.value known.element-pattern.is in
+  let e = ap length known.deref-next.ensures.value in let size = is_grown.1 in omega only (node_in, size, c, e, known.at.is)
+
+pub aho_corasick-insert-in_bounds-value-2 {𝓁} : needs.aho_corasick-insert-in_bounds-value-2-goal {𝓁}
+aho_corasick-insert-in_bounds-value-2 known =
+  let (new, is_grown, _, _, node_in, _) = known.loop-t.invariant known.requires.grown.0 known.requires.grown.1 in
+  let c = known.ranges.pattern-items known.loop-t.t known.element-pattern.value known.element-pattern.is in
+  let e = ap length known.deref_mut.ensures.before in let size = is_grown.1 in omega only (node_in, size, c, e, known.at.is)
+
+pub aho_corasick-insert-loop-t-preserved {𝓁} : needs.aho_corasick-insert-loop-t-preserved-goal {𝓁}
+aho_corasick-insert-loop-t-preserved known = λ word start.
+  let (new, is_grown, more, agree, node_in, node_is) = known.loop-t.invariant word start in
+  let table = known.loop-t.table in let depths = known.loop-t.depths in let node = known.loop-t.node in let t = known.loop-t.t in
+  let pattern = known.args.pattern.now in let c = known.element-pattern.value in let n = length depths in
+  let next : (t + 1) % address_space known.target ≡ t + 1 = grind_qf in
+  let c_in : c < 256 = let r = known.ranges.pattern-items t c known.element-pattern.is in omega only (r) in
+  let entry : cell table node c ≡ known.element-value.value = ap (λ i. get_or table i 0) (sym known.at.is)
+    ∙ got table known.at.result 0 (ap (λ l. get_elem? l known.at.result) (sym known.deref-next.ensures.value) ∙ known.element-value.is) in
+  let longer : take t pattern ++ [ c ] ≡ take ((t + 1) % address_space known.target) pattern =
+    sym (take_next pattern t known.element-pattern.is) ∙ ap (λ m. take m pattern) (sym next) in
+  elim known.if-next-eq0.branch [
+    inl way ↦
+      let len : way.len-node.result ≡ n = way.len-node.ensures.value in
+      let written : way.borrow-deref_mut.new ≡ set table (node * 256 + c) n =
+        (let e : way.borrow-deref_mut.new ≡ set table known.at.result way.len-node.result =
+            grind_qf only (way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in e)
+          ∙ ap (λ i. set table i way.len-node.result) known.at.is ∙ ap (set table (node * 256 + c)) len in
+      let long : length (new node) ≡ t = ap length node_is ∙ (let l = length-take t pattern in omega only (l, known.loop-t-test.is, known.len.ensures.value)) in
+      let size = way.add_row.ensures.size ∙ ap (λ l. length l + 256) written ∙ ap (λ n. n + 256) (length-set table (node * 256 + c) n) in
+      let (new', is_grown', agree', node_is') = sprouted new table depths way.borrow-add_row.new node c t is_grown node_in c_in (entry ∙ way.if-next-eq0.is) long size
+        (λ i. way.add_row.ensures.same i ∙ ap (λ l. get_or l i 0) written) in
+      let d_is = way.depths-is ∙ way.push.ensures.value in let count = ap length d_is ∙ length-append depths [ t + 1 ] in
+      (new', subst (λ l. IsGrown new' l known.if-next-eq0.depths) (sym way.table-is) (subst (IsGrown new' way.borrow-add_row.new) (sym d_is) is_grown'),
+       omega only (count, more), (λ v v_in. agree' v (omega only (v_in, more)) ∙ agree v v_in),
+       omega only (way.node-is, len, count),
+       ap new' (way.node-is ∙ len) ∙ node_is' ∙ ap (λ l. l ++ [ c ]) node_is ∙ longer)
+  | inr way ↦
+      let child = is_grown.0.2 node c node_in c_in (λ z. way.if-next-eq0.is (sym entry ∙ z)) in
+      let node_new = way.node-is ∙ sym entry in let d = ap length way.depths-is in let child_in = child.0 in
+      (new, subst (λ l. IsGrown new l known.if-next-eq0.depths) (sym way.table-is) (subst (IsGrown new table) (sym way.depths-is) is_grown),
+       omega only (d, more), agree, omega only (node_new, child_in, d),
+       ap new node_new ∙ child.1 ∙ ap (λ l. l ++ [ c ]) node_is ∙ longer) ]
+
+pub aho_corasick-insert-returns-clause-grown {𝓁} : needs.aho_corasick-insert-returns-clause-grown-goal {𝓁}
+aho_corasick-insert-returns-clause-grown known = λ word start.
+  let (new, is_grown, more, agree, node_in, node_is) = known.loop-t.invariant word start in
+  let pattern = known.args.pattern.now in let d = ap length known.end-depths in
+  let e : known.loop-t.t ≡ length pattern = omega only (known.loop-t-test.is, known.loop-t.is-between, known.len.ensures.value) in
+  (new, subst (λ l. IsGrown new l known.args.depths.new) (sym known.end-table) (subst (IsGrown new known.loop-t.table) (sym known.end-depths) is_grown),
+   omega only (d, more), agree, omega only (d, node_in), node_is ∙ ap (λ m. take m pattern) e ∙ take-length pattern)
+
+-- ---- connect
+
+pub aho_corasick-connect-loop-k-init {𝓁} : needs.aho_corasick-connect-loop-k-init-goal {𝓁}
+aho_corasick-connect-loop-k-init known =
+  let (word, is_grown) = known.requires.grown in let depths = known.args.depths.now in let n = length depths in let tree = known.args.table.old in
+  let below = known.vec!from_zero-below in let links = known.vec!from_zero-links in
+  let zeros : (i : ℕ) → get_or below.result i 0 ≡ 0 = λ i. ap (λ l. get_or l i 0) below.ensures.elements ∙ all_zero _ i in
+  let some = is_grown.0.0 in
+  ((is_grown.1, below.ensures.len ∙ known.vec!len.ensures.value, links.ensures.len ∙ known.vec!len-2.ensures.value),
+   entries word tree depths is_grown, (λ i. let z = zeros i in omega only (z, some)),
+   λ word is_grown.
+    ((λ v _ (q, _, less, _, _). absurd (omega only (less))), (λ v _ (q, _, less, _, _). absurd (omega only (less))), (λ v c _ _. refl), zeros 0,
+     (λ u c _ _ (q, _, less, _, _) _. absurd (omega only (less)))))
+
+pub aho_corasick-connect-in_bounds-value-2 {𝓁} : needs.aho_corasick-connect-in_bounds-value-2-goal {𝓁}
+aho_corasick-connect-in_bounds-value-2 known =
+  let old = known.loop-k.invariant in
+  let at = ap (λ l. get_elem? l known.loop-k.k) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let u_in = at_bound known.args.depths.now _ (known.by_depth-order.ensures.order.1 known.loop-k.k known.element-value.value at) in
+  let e = ap length known.deref-next.ensures.value in omega only (u_in, e, old.0.1)
+
+pub aho_corasick-connect-in_bounds-first {𝓁} : needs.aho_corasick-connect-in_bounds-first-goal {𝓁}
+aho_corasick-connect-in_bounds-first known =
+  let old = known.loop-k.invariant in let u = known.element-value.value.1 in
+  let e = got known.loop-k.below u 0 (ap (λ l. get_elem? l u) (sym known.deref-next.ensures.value) ∙ known.element-value-2.is) in
+  let f = old.2 u in let g = known.requires.first in omega only (e, f, g)
+
+pub aho_corasick-connect-in_bounds-value-3 {𝓁} : needs.aho_corasick-connect-in_bounds-value-3-goal {𝓁}
+aho_corasick-connect-in_bounds-value-3 known =
+  let old = known.loop-k.invariant in
+  let at = ap (λ l. get_elem? l known.loop-k.k) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let u_in = at_bound known.args.depths.now _ (known.by_depth-order.ensures.order.1 known.loop-k.k known.element-value.value at) in
+  let e = ap length known.deref_mut.ensures.before in omega only (u_in, e, old.0.2)
+
+pub aho_corasick-connect-in_bounds-value-4 {𝓁} : needs.aho_corasick-connect-in_bounds-value-4-goal {𝓁}
+aho_corasick-connect-in_bounds-value-4 known =
+  let old = known.loop-k.invariant in let u = known.element-value.value.1 in
+  let e = got known.loop-k.below u 0 (ap (λ l. get_elem? l u) (sym known.deref-next.ensures.value) ∙ known.element-value-2.is) in
+  let f = old.2 u in let g = ap length known.deref-deref_mut.ensures.value in omega only (e, f, g, old.0.2)
+
+pub aho_corasick-connect-in_bounds-value-5 {𝓁} : needs.aho_corasick-connect-in_bounds-value-5-goal {𝓁}
+aho_corasick-connect-in_bounds-value-5 known =
+  let old = known.loop-k.invariant in
+  let at = ap (λ l. get_elem? l known.loop-k.k) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let u_in = at_bound known.args.depths.now _ (known.by_depth-order.ensures.order.1 known.loop-k.k known.element-value.value at) in
+  let e = ap length known.deref_mut-else-first-count.ensures.before in omega only (u_in, e, old.0.2)
+
+pub aho_corasick-connect-finish_row-requires-clause-sizes {𝓁} : needs.aho_corasick-connect-finish_row-requires-clause-sizes-goal {𝓁}
+aho_corasick-connect-finish_row-requires-clause-sizes known =
+  let old = known.loop-k.invariant in let u = known.element-value.value.1 in
+  let at = ap (λ l. get_elem? l known.loop-k.k) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let u_in = at_bound known.args.depths.now _ (known.by_depth-order.ensures.order.1 known.loop-k.k known.element-value.value at) in
+  let e = got known.loop-k.below u 0 (ap (λ l. get_elem? l u) (sym known.deref-next.ensures.value) ∙ known.element-value-2.is) in
+  let f = old.2 u in let s = ap length known.as_mut_slice.ensures.before in
+  (omega only (u_in, s, old.0.1), omega only (e, f, s, old.0.1), omega only (s, old.0.0, old.0.1))
+
+pub aho_corasick-connect-finish_row-requires-clause-other {𝓁} : needs.aho_corasick-connect-finish_row-requires-clause-other-goal {𝓁}
+aho_corasick-connect-finish_row-requires-clause-other known = λ some same.
+  let (word, is_grown) = known.requires.grown in let u = known.element-value.value.1 in
+  let at = ap (λ l. get_elem? l known.loop-k.k) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let e = got known.loop-k.below u 0 (ap (λ l. get_elem? l u) (sym known.deref-next.ensures.value) ∙ known.element-value-2.is) in
+  let less = less_known word known.args.table.old known.args.depths.now known.args.first.now known.args.count known.by_depth-order.result is_grown
+    known.by_depth-order.ensures.order known.loop-k.k u known.element-value.value.0 at known.loop-k.table known.loop-k.below known.loop-k.links
+    (known.loop-k.invariant.3 word is_grown) some in
+  let l = ap (λ v. length (word v)) (e ∙ same) in omega only (less, l)
+
+pub aho_corasick-connect-loop-k-preserved {𝓁} : needs.aho_corasick-connect-loop-k-preserved-goal {𝓁}
+aho_corasick-connect-loop-k-preserved known =
+  let old = known.loop-k.invariant in let u = known.element-value.value.1 in let k = known.loop-k.k in
+  let depths = known.args.depths.now in let n = length depths in let first = known.args.first.now in let count = known.args.count in
+  let table = known.loop-k.table in let below = known.loop-k.below in let links = known.loop-k.links in let f = known.element-value-2.value in
+  let order = known.by_depth-order.result in let ordered = known.by_depth-order.ensures.order in
+  let next : (k + 1) % address_space known.target ≡ k + 1 = grind_qf in
+  let at = ap (λ l. get_elem? l k) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let u_in : u < n = at_bound depths u (ordered.1 k known.element-value.value at) in
+  let f_is : f ≡ get_or below u 0 = sym (got below u 0 (ap (λ l. get_elem? l u) (sym known.deref-next.ensures.value) ∙ known.element-value-2.is)) in
+  let was = known.as_mut_slice.ensures.before in
+  let is_new : known.borrow-as_mut_slice.new ≡ known.borrow.new = known.as_mut_slice.ensures.after ∙ known.end-value in
+  let row = known.finish_row.ensures in let size : length known.as_mut_slice.result.old ≡ n = ap length was ∙ old.0.1 in
+  let bound : length first ≡ n = known.requires.first in
+  let f_in : f < n = let x = old.2 u in omega only (f_is, x) in
+  let g = get_or below u 0 in
+  let link : (l : ℕ) × (known.after-if-next-eq0.links ≡ set links u l)
+      × ((((g ≡ 0) ⊎ Owns first count g) × (l ≡ g)) ⊎ ((g ≢ 0) × (Owns first count g → ⊥) × (l ≡ get_or links g 0))) =
+    elim known.after-if-next-eq0.branch [
+      inl way ↦
+        (f, way.links-is ∙ (let e : way.borrow-deref_mut.new ≡ set links u f = grind_qf only (way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in e),
+         inl (elim way.after-if-next-eq0-2.branch [
+             inl a ↦ inl (sym f_is ∙ a.if-next-eq0.is)
+           | inr b ↦ inr (let e = got first f count b.element-first.is in subst (Owns first count) f_is (omega only (e, b.if-first-count.is))) ], f_is))
+    | inr way ↦
+        let l = way.element-value-3.value in
+        let e = got links f 0 (ap (λ l. get_elem? l f) (sym way.deref-deref_mut.ensures.value) ∙ way.element-value-3.is) in
+        (l, way.links-is ∙ (let e : way.borrow-deref_mut-else-first-count.new ≡ set links u l =
+             grind_qf only (way.deref_mut-else-first-count.ensures.before, way.deref_mut-else-first-count.ensures.after, way.end-value) in e),
+         inr ((λ z. way.if-next-eq0.is (f_is ∙ z)),
+              (λ o. let e = ap (λ f. get_or first f count) f_is in let e' = got first f count way.element-first.is in omega only (o, e, e', way.if-first-count.is)),
+              sym e ∙ ap (λ f. get_or links f 0) f_is)) ] in
+  let (l, links_is, link_way) = link in
+  ((row.sizes.0 ∙ old.0.0, ap length is_new ∙ row.sizes.1 ∙ size, ap length links_is ∙ length-set links u l ∙ old.0.2),
+   (λ i. let x = row.inside i in omega only (x, size)),
+   (λ i. let x = row.below_inside (λ i. let y = old.2 i in let z = ap (λ l. get_or l i 0) was in omega only (y, z, size)) i in
+      let y = ap (λ l. get_or l i 0) is_new in omega only (x, y, size)),
+   λ word is_grown.
+     let conn = old.3 word is_grown in
+     let known_link = link_known word known.args.table.old depths first count order is_grown ordered k u known.element-value.value.0 at table below links conn l link_way in
+     subst (λ m. IsConnected word n first count known.args.table.old (IsSeen order m) known.borrow-finish_row.new known.borrow-as_mut_slice.new known.after-if-next-eq0.links) (sym next)
+       (connected word known.args.table.old depths first count order is_grown ordered k u known.element-value.value.0 at table below links conn
+         known.borrow-finish_row.new known.borrow-as_mut_slice.new known.after-if-next-eq0.links l (omega only (u_in, old.0.2)) links_is known_link
+         row.others
+         (λ c c_in z. subst (λ f. Step table u f c (cell known.borrow-finish_row.new u c)) f_is (row.none c c_in z))
+         row.some
+         (λ apart c c_in z. subst (λ f. Step table u f c (get_or known.borrow-as_mut_slice.new (cell table u c) 0)) f_is
+            (subst (λ l. Step table u f c (get_or l (cell table u c) 0)) (sym is_new) (row.children apart c c_in z)))
+         (λ v away. ap (λ l. get_or l v 0) is_new ∙ row.kept v away ∙ ap (λ l. get_or l v 0) was)))
+
+pub aho_corasick-connect-returns-clause-rows {𝓁} : needs.aho_corasick-connect-returns-clause-rows-goal {𝓁}
+aho_corasick-connect-returns-clause-rows known = λ word is_grown u c u_in c_in.
+  let depths = known.args.depths.now in let ordered = known.by_depth-order.ensures.order in
+  let (q, one, at, is) = ordered.2 u u_in in
+  let seen : IsSeen known.by_depth-order.result known.loop-k.k u =
+    (q, one, (let b = at_bound known.by_depth-order.result q at in omega only (b, known.loop-k-test.is, known.len.ensures.value)), at, is) in
+  subst (λ t. IsLongest word (length depths) (word u ++ [ c ]) (cell t u c)) (sym known.end-table) ((known.loop-k.invariant.3 word is_grown).0 u u_in seen c c_in)
+
+pub aho_corasick-connect-returns-clause-links {𝓁} : needs.aho_corasick-connect-returns-clause-links-goal {𝓁}
+aho_corasick-connect-returns-clause-links known = λ word is_grown.
+  let ordered = known.by_depth-order.ensures.order in
+  (known.loop-k.invariant.0.2, λ v v_in.
+    let (q, one, at, is) = ordered.2 v v_in in
+    (known.loop-k.invariant.3 word is_grown).1 v v_in
+      (q, one, (let b = at_bound known.by_depth-order.result q at in omega only (b, known.loop-k-test.is, known.len.ensures.value)), at, is))
+
+-- ---- new
+
+pub aho_corasick-impl-AhoCorasick-new-loop-p-init {𝓁} : needs.aho_corasick-impl-AhoCorasick-new-loop-p-init-goal {𝓁}
+aho_corasick-impl-AhoCorasick-new-loop-p-init known =
+  let none = known.new-table.ensures.value in
+  let d : known.borrow-push.new ≡ [ 0 ] = known.push.ensures.value ∙ ap (λ l. l ++ [ 0 ]) known.new-depths.ensures.value in
+  (ap length known.with_capacity-places.ensures.value, ((λ v. []),
+    subst (IsGrown (λ v. []) known.borrow-add_row.new) (sym d)
+      (planted known.borrow-add_row.new (known.add_row.ensures.size ∙ ap (λ l. length l + 256) none)
+        (λ i. known.add_row.ensures.same i ∙ ap (λ l. get_or l i 0) none ∙ (let e : get_or [] i 0 ≡ 0 = refl in e))),
+    λ q pattern less. absurd (omega only (less))))
+
+pub aho_corasick-impl-AhoCorasick-new-loop-p-preserved {𝓁} : needs.aho_corasick-impl-AhoCorasick-new-loop-p-preserved-goal {𝓁}
+aho_corasick-impl-AhoCorasick-new-loop-p-preserved known =
+  let (count, (word, is_grown, placed)) = known.loop-p.invariant in let p = known.loop-p.p in let places = known.loop-p.places in
+  let v = known.insert.result in let push = known.push-2.ensures.value in let patterns = known.args.patterns in
+  let next : (p + 1) % address_space known.target ≡ p + 1 = grind_qf in
+  let (new, is_grown', more, agree, v_in, v_is) = known.insert.ensures.grown word is_grown in
+  let at : get_elem? patterns p ≡ Some known.element-value.value = ap (λ l. get_elem? l p) (sym known.deref.ensures.value) ∙ known.element-value.is in
+  (ap length push ∙ length-append places [ v ] ∙ omega only (count, next), (new, is_grown', λ q pattern less at_q.
+    subst (λ l. (get_or l q 0 < length known.borrow-insert-2.new) × (new (get_or l q 0) ≡ pattern)) (sym push) (elim (below_or q p) [
+        inl before ↦
+          let (inside, is) = placed q pattern before at_q in
+          let (x, at_x) = has_some places q (omega only (before, count)) in
+          let e : get_or (places ++ [ v ]) q 0 ≡ get_or places q 0 = got _ q 0 (at_front places [ v ] q (omega only (before, count)) ∙ at_x) ∙ sym (got places q 0 at_x) in
+          (omega only (e, inside, more), ap new e ∙ agree _ inside ∙ is)
+      | inr last ↦
+          let q_is : q ≡ p = omega only (last, less, next) in
+          let e : get_or (places ++ [ v ]) q 0 ≡ v = got _ q 0 (ap (get_elem? (places ++ [ v ])) (q_is ∙ sym count) ∙ at_end places v) in
+          let same : known.element-value.value ≡ pattern = let f = ap (get_elem? patterns) q_is in grind_qf only (f, at, at_q) in
+          (omega only (e, v_in), ap new e ∙ v_is ∙ known.as_slice.ensures.value ∙ same) ])))
+
+pub aho_corasick-impl-AhoCorasick-new-chain-first-requires-clause-inside {𝓁} : needs.aho_corasick-impl-AhoCorasick-new-chain-first-requires-clause-inside-goal {𝓁}
+aho_corasick-impl-AhoCorasick-new-chain-first-requires-clause-inside known = λ p p_in.
+  let (count, (word, is_grown, placed)) = known.loop-p.invariant in let s = known.as_slice-2.ensures.value in let l = ap length s in
+  let p_in : p < known.loop-p.p = omega only (p_in, l, count) in
+  let size = known.len-2.ensures.value in
+  let (pattern, at) = has_some known.args.patterns p (omega only (p_in, known.loop-p.is-between, size)) in
+  let x = (placed p pattern p_in at).0 in let e = ap (λ l. get_or l p 0) s in omega only (x, e, known.len-3.ensures.value)
+
+pub aho_corasick-impl-AhoCorasick-new-invariant_of-result {𝓁} : needs.aho_corasick-impl-AhoCorasick-new-invariant_of-result-goal {𝓁}
+aho_corasick-impl-AhoCorasick-new-invariant_of-result known =
+  let (count, (word, is_grown, placed)) = known.loop-p.invariant in let patterns = known.args.patterns in
+  let depths = known.loop-p.depths in let n = length depths in let table = known.borrow-as_mut_slice.new in let places = known.loop-p.places in
+  let all : length places ≡ length patterns = omega only (count, known.loop-p-test.is, known.loop-p.is-between, known.len-2.ensures.value) in
+  let is_new : table ≡ known.borrow.new = known.as_mut_slice.ensures.after ∙ known.end-value in
+  let grown_there = subst (λ d. IsGrown word known.as_mut_slice.result.old d) (sym known.as_slice-3.ensures.value) (subst (λ t. IsGrown word t depths) (sym known.as_mut_slice.ensures.before) is_grown) in
+  let rows = subst (λ t. HasRows word n t) (sym is_new) (subst (λ d. HasRows word (length d) known.borrow.new) known.as_slice-3.ensures.value (known.connect-links.ensures.rows word grown_there)) in
+  let first = known.chain-first.result.0 in let more = known.chain-first.result.1 in
+  let as_places = known.as_slice-2.ensures.value in
+  let chained = subst (λ (l : List ℕ).
+      ((length first ≡ known.len-3.result) × (length more ≡ length l))
+      × ((v : ℕ) → v < known.len-3.result → IsNext (λ p. get_or l p 0) (length l) v 0 (get_or first v (length l)))
+      × ((p : ℕ) → p < length l → IsNext (λ p. get_or l p 0) (length l) (get_or l p 0) (p + 1) (get_or more p (length l)))) as_places
+    (known.chain-first.ensures.sizes, known.chain-first.ensures.first, known.chain-first.ensures.more) in
+  let place : ℕ → ℕ = λ p. get_or places p 0 in let d = known.len-3.ensures.value in let c = known.len-4.ensures.value in
+  record { valid = (word, place, (
+   (cell known.loop-p.table, is_grown.0),
+   ap length is_new ∙ known.borrow.length ∙ ap length known.as_mut_slice.ensures.before ∙ is_grown.1,
+   is_grown.2, rows,
+   subst (λ m. IsLinks word n first m known.connect-links.result) c
+     (subst (λ f. IsLinks word n f known.len-4.result known.connect-links.result) known.as_slice-4.ensures.value
+       (subst (λ d. IsLinks word (length d) known.as_slice-4.result.now known.len-4.result known.connect-links.result) known.as_slice-3.ensures.value
+         (known.connect-links.ensures.links word grown_there))),
+   (λ p pattern at. placed p pattern (let b = at_bound patterns p at in omega only (b, count, all)) at),
+   (omega only (chained.0.0, d), omega only (chained.0.1, all)),
+   (λ v v_in. subst (λ m. IsNext place m v 0 (get_or first v m)) all (chained.1 v (omega only (v_in, d)))),
+   (λ p p_in. subst (λ m. IsNext place m (place p) (p + 1) (get_or more p m)) all (chained.2 p (omega only (p_in, all)))))) }

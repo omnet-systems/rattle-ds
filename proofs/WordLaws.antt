@@ -1,0 +1,212 @@
+-- Words that a text ends with, and the nodes of a tree of words.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, Some, [], cond, eqb, inl, inr, length, refl, ℕ, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or, same_or
+from Rattle.rattle_ds.specs.AhoCorasick use Any, IsBelow, IsBelowStep, IsEnd, IsLongest, IsTrie
+from native.List use length-append
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub snoc_same : (a b : List ℕ) (x y : ℕ) → a ++ [ x ] ≡ b ++ [ y ] → (a ≡ b) × (x ≡ y)
+snoc_same [] [] x y is = (refl, grind_qf only (is))
+snoc_same [] (z ∷ b) x y is = let l = ap length is in let m = length-append b [ y ] in absurd (omega only (l, m))
+snoc_same (z ∷ a) [] x y is = let l = ap length is in let m = length-append a [ x ] in absurd (omega only (l, m))
+snoc_same (z ∷ a) (w ∷ b) x y is =
+  let heads : z ≡ w = grind_qf only (is) in
+  let (rest, last) = snoc_same a b x y (grind_qf only (is)) in (ap (λ z. z ∷ a) heads ∙ ap (λ a. w ∷ a) rest, last)
+
+pub snoc_size : (a : List ℕ) (x : ℕ) → length (a ++ [ x ]) ≡ length a + 1
+snoc_size a x = length-append a [ x ]
+
+pub end_itself : (s : List ℕ) → IsEnd s s
+end_itself s = ([], refl)
+
+pub end_empty : (s : List ℕ) → IsEnd [] s
+end_empty s = (s, sym (append-nil s))
+
+pub end_size : (a s : List ℕ) → IsEnd a s → length a ≤ length s
+end_size a s (front, is) = let l = ap length is ∙ length-append front a in omega only (l)
+
+pub end_trans : (a b c : List ℕ) → IsEnd a b → IsEnd b c → IsEnd a c
+end_trans a b c (front, is) (more, is') = (more ++ front, is' ∙ ap (λ l. more ++ l) is ∙ sym (append_assoc more front a))
+
+pub end_snoc : (a s : List ℕ) (x : ℕ) → IsEnd a s → IsEnd (a ++ [ x ]) (s ++ [ x ])
+end_snoc a s x (front, is) = (front, ap (λ l. l ++ [ x ]) is ∙ append_assoc front a [ x ])
+
+pub end_unsnoc : (a s : List ℕ) (x y : ℕ) → IsEnd (a ++ [ x ]) (s ++ [ y ]) → (x ≡ y) × IsEnd a s
+end_unsnoc a s x y (front, is) =
+  let (rest, last) = snoc_same s (front ++ a) y x (is ∙ sym (append_assoc front a [ x ])) in (sym last, (front, rest))
+
+fronts : (f g a b : List ℕ) → f ++ a ≡ g ++ b → length a ≤ length b → IsEnd a b
+fronts f [] a b is small = (f, sym is)
+fronts [] (y ∷ g) a b is small = let l = ap length is in let m = length-append g b in absurd (omega only (l, m, small))
+fronts (x ∷ f) (y ∷ g) a b is small = fronts f g a b (grind_qf only (is)) small
+
+pub end_nested : (a b s : List ℕ) → IsEnd a s → IsEnd b s → length a ≤ length b → IsEnd a b
+end_nested a b s (f, is) (g, is') small = fronts f g a b (sym is ∙ is') small
+
+nothing : (l : List ℕ) → length l ≡ 0 → l ≡ []
+nothing [] _ = refl
+nothing (x ∷ l) is = absurd (omega only (is))
+
+pub end_whole : (a s : List ℕ) → IsEnd a s → length a ≡ length s → a ≡ s
+end_whole a s (front, is) same =
+  let l = ap length is ∙ length-append front a in
+  sym (is ∙ ap (λ f. f ++ a) (nothing front (omega only (l, same))))
+
+mod _ (word : ℕ → List ℕ) (n : ℕ) (child : ℕ → ℕ → ℕ) (trie : IsTrie word n child) where
+  -- A word that a text and one more byte end with is empty, or is a word that the text ends with and that byte.
+  pub shorter : (w : ℕ) (s : List ℕ) (c : ℕ) → w < n → IsEnd (word w) (s ++ [ c ])
+      → (word w ≡ []) ⊎ ((p : ℕ) × (p < n) × (word w ≡ word p ++ [ c ]) × IsEnd (word p) s)
+  shorter w s c inside ends = elim (same_or w 0) [
+      inl e ↦ inl (ap word e ∙ trie.1)
+    | inr other ↦
+        let (p, d, p_in, _, is) = trie.5 w inside other in
+        let (same, rest) = end_unsnoc (word p) s d c (subst (λ l. IsEnd l (s ++ [ c ])) is ends) in
+        inr (p, p_in, is ∙ ap (λ d. word p ++ [ d ]) same, rest) ]
+
+  -- To know the longest word at the end of a text is enough to find it for the text and one more byte.
+  pub longest_step : (s : List ℕ) (v c x : ℕ) → IsLongest word n s v → IsLongest word n (word v ++ [ c ]) x → IsLongest word n (s ++ [ c ]) x
+  longest_step s v c x (v_in, v_ends, v_most) (x_in, x_ends, x_most) =
+    (x_in, end_trans _ _ _ x_ends (end_snoc (word v) s c v_ends), λ w w_in ends. elim (shorter w s c w_in ends) [
+        inl none ↦ let l = ap length none in omega only (l)
+      | inr (p, p_in, is, rest) ↦
+          let e = end_nested (word p) (word v) s rest v_ends (v_most p p_in rest) in
+          x_most w w_in (subst (λ l. IsEnd l (word v ++ [ c ])) (sym is) (end_snoc (word p) (word v) c e)) ])
+
+  pub below_step : (u f c x : ℕ) → u ≢ 0 → IsBelow word n Any u f → IsLongest word n (word f ++ [ c ]) x → IsBelowStep word n u c x
+  below_step u f c x some (f_in, f_ends, f_less, f_most) (x_in, x_ends, x_most) =
+    let less : length (word f) < length (word u) = elim f_less [ inl e ↦ absurd (some e) | inr less ↦ less ] in
+    (x_in, end_trans _ _ _ x_ends (end_snoc (word f) (word u) c f_ends),
+     (let a = end_size _ _ x_ends in let b = snoc_size (word f) c in omega only (a, b, less)),
+     λ w w_in ends small. elim (shorter w (word u) c w_in ends) [
+        inl none ↦ let l = ap length none in omega only (l)
+      | inr (p, p_in, is, rest) ↦
+          let l = ap length is ∙ snoc_size (word p) c in
+          let e = end_nested (word p) (word f) (word u) rest f_ends (f_most p p_in tt rest (omega only (l, small))) in
+          x_most w w_in (subst (λ l. IsEnd l (word f ++ [ c ])) (sym is) (end_snoc (word p) (word f) c e)) ])
+
+  pub root_step : (c : ℕ) → IsBelowStep word n 0 c 0
+  root_step c =
+    let l = ap length trie.1 in
+    (trie.0, subst (λ l. IsEnd l (word 0 ++ [ c ])) (sym trie.1) (end_empty _), omega, λ w w_in ends small. small)
+
+  -- What a step gives is the longest one, if the step itself leads to no word.
+  pub step_longest : (u c x : ℕ) → u < n → c < 256 → child u c ≡ 0 → IsBelowStep word n u c x → IsLongest word n (word u ++ [ c ]) x
+  step_longest u c x u_in c_in none (x_in, x_ends, x_small, x_most) = (x_in, x_ends, λ w w_in ends.
+    let s = end_size _ _ ends in let t = snoc_size (word u) c in
+    elim (same_or (length (word w)) (length (word u) + 1)) [
+      inl e ↦ absurd (trie.3 u c w u_in c_in none w_in (end_whole _ _ ends (e ∙ sym t)))
+    | inr other ↦ x_most w w_in ends (omega only (s, t, other)) ])
+
+  -- And if it does lead to one, that is the longest, and what the step gives is the longest below it.
+  pub child_longest : (u c : ℕ) → u < n → c < 256 → child u c ≢ 0 → IsLongest word n (word u ++ [ c ]) (child u c)
+  child_longest u c u_in c_in some =
+    let (v_in, is) = trie.2 u c u_in c_in some in
+    (v_in, subst (λ l. IsEnd l (word u ++ [ c ])) (sym is) (end_itself _), λ w w_in ends.
+      let s = end_size _ _ ends in let l = ap length is in omega only (s, l))
+
+  pub child_below : (u c x : ℕ) → u < n → c < 256 → child u c ≢ 0 → IsBelowStep word n u c x → IsBelow word n Any (child u c) x
+  child_below u c x u_in c_in some (x_in, x_ends, x_small, x_most) =
+    let (v_in, is) = trie.2 u c u_in c_in some in let l = ap length is ∙ snoc_size (word u) c in
+    (x_in, subst (IsEnd (word x)) (sym is) x_ends, inr (omega only (l, x_small)), λ w w_in _ ends small.
+      x_most w w_in (subst (IsEnd (word w)) is ends) (omega only (l, small)))
+
+  pub root_below : (Kind : ℕ → Type 0) → IsBelow word n Kind 0 0
+  root_below Kind = (trie.0, end_itself _, inl refl, λ w w_in _ ends small. omega only (small))
+
+  -- Each node but the root is a child.
+  pub is_child : (v : ℕ) → v < n → v ≢ 0 → (u : ℕ) × (c : ℕ) × (u < n) × (c < 256) × (child u c ≡ v) × (length (word u) < length (word v))
+  is_child v v_in some =
+    let (u, c, u_in, c_in, is) = trie.5 v v_in some in let l = ap length is ∙ snoc_size (word u) c in
+    elim (same_or (child u c) 0) [
+      inl none ↦ absurd (trie.3 u c v u_in c_in none v_in is)
+    | inr there ↦ let (w_in, w_is) = trie.2 u c u_in c_in there in
+        (u, c, u_in, c_in, trie.4 (child u c) v w_in v_in (w_is ∙ sym is), omega only (l)) ]
+
+  pub child_apart : (u c d : ℕ) → u < n → c < 256 → d < 256 → child u c ≢ 0 → child u c ≡ child u d → c ≡ d
+  child_apart u c d u_in c_in d_in some same =
+    let a = (trie.2 u c u_in c_in some).1 in let b = (trie.2 u d u_in d_in (λ e. some (same ∙ e))).1 in
+    (snoc_same (word u) (word u) c d (sym a ∙ ap word same ∙ b)).1
+
+  -- The longest word of a kind below `u`, from the longest of any kind.
+  mod _ (Kind : ℕ → Type 0) (u f : ℕ) (u_in : u < n) (below : IsBelow word n Any u f) where
+    pub kind_here : Kind f ⊎ (f ≡ 0) → IsBelow word n Kind u f
+    kind_here way = (below.0, below.1, below.2, λ w w_in _ ends less. below.3 w w_in tt ends less)
+
+    pub kind_further : (l : ℕ) → (Kind f → ⊥) → f ≢ 0 → IsBelow word n Kind f l → IsBelow word n Kind u l
+    kind_further l not some (l_in, l_ends, l_less, l_most) =
+      let shorter : length (word l) < length (word f) = elim l_less [ inl e ↦ absurd (some e) | inr less ↦ less ] in
+      (l_in, end_trans _ _ _ l_ends below.1, elim below.2 [ inl e ↦ inl e | inr less ↦ inr (omega only (less, shorter)) ],
+       λ w w_in kind ends less.
+        let small = below.3 w w_in tt ends less in let e = end_nested (word w) (word f) (word u) ends below.1 small in
+        elim (same_or (length (word w)) (length (word f))) [
+          inl same ↦ absurd (not (subst Kind (trie.4 w f w_in below.0 (end_whole _ _ e same)) kind))
+        | inr other ↦ l_most w w_in kind e (omega only (small, other)) ])
+
+  -- One more node.
+  mod _ (u c : ℕ) (u_in : u < n) (c_in : c < 256) (none : child u c ≡ 0) where
+    pub added : ℕ → List ℕ
+    added v = cond (eqb v n) (word u ++ [ c ]) (word v)
+
+    pub added_new : added n ≡ word u ++ [ c ]
+    unfolding added
+    added_new = grind
+
+    pub added_old : (v : ℕ) → v < n → added v ≡ word v
+    unfolding added
+    added_old v less = grind only (less)
+
+    pub grown : (child' : ℕ → ℕ → ℕ) → child' u c ≡ n → ((a d : ℕ) → a < n → d < 256 → (a ≢ u) ⊎ (d ≢ c) → child' a d ≡ child a d)
+        → ((d : ℕ) → d < 256 → child' n d ≡ 0) → IsTrie added (n + 1) child'
+    grown child' new others zero_row = (
+      omega only (u_in), added_old 0 trie.0 ∙ trie.1,
+      (λ a d a_in d_in some. elim (below_or a n) [
+          inr last ↦ absurd (some (ap (λ a. child' a d) (let e : a ≡ n = omega only (last, a_in) in e) ∙ zero_row d d_in))
+        | inl old ↦ elim (is_it a d) [
+            inl (e, f) ↦
+              let v : child' a d ≡ n = ap (λ a. child' a d) e ∙ ap (child' u) f ∙ new in
+              (omega only (v), ap added v ∙ added_new ∙ ap (λ a. word a ++ [ c ]) (sym e) ∙ ap (λ d. word a ++ [ d ]) (sym f) ∙ ap (λ l. l ++ [ d ]) (sym (added_old a old)))
+          | inr other ↦
+              let v = others a d old d_in other in
+              let (v_in, is) = trie.2 a d old d_in (λ e. some (v ∙ e)) in
+              (omega only (v, v_in), ap added v ∙ added_old (child a d) v_in ∙ is ∙ ap (λ l. l ++ [ d ]) (sym (added_old a old))) ] ]),
+      (λ a d v a_in d_in zero v_in is. elim (below_or a n) [
+          inr last ↦
+            let a_is : a ≡ n = omega only (last, a_in) in
+            let is' : added v ≡ (word u ++ [ c ]) ++ [ d ] = is ∙ ap (λ l. l ++ [ d ]) (ap added a_is ∙ added_new) in
+            elim (below_or v n) [
+              inr v_last ↦
+                let e : added v ≡ word u ++ [ c ] = ap added (let e : v ≡ n = omega only (v_last, v_in) in e) ∙ added_new in
+                let l = ap length (sym e ∙ is') ∙ snoc_size (word u ++ [ c ]) d in omega only (l)
+            | inl v_old ↦
+                let w : word v ≡ (word u ++ [ c ]) ++ [ d ] = sym (added_old v v_old) ∙ is' in
+                let some : v ≢ 0 = λ e. (let l = ap length (sym trie.1 ∙ ap word (sym e) ∙ w) ∙ snoc_size (word u ++ [ c ]) d in omega only (l)) in
+                let (p, b, p_in, _, p_is) = trie.5 v v_old some in
+                trie.3 u c p u_in c_in none p_in (snoc_same (word p) (word u ++ [ c ]) b d (sym p_is ∙ w)).0 ]
+        | inl old ↦ elim (is_it a d) [
+            inl (e, f) ↦ let v : child' a d ≡ n = ap (λ a. child' a d) e ∙ ap (child' u) f ∙ new in omega only (v, zero, u_in)
+          | inr other ↦
+              let row = sym (others a d old d_in other) ∙ zero in let a_word = ap (λ l. l ++ [ d ]) (added_old a old) in
+              elim (below_or v n) [
+                inl v_old ↦ trie.3 a d v old d_in row v_old (sym (added_old v v_old) ∙ is ∙ a_word)
+              | inr v_last ↦
+                  let e : word u ++ [ c ] ≡ word a ++ [ d ] = sym added_new ∙ ap added (let e : n ≡ v = omega only (v_last, v_in) in e) ∙ is ∙ a_word in
+                  let (one, two) = snoc_same (word u) (word a) c d e in
+                  elim other [ inl x ↦ x (trie.4 a u old u_in (sym one)) | inr x ↦ x (sym two) ] ] ] ]),
+      (λ a b a_in b_in is. elim (below_or a n) [
+          inl a_old ↦ elim (below_or b n) [
+              inl b_old ↦ trie.4 a b a_old b_old (sym (added_old a a_old) ∙ is ∙ added_old b b_old)
+            | inr b_last ↦ absurd (trie.3 u c a u_in c_in none a_old (sym (added_old a a_old) ∙ is ∙ ap added (let e : b ≡ n = omega only (b_last, b_in) in e) ∙ added_new)) ]
+        | inr a_last ↦ elim (below_or b n) [
+              inl b_old ↦ absurd (trie.3 u c b u_in c_in none b_old (sym (added_old b b_old) ∙ sym is ∙ ap added (let e : a ≡ n = omega only (a_last, a_in) in e) ∙ added_new))
+            | inr b_last ↦ omega only (a_last, b_last, a_in, b_in) ] ]),
+      (λ v v_in some. elim (below_or v n) [
+          inl old ↦ let (p, b, p_in, b_in, is) = trie.5 v old some in
+            (p, b, omega only (p_in), b_in, added_old v old ∙ is ∙ ap (λ l. l ++ [ b ]) (sym (added_old p p_in)))
+        | inr last ↦ (u, c, omega only (u_in), c_in,
+            ap added (let e : v ≡ n = omega only (last, v_in) in e) ∙ added_new ∙ ap (λ l. l ++ [ c ]) (sym (added_old u u_in))) ]))
+      where
+        is_it : (a d : ℕ) → ((a ≡ u) × (d ≡ c)) ⊎ ((a ≢ u) ⊎ (d ≢ c))
+        is_it a d = elim (same_or a u) [ inr x ↦ inr (inl x) | inl e ↦ elim (same_or d c) [ inl f ↦ inl (e, f) | inr y ↦ inr (inr y) ] ]

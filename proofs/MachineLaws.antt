@@ -1,0 +1,49 @@
+-- Facts about the tables of the machine.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or, same_or
+from Rattle.rattle_ds.specs.AhoCorasick use IsGrown, IsNext, IsTrie, cell
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length-append, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub got : (l : List ℕ) (i d : ℕ) {v : ℕ} → get_elem? l i ≡ Some v → get_or l i d ≡ v
+got l i d at = let e = get_elem?-eq-get_or l d (at_bound l i at) in grind_qf only (at, e)
+
+pub zero_end : (l : List ℕ) (i : ℕ) → get_or (l ++ [ 0 ]) i 0 ≡ get_or l i 0
+zero_end l i = elim (below_or i (length l)) [
+    inl less ↦ let (x, at) = has_some l i less in got (l ++ [ 0 ]) i 0 (at_front l [ 0 ] i less ∙ at) ∙ sym (got l i 0 at)
+  | inr more ↦ elim (same_or i (length l)) [
+      inl e ↦ got (l ++ [ 0 ]) i 0 (ap (get_elem? (l ++ [ 0 ])) e ∙ at_end l 0) ∙ sym (get_or-eq_default l 0 more)
+    | inr other ↦ get_or-eq_default (l ++ [ 0 ]) 0 (let s = length-append l [ 0 ] in omega only (s, more, other)) ∙ sym (get_or-eq_default l 0 more) ] ]
+
+pub set_here : (l : List ℕ) (i k v d : ℕ) → k ≡ i → i < length l → get_or (set l i v) k d ≡ v
+set_here l i k v d is inside = ap (λ k. get_or (set l i v) k d) is ∙ get_or-set_same l i v d inside
+
+pub set_there : (l : List ℕ) (i k v d : ℕ) → k ≢ i → get_or (set l i v) k d ≡ get_or l k d
+set_there l i k v d other = get_or-set-ne l i k v d (λ e. other (sym e))
+
+pub all_below : (l : List ℕ) (i v n : ℕ) → i < length l → v < n → ((k : ℕ) → get_or l k 0 < n) → (k : ℕ) → get_or (set l i v) k 0 < n
+all_below l i v n inside small all k = elim (same_or k i) [
+    inl e ↦ let f = set_here l i k v 0 e inside in omega only (f, small)
+  | inr other ↦ let f = set_there l i k v 0 other in let g = all k in omega only (f, g) ]
+
+mod _ (place : ℕ → ℕ) (count : ℕ) where
+  pub next_here : (k : ℕ) → k < count → IsNext place count (place k) k k
+  next_here k less = (omega, omega only (less), (λ _. refl), λ q a b. absurd (omega only (a, b)))
+
+  pub next_past : (v k p : ℕ) → place k ≢ v → IsNext place count v (k + 1) p → IsNext place count v k p
+  next_past v k p other (after, inside, is, none) = (omega only (after), inside, is, λ q a b e. elim (same_or q k) [
+      inl f ↦ other (ap place (sym f) ∙ e)
+    | inr g ↦ none q (omega only (a, g)) b e ])
+
+-- Every entry of the tree's table is a node.
+pub entries : (word : ℕ → List ℕ) (table depths : List ℕ) → IsGrown word table depths → (i : ℕ) → get_or table i 0 < length depths
+entries word table depths (trie, size, _) i = elim (below_or i (length table)) [
+    inr past ↦ let e = get_or-eq_default table 0 past in let some = trie.0 in omega only (e, some)
+  | inl inside ↦
+      let is : i / 256 * 256 + i % 256 ≡ i = omega in
+      let e = ap (λ i. get_or table i 0) is in
+      elim (same_or (cell table (i / 256) (i % 256)) 0) [
+        inl none ↦ let some = trie.0 in omega only (e, none, some)
+      | inr child ↦ let (less, _) = trie.2 (i / 256) (i % 256) (omega only (inside, size)) omega child in omega only (e, less) ] ]

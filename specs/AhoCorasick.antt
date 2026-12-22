@@ -1,0 +1,137 @@
+-- The machine that finds many patterns at once: a tree of all their beginnings, where each node also knows
+-- which other nodes its text ends with.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], length, ℕ, ⊤, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_or, take
+
+abbrev pub IsEnd : (word text : List ℕ) → Type 0
+IsEnd word text = (front : List ℕ) × (text ≡ front ++ word)
+
+-- What a contract says of a match: pattern `p` stands in the text at `at`.
+abbrev pub IsFound : (patterns : List (List ℕ)) (text : List ℕ) (at p : ℕ) → Type 0
+IsFound patterns text at p = (pattern : List ℕ) × (get_elem? patterns p ≡ Some pattern)
+  × (at + length pattern ≤ length text) × ((t : ℕ) → t < length pattern → get_elem? text (at + t) ≡ get_elem? pattern t)
+
+abbrev pub size_of : (patterns : List (List ℕ)) (p : ℕ) → ℕ
+size_of patterns p = length (get_or patterns p [])
+
+-- By where the match ends, then by where it starts, and then by the number of the pattern.
+abbrev pub ComesBefore : (patterns : List (List ℕ)) (one other : ℕ × ℕ) → Type 0
+ComesBefore patterns one other =
+  let e = one.0 + size_of patterns one.1 in let f = other.0 + size_of patterns other.1 in
+  (e < f) ⊎ ((e ≡ f) × ((one.0 < other.0) ⊎ ((one.0 ≡ other.0) × (one.1 < other.1))))
+
+-- Entry `c` of the row of node `u`.
+abbrev pub cell : (table : List ℕ) (u c : ℕ) → ℕ
+cell table u c = get_or table (u * 256 + c) 0
+
+mod _ (word : ℕ → List ℕ) (n : ℕ) where
+  -- Each node is a different word, and `child` leads from a word to the word with one more byte.
+  abbrev pub IsTrie : (child : ℕ → ℕ → ℕ) → Type 0
+  IsTrie child = (0 < n) × (word 0 ≡ [])
+    × ((u c : ℕ) → u < n → c < 256 → child u c ≢ 0 → (child u c < n) × (word (child u c) ≡ word u ++ [ c ]))
+    × ((u c v : ℕ) → u < n → c < 256 → child u c ≡ 0 → v < n → word v ≢ word u ++ [ c ])
+    × ((u v : ℕ) → u < n → v < n → word u ≡ word v → u ≡ v)
+    × ((v : ℕ) → v < n → v ≢ 0 → (u : ℕ) × (c : ℕ) × (u < n) × (c < 256) × (word v ≡ word u ++ [ c ]))
+
+  -- The longest word that the text ends with.
+  abbrev pub IsLongest : (text : List ℕ) (v : ℕ) → Type 0
+  IsLongest text v = (v < n) × IsEnd (word v) text × ((w : ℕ) → w < n → IsEnd (word w) text → length (word w) ≤ length (word v))
+
+  -- The longest word of a kind that the word of `u` ends with, other than itself.
+  abbrev pub IsBelow : (Kind : ℕ → Type 0) (u f : ℕ) → Type 0
+  IsBelow Kind u f = (f < n) × IsEnd (word f) (word u) × ((u ≡ 0) ⊎ (length (word f) < length (word u)))
+    × ((w : ℕ) → w < n → Kind w → IsEnd (word w) (word u) → length (word w) < length (word u) → length (word w) ≤ length (word f))
+
+  -- The same, for the word of `u` and one more byte.
+  abbrev pub IsBelowStep : (u c x : ℕ) → Type 0
+  IsBelowStep u c x = (x < n) × IsEnd (word x) (word u ++ [ c ]) × (length (word x) ≤ length (word u))
+    × ((w : ℕ) → w < n → IsEnd (word w) (word u ++ [ c ]) → length (word w) ≤ length (word u) → length (word w) ≤ length (word x))
+
+abbrev pub Any : ℕ → Type 0
+Any w = ⊤
+
+-- `p` is the first pattern from `k` on that is the word of `v`, or `count` if there is none.
+abbrev pub IsNext : (place : ℕ → ℕ) (count v k p : ℕ) → Type 0
+IsNext place count v k p = (k ≤ p) × (p ≤ count) × (p < count → place p ≡ v) × ((q : ℕ) → k ≤ q → q < p → place q ≢ v)
+
+abbrev pub Owns : (first : List ℕ) (count v : ℕ) → Type 0
+Owns first count v = get_or first v count < count
+
+-- The tree while it is built.
+abbrev pub IsGrown : (word : ℕ → List ℕ) (table depths : List ℕ) → Type 0
+IsGrown word table depths = IsTrie word (length depths) (cell table)
+  × (length table ≡ length depths * 256)
+  × ((v : ℕ) → v < length depths → get_elem? depths v ≡ Some (length (word v)))
+
+abbrev pub HasRows : (word : ℕ → List ℕ) (n : ℕ) (table : List ℕ) → Type 0
+HasRows word n table = (u c : ℕ) → u < n → c < 256 → IsLongest word n (word u ++ [ c ]) (cell table u c)
+
+-- Where the machine goes from `node` with byte `c`, if `next` is the longest word below the node.
+abbrev pub Step : (table : List ℕ) (node next c x : ℕ) → Type 0
+Step table node next c x = ((node ≡ 0) × (x ≡ 0)) ⊎ ((node ≢ 0) × (x ≡ cell table next c))
+
+-- Each node once, with how long its word is, and the shorter ones first.
+abbrev pub IsOrder : (depths : List ℕ) (order : List (ℕ × ℕ)) → Type 0
+IsOrder depths order = (length order ≡ length depths)
+  × ((k : ℕ) (one : ℕ × ℕ) → get_elem? order k ≡ Some one → get_elem? depths one.1 ≡ Some one.0)
+  × ((v : ℕ) → v < length depths → (k : ℕ) × (one : ℕ × ℕ) × (get_elem? order k ≡ Some one) × (one.1 ≡ v))
+  × ((a b : ℕ) (one other : ℕ × ℕ) → get_elem? order a ≡ Some one → get_elem? order b ≡ Some other → one.1 ≡ other.1 → a ≡ b)
+  × ((a b : ℕ) (one other : ℕ × ℕ) → a < b → get_elem? order a ≡ Some one → get_elem? order b ≡ Some other → one.0 ≤ other.0)
+
+abbrev pub IsLinks : (word : ℕ → List ℕ) (n : ℕ) (first : List ℕ) (count : ℕ) (links : List ℕ) → Type 0
+IsLinks word n first count links = (length links ≡ n)
+  × ((v : ℕ) → v < n → IsBelow word n (Owns first count) v (get_or links v 0))
+
+-- `place` is the node of each pattern.
+abbrev pub IsPlaced : (word : ℕ → List ℕ) (n : ℕ) (patterns : List (List ℕ)) (place : ℕ → ℕ) → Type 0
+IsPlaced word n patterns place = (p : ℕ) (pattern : List ℕ) → get_elem? patterns p ≡ Some pattern
+  → (place p < n) × (word (place p) ≡ pattern)
+
+abbrev pub IsBuilt : (word : ℕ → List ℕ) (place : ℕ → ℕ) (patterns : List (List ℕ)) (table depths links first more : List ℕ) → Type 0
+IsBuilt word place patterns table depths links first more =
+  let n = length depths in let count = length patterns in
+  ((child : ℕ → ℕ → ℕ) × IsTrie word n child) × (length table ≡ n * 256)
+  × ((v : ℕ) → v < n → get_elem? depths v ≡ Some (length (word v)))
+  × HasRows word n table × IsLinks word n first count links × IsPlaced word n patterns place
+  × ((length first ≡ n) × (length more ≡ count))
+  × ((v : ℕ) → v < n → IsNext place count v 0 (get_or first v count))
+  × ((p : ℕ) → p < count → IsNext place count (place p) (p + 1) (get_or more p count))
+
+abbrev pub IsMachine : (patterns : List (List ℕ)) (table depths links first more : List ℕ) → Type 0
+IsMachine patterns table depths links first more =
+  (word : ℕ → List ℕ) × (place : ℕ → ℕ) × IsBuilt word place patterns table depths links first more
+
+-- The machine has read the first `end` bytes.
+abbrev pub IsState : (patterns : List (List ℕ)) (table depths links first more text : List ℕ) (end state : ℕ) → Type 0
+IsState patterns table depths links first more text end state =
+  (word : ℕ → List ℕ) × (place : ℕ → ℕ) × IsBuilt word place patterns table depths links first more
+  × (end ≤ length text) × IsLongest word (length depths) (take end text) state
+
+-- The matches that end before `end`, or at `end` and are longer than `size`, or are of that size and a number below `q`.
+abbrev pub IsCovered : (patterns : List (List ℕ)) (end size q at p : ℕ) → Type 0
+IsCovered patterns end size q at p =
+  let s = size_of patterns p in (at + s < end) ⊎ ((at + s ≡ end) × ((size < s) ⊎ ((s ≡ size) × (p < q))))
+
+abbrev pub IsReportOf : (Covered : ℕ → ℕ → Type 0) (patterns : List (List ℕ)) (text : List ℕ) (found : List (ℕ × ℕ)) → Type 0
+IsReportOf Covered patterns text found =
+  ((k at p : ℕ) → get_elem? found k ≡ Some (at, p) → IsFound patterns text at p × Covered at p)
+  × ((at p : ℕ) → IsFound patterns text at p → Covered at p → (k : ℕ) × (get_elem? found k ≡ Some (at, p)))
+  × ((i j : ℕ) (one other : ℕ × ℕ) → i < j → get_elem? found i ≡ Some one → get_elem? found j ≡ Some other → ComesBefore patterns one other)
+
+-- All matches that end before `end`.
+abbrev pub IsReport : (patterns : List (List ℕ)) (text : List ℕ) (end : ℕ) (found : List (ℕ × ℕ)) → Type 0
+IsReport patterns text end found = IsReportOf (λ at p. at + size_of patterns p < end) patterns text found
+
+-- The node is among the first `k` of the order.
+abbrev pub IsSeen : (order : List (ℕ × ℕ)) (k v : ℕ) → Type 0
+IsSeen order k v = (q : ℕ) × (one : ℕ × ℕ) × (q < k) × (get_elem? order q ≡ Some one) × (one.1 ≡ v)
+
+-- The nodes seen are done, and the rows of the others are still those of the tree.
+abbrev pub IsConnected : (word : ℕ → List ℕ) (n : ℕ) (first : List ℕ) (count : ℕ) (tree : List ℕ) (Seen : ℕ → Type 0) (table below links : List ℕ) → Type 0
+IsConnected word n first count tree Seen table below links =
+  ((v : ℕ) → v < n → Seen v → (c : ℕ) → c < 256 → IsLongest word n (word v ++ [ c ]) (cell table v c))
+  × ((v : ℕ) → v < n → Seen v → IsBelow word n (Owns first count) v (get_or links v 0))
+  × ((v c : ℕ) → c < 256 → (Seen v → ⊥) → cell table v c ≡ cell tree v c)
+  × (get_or below 0 0 ≡ 0)
+  × ((u c : ℕ) → u < n → c < 256 → Seen u → cell tree u c ≢ 0 → IsBelow word n Any (cell tree u c) (get_or below (cell tree u c) 0))

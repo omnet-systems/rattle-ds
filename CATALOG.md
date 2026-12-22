@@ -1,6 +1,6 @@
 # Catalog
 
-66 modules with 301 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+67 modules with 303 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -74,6 +74,7 @@
 | [`kmp`](src/kmp.rt) | Finds a pattern in a text by the Knuth-Morris-Pratt algorithm, for any items that can be compared. | `find`, `find_all`, `borders` |
 | [`z_function`](src/z_function.rt) | The Z function: for each index, how many items from there on equal the first items of the list. | `z_function` |
 | [`rolling_hash`](src/rolling_hash.rt) | Hashes of any range of a text, each in constant time once the text has been read. | `hash`, `join`, `new`, `text`, `range` |
+| [`aho_corasick`](src/aho_corasick.rt) | Finds many patterns in a text at once, by the Aho-Corasick machine. | `new`, `find_all` |
 | [`palindrome`](src/palindrome.rt) | Palindromes: runs of items that are the same read in both directions, and the longest one by Manacher's algorithm. | `is_palindrome`, `longest_palindrome` |
 | [`suffix_array`](src/suffix_array.rt) | The suffix array: where each ending of a text starts, in the order of a dictionary. | `suffix_array`, `matches` |
 | [`edit_distance`](src/edit_distance.rt) | The edit distance of two lists: the fewest single items to change, remove or insert to get from one to the other. | `edit_distance` |

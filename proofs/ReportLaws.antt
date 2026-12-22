@@ -1,0 +1,169 @@
+-- What the machine has reported: the matches that end so far, down to a size, each once and in order.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, Some, [], inl, inr, length, refl, ℕ, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_end, at_front, at_take, same_elements
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_dropped, at_pushed, below_or, same_or
+from Rattle.rattle_ds.crate.proofs.WordLaws use end_nested, end_whole
+from Rattle.rattle_ds.specs.AhoCorasick use
+    ComesBefore, IsBelow, IsBuilt, IsCovered, IsEnd, IsFound, IsLongest, IsNext, IsReport, IsReportOf, Owns, size_of
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-take, take, take-add
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ (patterns : List (List ℕ)) (text : List ℕ) where
+  pub size_is : (p : ℕ) (pattern : List ℕ) → get_elem? patterns p ≡ Some pattern → size_of patterns p ≡ length pattern
+  size_is p pattern at = let e = get_elem?-eq-get_or patterns [] (at_bound patterns p at) in ap length (grind_qf only (e, at))
+
+  pub found_ends : (at p : ℕ) (found : IsFound patterns text at p)
+      → (at + length found.0 ≤ length text) × IsEnd found.0 (take (at + length found.0) text)
+  found_ends at p (pattern, is, inside, same) =
+    let m = length pattern in
+    let piece : take m (drop at text) ≡ pattern = same_elements (take m (drop at text)) pattern (λ i. elim (below_or i m) [
+        inl less ↦ at_take (drop at text) m i less ∙ at_dropped text at i ∙ same i less
+      | inr more ↦
+          get_elem?-eq-none (take m (drop at text)) {n = i} (let l = length-take m (drop at text) in omega only (l, more))
+          ∙ sym (get_elem?-eq-none pattern {n = i} (omega only (more))) ]) in
+    (inside, (take at text, take-add at m text ∙ ap (λ l. take at text ++ l) piece))
+
+  pub ends_found : (at p e : ℕ) (pattern : List ℕ) → get_elem? patterns p ≡ Some pattern → e ≤ length text → at + length pattern ≡ e
+      → IsEnd pattern (take e text) → IsFound patterns text at p
+  ends_found at p e pattern is inside size (front, whole) =
+    let l = ap length whole ∙ length-append front pattern in let t = length-take e text in
+    let f : length front ≡ at = omega only (l, t, inside, size) in
+    (pattern, is, omega only (inside, size), λ i less.
+      sym (at_take text e (at + i) (omega only (less, size))) ∙ ap (λ l. get_elem? l (at + i)) whole
+      ∙ ap (get_elem? (front ++ pattern)) (let e : at + i ≡ length front + i = omega only (f) in e) ∙ at_back' front pattern i)
+    where
+      at_back' : (front back : List ℕ) (i : ℕ) → get_elem? (front ++ back) (length front + i) ≡ get_elem? back i
+      at_back' front back i = at_back front back (length front + i) i omega
+
+  pub same_cover : (C D : ℕ → ℕ → Type 0) (found : List (ℕ × ℕ)) → ((at p : ℕ) → IsFound patterns text at p → C at p → D at p)
+      → ((at p : ℕ) → IsFound patterns text at p → D at p → C at p) → IsReportOf C patterns text found → IsReportOf D patterns text found
+  same_cover C D found to from (right, complete, ordered) =
+    ((λ k at p is. let (it, c) = right k at p is in (it, to at p it c)), (λ at p it d. complete at p it (from at p it d)), ordered)
+
+  pub push_match : (found : List (ℕ × ℕ)) (e size q at p : ℕ) → IsReportOf (IsCovered patterns e size q) patterns text found
+      → q ≤ p → IsFound patterns text at p → at + size_of patterns p ≡ e → size_of patterns p ≡ size
+      → ((a r : ℕ) → q ≤ r → r < p → IsFound patterns text a r → a + size_of patterns r ≡ e → size_of patterns r ≡ size → ⊥)
+      → IsReportOf (IsCovered patterns e size (p + 1)) patterns text (found ++ [ (at, p) ])
+  push_match found e size q at p (right, complete, ordered) after it ends size_ok none = (
+    (λ k a r is. elim (at_pushed found (at, p) k (a, r) is) [
+        inl (_, old) ↦ let (f, c) = right k a r old in (f, elim c [
+            inl x ↦ inl x
+          | inr (x, way) ↦ inr (x, elim way [ inl y ↦ inl y | inr (y, z) ↦ inr (y, omega only (z, after)) ]) ])
+      | inr (_, new) ↦ subst (λ (one : ℕ × ℕ). IsFound patterns text one.0 one.1 × IsCovered patterns e size (p + 1) one.0 one.1) (sym new)
+          (it, inr (ends, inr (size_ok, omega))) ]),
+    (λ a r f c. elim c [
+        inl x ↦ front a r (complete a r f (inl x))
+      | inr (x, way) ↦ elim way [
+          inl y ↦ front a r (complete a r f (inr (x, inl y)))
+        | inr (y, z) ↦ elim (below_or r q) [
+            inl less ↦ front a r (complete a r f (inr (x, inr (y, less))))
+          | inr more ↦ elim (same_or r p) [
+              inl same ↦
+                let a_is : at ≡ a = omega only (ends, size_ok, x, y) in
+                (length found, at_end found (at, p) ∙ ap (λ a. Some (a, p)) a_is ∙ ap (λ p. Some (a, p)) (sym same))
+            | inr other ↦ absurd (none a r more (omega only (z, other)) f x y) ] ] ] ]),
+    (λ i j one other less at_i at_j. elim (at_pushed found (at, p) j other at_j) [
+        inl (j_in, old) ↦ elim (at_pushed found (at, p) i one at_i) [
+            inl (_, old') ↦ ordered i j one other less old' old
+          | inr (i_is, _) ↦ absurd (omega only (i_is, less, j_in)) ]
+      | inr (j_is, new) ↦ subst (ComesBefore patterns one) (sym new) (elim (at_pushed found (at, p) i one at_i) [
+            inl (_, old') ↦ let (_, c) = right i one.0 one.1 old' in elim c [
+                inl x ↦ inl (omega only (x, ends))
+              | inr (x, way) ↦ inr (omega only (x, ends), elim way [
+                    inl y ↦ inl (omega only (x, y, ends, size_ok))
+                  | inr (y, z) ↦ inr (omega only (x, y, ends, size_ok), omega only (z, after)) ]) ]
+          | inr (i_is, _) ↦ absurd (omega only (i_is, less, j_is)) ]) ]))
+    where
+      front : (a r : ℕ) → (k : ℕ) × (get_elem? found k ≡ Some (a, r)) → (k : ℕ) × (get_elem? (found ++ [ (at, p) ]) k ≡ Some (a, r))
+      front a r (k, is) = (k, at_front found [ (at, p) ] k (at_bound found k is) ∙ is)
+
+  mod _ (word : ℕ → List ℕ) (place : ℕ → ℕ) (table depths links first more : List ℕ)
+      (built : IsBuilt word place patterns table depths links first more) where
+    -- The pattern of a match is the word of its place, and the text ends with it there.
+    pub placed : (at p : ℕ) → IsFound patterns text at p → (p < length patterns) × (place p < length depths)
+        × (length (word (place p)) ≡ size_of patterns p) × IsEnd (word (place p)) (take (at + size_of patterns p) text)
+    placed at p found =
+      let size = size_is p found.0 found.1 in let (inside, is) = built.5 p found.0 found.1 in
+      (at_bound patterns p found.1, inside, ap length is ∙ sym size,
+       subst (λ w. IsEnd w (take (at + size_of patterns p) text)) (sym is) (subst (λ n. IsEnd found.0 (take (at + n) text)) (sym size) (found_ends at p found).1))
+
+    pub none_between : (e v q p a r : ℕ) → v < length depths → IsEnd (word v) (take e text) → IsNext place (length patterns) v q p → q ≤ r → r < p
+        → IsFound patterns text a r → a + size_of patterns r ≡ e → size_of patterns r ≡ length (word v) → ⊥
+    none_between e v q p a r v_in v_ends next low high found ends size =
+      let (_, inside, is, w_ends) = placed a r found in
+      let w_ends = subst (λ e. IsEnd (word (place r)) (take e text)) ends w_ends in
+      let nested = end_nested (word (place r)) (word v) (take e text) w_ends v_ends (omega only (is, size)) in
+      let (_, trie) = built.0 in
+      next.3 r low high (trie.4 (place r) v inside v_in (end_whole _ _ nested (is ∙ size)))
+
+    owned : (p : ℕ) → p < length patterns → place p < length depths → Owns first (length patterns) (place p)
+    owned p inside place_in = elim (below_or (get_or first (place p) (length patterns)) (length patterns)) [
+        inl less ↦ less
+      | inr more ↦ absurd ((built.7 (place p) place_in).3 p omega (omega only (more, inside)) refl) ]
+
+    pub to_link : (found : List (ℕ × ℕ)) (e v l : ℕ) → v ≢ 0 → IsEnd (word v) (take e text) → IsBelow word (length depths) (Owns first (length patterns)) v l
+        → IsReportOf (IsCovered patterns e (length (word v)) (length patterns)) patterns text found
+        → IsReportOf (IsCovered patterns e (length (word l)) 0) patterns text found
+    to_link found e v l some v_ends (l_in, l_ends, l_less, l_most) =
+      let less : length (word l) < length (word v) = elim l_less [ inl e ↦ absurd (some e) | inr less ↦ less ] in
+      same_cover _ _ found
+        (λ at p _ c. elim c [
+            inl x ↦ inl x
+          | inr (x, way) ↦ inr (x, inl (elim way [ inl y ↦ omega only (y, less) | inr (y, _) ↦ omega only (y, less) ])) ])
+        (λ at p f c. elim c [
+            inl x ↦ inl x
+          | inr (x, way) ↦ elim way [
+              inr (_, z) ↦ absurd (omega only (z))
+            | inl y ↦
+                let (p_in, inside, is, w_ends) = placed at p f in
+                let cases : (length (word v) < size_of patterns p) ⊎ (size_of patterns p ≡ length (word v)) ⊎ (size_of patterns p < length (word v)) = omega in
+                elim cases [
+                  inl a ↦ inr (x, inl a)
+                | inr (inl a) ↦ inr (x, inr (a, p_in))
+                | inr (inr a) ↦
+                    let w_ends = subst (λ e. IsEnd (word (place p)) (take e text)) x w_ends in
+                    let nested = end_nested (word (place p)) (word v) (take e text) w_ends v_ends (omega only (is, a)) in
+                    let m = l_most (place p) inside (owned p p_in inside) nested (omega only (is, a)) in absurd (omega only (m, is, y)) ] ] ])
+
+    pub to_state : (found : List (ℕ × ℕ)) (e s : ℕ) → IsLongest word (length depths) (take e text) s
+        → IsReport patterns text e found → IsReportOf (IsCovered patterns e (length (word s)) 0) patterns text found
+    to_state found e s (_, _, most) =
+      same_cover _ _ found (λ at p _ c. inl c)
+        (λ at p f c. elim c [
+            inl x ↦ x
+          | inr (x, way) ↦ elim way [
+              inr (_, z) ↦ absurd (omega only (z))
+            | inl y ↦
+                let (_, inside, is, w_ends) = placed at p f in
+                let m = most (place p) inside (subst (λ e. IsEnd (word (place p)) (take e text)) x w_ends) in absurd (omega only (m, is, y)) ] ])
+
+    pub to_end : (found : List (ℕ × ℕ)) (e : ℕ) → IsReportOf (IsCovered patterns e (length (word 0)) (length patterns)) patterns text found
+        → IsReport patterns text (e + 1) found
+    to_end found e =
+      let (_, trie) = built.0 in let l = ap length trie.1 in
+      same_cover _ _ found
+        (λ at p _ c. elim c [ inl x ↦ omega only (x) | inr (x, _) ↦ omega only (x) ])
+        (λ at p f c.
+          let cases : (at + size_of patterns p < e) ⊎ ((at + size_of patterns p ≡ e) × ((0 < size_of patterns p) ⊎ (size_of patterns p ≡ 0))) = omega in
+          elim cases [
+            inl x ↦ inl x
+          | inr (x, way) ↦ inr (x, elim way [ inl y ↦ inl (omega only (y, l)) | inr y ↦ inr (omega only (y, l), (placed at p f).0) ]) ])
+
+    -- When there is no further pattern at a node, all of its patterns are reported.
+    pub to_all : (found : List (ℕ × ℕ)) (e v q p : ℕ) → v < length depths → IsEnd (word v) (take e text) → IsNext place (length patterns) v q p → length patterns ≤ p
+        → IsReportOf (IsCovered patterns e (length (word v)) q) patterns text found
+        → IsReportOf (IsCovered patterns e (length (word v)) (length patterns)) patterns text found
+    to_all found e v q p v_in v_ends next far =
+      same_cover _ _ found
+        (λ at r f c. elim c [
+            inl x ↦ inl x
+          | inr (x, way) ↦ inr (x, elim way [ inl y ↦ inl y | inr (y, _) ↦ inr (y, (placed at r f).0) ]) ])
+        (λ at r f c. elim c [
+            inl x ↦ inl x
+          | inr (x, way) ↦ inr (x, elim way [
+              inl y ↦ inl y
+            | inr (y, z) ↦ elim (below_or r q) [
+                inl less ↦ inr (y, less)
+              | inr more ↦ absurd (none_between e v q p at r v_in v_ends next more (omega only (z, far)) f x y) ] ]) ])

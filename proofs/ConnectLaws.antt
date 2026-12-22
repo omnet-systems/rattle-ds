@@ -1,0 +1,155 @@
+-- How the tree of the patterns grows, and how it becomes the machine, one node at a time.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, Some, [], inl, inr, length, refl, ℕ, ⊤, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or, same_or
+from Rattle.rattle_ds.crate.proofs.MachineLaws use set_here, set_there
+from Rattle.rattle_ds.crate.proofs.WordLaws use
+    added, added_new, added_old, below_step, child_apart, child_below, child_longest, grown, is_child, kind_further, kind_here, root_below, root_step,
+    snoc_same, snoc_size, step_longest
+from Rattle.rattle_ds.specs.AhoCorasick use
+    Any, IsBelow, IsBelowStep, IsConnected, IsGrown, IsLongest, IsOrder, IsSeen, IsTrie, Owns, Step, cell
+from native.List use get_elem?, get_or, get_or-eq_default, get_or-replicate, length-append, length-replicate, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub all_zero : (n i : ℕ) → get_or (replicate n zero) i zero ≡ zero
+all_zero n i = elim (below_or i n) [
+    inl less ↦ get_or-replicate 0 0 n less
+  | inr more ↦ get_or-eq_default (replicate n 0) 0 (let l : length (replicate n zero) ≡ n = length-replicate n zero in omega only (l, more)) ]
+
+-- The first node is the empty word.
+pub planted : (table : List ℕ) → length table ≡ 256 → ((i : ℕ) → get_or table i 0 ≡ 0) → IsGrown (λ v. []) table [ 0 ]
+planted table size zeros = (
+  (omega, refl, (λ u c _ _ some. absurd (some (zeros (u * 256 + c)))),
+   (λ u c v _ _ _ _ is. let l = ap length is in omega only (l)),
+   (λ u v u_in v_in _. omega only (u_in, v_in)), (λ v v_in some. absurd (some (omega only (v_in))))),
+  size, λ v v_in. let e : 0 ≡ v = omega only (v_in) in subst (λ v. get_elem? [ 0 ] v ≡ Some 0) e refl)
+
+-- One more node, as the child of `u` for the byte `c`.
+pub sprouted : (word : ℕ → List ℕ) (table depths table' : List ℕ) (u c t : ℕ) → IsGrown word table depths → u < length depths → c < 256
+    → cell table u c ≡ 0 → length (word u) ≡ t → length table' ≡ length table + 256
+    → ((i : ℕ) → get_or table' i 0 ≡ get_or (set table (u * 256 + c) (length depths)) i 0)
+    → (new : ℕ → List ℕ) × IsGrown new table' (depths ++ [ t + 1 ]) × ((v : ℕ) → v < length depths → new v ≡ word v)
+      × (new (length depths) ≡ word u ++ [ c ])
+sprouted word table depths table' u c t (trie, size, deep) u_in c_in none long size' entries =
+  let n = length depths in let new = added word n (cell table) trie u c u_in c_in none in
+  let new_is = added_new word n (cell table) trie u c u_in c_in none in
+  let old_is = added_old word n (cell table) trie u c u_in c_in none in
+  let count : length (depths ++ [ t + 1 ]) ≡ n + 1 = length-append depths [ t + 1 ] in
+  (new,
+   (subst (λ n. IsTrie new n (cell table')) (sym count) (grown word n (cell table) trie u c u_in c_in none (cell table')
+      (entries (u * 256 + c) ∙ set_here table (u * 256 + c) (u * 256 + c) n 0 refl (omega only (u_in, c_in, size)))
+      (λ a d a_in d_in other. entries (a * 256 + d) ∙ set_there table (u * 256 + c) (a * 256 + d) n 0 (λ e. elim other [
+          inl x ↦ x (omega only (e, c_in, d_in)) | inr y ↦ y (omega only (e, c_in, d_in)) ]))
+      (λ d d_in. entries (n * 256 + d) ∙ set_there table (u * 256 + c) (n * 256 + d) n 0 (λ e. omega only (e, c_in, d_in, u_in))
+        ∙ get_or-eq_default table 0 (omega only (size)))),
+    omega only (size', size, count),
+    (λ v v_in. elim (below_or v n) [
+        inl old ↦ at_front depths [ t + 1 ] v old ∙ deep v old ∙ ap (λ w. Some (length w)) (sym (old_is v old))
+      | inr last ↦ let e : v ≡ n = omega only (last, v_in, count) in
+          ap (get_elem? (depths ++ [ t + 1 ])) e ∙ at_end depths (t + 1)
+            ∙ ap Some (let s = snoc_size (word u) c in let f : t + 1 ≡ length (word u ++ [ c ]) = omega only (s, long) in f)
+            ∙ ap (λ w. Some (length w)) (sym new_is ∙ ap new (sym e)) ])),
+   old_is, new_is)
+
+mod _ (word : ℕ → List ℕ) (tree depths first : List ℕ) (count : ℕ) (order : List (ℕ × ℕ)) (is_grown : IsGrown word tree depths) (ordered : IsOrder depths order)
+    (k u d : ℕ) (at : get_elem? order k ≡ Some (d, u)) (table below links : List ℕ)
+    (old : IsConnected word (length depths) first count tree (IsSeen order k) table below links) where
+  pub u_inside : u < length depths
+  u_inside = at_bound depths u (ordered.1 k (d, u) at)
+
+  unseen : IsSeen order k u → ⊥
+  unseen (q, one, less, at_q, is) = let e = ordered.3 q k one (d, u) at_q at is in omega only (e, less)
+
+  shorter_seen : (w : ℕ) → w < length depths → length (word w) < length (word u) → IsSeen order k w
+  shorter_seen w w_in less =
+    let (q, one, at_q, is) = ordered.2 w w_in in
+    let a : one.0 ≡ length (word w) = let x = ordered.1 q one at_q in let y = is_grown.2 w w_in in let z = ap (get_elem? depths) is in grind_qf only (x, y, z) in
+    let b : d ≡ length (word u) = let x = ordered.1 k (d, u) at in let y = is_grown.2 u u_inside in grind_qf only (x, y) in
+    elim (below_or q k) [
+      inl before ↦ (q, one, before, at_q, is)
+    | inr after ↦ elim (same_or k q) [
+        inl e ↦ absurd (let f = ap (get_elem? order) e in let same : d ≡ one.0 = (let g : (d, u) ≡ one = grind_qf only (f, at, at_q) in ap (λ (x : ℕ × ℕ). x.0) g) in omega only (same, a, b, less))
+      | inr other ↦ let s = ordered.4 k q (d, u) one (omega only (after, other)) at at_q in absurd (omega only (s, a, b, less)) ] ]
+
+  -- What stands for the node in `below` is the longest word below it.
+  pub below_known : IsBelow word (length depths) Any u (get_or below u 0)
+  below_known = elim (same_or u 0) [
+      inl e ↦ subst (λ u. IsBelow word (length depths) Any u (get_or below u 0)) (sym e)
+        (subst (IsBelow word (length depths) Any 0) (sym old.3) (root_below word (length depths) (cell tree) is_grown.0 Any))
+    | inr some ↦
+        let (p, c, p_in, c_in, is, less) = is_child word (length depths) (cell tree) is_grown.0 u u_inside some in
+        subst (λ u. IsBelow word (length depths) Any u (get_or below u 0)) is
+          (old.4 p c p_in c_in (shorter_seen p p_in less) (λ e. some (sym is ∙ e))) ]
+
+  pub less_known : u ≢ 0 → length (word (get_or below u 0)) < length (word u)
+  less_known some = elim below_known.2 [ inl e ↦ absurd (some e) | inr less ↦ less ]
+
+  pub link_known : (l : ℕ) → (((get_or below u 0 ≡ 0) ⊎ Owns first count (get_or below u 0)) × (l ≡ get_or below u 0))
+        ⊎ ((get_or below u 0 ≢ 0) × (Owns first count (get_or below u 0) → ⊥) × (l ≡ get_or links (get_or below u 0) 0))
+      → IsBelow word (length depths) (Owns first count) u l
+  link_known l way =
+    let n = length depths in let f = get_or below u 0 in let trie = is_grown.0 in let Kind = Owns first count in
+    elim way [
+      inl (it, is) ↦ subst (IsBelow word n Kind u) (sym is)
+        (kind_here word n (cell tree) trie Kind u f u_inside below_known (elim it [ inl z ↦ inr z | inr o ↦ inl o ]))
+    | inr (some, not, is) ↦ subst (IsBelow word n Kind u) (sym is)
+        (kind_further word n (cell tree) trie Kind u f u_inside below_known (get_or links f 0) not some
+          (old.1 f below_known.0 (shorter_seen f below_known.0 (elim below_known.2 [
+              inl e ↦ absurd (some (ap (λ u. get_or below u 0) e ∙ old.3)) | inr less ↦ less ])))) ]
+
+  step_known : (c x : ℕ) → c < 256 → Step table u (get_or below u 0) c x → IsBelowStep word (length depths) u c x
+  step_known c x c_in way =
+    let n = length depths in let f = get_or below u 0 in let trie = is_grown.0 in
+    elim way [
+      inl (e, z) ↦ subst (λ u. IsBelowStep word n u c x) (sym e) (subst (IsBelowStep word n 0 c) (sym z) (root_step word n (cell tree) trie c))
+    | inr (some, is) ↦ below_step word n (cell tree) trie u f c x some below_known
+        (subst (IsLongest word n (word f ++ [ c ])) (sym is) (old.0 f below_known.0 (shorter_seen f below_known.0 (less_known some)) c c_in)) ]
+
+  -- The node is done.
+  pub connected : (table' below' links' : List ℕ) (l : ℕ) → u < length links → links' ≡ set links u l → IsBelow word (length depths) (Owns first count) u l
+      → ((a c : ℕ) → c < 256 → a ≢ u → cell table' a c ≡ cell table a c)
+      → ((c : ℕ) → c < 256 → cell table u c ≡ 0 → Step table u (get_or below u 0) c (cell table' u c))
+      → ((c : ℕ) → c < 256 → cell table u c ≢ 0 → cell table' u c ≡ cell table u c)
+      → (((c d : ℕ) → c < 256 → d < 256 → cell table u c ≢ 0 → cell table u c ≡ cell table u d → c ≡ d)
+          → (c : ℕ) → c < 256 → cell table u c ≢ 0 → Step table u (get_or below u 0) c (get_or below' (cell table u c) 0))
+      → ((v : ℕ) → ((c : ℕ) → c < 256 → cell table u c ≢ 0 → cell table u c ≢ v) → get_or below' v 0 ≡ get_or below v 0)
+      → IsConnected word (length depths) first count tree (IsSeen order (k + 1)) table' below' links'
+  connected table' below' links' l u_link links_is link others none some children kept =
+    let n = length depths in let trie = is_grown.0 in
+    let tree_row : (c : ℕ) → c < 256 → cell table u c ≡ cell tree u c = λ c c_in. old.2 u c c_in unseen in
+    let split : (v : ℕ) → IsSeen order (k + 1) v → ((v ≢ u) × IsSeen order k v) ⊎ (v ≡ u) = λ v (q, one, less, at_q, is).
+      elim (same_or v u) [
+        inl e ↦ inr e
+      | inr other ↦ inl (other, (q, one, (elim (same_or q k) [
+            inl e ↦ absurd (other (let f = ap (get_elem? order) e in let g : one ≡ (d, u) = grind_qf only (f, at_q, at) in sym is ∙ ap (λ (x : ℕ × ℕ). x.1) g))
+          | inr f ↦ omega only (f, less) ]), at_q, is)) ] in
+    ((λ v v_in seen c c_in. elim (split v seen) [
+        inl (other, before) ↦ subst (IsLongest word n (word v ++ [ c ])) (sym (others v c c_in other)) (old.0 v v_in before c c_in)
+      | inr e ↦ subst (λ v. IsLongest word n (word v ++ [ c ]) (cell table' v c)) (sym e) (elim (same_or (cell table u c) 0) [
+            inl empty ↦ step_longest word n (cell tree) trie u c (cell table' u c) u_inside c_in (sym (tree_row c c_in) ∙ empty) (step_known c _ c_in (none c c_in empty))
+          | inr there ↦ subst (IsLongest word n (word u ++ [ c ])) (sym (some c c_in there ∙ tree_row c c_in))
+              (child_longest word n (cell tree) trie u c u_inside c_in (λ z. there (tree_row c c_in ∙ z))) ]) ]),
+     (λ v v_in seen. subst (λ l. IsBelow word n (Owns first count) v (get_or l v 0)) (sym links_is) (elim (split v seen) [
+        inl (other, before) ↦ subst (IsBelow word n (Owns first count) v) (sym (set_there links u v l 0 other)) (old.1 v v_in before)
+      | inr e ↦ subst (IsBelow word n (Owns first count) v) (sym (set_here links u v l 0 e u_link)) (subst (λ v. IsBelow word n (Owns first count) v l) (sym e) link) ])),
+     (λ v c c_in not_seen.
+        others v c c_in (λ e. not_seen (k, (d, u), omega, at, sym e))
+          ∙ old.2 v c c_in (λ (q, one, less, at_q, is). not_seen (q, one, omega only (less), at_q, is))),
+     kept 0 (λ c _ there. there) ∙ old.3,
+     (λ v c v_in c_in seen there. elim (split v seen) [
+        inl (other, before) ↦
+          subst (IsBelow word n Any (cell tree v c)) (sym (kept (cell tree v c) (λ b b_in is_there e.
+              let e' : cell tree u b ≡ cell tree v c = sym (tree_row b b_in) ∙ e in
+              let one = (trie.2 u b u_inside b_in (λ z. is_there (tree_row b b_in ∙ z))).1 in let two = (trie.2 v c v_in c_in there).1 in
+              other (sym (trie.4 u v u_inside v_in (snoc_same (word u) (word v) b c (sym one ∙ ap word e' ∙ two)).0)))))
+            (old.4 v c v_in c_in before there)
+      | inr e ↦
+          let there' : cell tree u c ≢ 0 = λ z. there (ap (λ v. cell tree v c) e ∙ z) in
+          subst (λ v. IsBelow word n Any (cell tree v c) (get_or below' (cell tree v c) 0)) (sym e)
+            (subst (λ w. IsBelow word n Any (cell tree u c) (get_or below' w 0)) (tree_row c c_in)
+              (child_below word n (cell tree) trie u c _ u_inside c_in there' (step_known c _ c_in
+                (children (λ a b a_in b_in a_there same. let a' = tree_row a a_in in
+                    child_apart word n (cell tree) trie u a b u_inside a_in b_in (λ z. a_there (a' ∙ z)) (sym a' ∙ same ∙ tree_row b b_in))
+                  c c_in (λ z. there' (sym (tree_row c c_in) ∙ z)))))) ]))
