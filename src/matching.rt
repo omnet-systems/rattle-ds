@@ -1,0 +1,195 @@
+//! The largest set of pairs between two groups, as for workers and tasks: a maximum matching in a bipartite graph.
+//!
+//! ```text
+//! // 0 can do tasks 0 and 1, 1 can do task 0, 2 can do task 0.
+//! let can = Graph::from_edges(3, &[(0, 0, 1), (0, 1, 1), (1, 0, 1), (2, 0, 1)]);
+//! maximum_matching(&can)         // [Some(1), Some(0), None]
+//! ```
+//!
+//! An arc from `u` to `v` says that number `u` of the first group may go with number `v` of the second. The two groups
+//! are numbered apart, each from 0; the graph has as many nodes as the larger one.
+//!
+//! With `n` nodes and `m` arcs it takes time proportional to `n * m` at worst, and usually to a few times `m`.
+
+use crate::graph::Graph;
+use std::vec::Vec;
+
+ghost { from Prim.Native.Nat use suc };
+ghost { from Rattle.rattle_ds.specs.Dijkstra use Done, undone };
+ghost { from Rattle.rattle_ds.specs.Graph use Joins };
+ghost { from Rattle.rattle_ds.specs.Matching use Covered, Growing, IsMatching, Links, Once, Owned, Pairing, matched };
+ghost { from Rattle.rattle_ds.specs.StrongComponents use vacant };
+ghost { from native.List use get_elem? as item_at, replicate };
+
+/// For each number of the first group the one it is paired with, if any. Proved: only an arc makes a pair, no two
+/// pairs share a number, and no other such set has more pairs.
+pub fn maximum_matching(graph: &Graph) -> Vec<Option<usize>>
+    ensures pairs { IsMatching graph.now result }
+    ensures largest { (other : List (Option ℕ)) → IsMatching graph.now other → matched other ≤ matched result }
+{
+    let size = graph.len();
+    let mut mates = filled(size, size);
+    let mut owners = filled(size, size);
+    loop {
+        if !pass(graph, mates.as_mut_slice(), owners.as_mut_slice()) {
+            return pairs(mates.as_slice());
+        }
+    }
+}
+
+/// The number of nodes stands for no mate.
+fn pairs(mates: &[usize]) -> Vec<Option<usize>>
+    ensures size { length result ≡ length mates.now }
+    ensures none { (u : ℕ) → item_at mates.now u ≡ Some (length mates.now) → item_at result u ≡ Some None }
+    ensures some { (u v : ℕ) → item_at mates.now u ≡ Some v → v ≢ length mates.now → item_at result u ≡ Some (Some v) }
+{
+    let mut pairs = Vec::with_capacity(mates.len());
+    for u in 0..mates.len() {
+        if mates[u] == mates.len() {
+            pairs.push(None);
+            continue;
+        }
+        pairs.push(Some(mates[u]));
+    }
+    pairs
+}
+
+/// `count` times `value`.
+fn filled(count: usize, value: usize) -> Vec<usize>
+    ensures { result ≡ replicate count value }
+{
+    vec![value; count]
+}
+
+/// `count` times false.
+fn unseen(count: usize) -> Vec<bool>
+    ensures { result ≡ replicate count false }
+{
+    vec![false; count]
+}
+
+/// Looks for a mate for each number that has none. It is false if none was found: then there are no more pairs to win.
+fn pass(graph: &Graph, mates: &mut [usize], owners: &mut [usize]) -> bool
+    requires { Pairing graph.now mates.old owners.old graph.now.size }
+    ensures pairing { Pairing graph.now mates.new owners.new graph.now.size }
+    ensures more { result ≡ true → vacant graph.now.size mates.new < vacant graph.now.size mates.old }
+    ensures covered { result ≡ false → (seen : List Bool) × (length seen ≡ graph.now.size) × Covered graph.now mates.new owners.new seen graph.now.size }
+{
+    let size = graph.len();
+    let mut seen = unseen(size);
+    let mut from = filled(size, 0);
+    let mut grown = false;
+    let mut root = 0;
+    while root < size {
+        let one = root;
+        root += 1;
+        if mates[one] != size {
+            continue;
+        }
+        if !grow(graph, one, mates, owners, seen.as_mut_slice(), from.as_mut_slice()) {
+            continue;
+        }
+        grown = true;
+    }
+    grown
+}
+
+/// Looks for a mate for `root`, moving others to new mates if need be. `seen` has the numbers that are no use.
+fn grow(graph: &Graph, root: usize, mates: &mut [usize], owners: &mut [usize], seen: &mut [bool], from: &mut [usize]) -> bool
+    requires pairing { Pairing graph.now mates.old owners.old graph.now.size }
+    requires root { item_at mates.old root ≡ Some graph.now.size }
+    requires seen { length seen.old ≡ graph.now.size }
+    requires from { length from.old ≡ graph.now.size }
+    ensures pairing { Pairing graph.now mates.new owners.new graph.now.size }
+    ensures seen { length seen.new ≡ graph.now.size }
+    ensures from { length from.new ≡ graph.now.size }
+    ensures more { result ≡ true → suc (vacant graph.now.size mates.new) ≡ vacant graph.now.size mates.old }
+    ensures same { result ≡ false → (mates.new ≡ mates.old) × (owners.new ≡ owners.old) }
+    ensures covered {
+        result ≡ false → Covered graph.now mates.old owners.old seen.old root → Covered graph.now mates.new owners.new seen.new (root + 1)
+    }
+{
+    let size = graph.len();
+    let mut queue = Vec::new();
+    queue.push(root);
+    let mut head = 0;
+    while head < queue.len() {
+        let node = queue[head];
+        let found = scan(graph, root, head, node, mates, owners, seen, from, &mut queue);
+        if found != size {
+            flip(graph, root, head, found, mates, owners, seen, from, queue.as_slice());
+            return true;
+        }
+        head += 1;
+    }
+    false
+}
+
+/// Follows the arcs of the number at `head`. The answer is one without an owner, or the number of nodes if there is
+/// none; then the owners of what the arcs lead to are in the queue.
+fn scan(
+    graph: &Graph, root: usize, head: usize, node: usize, mates: &[usize], owners: &[usize], seen: &mut [bool], from: &mut [usize],
+    queue: &mut Vec<usize>,
+) -> usize
+    requires pairing { Pairing graph.now mates.now owners.now graph.now.size }
+    requires node { item_at queue.old head ≡ Some node }
+    requires growing { Growing graph.now mates.now owners.now seen.old from.old queue.old root head 0 }
+    ensures growing { result ≡ graph.now.size → Growing graph.now mates.now owners.now seen.new from.new queue.new root (head + 1) 0 }
+    ensures seen { length seen.new ≡ graph.now.size }
+    ensures from { length from.new ≡ graph.now.size }
+    ensures links { Links graph.now mates.now seen.new from.new queue.new root }
+    ensures once { Once queue.new }
+    ensures node { item_at queue.new head ≡ Some node }
+    ensures full { undone seen.new + length queue.new ≡ undone seen.old + length queue.old }
+    ensures grows { (k u : ℕ) → item_at queue.old k ≡ Some u → item_at queue.new k ≡ Some u }
+    ensures kept { (v : ℕ) → Done seen.old v → Done seen.new v }
+    ensures owned { Owned owners.now seen.old seen.new queue.new }
+    ensures found { result ≢ graph.now.size → (item_at owners.now result ≡ Some graph.now.size) × ((w : ℕ) × Joins graph.now node result w) }
+{
+    let size = graph.len();
+    let arcs = graph.arcs(node);
+    let mut upto = 0;
+    while upto < arcs.len() {
+        let next = arcs[upto].0;
+        upto += 1;
+        if seen[next] {
+            continue;
+        }
+        let owner = owners[next];
+        if owner == size {
+            return next;
+        }
+        seen[next] = true;
+        from[next] = head;
+        queue.push(owner);
+    }
+    size
+}
+
+/// Pairs `found` with the number at `head`, whose old mate goes to the one before it, and so on up to `root`.
+fn flip(
+    graph: &Graph, root: usize, head: usize, found: usize, mates: &mut [usize], owners: &mut [usize], seen: &[bool], from: &[usize], queue: &[usize],
+)
+    requires pairing { Pairing graph.now mates.old owners.old graph.now.size }
+    requires links { Links graph.now mates.old seen.now from.now queue.now root }
+    requires once { Once queue.now }
+    requires found { item_at owners.old found ≡ Some graph.now.size }
+    requires joins { (u w : ℕ) × (item_at queue.now head ≡ Some u) × Joins graph.now u found w }
+    ensures pairing { Pairing graph.now mates.new owners.new graph.now.size }
+    ensures more { suc (vacant graph.now.size mates.new) ≡ vacant graph.now.size mates.old }
+{
+    let size = graph.len();
+    let mut at = head;
+    let mut loose = found;
+    loop {
+        let node = queue[at];
+        let next = mates[node];
+        mates[node] = loose;
+        owners[loose] = node;
+        if next == size {
+            return;
+        }
+        loose = next;
+        at = from[next];
+    }
+}

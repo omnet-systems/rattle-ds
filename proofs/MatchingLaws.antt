@@ -1,0 +1,316 @@
+-- Finding more pairs, and why there are no more when none is found.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, has_some, same_or_not
+from Rattle.rattle_ds.crate.proofs.DfsLaws use done_more, done_new
+from Rattle.rattle_ds.crate.proofs.DijkstraLaws use done_or, none_done, undone_set
+from Rattle.rattle_ds.crate.proofs.GraphPaths use at_copies
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed
+from Rattle.rattle_ds.crate.proofs.StrongComponentsLaws use vacant_set
+from Rattle.rattle_ds.specs.Dijkstra use Done, undone
+from Rattle.rattle_ds.specs.Graph use Closed, Joins, Net
+from Rattle.rattle_ds.specs.Matching use Covered, Growing, IsMatching, Linked, Links, Once, Owned, Pairing, matched
+from Rattle.rattle_ds.specs.StrongComponents use vacant
+from native.List use get_elem?, length-append, length-replicate, length-set, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+vacant_same : (none : ℕ) (l : List ℕ) (v x c : ℕ) → get_elem? l v ≡ Some x → x ≢ none → c ≢ none → vacant none (set l v c) ≡ vacant none l
+vacant_same none [] v x c at un other = absurd (grind_qf only (at))
+vacant_same none (y ∷ rest) zero x c at un other = let is : y ≡ x = grind_qf only (at) in
+  let differs : y ≢ none = (λ e. un (sym is ∙ e)) in grind
+vacant_same none (y ∷ rest) (suc v) x c at un other =
+  ap (λ n. cond (eqb y none) (suc n) n) (vacant_same none rest v x c at un other)
+
+mod _ (net : Net) where
+  pub pairing_starts : Pairing net (replicate net.size net.size) (replicate net.size net.size) net.size
+  pairing_starts = record {
+    long = length-replicate net.size net.size; wide = length-replicate net.size net.size;
+    real = λ u v at un. absurd (un (at_copies net.size net.size u v at));
+    pair = λ u v at un. absurd (un (at_copies net.size net.size u v at));
+    back = λ v u at un. absurd (un (at_copies net.size net.size v u at));
+  }
+
+  -- ---- Moving mates
+
+  mod _ (mates owners : List ℕ) (loose u next : ℕ) (it : Pairing net mates owners loose) (small : loose < net.size) (at : get_elem? mates u ≡ Some next) where
+    u_small : u < net.size
+    u_small = omega (at_bound mates u at, it.long)
+    mine : get_elem? (set mates u loose) u ≡ Some loose
+    mine = at_set_same mates u loose (at_bound mates u at)
+    theirs : get_elem? (set owners loose u) loose ≡ Some u
+    theirs = at_set_same owners loose u (omega (small, it.wide))
+
+    pub moved : (w : ℕ) → Joins net u loose w → Pairing net (set mates u loose) (set owners loose u) next
+    moved w joins = record {
+      long = length-set mates u loose ∙ it.long; wide = length-set owners loose u ∙ it.wide;
+      real = λ x v now un. elim (same_or_not x u) [
+          inr other ↦ it.real x v (sym (at_set_other mates u x loose other) ∙ now) un
+        | inl is ↦ let v_is : v ≡ loose = (let c = ap (get_elem? (set mates u loose)) is in grind_qf only (c, now, mine)) in
+            (w, subst (λ x. Joins net x v w) (sym is) (subst (λ v. Joins net u v w) (sym v_is) joins))
+        ];
+      pair = λ x v now un. elim (same_or_not x u) [
+          inr other ↦ let was = sym (at_set_other mates u x loose other) ∙ now in let (apart, owned) = it.pair x v was un in
+            ((λ is. other (let c = (it.pair u next at (λ e. un (is ∙ e))).1 in let d = ap (get_elem? owners) is in grind_qf only (c, d, owned))),
+              at_set_other owners loose v u apart ∙ owned)
+        | inl is ↦ let v_is : v ≡ loose = (let c = ap (get_elem? (set mates u loose)) is in grind_qf only (c, now, mine)) in
+            ((λ e. (it.pair u next at (λ z. un (e ∙ z))).0 (sym e ∙ v_is)), ap (get_elem? (set owners loose u)) v_is ∙ theirs ∙ ap Some (sym is))
+        ];
+      back = λ v x now un apart. elim (same_or_not v loose) [
+          inl is ↦ let x_is : x ≡ u = (let c = ap (get_elem? (set owners loose u)) is in grind_qf only (c, now, theirs)) in
+            ap (get_elem? (set mates u loose)) x_is ∙ mine ∙ ap Some (sym is)
+        | inr other ↦ let has = it.back v x (sym (at_set_other owners loose v u other) ∙ now) un other in
+            at_set_other mates u x loose (λ is. apart (let c = ap (get_elem? mates) is in grind_qf only (c, has, at))) ∙ has
+        ];
+    }
+
+    pub moved_last : next ≡ net.size → suc (vacant net.size (set mates u loose)) ≡ vacant net.size mates
+    moved_last is = vacant_set net.size mates u loose (at ∙ ap Some is) (λ e. omega only (e, small))
+
+    pub moved_on : next ≢ net.size → vacant net.size (set mates u loose) ≡ vacant net.size mates
+    moved_on un = vacant_same net.size mates u next loose at un (λ e. omega only (e, small))
+
+    -- Places before that of `u` were reached as before.
+    pub moved_links : (seen : List Bool) (from queue : List ℕ) (root at_u : ℕ) → Once queue → get_elem? queue at_u ≡ Some u
+        → (k x : ℕ) → k < at_u → get_elem? queue k ≡ Some x → Linked net mates seen from queue root k x → Linked net (set mates u loose) seen from queue root k x
+    moved_links seen from queue root at_u once here k x lt there linked =
+      let same = at_set_other mates u x loose (λ is. omega only (once k at_u x there (here ∙ ap Some (sym is)), lt)) in
+      elim linked [
+          inl first ↦ let (a, b, c) = first in inl (a, b, same ∙ c)
+        | inr later ↦ let (v, j, y, w, a, b, c, d, e, f, g) = later in inr (v, j, y, w, same ∙ a, b, c, d, e, f, g)
+        ]
+
+  -- ---- One search
+
+  mod _ (mates owners : List ℕ) (pairing : Pairing net mates owners net.size) (root : ℕ) where
+    pub growing_starts : (seen : List Bool) (from : List ℕ) → length seen ≡ net.size → length from ≡ net.size → get_elem? mates root ≡ Some net.size
+        → Growing net mates owners seen from [ root ] root 0 0
+    growing_starts seen from long wide free = record {
+      long = long; wide = wide;
+      once = λ j k u at_j at_k. omega (at_bound [ root ] j at_j, at_bound [ root ] k at_k);
+      links = λ k u at. inl (elim (at_pushed [] root k u at) [
+          inl old ↦ absurd (grind_qf only (old.1)) | inr new ↦ (new.0, new.1, ap (get_elem? mates) new.1 ∙ free) ]);
+      done = λ k u i arc lt. absurd (omega only (lt)); part = λ u i arc at lt. absurd (omega only (lt));
+    }
+
+    mod _ (seen : List Bool) (from queue : List ℕ) (head upto node : ℕ) (it : Growing net mates owners seen from queue root head upto)
+        (here : get_elem? queue head ≡ Some node) where
+      pub growing_skip : (arc : ℕ × ℕ) → get_elem? (net.row node) upto ≡ Some arc → Done seen arc.0 → Growing net mates owners seen from queue root head (upto + 1)
+      growing_skip arc at was = record {
+        long = it.long; wide = it.wide; once = it.once; links = it.links; done = it.done;
+        part = λ u i a u_at lt there. elim (same_or_not i upto) [
+            inr other ↦ it.part u i a u_at (omega only (lt, other)) there
+          | inl is ↦ let u_is : u ≡ node = grind_qf only (u_at, here) in
+              let c = ap (λ u. get_elem? (net.row u) i) u_is in let d = ap (get_elem? (net.row node)) is in
+              let e : a ≡ arc = grind_qf only (c, d, there, at) in subst (λ a. Done seen a.0) (sym e) was
+          ];
+      }
+
+      mod _ (arc : ℕ × ℕ) (at : get_elem? (net.row node) upto ≡ Some arc) (blank : get_elem? seen arc.0 ≡ Some false)
+          (o : ℕ) (owner : get_elem? owners arc.0 ≡ Some o) (owned : o ≢ net.size) where
+        abbrev t : ℕ
+        t = arc.0
+        t_small : arc.0 < length seen
+        t_small = at_bound seen arc.0 blank
+        t_named : arc.0 ≢ net.size
+        t_named is = omega (is, t_small, it.long)
+        fresh : Done seen arc.0 → ⊥
+        fresh was = grind_qf only (was, blank)
+        mate : get_elem? mates o ≡ Some arc.0
+        mate = pairing.back arc.0 o owner owned t_named
+        more : (v : ℕ) → Done seen v → Done (set seen arc.0 true) v
+        more v = done_more seen arc.0 v t_small
+        longer : (k u : ℕ) → get_elem? queue k ≡ Some u → get_elem? (queue ++ [ o ]) k ≡ Some u
+        longer k u old = at_front queue [ o ] k (at_bound queue k old) ∙ old
+        new_owner : (k : ℕ) → get_elem? queue k ≢ Some o
+        new_owner k old = elim (it.links k o old) [
+            inl first ↦ let (_, _, free) = first in t_named (grind_qf only (free, mate))
+          | inr later ↦ let (v, _, _, _, has, _, _, _, _, _, was) = later in fresh (subst (Done seen) (let e : v ≡ arc.0 = grind_qf only (has, mate) in e) was)
+          ]
+
+        pub growing_take : Growing net mates owners (set seen arc.0 true) (set from arc.0 head) (queue ++ [ o ]) root head (upto + 1)
+        growing_take = record {
+          long = length-set seen t true ∙ it.long; wide = length-set from t head ∙ it.wide;
+          once = λ j k u at_j at_k. elim (at_pushed queue o j u at_j) [
+              inl one ↦ elim (at_pushed queue o k u at_k) [
+                  inl two ↦ it.once j k u one.1 two.1
+                | inr two ↦ absurd (new_owner j (one.1 ∙ ap Some two.1))
+                ]
+            | inr one ↦ elim (at_pushed queue o k u at_k) [
+                  inl two ↦ absurd (new_owner k (two.1 ∙ ap Some one.1))
+                | inr two ↦ one.0 ∙ sym two.0
+                ]
+            ];
+          links = λ k u now. elim (at_pushed queue o k u now) [
+              inl old ↦ elim (it.links k u old.1) [
+                  inl first ↦ inl first
+                | inr later ↦ let (v, j, x, w, has, un, came, lt, there, joins, was) = later in
+                    inr (v, j, x, w, has, un, at_set_other from t v head (λ is. fresh (subst (Done seen) is was)) ∙ came, lt, longer j x there, joins, more v was)
+                ]
+            | inr new ↦ inr (t, head, node, arc.1, ap (get_elem? mates) new.1 ∙ mate, t_named, at_set_same from t head (omega (t_small, it.long, it.wide)),
+                omega only (new.0, at_bound queue head here), longer head node here, (upto, at), at_set_same seen t true t_small)
+            ];
+          done = λ k u i a lt now there. more a.0 (it.done k u i a lt (sym (at_front queue [ o ] k (omega only (lt, at_bound queue head here))) ∙ now) there);
+          part = λ u i a now lt there. elim (same_or_not i upto) [
+              inr other ↦ more a.0 (it.part u i a (sym (at_front queue [ o ] head (at_bound queue head here)) ∙ now) (omega only (lt, other)) there)
+            | inl is ↦ let u_is : u ≡ node = (let c = longer head node here in grind_qf only (now, c)) in
+                let c = ap (λ u. get_elem? (net.row u) i) u_is in let d = ap (get_elem? (net.row node)) is in
+                let e : a ≡ arc = grind_qf only (c, d, there, at) in ap (λ a. get_elem? (set seen t true) a.0) e ∙ at_set_same seen t true t_small
+            ];
+        }
+
+        pub owned_take : (old : List Bool) → Owned owners old seen queue → Owned owners old (set seen arc.0 true) (queue ++ [ o ])
+        owned_take old have v now = elim (done_new seen t v now) [
+            inl was ↦ elim (have v was) [
+                inl older ↦ inl older
+              | inr since ↦ let (k, u, there, has) = since in inr (k, u, longer k u there, has)
+              ]
+          | inr is ↦ inr (length queue, o, at_end queue o, ap (get_elem? owners) is ∙ owner)
+          ]
+
+      pub growing_turn : length (net.row node) ≤ upto → Growing net mates owners seen from queue root (head + 1) 0
+      growing_turn all = record {
+        long = it.long; wide = it.wide; once = it.once; links = it.links;
+        done = λ k u i arc lt u_at there. elim (same_or_not k head) [
+            inr other ↦ it.done k u i arc (omega only (lt, other)) u_at there
+          | inl is ↦ let u_at' = subst (λ k. get_elem? queue k ≡ Some u) is u_at in let u_is : u ≡ node = grind_qf only (u_at', here) in
+              let there' = subst (λ u. get_elem? (net.row u) i ≡ Some arc) u_is there in
+              it.part u i arc u_at' (omega only (at_bound (net.row node) i there', all)) there
+          ];
+        part = λ u i arc at lt. absurd (omega only (lt));
+      }
+
+    -- A search that finds nothing covers its root too.
+    pub growing_covers : (old seen : List Bool) (from queue : List ℕ) (head : ℕ) → Growing net mates owners seen from queue root head 0 → length queue ≤ head
+        → get_elem? queue 0 ≡ Some root → ((v : ℕ) → Done old v → Done seen v) → Owned owners old seen queue
+        → Covered net mates owners old root → Covered net mates owners seen (root + 1)
+    growing_covers old seen from queue head it all first kept have was = record {
+      owned = λ v now. elim (have v now) [
+          inl older ↦ was.owned v older
+        | inr since ↦ let (k, u, there, has) = since in (u, has, (λ is. omega (is, in_queue k u there)))
+        ];
+      closed = λ v u i arc now has there. elim (have v now) [
+          inl older ↦ kept arc.0 (was.closed v u i arc older has there)
+        | inr since ↦ let (k, x, q, has') = since in let e : x ≡ u = grind_qf only (has, has') in followed k u i arc (q ∙ ap Some e) there
+        ];
+      roots = λ r i arc lt free there. elim (same_or_not r root) [
+          inr other ↦ kept arc.0 (was.roots r i arc (omega only (lt, other)) free there)
+        | inl is ↦ followed 0 r i arc (first ∙ ap Some (sym is)) there
+        ];
+    }
+      where
+        followed : (k u i : ℕ) (arc : ℕ × ℕ) → get_elem? queue k ≡ Some u → get_elem? (net.row u) i ≡ Some arc → Done seen arc.0
+        followed k u i arc q there = it.done k u i arc (omega only (at_bound queue k q, all)) q there
+        in_queue : (k u : ℕ) → get_elem? queue k ≡ Some u → u < net.size
+        in_queue k u q = elim (it.links k u q) [
+            inl start ↦ let (_, _, free) = start in omega (at_bound mates u free, pairing.long)
+          | inr later ↦ let (v, _, _, _, has, _, _, _, _, _, _) = later in omega (at_bound mates u has, pairing.long)
+          ]
+
+    -- One that has a mate needs no search.
+    pub covered_skip : (seen : List Bool) (m : ℕ) → get_elem? mates root ≡ Some m → m ≢ net.size → Covered net mates owners seen root
+        → Covered net mates owners seen (root + 1)
+    covered_skip seen m at un it = record {
+      owned = it.owned; closed = it.closed;
+      roots = λ r i arc lt free there. elim (same_or_not r root) [
+          inr other ↦ it.roots r i arc (omega only (lt, other)) free there
+        | inl is ↦ absurd (un (let c = ap (get_elem? mates) is in grind_qf only (c, free, at)))
+        ];
+    }
+
+  pub covered_starts : (mates owners : List ℕ) → Covered net mates owners (replicate net.size false) 0
+  covered_starts mates owners = record {
+    owned = λ v at. absurd (none_done net.size v at); closed = λ v u i arc at. absurd (none_done net.size v at);
+    roots = λ r i arc lt. absurd (omega only (lt));
+  }
+
+-- ---- There are no more pairs
+
+matched_set : (l : List (Option ℕ)) (u v : ℕ) → get_elem? l u ≡ Some (Some v) → suc (matched (set l u None)) ≡ matched l
+matched_set [] u v at = absurd (grind_qf only (at))
+matched_set (None ∷ rest) zero v at = absurd (grind_qf only (at))
+matched_set (Some _ ∷ rest) zero v at = refl
+matched_set (None ∷ rest) (suc u) v at = matched_set rest u v at
+matched_set (Some _ ∷ rest) (suc u) v at = ap suc (matched_set rest u v at)
+
+first_matched : (l : List (Option ℕ)) → 0 < matched l → (u v : ℕ) × (get_elem? l u ≡ Some (Some v))
+first_matched [] lt = absurd (omega only (lt))
+first_matched (None ∷ rest) lt = let (u, v, at) = first_matched rest lt in (suc u, v, at)
+first_matched (Some v ∷ rest) lt = (0, v, refl)
+
+-- If each pair of one list has a pair of the other to itself, the other has as many.
+pub as_many : (R : ℕ → ℕ → Type 0) (n : ℕ) (one other : List (Option ℕ)) → matched one ≡ n
+    → ((u v : ℕ) → get_elem? one u ≡ Some (Some v) → (x y : ℕ) × R u x × (get_elem? other x ≡ Some (Some y)))
+    → ((t u x : ℕ) → R t x → R u x → t ≡ u) → n ≤ matched other
+as_many R zero one other is has apart = omega
+as_many R (suc n) one other is has apart =
+  let (u, v, at) = first_matched one (omega only (is)) in let (x, y, goes, there) = has u v at in
+  let fewer = matched_set one u v at in let fewer' = matched_set other x y there in
+  let rest = as_many R n (set one u None) (set other x None) (omega only (is, fewer))
+      (λ t w now. let other_t : t ≢ u = (λ e. let c = ap (get_elem? (set one u None)) e in let d = at_set_same one u None (at_bound one u at) in grind_qf only (c, d, now)) in
+        let (z, m, to, has_z) = has t w (sym (at_set_other one u t None other_t) ∙ now) in
+        (z, m, to, at_set_other other x z None (λ e. other_t (apart t u x (subst (R t) e to) goes)) ∙ has_z))
+      apart in
+  omega only (rest, fewer')
+
+mod _ (net : Net) (closed : Closed net) (mates owners : List ℕ) (pairing : Pairing net mates owners net.size) (pairs : List (Option ℕ))
+    (long : length pairs ≡ net.size)
+    (none : (u : ℕ) → get_elem? mates u ≡ Some net.size → get_elem? pairs u ≡ Some None)
+    (some : (u v : ℕ) → get_elem? mates u ≡ Some v → v ≢ net.size → get_elem? pairs u ≡ Some (Some v)) where
+  of_mates : (u v : ℕ) → get_elem? pairs u ≡ Some (Some v) → (get_elem? mates u ≡ Some v) × (v ≢ net.size)
+  of_mates u v at =
+    let (m, has) = has_some mates u (omega (at_bound pairs u at, long, pairing.long)) in
+    elim (same_or_not m net.size) [
+        inl is ↦ absurd (let c = none u (has ∙ ap Some is) in grind_qf only (c, at))
+      | inr un ↦ let e : m ≡ v = (let c = some u m has un in grind_qf only (c, at)) in (has ∙ ap Some e, (λ z. un (e ∙ z)))
+      ]
+
+  pub is_matching : IsMatching net pairs
+  is_matching = record {
+    long = long;
+    real = λ u v at. let (has, un) = of_mates u v at in pairing.real u v has un;
+    once = λ t u v at_t at_u. let (one, un) = of_mates t v at_t in let (two, _) = of_mates u v at_u in
+      let a = (pairing.pair t v one un).1 in let b = (pairing.pair u v two un).1 in grind_qf only (a, b);
+  }
+
+  -- Each pair (u, v) of another set goes with the owner of `v` if `v` was seen, and with `u` itself if not.
+  abbrev Goes : List Bool → List (Option ℕ) → ℕ → ℕ → Type 0
+  Goes seen other u x = (v : ℕ) × (get_elem? other u ≡ Some (Some v)) × ((Done seen v × (get_elem? owners v ≡ Some x)) ⊎ ((get_elem? seen v ≡ Some false) × (x ≡ u)))
+
+  pub largest : (seen : List Bool) → length seen ≡ net.size → Covered net mates owners seen net.size → (other : List (Option ℕ)) → IsMatching net other → matched other ≤ matched pairs
+  largest seen wide it other valid = as_many (Goes seen other) (matched other) other pairs refl has apart
+    where
+      seen_or : (v : ℕ) → v < net.size → Done seen v ⊎ (get_elem? seen v ≡ Some false)
+      seen_or v lt = done_or seen v (omega (lt, wide))
+      has : (u v : ℕ) → get_elem? other u ≡ Some (Some v) → (x y : ℕ) × Goes seen other u x × (get_elem? pairs x ≡ Some (Some y))
+      has u v at = let (w, joins) = valid.real u v at in let (i, arc) = joins in elim (seen_or v (closed.inside u i (v, w) arc)) [
+          inl now ↦ let (x, owner, un) = it.owned v now in
+            (x, v, (v, at, inl (now, owner)), some x v (pairing.back v x owner un (named v (closed.inside u i (v, w) arc))) (named v (closed.inside u i (v, w) arc)))
+        | inr un ↦ let u_small : u < net.size = omega (at_bound other u at, valid.long) in let (m, mate) = has_some mates u (omega (u_small, pairing.long)) in
+            elim (same_or_not m net.size) [
+              inl is ↦ absurd (let c = it.roots u i (v, w) u_small (mate ∙ ap Some is) arc in grind_qf only (c, un))
+            | inr has_one ↦ (u, m, (v, at, inr (un, refl)), some u m mate has_one)
+            ]
+        ]
+        where
+          named : (v : ℕ) → v < net.size → v ≢ net.size
+          named v lt is = omega only (is, lt)
+      mixed : (t u v w x : ℕ) → Done seen v → get_elem? owners v ≡ Some x → get_elem? other u ≡ Some (Some w) → get_elem? seen w ≡ Some false → x ≡ u → ⊥
+      mixed t u v w x now owner at un is = let (z, joins) = valid.real u w at in let (i, arc) = joins in
+        let c = it.closed v u i (w, z) now (owner ∙ ap Some is) arc in grind_qf only (c, un)
+      apart : (t u x : ℕ) → Goes seen other t x → Goes seen other u x → t ≡ u
+      apart t u x (v, at_t, one) (w, at_u, two) = elim one [
+          inl a ↦ elim two [
+              inl b ↦ let same : v ≡ w = (let (z, joins) = valid.real t v at_t in let (i, arc) = joins in let (z', joins') = valid.real u w at_u in let (i', arc') = joins' in
+                  let v_lt = closed.inside t i (v, z) arc in let w_lt = closed.inside u i' (w, z') arc' in
+                  let (y, owner, un) = it.owned v a.0 in let e : y ≡ x = (let c = a.1 in grind_qf only (c, owner)) in
+                  let c = pairing.back v x a.1 (λ z. un (e ∙ z)) (λ z. omega only (z, v_lt)) in
+                  let d = pairing.back w x b.1 (λ z. un (e ∙ z)) (λ z. omega only (z, w_lt)) in grind_qf only (c, d)) in
+                valid.once t u v at_t (at_u ∙ ap (λ v. Some (Some v)) (sym same))
+            | inr b ↦ absurd (mixed t u v w x a.0 a.1 at_u b.0 b.1)
+            ]
+        | inr a ↦ elim two [
+              inl b ↦ absurd (mixed u t w v x b.0 b.1 at_t a.0 a.1)
+            | inr b ↦ sym a.1 ∙ b.1
+            ]
+        ]

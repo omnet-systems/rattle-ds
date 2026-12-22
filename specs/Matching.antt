@@ -1,0 +1,60 @@
+-- Pairs of numbers from two groups, and what holds while a search looks for more of them.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], length, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Dijkstra use Done, undone
+from Rattle.rattle_ds.specs.Graph use Joins, Net
+from native.List use get_elem?
+
+-- An arc joins each pair, and no two numbers of the first group have the same mate.
+pub record IsMatching (net : Net) (pairs : List (Option ℕ)) : Type 0 where
+  pub long : length pairs ≡ net.size
+  pub real : (u v : ℕ) → get_elem? pairs u ≡ Some (Some v) → (w : ℕ) × Joins net u v w
+  pub once : (t u v : ℕ) → get_elem? pairs t ≡ Some (Some v) → get_elem? pairs u ≡ Some (Some v) → t ≡ u
+
+-- How many pairs there are.
+abbrev pub matched : List (Option ℕ) → ℕ
+matched [] = 0
+matched (None ∷ rest) = matched rest
+matched (Some _ ∷ rest) = suc (matched rest)
+
+-- ---- The number of nodes stands for no mate, and for no owner.
+
+-- Mates and owners agree, but for `loose`, which has no owner whatever `owners` says.
+pub record Pairing (net : Net) (mates owners : List ℕ) (loose : ℕ) : Type 0 where
+  pub long : length mates ≡ net.size
+  pub wide : length owners ≡ net.size
+  pub real : (u v : ℕ) → get_elem? mates u ≡ Some v → v ≢ net.size → (w : ℕ) × Joins net u v w
+  pub pair : (u v : ℕ) → get_elem? mates u ≡ Some v → v ≢ net.size → (v ≢ loose) × (get_elem? owners v ≡ Some u)
+  pub back : (v u : ℕ) → get_elem? owners v ≡ Some u → u ≢ net.size → v ≢ loose → get_elem? mates u ≡ Some v
+
+abbrev pub Once : List ℕ → Type 0
+Once queue = (j k u : ℕ) → get_elem? queue j ≡ Some u → get_elem? queue k ≡ Some u → j ≡ k
+
+-- How the number `u` came to its place `k`: it is the root, or the owner of one that an arc leads to from an earlier place.
+abbrev pub Linked : Net → (mates : List ℕ) → List Bool → (from queue : List ℕ) → (root k u : ℕ) → Type 0
+Linked net mates seen from queue root k u = ((k ≡ 0) × (u ≡ root) × (get_elem? mates u ≡ Some net.size))
+    ⊎ ((v j x w : ℕ) × (get_elem? mates u ≡ Some v) × (v ≢ net.size) × (get_elem? from v ≡ Some j) × (j < k)
+        × (get_elem? queue j ≡ Some x) × Joins net x v w × Done seen v)
+
+abbrev pub Links : Net → (mates : List ℕ) → List Bool → (from queue : List ℕ) → (root : ℕ) → Type 0
+Links net mates seen from queue root = (k u : ℕ) → get_elem? queue k ≡ Some u → Linked net mates seen from queue root k u
+
+-- The owners of all that was seen since are in the queue.
+abbrev pub Owned : (owners : List ℕ) → (old seen : List Bool) → (queue : List ℕ) → Type 0
+Owned owners old seen queue = (v : ℕ) → Done seen v → Done old v ⊎ ((k u : ℕ) × (get_elem? queue k ≡ Some u) × (get_elem? owners v ≡ Some u))
+
+-- The arcs of the numbers before `head` lead to what was seen, and so do the first `upto` arcs of the one there.
+pub record Growing (net : Net) (mates owners : List ℕ) (seen : List Bool) (from queue : List ℕ) (root head upto : ℕ) : Type 0 where
+  pub long : length seen ≡ net.size
+  pub wide : length from ≡ net.size
+  pub once : Once queue
+  pub links : Links net mates seen from queue root
+  pub done : (k u i : ℕ) (arc : ℕ × ℕ) → k < head → get_elem? queue k ≡ Some u → get_elem? (net.row u) i ≡ Some arc → Done seen arc.0
+  pub part : (u i : ℕ) (arc : ℕ × ℕ) → get_elem? queue head ≡ Some u → i < upto → get_elem? (net.row u) i ≡ Some arc → Done seen arc.0
+
+-- What was seen has owners, and the arcs of those lead to what was seen. So do the arcs of the numbers below `root`
+-- that have no mate.
+pub record Covered (net : Net) (mates owners : List ℕ) (seen : List Bool) (root : ℕ) : Type 0 where
+  pub owned : (v : ℕ) → Done seen v → (u : ℕ) × (get_elem? owners v ≡ Some u) × (u ≢ net.size)
+  pub closed : (v u i : ℕ) (arc : ℕ × ℕ) → Done seen v → get_elem? owners v ≡ Some u → get_elem? (net.row u) i ≡ Some arc → Done seen arc.0
+  pub roots : (r i : ℕ) (arc : ℕ × ℕ) → r < root → get_elem? mates r ≡ Some net.size → get_elem? (net.row r) i ≡ Some arc → Done seen arc.0

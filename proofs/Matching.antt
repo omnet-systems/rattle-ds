@@ -1,0 +1,297 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Matching ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ◌%◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Prim.Native.Nat use suc
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_same, same_or_not
+from Rattle.rattle_ds.crate.proofs.DfsLaws use done_more
+from Rattle.rattle_ds.crate.proofs.DijkstraLaws use undone_set
+from Rattle.rattle_ds.crate.proofs.GraphPaths use next_up
+from Rattle.rattle_ds.crate.proofs.MatchingLaws use
+    covered_skip, covered_starts, growing_covers, growing_skip, growing_starts, growing_take, growing_turn, is_matching, largest, moved, moved_last,
+    moved_links, moved_on, owned_take, pairing_starts
+from Rattle.rattle_ds.specs.Dijkstra use Done, undone
+from Rattle.rattle_ds.specs.Graph use Joins, Net
+from Rattle.rattle_ds.specs.Matching use Covered, Growing, IsMatching, Linked, Owned, Pairing, matched
+from Rattle.rattle_ds.specs.StrongComponents use vacant
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, length-append, length-replicate, length-set, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- flip
+
+pub matching-flip-loop-next-init {𝓁} : needs.matching-flip-loop-next-init-goal {𝓁}
+matching-flip-loop-next-init known =
+  let net = known.args.graph.now in let owners = known.args.owners.old in let it = known.requires.pairing in let found = known.args.found in
+  (record { long = it.long; wide = it.wide; real = it.real;
+      pair = λ u v at un. let (_, owner) = it.pair u v at un in
+        ((λ is. omega (at_bound known.args.mates.old u at, it.long, (let c = ap (get_elem? owners) is in let d = known.requires.found in
+          let e : u ≡ net.size = grind_qf only (c, d, owner) in e))), owner);
+      back = λ v u at un _. it.back v u at un (λ is. omega (is, at_bound owners v at, it.wide)); },
+    omega (at_bound owners found known.requires.found, it.wide), (λ k u _ at. known.requires.links k u at), known.requires.joins, refl)
+
+pub matching-flip-in_bounds-queue {𝓁} : needs.matching-flip-in_bounds-queue-goal {𝓁}
+matching-flip-in_bounds-queue known =
+  let (_, _, _, joins, _) = known.loop-next.invariant in let (u, w, here, _) = joins in at_bound known.args.queue.now known.loop-next.at here
+
+-- How the number at the place `at` came there, if its mate is a node.
+came : (net : Net) (mates : List ℕ) (seen : List Bool) (from queue : List ℕ) (root at u next : ℕ) → Linked net mates seen from queue root at u
+    → get_elem? mates u ≡ Some next → next ≢ net.size
+    → (j x w : ℕ) × (get_elem? from next ≡ Some j) × (j < at) × (get_elem? queue j ≡ Some x) × Joins net x next w
+came net mates seen from queue root at u next linked mate un = elim linked [
+    inl first ↦ let (_, _, free) = first in absurd (un (grind_qf only (free, mate)))
+  | inr later ↦ let (v, j, x, w, has, _, a, b, c, d, _) = later in let e : v ≡ next = grind_qf only (has, mate) in
+      (j, x, w, ap (get_elem? from) (sym e) ∙ a, b, c, subst (λ v. Joins net x v w) e d)
+  ]
+
+pub matching-flip-in_bounds-from {𝓁} : needs.matching-flip-in_bounds-from-goal {𝓁}
+matching-flip-in_bounds-from known =
+  let (it, small, links, joins, _) = known.loop-next.invariant in let at = known.loop-next.at in
+  let (j, _, _, there, _, _, _) = came known.args.graph.now known.loop-next.mates known.args.seen.now known.args.from.now known.args.queue.now known.args.root at
+    known.element-queue.value known.element-mates.value (links at known.element-queue.value omega known.element-queue.is) known.element-mates.is
+    (λ is. known.if-next-size.is (is ∙ sym known.len-size.ensures.value)) in
+  at_bound known.args.from.now known.element-mates.value there
+
+pub matching-flip-loop-next-preserved {𝓁} : needs.matching-flip-loop-next-preserved-goal {𝓁}
+matching-flip-loop-next-preserved known =
+  let net = known.args.graph.now in let queue = known.args.queue.now in let from = known.args.from.now in let seen = known.args.seen.now in let root = known.args.root in
+  let (it, small, links, joins, count) = known.loop-next.invariant in let at = known.loop-next.at in let (x, w, x_at, joined) = joins in
+  let mates = known.loop-next.mates in let owners = known.loop-next.owners in let loose = known.loop-next.loose in
+  let u = known.element-queue.value in let next = known.element-mates.value in let here = known.element-queue.is in let mate = known.element-mates.is in
+  let un : next ≢ net.size = λ is. known.if-next-size.is (is ∙ sym known.len-size.ensures.value) in
+  let u_joins : Joins net u loose w = (let e : x ≡ u = grind_qf only (x_at, here) in subst (λ x. Joins net x loose w) e joined) in
+  let (j, y, z, there, lt, y_at, y_joins) = came net mates seen from queue root at u next (links at u omega here) mate un in
+  let j_is : j ≡ known.element-from.value = (let c = known.element-from.is in grind_qf only (c, there)) in
+  (moved net mates owners loose u next it small mate w u_joins,
+    (let b = it.pair u next mate un in omega (at_bound owners next b.1, it.wide)),
+    (λ k v le v_at. moved_links net mates owners loose u next it small mate seen from queue root at known.requires.once here k v (omega only (le, j_is, lt)) v_at
+      (links k v (omega only (le, j_is, lt)) v_at)),
+    (y, z, ap (get_elem? queue) (sym j_is) ∙ y_at, y_joins),
+    moved_on net mates owners loose u next it small mate un ∙ count)
+
+-- What the last step of `flip` leaves.
+flipped_last : (net : Net) (mates owners : List ℕ) (loose at u next : ℕ) (queue : List ℕ) → Pairing net mates owners loose → loose < net.size
+    → ((u w : ℕ) × (get_elem? queue at ≡ Some u) × Joins net u loose w) → get_elem? queue at ≡ Some u → get_elem? mates u ≡ Some next → next ≡ net.size
+    → Pairing net (set mates u loose) (set owners loose u) net.size × (suc (vacant net.size (set mates u loose)) ≡ vacant net.size mates)
+flipped_last net mates owners loose at u next queue it small (x, w, x_at, joined) here mate is =
+  let u_joins : Joins net u loose w = (let e : x ≡ u = grind_qf only (x_at, here) in subst (λ x. Joins net x loose w) e joined) in
+  (subst (Pairing net (set mates u loose) (set owners loose u)) is (moved net mates owners loose u next it small mate w u_joins),
+    moved_last net mates owners loose u next it small mate is)
+
+pub matching-flip-returns-then-next-size-clause-pairing {𝓁} : needs.matching-flip-returns-then-next-size-clause-pairing-goal {𝓁}
+matching-flip-returns-then-next-size-clause-pairing known =
+  let (it, small, _, joins, _) = known.loop-next.invariant in
+  let made = flipped_last known.args.graph.now known.loop-next.mates known.loop-next.owners known.loop-next.loose known.loop-next.at known.element-queue.value known.element-mates.value
+    known.args.queue.now it small joins known.element-queue.is known.element-mates.is (known.if-next-size.is ∙ known.len-size.ensures.value) in
+  subst (λ m. Pairing known.args.graph.now m known.args.owners.new known.args.graph.now.size) (sym known.end-mates)
+    (subst (λ o. Pairing known.args.graph.now (set known.loop-next.mates known.element-queue.value known.loop-next.loose) o known.args.graph.now.size) (sym known.end-owners) made.0)
+
+pub matching-flip-returns-then-next-size-clause-more {𝓁} : needs.matching-flip-returns-then-next-size-clause-more-goal {𝓁}
+matching-flip-returns-then-next-size-clause-more known =
+  let (it, small, _, joins, count) = known.loop-next.invariant in
+  let made = flipped_last known.args.graph.now known.loop-next.mates known.loop-next.owners known.loop-next.loose known.loop-next.at known.element-queue.value known.element-mates.value
+    known.args.queue.now it small joins known.element-queue.is known.element-mates.is (known.if-next-size.is ∙ known.len-size.ensures.value) in
+  ap (λ m. suc (vacant known.args.graph.now.size m)) known.end-mates ∙ made.1 ∙ count
+
+-- ---- scan
+
+not_seen : (l : List Bool) (v : ℕ) (b : Bool) → get_elem? l v ≡ Some b → b ≡ false → get_elem? l v ≡ Some false
+not_seen l v b at is = at ∙ ap Some is
+
+pub matching-scan-loop-upto-preserved {𝓁} : needs.matching-scan-loop-upto-preserved-goal {𝓁}
+matching-scan-loop-upto-preserved known =
+  let net = known.args.graph.now in let u = known.loop-upto.upto in let arc = known.element-arcs.value in
+  let (it, here, full, kept, owned, grows) = known.loop-upto.invariant in
+  let at = ap (λ r. get_elem? r u) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let next : u + 1 ≡ known.upto.result = omega in
+  (subst (Growing net known.args.mates.now known.args.owners.now known.loop-upto.seen known.loop-upto.from known.loop-upto.queue known.args.root known.args.head) next
+      (growing_skip net known.args.mates.now known.args.owners.now known.requires.pairing known.args.root known.loop-upto.seen known.loop-upto.from known.loop-upto.queue
+        known.args.head u known.args.node it here arc at (known.element-seen.is ∙ ap Some known.if-seen.is)),
+    here, full, kept, owned, grows)
+
+pub matching-scan-loop-upto-preserved-2 {𝓁} : needs.matching-scan-loop-upto-preserved-2-goal {𝓁}
+matching-scan-loop-upto-preserved-2 known =
+  let net = known.args.graph.now in let u = known.loop-upto.upto in let arc = known.element-arcs.value in let head = known.args.head in
+  let mates = known.args.mates.now in let owners = known.args.owners.now in let root = known.args.root in
+  let seen = known.loop-upto.seen in let from = known.loop-upto.from in let queue = known.loop-upto.queue in let owner = known.element-owners.value in
+  let (it, here, full, kept, owned, grows) = known.loop-upto.invariant in
+  let at = ap (λ r. get_elem? r u) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let next : u + 1 ≡ known.upto.result = omega in
+  let blank = not_seen seen arc.0 known.element-seen.value known.element-seen.is known.if-seen.is in
+  let un : owner ≢ net.size = λ is. known.if-owner-size.is (is ∙ sym known.len-size.ensures.value) in
+  let q = known.push.ensures.value in
+  (subst (λ q. Growing net mates owners (set seen arc.0 true) (set from arc.0 head) q root head known.upto.result) (sym q)
+      (subst (Growing net mates owners (set seen arc.0 true) (set from arc.0 head) (queue ++ [ owner ]) root head) next
+        (growing_take net mates owners known.requires.pairing root seen from queue head u known.args.node it here arc at blank owner known.element-owners.is un)),
+    ap (λ q. get_elem? q head) q ∙ at_front queue [ owner ] head (at_bound queue head here) ∙ here,
+    omega (full, undone_set seen arc.0 blank, ap length q, length-append queue [ owner ]),
+    (λ v was. done_more seen arc.0 v (at_bound seen arc.0 blank) (kept v was)),
+    subst (Owned owners known.args.seen.old (set seen arc.0 true)) (sym q)
+      (owned_take net mates owners known.requires.pairing root seen from queue head u known.args.node it here arc at blank owner known.element-owners.is un known.args.seen.old owned),
+    (λ k x was. ap (λ q. get_elem? q k) q ∙ at_front queue [ owner ] k (at_bound queue k (grows k x was)) ∙ grows k x was))
+
+pub matching-scan-returns-then-owner-size-clause-found {𝓁} : needs.matching-scan-returns-then-owner-size-clause-found-goal {𝓁}
+matching-scan-returns-then-owner-size-clause-found known _ =
+  (known.element-owners.is ∙ ap Some (known.if-owner-size.is ∙ known.len-size.ensures.value),
+    (known.element-arcs.value.1, (known.loop-upto.upto, ap (λ r. get_elem? r known.loop-upto.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is)))
+
+pub matching-scan-returns-clause-growing {𝓁} : needs.matching-scan-returns-clause-growing-goal {𝓁}
+matching-scan-returns-clause-growing known _ =
+  let net = known.args.graph.now in let mates = known.args.mates.now in let owners = known.args.owners.now in let root = known.args.root in let head = known.args.head in
+  let (it, here, _, _, _, _) = known.loop-upto.invariant in
+  subst (λ s. Growing net mates owners s known.args.from.new known.args.queue.new root (head + 1) 0) (sym known.end-seen)
+    (subst (λ f. Growing net mates owners known.loop-upto.seen f known.args.queue.new root (head + 1) 0) (sym known.end-from)
+      (subst (λ q. Growing net mates owners known.loop-upto.seen known.loop-upto.from q root (head + 1) 0) (sym known.end-queue)
+        (growing_turn net mates owners known.requires.pairing root known.loop-upto.seen known.loop-upto.from known.loop-upto.queue head known.loop-upto.upto known.args.node it here
+          (omega (known.loop-upto-test.is, ap length known.arcs-arcs.ensures.value, known.len.ensures.value)))))
+
+-- ---- grow
+
+pub matching-grow-loop-head-init {𝓁} : needs.matching-grow-loop-head-init-goal {𝓁}
+matching-grow-loop-head-init known =
+  let net = known.args.graph.now in let mates = known.args.mates.old in let owners = known.args.owners.old in let root = known.args.root in
+  let seen = known.args.seen.old in let from = known.args.from.old in
+  let queue : known.borrow-push.new ≡ [ root ] = grind_qf only (known.push.ensures.value, known.new-queue.ensures.value) in
+  (subst (λ q. Growing net mates owners seen from q root 0 0) (sym queue)
+      (growing_starts net mates owners known.requires.pairing root seen from known.requires.seen known.requires.from known.requires.root),
+    refl, refl, ap (λ q. get_elem? q 0) queue, omega (ap length queue), (λ v was. was), (λ v was. inl was))
+
+pub matching-grow-loop-head-preserved {𝓁} : needs.matching-grow-loop-head-preserved-goal {𝓁}
+matching-grow-loop-head-preserved known =
+  let net = known.args.graph.now in let (it, m_same, o_same, first, full, kept, owned) = known.loop-head.invariant in let found = known.scan-found.ensures in
+  let queue = known.loop-head.queue in let head = known.loop-head.head in
+  let none : known.scan-found.result ≡ net.size = known.if-found-size.is ∙ known.len-size.ensures.value in
+  let next : head + 1 ≡ known.head.result = omega in
+  (subst (λ h. Growing net known.args.mates.old known.args.owners.old known.borrow-scan-2.new known.borrow-scan-3.new known.borrow-scan.new known.args.root h 0) next (found.growing none),
+    m_same, o_same, found.grows 0 known.args.root first,
+    omega (found.full, full), (λ v was. found.kept v (kept v was)),
+    (λ v now. elim (found.owned v now) [
+        inl mid ↦ elim (owned v mid) [ inl was ↦ inl was | inr since ↦ let (k, u, at, has) = since in inr (k, u, found.grows k u at, has) ]
+      | inr since ↦ inr since
+      ]))
+
+pub matching-grow-returns-clause-covered {𝓁} : needs.matching-grow-returns-clause-covered-goal {𝓁}
+matching-grow-returns-clause-covered known _ was =
+  let net = known.args.graph.now in let mates = known.args.mates.old in let owners = known.args.owners.old in let root = known.args.root in
+  let (it, m_same, o_same, first, _, kept, owned) = known.loop-head.invariant in
+  let made = growing_covers net mates owners known.requires.pairing root known.args.seen.old known.loop-head.seen known.loop-head.from known.loop-head.queue known.loop-head.head it
+    (omega (known.loop-head-test.is, known.len.ensures.value)) first kept owned was in
+  subst (λ m. Covered net m known.args.owners.new known.args.seen.new (root + 1)) (sym (known.end-mates ∙ m_same))
+    (subst (λ o. Covered net mates o known.args.seen.new (root + 1)) (sym (known.end-owners ∙ o_same))
+      (subst (λ s. Covered net mates owners s (root + 1)) (sym known.end-seen) made))
+
+-- ---- pass
+
+pub matching-pass-loop-root-init {𝓁} : needs.matching-pass-loop-root-init-goal {𝓁}
+matching-pass-loop-root-init known =
+  let net = known.args.graph.now in let size = known.len-size.ensures.value in
+  let blank = known.unseen-seen.ensures.value ∙ ap (λ n. replicate n false) size in
+  (known.requires, ap length blank ∙ length-replicate net.size false,
+    ap length known.filled-from.ensures.value ∙ length-replicate known.len-size.result 0 ∙ size, omega, (λ is. absurd (grind_qf only (is))),
+    (λ _. subst (λ s. Covered net known.args.mates.old known.args.owners.old s 0) (sym blank) (covered_starts net known.args.mates.old known.args.owners.old)))
+
+pub matching-pass-loop-root-preserved {𝓁} : needs.matching-pass-loop-root-preserved-goal {𝓁}
+matching-pass-loop-root-preserved known =
+  let net = known.args.graph.now in let (it, wide, long, less, more, covered) = known.loop-root.invariant in let root = known.loop-root.root in
+  let next : root + 1 ≡ known.root.result = omega in
+  (it, wide, long, less, more, (λ is. subst (Covered net known.loop-root.mates known.loop-root.owners known.loop-root.seen) next
+    (covered_skip net known.loop-root.mates known.loop-root.owners it root known.loop-root.seen known.element-mates.value known.element-mates.is
+      (λ e. known.if-mates-size.is (e ∙ sym known.len-size.ensures.value)) (covered is))))
+
+pub matching-pass-loop-root-preserved-2 {𝓁} : needs.matching-pass-loop-root-preserved-2-goal {𝓁}
+matching-pass-loop-root-preserved-2 known =
+  let net = known.args.graph.now in let (it, wide, long, less, more, covered) = known.loop-root.invariant in let root = known.loop-root.root in let found = known.grow.ensures in
+  let next : root + 1 ≡ known.root.result = omega in
+  let (m_same, o_same) = found.same known.if-not-grow.is in
+  let seen : known.borrow-as_mut_slice.new ≡ known.borrow-2.new = known.as_mut_slice.ensures.after ∙ known.end-value-2 in
+  let from : known.borrow-as_mut_slice-2.new ≡ known.borrow.new = known.as_mut_slice-2.ensures.after ∙ known.end-value in
+  (found.pairing, ap length seen ∙ found.seen, ap length from ∙ found.from, subst (λ m. vacant net.size m ≤ vacant net.size known.args.mates.old) (sym m_same) less,
+    (λ is. subst (λ m. vacant net.size m < vacant net.size known.args.mates.old) (sym m_same) (more is)),
+    (λ is. subst (λ s. Covered net known.borrow-grow.new known.borrow-grow-2.new s known.root.result) (sym seen)
+      (subst (Covered net known.borrow-grow.new known.borrow-grow-2.new known.borrow-2.new) next
+        (found.covered known.if-not-grow.is (subst (λ s. Covered net known.loop-root.mates known.loop-root.owners s root) (sym known.as_mut_slice.ensures.before) (covered is))))))
+
+pub matching-pass-loop-root-preserved-3 {𝓁} : needs.matching-pass-loop-root-preserved-3-goal {𝓁}
+matching-pass-loop-root-preserved-3 known =
+  let net = known.args.graph.now in let (it, wide, long, less, more, covered) = known.loop-root.invariant in let found = known.grow.ensures in
+  let seen : known.borrow-as_mut_slice.new ≡ known.borrow-2.new = known.as_mut_slice.ensures.after ∙ known.end-value-2 in
+  let from : known.borrow-as_mut_slice-2.new ≡ known.borrow.new = known.as_mut_slice-2.ensures.after ∙ known.end-value in
+  let fewer = found.more known.if-not-grow.is in
+  (found.pairing, ap length seen ∙ found.seen, ap length from ∙ found.from, omega (fewer, less), (λ _. omega (fewer, less)), (λ is. absurd (grind_qf only (is))))
+
+-- ---- pairs
+
+pairs_next : (mates : List ℕ) (pairs : List (Option ℕ)) (u u' m : ℕ) (o : Option ℕ) → suc u ≡ u' → (length pairs ≡ u)
+    → ((v : ℕ) → v < u → get_elem? mates v ≡ Some (length mates) → get_elem? pairs v ≡ Some None)
+    → ((v m : ℕ) → v < u → get_elem? mates v ≡ Some m → m ≢ length mates → get_elem? pairs v ≡ Some (Some m))
+    → get_elem? mates u ≡ Some m → (m ≡ length mates → o ≡ None) → (m ≢ length mates → o ≡ Some m)
+    → (length (pairs ++ [ o ]) ≡ u') × ((v : ℕ) → v < u' → get_elem? mates v ≡ Some (length mates) → get_elem? (pairs ++ [ o ]) v ≡ Some None)
+      × ((v m : ℕ) → v < u' → get_elem? mates v ≡ Some m → m ≢ length mates → get_elem? (pairs ++ [ o ]) v ≡ Some (Some m))
+pairs_next mates pairs u u' m o next long none some at if_none if_some =
+  (omega (length-append pairs [ o ], long, next),
+    (λ v lt free. elim (same_or_not v u) [
+        inr other ↦ at_front pairs [ o ] v (omega only (lt, next, other, long)) ∙ none v (omega only (lt, next, other)) free
+      | inl is ↦ ap (get_elem? (pairs ++ [ o ])) (is ∙ sym long) ∙ at_end pairs o ∙ ap Some (if_none (let c = ap (get_elem? mates) is in grind_qf only (c, free, at)))
+      ]),
+    (λ v k lt has un. elim (same_or_not v u) [
+        inr other ↦ at_front pairs [ o ] v (omega only (lt, next, other, long)) ∙ some v k (omega only (lt, next, other)) has un
+      | inl is ↦ let e : m ≡ k = (let c = ap (get_elem? mates) is in grind_qf only (c, has, at)) in
+          ap (get_elem? (pairs ++ [ o ])) (is ∙ sym long) ∙ at_end pairs o ∙ ap Some (if_some (λ z. un (sym e ∙ z)) ∙ ap Some e)
+      ]))
+
+pub matching-pairs-loop-u-preserved {𝓁} : needs.matching-pairs-loop-u-preserved-goal {𝓁}
+matching-pairs-loop-u-preserved known =
+  let mates = known.args.mates.now in let u = known.loop-u.u in let (long, none, some) = known.loop-u.invariant in
+  let next = next_up {t = address_space known.target} u (length mates) (omega (known.loop-u-test.is, known.len-2.ensures.value)) (omega (known.len-2.ensures.value)) in
+  subst (λ p. (length p ≡ (u + 1) % address_space known.target)
+      × ((v : ℕ) → v < (u + 1) % address_space known.target → get_elem? mates v ≡ Some (length mates) → get_elem? p v ≡ Some None)
+      × ((v m : ℕ) → v < (u + 1) % address_space known.target → get_elem? mates v ≡ Some m → m ≢ length mates → get_elem? p v ≡ Some (Some m))) (sym known.push.ensures.value)
+    (pairs_next mates known.loop-u.pairs u ((u + 1) % address_space known.target) known.element-mates.value None (sym next) long none some known.element-mates.is
+      (λ _. refl) (λ un. absurd (un (known.if-mates-len.is ∙ known.len-3.ensures.value))))
+
+pub matching-pairs-loop-u-preserved-2 {𝓁} : needs.matching-pairs-loop-u-preserved-2-goal {𝓁}
+matching-pairs-loop-u-preserved-2 known =
+  let mates = known.args.mates.now in let u = known.loop-u.u in let (long, none, some) = known.loop-u.invariant in
+  let next = next_up {t = address_space known.target} u (length mates) (omega (known.loop-u-test.is, known.len-2.ensures.value)) (omega (known.len-2.ensures.value)) in
+  subst (λ p. (length p ≡ (u + 1) % address_space known.target)
+      × ((v : ℕ) → v < (u + 1) % address_space known.target → get_elem? mates v ≡ Some (length mates) → get_elem? p v ≡ Some None)
+      × ((v m : ℕ) → v < (u + 1) % address_space known.target → get_elem? mates v ≡ Some m → m ≢ length mates → get_elem? p v ≡ Some (Some m))) (sym known.push-2.ensures.value)
+    (pairs_next mates known.loop-u.pairs u ((u + 1) % address_space known.target) known.element-mates.value (Some known.element-mates.value) (sym next) long none some known.element-mates.is
+      (λ is. absurd (known.if-mates-len.is (is ∙ sym known.len-3.ensures.value))) (λ _. refl))
+
+pub matching-pairs-returns-clause-none {𝓁} : needs.matching-pairs-returns-clause-none-goal {𝓁}
+matching-pairs-returns-clause-none known u at =
+  known.loop-u.invariant.1 u (omega (at_bound known.args.mates.now u at, known.loop-u-test.is, known.len-2.ensures.value)) at
+
+pub matching-pairs-returns-clause-some {𝓁} : needs.matching-pairs-returns-clause-some-goal {𝓁}
+matching-pairs-returns-clause-some known u v at un =
+  known.loop-u.invariant.2 u v (omega (at_bound known.args.mates.now u at, known.loop-u-test.is, known.len-2.ensures.value)) at un
+
+-- ---- maximum_matching
+
+pub matching-maximum_matching-loop-graph-init {𝓁} : needs.matching-maximum_matching-loop-graph-init-goal {𝓁}
+matching-maximum_matching-loop-graph-init known =
+  let net = known.args.graph.now in let size = ap (λ n. replicate n n) known.len-size.ensures.value in
+  subst (λ m. Pairing net m known.filled-owners.result net.size) (sym (known.filled-mates.ensures.value ∙ size))
+    (subst (λ o. Pairing net (replicate net.size net.size) o net.size) (sym (known.filled-owners.ensures.value ∙ size)) (pairing_starts net))
+
+pub matching-maximum_matching-returns-then-not-pass-clause-pairs {𝓁} : needs.matching-maximum_matching-returns-then-not-pass-clause-pairs-goal {𝓁}
+matching-maximum_matching-returns-then-not-pass-clause-pairs known =
+  let net = known.args.graph.now in let it = known.pass.ensures.pairing in let given = known.pairs.ensures in
+  let same : known.as_slice.result.now ≡ known.borrow-2.new = known.as_slice.ensures.value ∙ known.as_mut_slice.ensures.after ∙ known.end-value-2 in
+  let long : length known.as_slice.result.now ≡ net.size = ap length same ∙ it.long in
+  is_matching net known.len-size.ensures.closed known.borrow-2.new known.borrow.new it known.pairs.result (given.size ∙ long)
+    (λ u at. given.none u (ap (λ l. get_elem? l u) same ∙ at ∙ ap Some (sym long)))
+    (λ u v at un. given.some u v (ap (λ l. get_elem? l u) same ∙ at) (λ e. un (e ∙ long)))
+
+pub matching-maximum_matching-returns-then-not-pass-clause-largest {𝓁} : needs.matching-maximum_matching-returns-then-not-pass-clause-largest-goal {𝓁}
+matching-maximum_matching-returns-then-not-pass-clause-largest known other valid =
+  let net = known.args.graph.now in let it = known.pass.ensures.pairing in let given = known.pairs.ensures in
+  let same : known.as_slice.result.now ≡ known.borrow-2.new = known.as_slice.ensures.value ∙ known.as_mut_slice.ensures.after ∙ known.end-value-2 in
+  let long : length known.as_slice.result.now ≡ net.size = ap length same ∙ it.long in
+  let (seen, wide, covered) = known.pass.ensures.covered known.if-not-pass.is in
+  largest net known.len-size.ensures.closed known.borrow-2.new known.borrow.new it known.pairs.result (given.size ∙ long)
+    (λ u at. given.none u (ap (λ l. get_elem? l u) same ∙ at ∙ ap Some (sym long)))
+    (λ u v at un. given.some u v (ap (λ l. get_elem? l u) same ∙ at) (λ e. un (e ∙ long)))
+    seen wide covered other valid
