@@ -1,6 +1,6 @@
 # Catalog
 
-11 modules with 54 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+12 modules with 55 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -37,3 +37,9 @@
 | [`mod_pow`](src/mod_pow.rt) | Arithmetic modulo a number: products and powers that never overflow. | `mod_mul`, `mod_pow` |
 | [`sieve`](src/sieve.rt) | All the primes below a limit, by the sieve of Eratosthenes. | `prime_table`, `primes_below` |
 | [`primality`](src/primality.rt) | Whether a number is prime, and its prime factors, by trial division. | `is_prime`, `least_factor`, `factor` |
+
+## Best choices
+
+| Module | What it does | Functions |
+|---|---|---|
+| [`max_subarray`](src/max_subarray.rt) | The run of neighbouring items with the largest sum, by Kadane's algorithm. | `max_subarray` |
