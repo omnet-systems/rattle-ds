@@ -1,0 +1,160 @@
+//! A table of rows and columns in one block of memory: for boards, images, matrices and the tables of
+//! dynamic programming.
+//!
+//! `get`, `get_mut` and `set` take constant time. The cells of a row are side by side, so it is fastest
+//! to go along rows.
+//!
+//! ```
+//! let mut board = Grid::new(8, 8, 0).unwrap();
+//! board.set(2, 5, 9);            // Some(0), the old value
+//! board.get(2, 5);               // Some(&9)
+//! board.get(8, 0);               // None, since the rows are 0 to 7
+//! board.row(2);                  // Some([0, 0, 0, 0, 0, 9, 0, 0])
+//! ```
+
+use core::marker::Model;
+use core::mem;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Grid use Outside, Table, at, changed };
+ghost { from Rattle.std.specs.Collections.BTree use seen };
+ghost { from RattleOwnership.References use RefValue };
+ghost { from native.List use get_elem? as item_at };
+
+/// The cells of the first row, then those of the second, and so on.
+#[derive(Drop)]
+pub struct Grid<T> {
+    cells: Vec<T>,
+    height: usize,
+    width: usize,
+    ghost size: { length cells ≡ height * width },
+}
+
+impl<T> Model for Grid<T> {
+    ghost Value = { Table T };
+    ghost Grid = { λ cells height width. record { cells = cells; height = height; width = width } };
+}
+
+impl<T> Grid<T> {
+    /// A grid with `value` in every cell. There is none only if a `usize` can't count the cells.
+    pub fn new(height: usize, width: usize, value: T) -> Option<Grid<T>>
+    where
+        T: Copy + Drop,
+        ensures made {
+            (it : Table T) → result ≡ Some it → (it.height ≡ height) × (it.width ≡ width)
+            × ((row col : ℕ) → row < height → col < width → at it row col ≡ Some value)
+        }
+        ensures refused { result ≡ None → 2 ^ usize_bits ≤ height * width }
+    {
+        let count = match height.checked_mul(width) {
+            Some(count) => count,
+            None => return None,
+        };
+        let mut cells = Vec::with_capacity(count);
+        for i in 0..count {
+            cells.push(value);
+        }
+        Some(Grid { cells, height, width })
+    }
+
+    /// A grid of these cells: the first `width` of them are the first row. If their number isn't
+    /// `height * width`, it gives them back as the error.
+    pub fn from_vec(height: usize, width: usize, cells: Vec<T>) -> Result<Grid<T>, Vec<T>>
+        ensures made {
+            (it : Table T) → result ≡ Ok it → it ≡ record { cells = cells; height = height; width = width }
+        }
+        ensures refused {
+            (back : _) → result ≡ Err back → (back ≡ cells) × (length cells ≢ height * width)
+        }
+    {
+        let count = match height.checked_mul(width) {
+            Some(count) => count,
+            None => return Err(cells),
+        };
+        if cells.len() != count {
+            return Err(cells);
+        }
+        Ok(Grid { cells, height, width })
+    }
+
+    /// How many rows there are.
+    pub fn height(&self) -> usize
+        ensures { result ≡ self.now.height }
+    {
+        self.height
+    }
+
+    /// How many columns there are.
+    pub fn width(&self) -> usize
+        ensures { result ≡ self.now.width }
+    {
+        self.width
+    }
+
+    /// The cell in this row and column, or `None` if it is outside.
+    pub fn get(&self, row: usize, col: usize) -> Option<&T>
+        ensures value { seen result ≡ at self.now row col }
+        ensures outside { result ≡ None → Outside self.now row col }
+    {
+        if row >= self.height || col >= self.width {
+            return None;
+        }
+        Some(&self.cells.as_slice()[row * self.width + col])
+    }
+
+    /// The cell in this row and column, to change in place.
+    pub fn get_mut(&mut self, row: usize, col: usize) -> Option<&mut T>
+        ensures value {
+            elim result [
+                Some it ↦ (at self.old row col ≡ Some it.old) × changed self.old self.new row col it.new
+              | None ↦ Outside self.old row col × (self.new ≡ self.old)
+            ]
+        }
+    {
+        if row >= self.height || col >= self.width {
+            return None;
+        }
+        let place = row * self.width + col;
+        let cells = self.cells.as_mut_slice();
+        Some(&mut cells[place])
+    }
+
+    /// Puts `value` in this row and column, and returns what was there. Outside of the grid it changes
+    /// nothing.
+    pub fn set(&mut self, row: usize, col: usize, value: T) -> Option<T>
+    where
+        T: Drop,
+        ensures inside {
+            (was : T) → result ≡ Some was → (at self.old row col ≡ Some was) × changed self.old self.new row col value
+        }
+        ensures outside { result ≡ None → Outside self.old row col × (self.new ≡ self.old) }
+    {
+        match self.get_mut(row, col) {
+            Some(place) => return Some(mem::replace(place, value)),
+            None => return None,
+        }
+    }
+
+    /// The cells of one row, from left to right.
+    pub fn row(&self, row: usize) -> Option<&[T]>
+        ensures inside {
+            (cells : RefValue (List T)) → result ≡ Some cells → (row < self.now.height) × (length cells.now ≡ self.now.width)
+            × ((col : ℕ) → item_at cells.now col ≡ at self.now row col)
+        }
+        ensures outside { result ≡ None → self.now.height ≤ row }
+    {
+        if row >= self.height {
+            return None;
+        }
+        let start = row * self.width;
+        Some(&self.cells.as_slice()[start..start + self.width])
+    }
+
+    /// Every cell, row by row.
+    pub fn as_slice(&self) -> &[T]
+        ensures cells { result.now ≡ self.now.cells }
+        ensures count { length self.now.cells ≡ self.now.height * self.now.width }
+    {
+        self.cells.as_slice()
+    }
+}

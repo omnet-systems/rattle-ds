@@ -11,6 +11,7 @@ mod flat_map;
 mod flat_set;
 mod gcd;
 mod graph;
+mod grid;
 mod heap;
 mod heap_sort;
 mod increasing;
@@ -48,6 +49,7 @@ fn main() {
     support::run("flat_set", &only, flat_set::test);
     support::run("gcd", &only, gcd::test);
     support::run("graph", &only, graph::test);
+    support::run("grid", &only, grid::test);
     support::run("heap", &only, heap::test);
     support::run("heap_sort", &only, heap_sort::test);
     support::run("increasing", &only, increasing::test);

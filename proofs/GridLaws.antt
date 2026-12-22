@@ -1,0 +1,90 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_front, at_take, at_set_other, at_set_same
+from Rattle.rattle_ds.crate.proofs.MinStackLaws use at_new
+from Rattle.rattle_ds.specs.Grid use Table, at, changed
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, drop, take, None, Option, Some, cond, eqb, false, inl, inr, length, ltb, refl, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_elem?-eq-none, lengths, set
+from native.Nat use mul-le-mul_right, suc-mul
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub row_end : (r h w : ℕ) → r < h → r * w + w ≤ h * w
+row_end r h w lt = let a = mul-le-mul_right w lt in let b = suc-mul r w in omega
+
+pub place_in : (r c h w : ℕ) → r < h → c < w → r * w + c < h * w
+place_in r c h w lt less = let a = row_end r h w lt in omega
+
+pub apart : (r c r2 c2 w : ℕ) → c < w → c2 < w → r * w + c ≡ r2 * w + c2 → (r ≡ r2) × (c ≡ c2)
+apart r c r2 c2 w a b same =
+    let cases : (r ≡ r2) ⊎ ((r < r2) ⊎ (r2 < r)) = omega in
+    elim cases [
+      inl is ↦ (is, (let e = ap (λ r. r * w) is in omega))
+    | inr (inl lt) ↦ absurd (let e = row_end r r2 w lt in omega)
+    | inr (inr lt) ↦ absurd (let e = row_end r2 r w lt in omega)
+    ]
+
+mod _ {A : Type 0} where
+  pub at_inside : (it : Table A) (row col : ℕ) → row < it.height → col < it.width → at it row col ≡ get_elem? it.cells (row * it.width + col)
+  at_inside it row col a b =
+      let p : ltb row it.height ≡ true = grind only (a) in let q : ltb col it.width ≡ true = grind only (b) in
+      grind_qf only (p, q)
+
+  pub at_outside : (it : Table A) (row col : ℕ) → (it.height ≤ row) ⊎ (it.width ≤ col) → at it row col ≡ None
+  at_outside it row col (inl a) = let p : ltb row it.height ≡ false = grind only (a) in grind_qf only (p)
+  at_outside it row col (inr b) = let q : ltb col it.width ≡ false = grind only (b) in
+      let either : (ltb row it.height ≡ true) ⊎ (ltb row it.height ≡ false) = grind in grind_qf only (q, either)
+
+  pub set_cell : (cells : List A) (h w row col : ℕ) (value : A) → length cells ≡ h * w → row < h → col < w
+      → changed (record { cells = cells; height = h; width = w }) (record { cells = set cells (row * w + col) value; height = h; width = w }) row col value
+  set_cell cells h w row col value len lt less = (refl, refl, λ r c.
+      let place = place_in row col h w lt less in
+      let cases : ((r < h) × (c < w)) ⊎ ((h ≤ r) ⊎ (w ≤ c)) = (let a : (r < h) ⊎ (h ≤ r) = omega in let b : (c < w) ⊎ (w ≤ c) = omega in
+          elim a [ inl x ↦ elim b [ inl y ↦ inl (x, y) | inr y ↦ inr (inr y) ] | inr x ↦ inr (inl x) ]) in
+      let old : Table A = record { cells = cells; height = h; width = w } in
+      let new : Table A = record { cells = set cells (row * w + col) value; height = h; width = w } in
+      elim cases [
+        inl in_ ↦
+          (let a = at_inside old r c in_.0 in_.1 in let b = at_inside new r c in_.0 in_.1 in
+           let same : ((r ≡ row) × (c ≡ col)) ⊎ ((r ≢ row) ⊎ (c ≢ col)) = (let a : (r ≡ row) ⊎ (r ≢ row) = grind in let b : (c ≡ col) ⊎ (c ≢ col) = grind in
+              elim a [ inl x ↦ elim b [ inl y ↦ inl (x, y) | inr y ↦ inr (inr y) ] | inr x ↦ inr (inl x) ]) in
+           elim same [
+             inl is ↦ (let e = at_set_same cells (row * w + col) value omega in
+               let i : r * w + c ≡ row * w + col = ap (λ r. r * w + c) is.0 ∙ ap (λ c. row * w + c) is.1 in
+               let e2 = ap (get_elem? (set cells (row * w + col) value)) i ∙ e in
+               let p : (eqb r row && eqb c col) ≡ true = (let x = is.0 in let y = is.1 in grind only (x, y)) in
+               b ∙ e2 ∙ sym (ap (λ t. cond t (Some value) (at old r c)) p))
+           | inr isnt ↦ (let ne : r * w + c ≢ row * w + col = λ e. (let s = apart r c row col w in_.1 less e in
+                 elim isnt [ inl x ↦ x s.0 | inr y ↦ y s.1 ]) in
+               let e = at_set_other cells (row * w + col) (r * w + c) value ne in
+               let p : (eqb r row && eqb c col) ≡ false = grind only (isnt) in
+               b ∙ e ∙ sym a ∙ sym (ap (λ t. cond t (Some value) (at old r c)) p))
+           ])
+      | inr out ↦
+          (let a = at_outside old r c out in let b = at_outside new r c out in
+           let p : (eqb r row && eqb c col) ≡ false = grind only (out, lt, less) in
+           b ∙ sym a ∙ sym (ap (λ t. cond t (Some value) (at old r c)) p))
+      ])
+
+  -- An item of a part of a list.
+  pub at_later : (list : List A) (n i : ℕ) → get_elem? (drop n list) i ≡ get_elem? list (n + i)
+  at_later list zero i = ap (get_elem? list) omega
+  at_later [] (suc n) i = grind
+  at_later (first ∷ rest) (suc n) i = at_later rest n i ∙ (let e : suc n + i ≡ suc (n + i) = omega in ap (get_elem? (first ∷ rest)) (sym e))
+
+  pub row_at : (it : Table A) (row col : ℕ) → length it.cells ≡ it.height * it.width → row < it.height
+      → get_elem? (drop (row * it.width) (take (row * it.width + it.width) it.cells)) col ≡ at it row col
+  row_at it row col len lt = let cases : (col < it.width) ⊎ (it.width ≤ col) = omega in elim cases [
+      inl less ↦ at_later (take (row * it.width + it.width) it.cells) (row * it.width) col
+        ∙ at_take it.cells (row * it.width + it.width) (row * it.width + col) omega ∙ sym (at_inside it row col lt less)
+    | inr past ↦ get_elem?-eq-none (drop (row * it.width) (take (row * it.width + it.width) it.cells)) (grind only (past, lengths)) ∙ sym (at_outside it row col (inr past))
+    ]
+
+  pub row_len : (it : Table A) (row : ℕ) → length it.cells ≡ it.height * it.width → row < it.height
+      → length (drop (row * it.width) (take (row * it.width + it.width) it.cells)) ≡ it.width
+  row_len it row len lt = let e = row_end row it.height it.width lt in grind only (e, len, lengths)
+
+pub filled_one : {A : Type 0} (cells : List A) (value : A) (n : ℕ) → length cells ≡ n → ((k : ℕ) → k < n → get_elem? cells k ≡ Some value)
+    → (k : ℕ) → k < n + 1 → get_elem? (cells ++ [ value ]) k ≡ Some value
+filled_one cells value n len each k lt = let cases : (k < n) ⊎ (k ≡ length cells) = omega in elim cases [
+      inl less ↦ at_front cells [ value ] k omega ∙ each k less
+    | inr is ↦ at_new cells value k is
+    ]
