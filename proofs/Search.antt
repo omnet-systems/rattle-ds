@@ -1,11 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Search ⦃this_target : ThisTarget⦄ where
 
-from Rattle.rattle_ds.crate.needs use search-lower_bound-loop-low-init-goal, search-lower_bound-loop-low-preserved-goal
+use Rattle.rattle_ds.crate.needs as needs
 from RattleGenerated.Prelude use inl, inr, Some, None, ◌<◌, ◌≤◌, length, ◌≡◌, ◌≢◌, ℕ, List, ◌⊎◌, refl
 from native.List use get_elem?, get_elem?-eq-none
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from Rattle.core.specs.Lemmas.Traits.Cmp use less_of_at_most
+from Rattle.core.specs.Lemmas.Traits.Cmp use less_of_at_most, at_most_trans
 from Rattle.core.specs.Traits.Cmp use IsSorted, IsAtMost, IsTotalOrder, Ordering, Less, Equal, Greater
 from std.Path use ◌∙◌, sym
 
@@ -24,12 +24,30 @@ mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) (item
       → cmp y key ≢ Less → cmp x key ≢ Less
   not_less_after key m i x y le at_x at_y not_less less = not_less (less_before key i m y x le at_y at_x less)
 
-pub search-lower_bound-loop-low-init {𝓁} : search-lower_bound-loop-low-init-goal {𝓁}
-search-lower_bound-loop-low-init g known = (omega, omega, (λ _ i x lt. absurd omega),
-  (λ _ i x ge at _. let b = at_bound known.args.items.now i at in absurd (omega (known.len-high.ensures.value))))
+  pub not_greater_before : (key : A) (m i : ℕ) (x y : A) → i ≤ m → get_elem? items i ≡ Some x → get_elem? items m ≡ Some y
+      → cmp y key ≢ Greater → cmp x key ≢ Greater
+  not_greater_before key m i x y le at_x at_y not_greater =
+    let cases : (i < m) ⊎ (i ≡ m) = omega in
+    elim cases [
+      inl lt ↦ at_most_trans order x y key (sorted i m x y lt at_x at_y) not_greater
+    | inr same ↦ grind only (same, at_x, at_y, not_greater)
+    ]
 
-pub search-lower_bound-loop-low-preserved {𝓁} : search-lower_bound-loop-low-preserved-goal {𝓁}
-search-lower_bound-loop-low-preserved g known =
+  pub greater_after : (key : A) (m i : ℕ) (x y : A) → m ≤ i → get_elem? items i ≡ Some x → get_elem? items m ≡ Some y
+      → cmp y key ≡ Greater → cmp x key ≡ Greater
+  greater_after key m i x y le at_x at_y greater = decide (cmp x key) refl
+    where
+      decide : (r : Ordering) → cmp x key ≡ r → cmp x key ≡ Greater
+      decide Greater is = is
+      decide Less is = absurd (not_greater_before key i m y x le at_y at_x (λ e. absurd (grind_qf only (is, e))) greater)
+      decide Equal is = absurd (not_greater_before key i m y x le at_y at_x (λ e. absurd (grind_qf only (is, e))) greater)
+
+-- No element is past the end.
+pub past : {A : Type 0} (items : List A) (i : ℕ) (x : A) → length items ≤ i → get_elem? items i ≡ Some x → ⊥
+past items i x far at = let b = at_bound items i at in absurd omega
+
+pub search-lower_between-loop-low-preserved {𝓁} : needs.search-lower_between-loop-low-preserved-goal {𝓁}
+search-lower_between-loop-low-preserved g known =
   let old = known.loop-low.invariant in
   let items = known.args.items.now in
   let key = known.args.key.now in
@@ -44,3 +62,42 @@ search-lower_bound-loop-low-preserved g known =
       (λ sorted i x ge at. not_less_after g.T-Ord.total items sorted key m i x y omega at known.element-items.is
         (λ less. let r = known.cmp.ensures.value ∙ less in elim way.in_default.is [ inl a ↦ absurd (grind_qf only (a.is, r)) | inr b ↦ absurd (grind_qf only (b.is, r)) ])))
   ]
+
+pub search-lower_bound-lower_between-requires-clause-above {𝓁} : needs.search-lower_bound-lower_between-requires-clause-above-goal {𝓁}
+search-lower_bound-lower_between-requires-clause-above g known _ i x ge at _ =
+  past known.args.items.now i x (omega (known.len.ensures.value)) at
+
+pub search-upper_bound-loop-low-init {𝓁} : needs.search-upper_bound-loop-low-init-goal {𝓁}
+search-upper_bound-loop-low-init g known = (omega, omega, (λ _ i x lt. absurd omega),
+  (λ _ i x ge at. absurd (past known.args.items.now i x (omega (known.len-high.ensures.value)) at)))
+
+pub search-upper_bound-loop-low-preserved {𝓁} : needs.search-upper_bound-loop-low-preserved-goal {𝓁}
+search-upper_bound-loop-low-preserved g known =
+  let old = known.loop-low.invariant in
+  let items = known.args.items.now in
+  let key = known.args.key.now in
+  let m = known.middle.result in
+  let y = known.element-items.value in
+  elim known.match-cmp.branch [
+    inl way ↦ (omega, omega, (λ sorted i x lt at. old.2 sorted i x omega at),
+      (λ sorted i x ge at. greater_after g.T-Ord.total items sorted key m i x y omega at known.element-items.is
+        (sym known.cmp.ensures.value ∙ way.in-Greater.is)))
+  | inr way ↦ (omega, omega,
+      (λ sorted i x lt at. not_greater_before g.T-Ord.total items sorted key m i x y omega at known.element-items.is
+        (λ more. let r = known.cmp.ensures.value ∙ more in elim way.in_default.is [ inl a ↦ absurd (grind_qf only (a.is, r)) | inr b ↦ absurd (grind_qf only (b.is, r)) ])),
+      (λ sorted i x ge at. old.3 sorted i x omega at))
+  ]
+
+pub search-find-returns-clause-missing {𝓁} : needs.search-find-returns-clause-missing-goal {𝓁}
+search-find-returns-clause-missing g known sorted _ i x at equal =
+  let less = known.lower_bound-at.ensures.below sorted i x (omega (at_bound known.args.items.now i at, known.if-at-len.is, known.len.ensures.value)) at in
+  absurd (grind_qf only (less, equal))
+
+pub search-exponential_search-lower_between-requires-clause-above {𝓁} : needs.search-exponential_search-lower_between-requires-clause-above-goal {𝓁}
+search-exponential_search-lower_between-requires-clause-above g known sorted i x ge at =
+  not_less_after g.T-Ord.total known.args.items.now sorted known.args.key.now known.probe.result i x known.element-items.value ge at known.element-items.is
+    (λ less. let r = known.cmp.ensures.value ∙ less in elim known.in_default.is [ inl a ↦ absurd (grind_qf only (a.is, r)) | inr b ↦ absurd (grind_qf only (b.is, r)) ])
+
+pub search-exponential_search-lower_between-2-requires-clause-above {𝓁} : needs.search-exponential_search-lower_between-2-requires-clause-above-goal {𝓁}
+search-exponential_search-lower_between-2-requires-clause-above g known _ i x ge at _ =
+  past known.args.items.now i x (omega (known.len-len.ensures.value)) at

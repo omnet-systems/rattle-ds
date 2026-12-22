@@ -1,11 +1,22 @@
 //! Binary search over sorted slices, for any type with an order.
+//!
+//! Each search takes O(log n) comparisons. None of them needs the caller to prove anything: if the items
+//! aren't sorted, the answer is still a valid position, but it promises nothing more.
+//!
+//! ```text
+//! let items = [2u64, 3, 3, 7];
+//! lower_bound(&items, &3)  // 1, the first 3
+//! upper_bound(&items, &3)  // 3, just past the last 3
+//! find(&items, &7)         // Some(3)
+//! ```
 
 use core::cmp::{Ord, Ordering};
+use core::option::Option::{self, None, Some};
 
 ghost { from native.List use get_elem? as item_at };
 
-/// The first index whose element is at least `key`, or the length if there is none. The items must be
-/// sorted for that to hold. If they aren't, the result is still at most the length.
+/// The first index whose element is at least `key`, or the length if there is none. In sorted items, all
+/// that come before it are less than `key`, and none from it on are.
 pub fn lower_bound<T: Ord>(items: &[T], key: &T) -> usize
     ensures within { result ≤ length items.now }
     ensures below {
@@ -17,8 +28,128 @@ pub fn lower_bound<T: Ord>(items: &[T], key: &T) -> usize
         → (i : ℕ) (x : T) → result ≤ i → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≢ specs.Less
     }
 {
+    lower_between(items, key, 0, items.len())
+}
+
+/// The first index whose element is greater than `key`, or the length if there is none. In sorted items,
+/// none that come before it are greater than `key`, and all from it on are.
+pub fn upper_bound<T: Ord>(items: &[T], key: &T) -> usize
+    ensures within { result ≤ length items.now }
+    ensures below {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → i < result → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≢ specs.Greater
+    }
+    ensures above {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → result ≤ i → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≡ specs.Greater
+    }
+{
     let mut low = 0;
     let mut high = items.len();
+    while low < high {
+        let middle = low + (high - low) / 2;
+        match items[middle].cmp(key) {
+            Ordering::Greater => high = middle,
+            _ => low = middle + 1,
+        }
+    }
+    low
+}
+
+/// Where the elements equal to `key` start and end. In sorted items, an element is equal to `key` just
+/// when its index is at least the first number and less than the second.
+pub fn equal_range<T: Ord>(items: &[T], key: &T) -> (usize, usize)
+    ensures within { result.1 ≤ length items.now }
+    ensures inside {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → result.0 ≤ i → i < result.1 → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≡ specs.Equal
+    }
+    ensures outside {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → (i < result.0) ⊎ (result.1 ≤ i) → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≢ specs.Equal
+    }
+{
+    (lower_bound(items, key), upper_bound(items, key))
+}
+
+/// The index of the first element equal to `key`. An index that it gives always has an equal element, even
+/// if the items aren't sorted. If they are, `None` means that there is no such element.
+pub fn find<T: Ord>(items: &[T], key: &T) -> Option<usize>
+    ensures found {
+        (i : ℕ) → result ≡ Some i → (x : T) × (item_at items.now i ≡ Some x) × (T-Ord.cmp x key.now ≡ specs.Equal)
+    }
+    ensures first {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) → result ≡ Some i → (j : ℕ) (x : T) → j < i → item_at items.now j ≡ Some x → T-Ord.cmp x key.now ≡ specs.Less
+    }
+    ensures missing {
+        specs.IsSorted T-Ord.cmp items.now
+        → result ≡ None → (i : ℕ) (x : T) → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≢ specs.Equal
+    }
+{
+    let at = lower_bound(items, key);
+    if at < items.len() {
+        match items[at].cmp(key) {
+            Ordering::Equal => return Some(at),
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// The same as `lower_bound`, but it looks near the front first. It takes O(log i) comparisons, where `i`
+/// is the answer, so it is faster if the answer is close to the start of long items.
+pub fn exponential_search<T: Ord>(items: &[T], key: &T) -> usize
+    ensures within { result ≤ length items.now }
+    ensures below {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → i < result → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≡ specs.Less
+    }
+    ensures above {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → result ≤ i → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≢ specs.Less
+    }
+{
+    let len = items.len();
+    let mut low = 0;
+    let mut step = 1;
+    while step < len - low {
+        let probe = low + step;
+        match items[probe].cmp(key) {
+            Ordering::Less => {
+                low = probe + 1;
+                step = if step > len / 2 { len } else { 2 * step };
+            }
+            _ => return lower_between(items, key, low, probe),
+        }
+    }
+    lower_between(items, key, low, len)
+}
+
+/// `lower_bound`, if all before `low` are known to be less, and none from `high` on.
+fn lower_between<T: Ord>(items: &[T], key: &T, from: usize, to: usize) -> usize
+    requires ordered { from ≤ to }
+    requires inside { to ≤ length items.now }
+    requires below {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → i < from → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≡ specs.Less
+    }
+    requires above {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → to ≤ i → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≢ specs.Less
+    }
+    ensures within { result ≤ length items.now }
+    ensures below {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → i < result → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≡ specs.Less
+    }
+    ensures above {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → result ≤ i → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≢ specs.Less
+    }
+{
+    let mut low = from;
+    let mut high = to;
     while low < high {
         let middle = low + (high - low) / 2;
         match items[middle].cmp(key) {
