@@ -1,0 +1,86 @@
+-- Paths that go along every arc once.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, length, ◌&&◌, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Traits.Cmp use Perm
+from Rattle.rattle_ds.specs.Graph use Net, copies
+from native.List use drop, get_elem?, get_or, set, take
+from std.List use reverse
+
+-- The steps from each node to the next, of a path that starts at `from`.
+abbrev pub steps_from : (from : ℕ) → List ℕ → List (ℕ × ℕ)
+steps_from from [] = []
+steps_from from (next ∷ rest) = (from, next) ∷ steps_from next rest
+
+abbrev pub steps : List ℕ → List (ℕ × ℕ)
+steps [] = []
+steps (from ∷ rest) = steps_from from rest
+
+abbrev pub tagged : (from : ℕ) → List (ℕ × ℕ) → List (ℕ × ℕ)
+tagged from [] = []
+tagged from (arc ∷ rest) = (from, arc.0) ∷ tagged from rest
+
+-- The two ends of each arc of the nodes below `count`.
+abbrev pub ends_of : (row : ℕ → List (ℕ × ℕ)) → (count : ℕ) → List (ℕ × ℕ)
+ends_of row zero = []
+ends_of row (suc count) = ends_of row count ++ tagged count (row count)
+
+-- The path's steps are the graph's arcs, each as many times as the graph has it.
+abbrev pub IsEuler : Net → List ℕ → Type 0
+IsEuler net nodes = Perm (steps nodes) (ends_of net.row net.size)
+
+-- ---- How it is found.
+
+abbrev pub out_of : ℕ → (ℕ × ℕ) → Bool
+out_of v step = eqb v step.0
+
+abbrev pub into : ℕ → (ℕ × ℕ) → Bool
+into v step = eqb v step.1
+
+abbrev pub is_step : (v x : ℕ) → (ℕ × ℕ) → Bool
+is_step v x step = eqb v step.0 && eqb x step.1
+
+abbrev pub one : (v w : ℕ) → ℕ
+one v w = cond (eqb v w) 1 0
+
+-- As many arcs leave each node as lead to it, but for one more that leaves `from` and one more that leads to `to`.
+abbrev pub Even : (net : Net) → (count from to : ℕ) → Type 0
+Even net count from to = (v : ℕ) → v < count → length (net.row v) + one v to ≡ copies (into v) (ends_of net.row net.size) + one v from
+
+abbrev pub last_of : (from : ℕ) → List ℕ → ℕ
+last_of from [] = from
+last_of from (next ∷ rest) = last_of next rest
+
+-- The steps of a path that is listed from its end.
+abbrev pub back_from : (from : ℕ) → List ℕ → List (ℕ × ℕ)
+back_from to [] = []
+back_from to (from ∷ rest) = (from, to) ∷ back_from from rest
+
+-- The arcs that no step took yet.
+abbrev pub rest_of : Net → List ℕ → ℕ → List (ℕ × ℕ)
+rest_of net cursors v = drop (get_or cursors v 0) (net.row v)
+
+-- The walk stands at `top`, with the nodes in `below` on the way back to `start`. The nodes in `done` have no arc left, and they are
+-- a path that ends at `to`. It is `join` that this path will go on from.
+pub record Standing (net : Net) (start to : ℕ) (cursors : List ℕ) (top : ℕ) (below done : List ℕ) (join : ℕ) : Type 0 where
+  pub real : top < net.size
+  pub begins : last_of top below ≡ start
+  pub finishes : last_of join done ≡ to
+  pub parts : Perm (ends_of (rest_of net cursors) net.size ++ (back_from top below ++ steps_from join done)) (ends_of net.row net.size)
+
+pub record Walking (net : Net) (start to : ℕ) (cursors stack out : List ℕ) : Type 0 where
+  pub long : length cursors ≡ net.size
+  pub spent : (k v : ℕ) → get_elem? out k ≡ Some v → rest_of net cursors v ≡ []
+  pub state : ((top : ℕ) × ((below done : List ℕ) × ((join : ℕ) × ((stack ≡ reverse (top ∷ below)) × ((out ≡ reverse done) × Standing net start to cursors top below done join)))))
+      ⊎ ((stack ≡ []) × ((done : List ℕ) × ((out ≡ reverse (start ∷ done))
+        × Perm (ends_of (rest_of net cursors) net.size ++ steps_from start done) (ends_of net.row net.size))))
+
+-- ---- Where to start. Below `upto`, the only node with one more arc out is `over`, and the only one with one more in is `under`; each is
+-- the graph's size if there is none yet. Some arc leaves `any`.
+pub record Judged (net : Net) (counts : List ℕ) (upto any over under : ℕ) : Type 0 where
+  pub most : upto ≤ net.size
+  pub fair : (v : ℕ) → v < upto → length (net.row v) + one v under ≡ get_or counts v 0 + one v over
+  pub over_in : (over < upto) ⊎ (over ≡ net.size)
+  pub under_in : (under < upto) ⊎ (under ≡ net.size)
+  pub apart : over ≡ under → over ≡ net.size
+  pub leaves_any : ((any < net.size) × (0 < length (net.row any))) ⊎ ((any ≡ net.size)
+      × (over ≡ net.size → under ≡ net.size → (v : ℕ) → v < upto → length (net.row v) ≡ 0))

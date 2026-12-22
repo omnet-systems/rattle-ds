@@ -1,6 +1,6 @@
 # Catalog
 
-109 modules with 532 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+110 modules with 533 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -87,6 +87,7 @@
 | [`matching`](src/matching.rt) | The largest set of pairs between two groups, as for workers and tasks: a maximum matching in a bipartite graph. | `maximum_matching` |
 | [`assignment`](src/assignment.rt) | The cheapest way to give everyone a different task: a one-to-one assignment of least total cost. | `assignment` |
 | [`a_star`](src/a_star.rt) | The least-cost path between two nodes, found sooner with the help of estimates, by the A* algorithm. | `a_star` |
+| [`euler_path`](src/euler_path.rt) | A path that goes along every arc of a graph exactly once, by Hierholzer's algorithm. | `euler_path` |
 
 ## Text
 

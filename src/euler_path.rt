@@ -1,0 +1,155 @@
+//! A path that goes along every arc of a graph exactly once, by Hierholzer's algorithm.
+//!
+//! Use it to plan a round for a snow plough or a postman, to draw a figure without lifting the pen, or to put
+//! pieces that overlap back in order.
+//!
+//! ```text
+//! let streets = Graph::from_edges(3, &[(0, 1, 1), (1, 2, 1), (2, 0, 1), (0, 2, 1)]);
+//! euler_path(&streets)           // Some([0, 1, 2, 0, 2]): five nodes for four arcs
+//! ```
+//!
+//! It takes time proportional to the graph's nodes and arcs, which is not part of what is proved. Weights play no part.
+//! Arcs have a direction: an edge given in both directions counts as two arcs, and the path takes both.
+
+use crate::graph::Graph;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.EulerPath use Even, IsEuler, Walking, ends_of, into, steps_from };
+ghost { from Rattle.rattle_ds.specs.Graph use Closed, copies, sum_to };
+ghost { from Rattle.core.specs.Traits.Cmp use Perm };
+ghost { from native.List use get_elem? as item_at, get_or, replicate };
+ghost { from std.List use reverse };
+
+/// The nodes that the path visits, in order: one more than there are arcs, or none at all if there are no arcs.
+/// Proved: its steps from each node to the next are the graph's arcs, each as many times as the graph has it.
+/// `None` means that no path at all does that. If there are several, which of them it gives is not part of what is proved.
+pub fn euler_path(graph: &Graph) -> Option<Vec<usize>>
+    ensures path { (nodes : List ℕ) → result ≡ Some nodes → IsEuler graph.now nodes }
+    ensures count {
+        (nodes : List ℕ) → result ≡ Some nodes
+        → ((ends_of graph.now.row graph.now.size ≡ []) × (nodes ≡ [])) ⊎ (length nodes ≡ length (ends_of graph.now.row graph.now.size) + 1)
+    }
+    ensures none { result ≡ None → (nodes : List ℕ) → ¬ (IsEuler graph.now nodes) }
+{
+    let total = graph.arc_count();
+    if total == 0 {
+        return Some(Vec::new());
+    }
+    let arriving = arrivals(graph, total);
+    let start = match first(graph, arriving.as_slice()) {
+        Some(start) => start,
+        None => return None,
+    };
+    let mut nodes = walk(graph, start);
+    if nodes.len() - 1 != total {
+        return None;
+    }
+    nodes.as_mut_slice().reverse();
+    Some(nodes)
+}
+
+/// `count` zeros.
+fn zeros(count: usize) -> Vec<usize>
+    ensures { result ≡ replicate count 0 }
+{
+    vec![0; count]
+}
+
+/// How many arcs lead to each node.
+fn arrivals(graph: &Graph, total: usize) -> Vec<usize>
+    requires { total ≡ length (ends_of graph.now.row graph.now.size) }
+    ensures closed { Closed graph.now }
+    ensures long { length result ≡ graph.now.size }
+    ensures counts { (v : ℕ) → v < graph.now.size → get_or result v 0 ≡ copies (into v) (ends_of graph.now.row graph.now.size) }
+{
+    let len = graph.len();
+    let mut counts = zeros(len);
+    let mut node = 0;
+    while node < len {
+        let arcs = graph.arcs(node);
+        let mut at = 0;
+        while at < arcs.len() {
+            let to = arcs[at].0;
+            counts[to] += 1;
+            at += 1;
+        }
+        node += 1;
+    }
+    counts
+}
+
+/// Where a path along all arcs has to start, if the numbers of arcs at each node allow one.
+fn first(graph: &Graph, arriving: &[usize]) -> Option<usize>
+    requires long { length arriving.now ≡ graph.now.size }
+    requires counts { (v : ℕ) → v < graph.now.size → get_or arriving.now v 0 ≡ copies (into v) (ends_of graph.now.row graph.now.size) }
+    requires some { (v : ℕ) × ((v < graph.now.size) × (0 < length (graph.now.row v))) }
+    ensures some {
+        (start : ℕ) → result ≡ Some start
+        → (start < graph.now.size) × ((0 < length (graph.now.row start)) × ((to : ℕ) × ((to < graph.now.size) × Even graph.now graph.now.size start to)))
+    }
+    ensures none { result ≡ None → (start to : ℕ) → start < graph.now.size → to < graph.now.size → ¬ (Even graph.now graph.now.size start to) }
+{
+    let len = graph.len();
+    let mut any = len;
+    let mut over = len;
+    let mut under = len;
+    let mut node = 0;
+    while node < len {
+        let v = node;
+        node += 1;
+        let leaving = graph.arcs(v).len();
+        let coming = arriving[v];
+        if leaving == coming {
+            if leaving > 0 {
+                any = v;
+            }
+            continue;
+        }
+        if leaving > coming {
+            if leaving - coming > 1 || over < len {
+                return None;
+            }
+            over = v;
+            continue;
+        }
+        if coming - leaving > 1 || under < len {
+            return None;
+        }
+        under = v;
+    }
+    if over < len && under < len {
+        return Some(over);
+    }
+    if over < len || under < len {
+        return None;
+    }
+    Some(any)
+}
+
+/// Walks on from `start` for as long as there are arcs left, and goes back to take the detours that it missed.
+/// The nodes are in the order from the last.
+fn walk(graph: &Graph, start: usize) -> Vec<usize>
+    requires start { start < graph.now.size }
+    requires even { (to : ℕ) × ((to < graph.now.size) × Even graph.now graph.now.size start to) }
+    ensures {
+        (cursors : List ℕ) × ((to : ℕ) × ((to < graph.now.size) × (Even graph.now graph.now.size start to × Walking graph.now start to cursors [] result)))
+    }
+{
+    let mut cursors = zeros(graph.len());
+    let mut stack = Vec::new();
+    stack.push(start);
+    let mut out = Vec::new();
+    while stack.len() > 0 {
+        let node = stack[stack.len() - 1];
+        let arcs = graph.arcs(node);
+        let at = cursors[node];
+        if at < arcs.len() {
+            cursors[node] = at + 1;
+            stack.push(arcs[at].0);
+        } else {
+            stack.pop();
+            out.push(node);
+        }
+    }
+    out
+}

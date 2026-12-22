@@ -1,0 +1,514 @@
+-- Why the walk goes along every arc once, and why there is no such path if it doesn't.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_reverse, drop_next
+from Rattle.core.specs.Traits.Cmp use Perm
+from Rattle.rattle_ds.crate.proofs.GraphLaws use tested
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, below_or, same_or
+from Rattle.rattle_ds.specs.EulerPath use Even, IsEuler, Judged, Standing, Walking, back_from, ends_of, into, is_step, last_of, one, out_of, rest_of, steps, steps_from, tagged
+from Rattle.rattle_ds.specs.Graph use Closed, Net, copies, sum_to
+from native.List use Perm-length-eq, drop, get_elem?, get_or, get_or-set_same, get_or-set-ne, get_or-replicate, length-append, length-replicate, length-reverse, length-set, replicate, set, take
+from std.List use append-nil, filter, reverse, reverse-cons
+from std.Logic use ite
+from std.Path use ap, subst, sym, ◌∙◌
+use std.List.Perm
+
+middle : {A : Type 0} {a : A} (l k : List A) → Perm (l ++ (a ∷ k)) (a ∷ (l ++ k))
+middle {a = a} [] k = Perm.refl (a ∷ k)
+middle {a = a} (x ∷ l) k = Perm.trans (Perm.cons x (middle l k)) (Perm.swap a x (l ++ k))
+
+-- ---- Counting.
+
+abbrev decide : (b : Bool) → Dec (b ≡ true)
+decide true = yes refl
+decide false = no (λ e. grind_qf only (e))
+
+mod _ {A : Type 0} (test : A → Bool) where
+  pick : (b : Bool) (x : A) (rest : List A) (n : ℕ) → n ≡ length rest → cond b (suc n) n ≡ length (ite {C = List A} (decide b) (x ∷ rest) rest)
+  pick true x rest n is = ap suc is
+  pick false x rest n is = is
+
+  copies_kept : (l : List A) → copies test l ≡ length (filter (λ a. decide (test a)) l)
+  copies_kept [] = refl
+  copies_kept (x ∷ rest) = pick (test x) x (filter (λ a. decide (test a)) rest) (copies test rest) (copies_kept rest)
+
+  pub copies_perm : (l k : List A) → Perm l k → copies test l ≡ copies test k
+  copies_perm l k moved = copies_kept l ∙ Perm-length-eq (Perm.filter (λ a. decide (test a)) moved) ∙ sym (copies_kept k)
+
+  add : (b : Bool) (s m n : ℕ) → s ≡ m + n → cond b (suc s) s ≡ cond b (suc m) m + n
+  add true s m n is = omega only (is)
+  add false s m n is = is
+
+  pub copies_append : (l k : List A) → copies test (l ++ k) ≡ copies test l + copies test k
+  copies_append [] k = omega
+  copies_append (x ∷ rest) k = add (test x) (copies test (rest ++ k)) (copies test rest) (copies test k) (copies_append rest k)
+
+  most : (b : Bool) (m n : ℕ) → m ≤ n → cond b (suc m) m ≤ suc n
+  most true m n le = omega only (le)
+  most false m n le = omega only (le)
+
+  pub copies_most : (l : List A) → copies test l ≤ length l
+  copies_most [] = omega
+  copies_most (x ∷ rest) = most (test x) (copies test rest) (length rest) (copies_most rest)
+
+pub plus : (b : Bool) (m : ℕ) → cond b (suc m) m ≡ m + cond {A = ℕ} b 1 0
+plus true m = omega
+plus false m = omega
+
+pub one_same : (v w : ℕ) → v ≡ w → one v w ≡ 1
+one_same v w is = grind
+
+pub one_other : (v w : ℕ) → v ≢ w → one v w ≡ 0
+one_other v w ne = grind
+
+is_yes : (v x a b : ℕ) → is_step v x (a, b) ≡ true → (v ≡ a) × (x ≡ b)
+is_yes v x a b so = grind
+
+is_out : (v x a b : ℕ) → v ≡ a → x ≡ b → is_step v x (a, b) ≡ true
+is_out v x a b p q = grind
+
+-- ---- Each step leaves a node and comes to one.
+
+pub steps_even : (from : ℕ) (l : List ℕ) (v : ℕ) → copies (out_of v) (steps_from from l) + one v (last_of from l) ≡ copies (into v) (steps_from from l) + one v from
+steps_even from [] v = refl
+steps_even from (next ∷ rest) v =
+  let r = steps_even next rest v in let a = plus (eqb v from) (copies (out_of v) (steps_from next rest)) in let b = plus (eqb v next) (copies (into v) (steps_from next rest)) in
+  omega only (r, a, b)
+
+back_even : (to : ℕ) (l : List ℕ) (v : ℕ) → copies (out_of v) (back_from to l) + one v to ≡ copies (into v) (back_from to l) + one v (last_of to l)
+back_even to [] v = refl
+back_even to (from ∷ rest) v =
+  let r = back_even from rest v in let a = plus (eqb v from) (copies (out_of v) (back_from from rest)) in let b = plus (eqb v to) (copies (into v) (back_from from rest)) in
+  omega only (r, a, b)
+
+pub steps_long : (from : ℕ) (rest : List ℕ) → length (steps_from from rest) ≡ length rest
+steps_long from [] = refl
+steps_long from (next ∷ rest) = ap suc (steps_long next rest)
+
+pub tagged_long : (u : ℕ) (l : List (ℕ × ℕ)) → length (tagged u l) ≡ length l
+tagged_long u [] = refl
+tagged_long u (_ ∷ rest) = ap suc (tagged_long u rest)
+
+tagged_mine : (u v : ℕ) (l : List (ℕ × ℕ)) → v ≡ u → copies (out_of v) (tagged u l) ≡ length l
+tagged_mine u v [] _ = refl
+tagged_mine u v (_ ∷ rest) is = let r = tagged_mine u v rest is in let a = plus (eqb v u) (copies (out_of v) (tagged u rest)) in let b = one_same v u is in omega only (r, a, b)
+
+tagged_other : (u v : ℕ) (l : List (ℕ × ℕ)) → v ≢ u → copies (out_of v) (tagged u l) ≡ 0
+tagged_other u v [] _ = refl
+tagged_other u v (_ ∷ rest) ne = let r = tagged_other u v rest ne in let a = plus (eqb v u) (copies (out_of v) (tagged u rest)) in let b = one_other v u ne in omega only (r, a, b)
+
+pub tagged_next : (test : (ℕ × ℕ) → Bool) (u : ℕ) (l : List (ℕ × ℕ)) (arc : ℕ × ℕ)
+    → copies test (tagged u (l ++ [ arc ])) ≡ copies test (tagged u l) + cond {A = ℕ} (test (u, arc.0)) 1 0
+tagged_next test u [] arc = plus (test (u, arc.0)) 0
+tagged_next test u (x ∷ rest) arc = add test (test (u, x.0)) (copies test (tagged u (rest ++ [ arc ]))) (copies test (tagged u rest)) (cond {A = ℕ} (test (u, arc.0)) 1 0) (tagged_next test u rest arc)
+
+mod _ (row : ℕ → List (ℕ × ℕ)) where
+  pub out_far : (n v : ℕ) → n ≤ v → copies (out_of v) (ends_of row n) ≡ 0
+  out_far zero v _ = refl
+  out_far (suc n) v far = let a = copies_append (out_of v) (ends_of row n) (tagged n (row n)) in let b = out_far n v (omega only (far)) in
+    let c = tagged_other n v (row n) (omega only (far)) in omega only (a, b, c)
+
+  pub out_ends : (n v : ℕ) → v < n → copies (out_of v) (ends_of row n) ≡ length (row v)
+  out_ends zero v lt = absurd (omega only (lt))
+  out_ends (suc n) v lt = let a = copies_append (out_of v) (ends_of row n) (tagged n (row n)) in elim (same_or v n) [
+      inl is ↦ (let b = out_far n v (omega only (is)) in let c = tagged_mine n v (row n) is in let d = ap (λ u. length (row u)) is in omega only (a, b, c, d))
+    | inr ne ↦ (let b = out_ends n v (omega only (lt, ne)) in let c = tagged_other n v (row n) ne in omega only (a, b, c))
+    ]
+
+  pub ends_long : (n : ℕ) → length (ends_of row n) ≡ sum_to (λ u. length (row u)) n
+  ends_long zero = refl
+  ends_long (suc n) = let a = length-append (ends_of row n) (tagged n (row n)) in let b = tagged_long n (row n) in let c = ends_long n in omega only (a, b, c)
+
+  pub ends_grow : (n m : ℕ) → n < m → length (ends_of row n) + length (row n) ≤ length (ends_of row m)
+  ends_grow n zero lt = absurd (omega only (lt))
+  ends_grow n (suc m) lt = let a = length-append (ends_of row m) (tagged m (row m)) in let b = tagged_long m (row m) in elim (same_or n m) [
+      inl is ↦ (let c = ap (λ u. length (ends_of row u) + length (row u)) is in omega only (a, b, c))
+    | inr ne ↦ (let c = ends_grow n m (omega only (lt, ne)) in omega only (a, b, c))
+    ]
+
+  -- A node with an arc, if there is any arc.
+  pub some_row : (n : ℕ) → 0 < length (ends_of row n) → (v : ℕ) × ((v < n) × (0 < length (row v)))
+  some_row zero lt = absurd (omega only (lt))
+  some_row (suc n) lt = elim (below_or 0 (length (row n))) [
+      inl some ↦ (n, (omega, some))
+    | inr none ↦ (let a = length-append (ends_of row n) (tagged n (row n)) in let b = tagged_long n (row n) in
+        let (v, (small, some)) = some_row n (omega only (lt, none, a, b)) in (v, (omega only (small), some)))
+    ]
+
+-- No arc leads to a number that isn't a node.
+into_far : (net : Net) → Closed net → (n v : ℕ) → net.size ≤ v → copies (into v) (ends_of net.row n) ≡ 0
+into_far net closed zero v _ = refl
+into_far net closed (suc n) v far = let a = copies_append (into v) (ends_of net.row n) (tagged n (net.row n)) in let b = into_far net closed n v far in
+  let c = go (net.row n) (λ k arc. closed.inside n k arc) in omega only (a, b, c)
+  where
+    go : (l : List (ℕ × ℕ)) → ((k : ℕ) (arc : ℕ × ℕ) → get_elem? l k ≡ Some arc → arc.0 < net.size) → copies (into v) (tagged n l) ≡ 0
+    go [] _ = refl
+    go (arc ∷ rest) small = let a = small 0 arc refl in let r = go rest (λ k. small (suc k)) in
+      let p = plus (eqb v arc.0) (copies (into v) (tagged n rest)) in let o = one_other v arc.0 (omega only (a, far)) in omega only (r, p, o)
+
+mod _ (r r' : ℕ → List (ℕ × ℕ)) where
+  ends_same : (n : ℕ) → ((u : ℕ) → u < n → r u ≡ r' u) → ends_of r n ≡ ends_of r' n
+  ends_same zero _ = refl
+  ends_same (suc n) same = ap (λ l. l ++ tagged n (r n)) (ends_same n (λ u lt. same u (omega only (lt)))) ∙ ap (λ l. ends_of r' n ++ tagged n l) (same n (omega))
+
+  -- One arc of `v` is taken.
+  ends_take : (n v : ℕ) (arc : ℕ × ℕ) → v < n → r v ≡ arc ∷ r' v → ((u : ℕ) → u ≢ v → r u ≡ r' u) → Perm (ends_of r n) ((v, arc.0) ∷ ends_of r' n)
+  ends_take zero v arc lt _ _ = absurd (omega only (lt))
+  ends_take (suc n) v arc lt mine same = elim (same_or v n) [
+      inl is ↦ subst (λ l. Perm l ((v, arc.0) ∷ (ends_of r' n ++ tagged n (r' n))))
+          (sym (ap (λ l. l ++ tagged n (r n)) (ends_same n (λ u less. same u (omega only (less, is)))) ∙ ap (λ l. ends_of r' n ++ tagged n l) (ap r (sym is) ∙ mine ∙ ap (λ u. arc ∷ r' u) is)
+            ∙ ap (λ u. ends_of r' n ++ ((u, arc.0) ∷ tagged n (r' n))) (sym is)))
+          (middle (ends_of r' n) (tagged n (r' n)))
+    | inr ne ↦ subst (λ l. Perm (ends_of r n ++ tagged n l) ((v, arc.0) ∷ (ends_of r' n ++ tagged n (r' n)))) (sym (same n (λ e. ne (sym e))))
+        (Perm.append_right (tagged n (r' n)) (ends_take n v arc (omega only (lt, ne)) mine same))
+    ]
+
+-- ---- The walk.
+
+rest_other : (net : Net) (cursors : List ℕ) (top at u : ℕ) → u ≢ top → rest_of net cursors u ≡ rest_of net (set cursors top at) u
+rest_other net cursors top at u ne = ap (λ c. drop c (net.row u)) (sym (get_or-set-ne cursors top u at 0 (λ e. ne (sym e))))
+
+pub take_one : (net : Net) (cursors : List ℕ) (top at : ℕ) (arc : ℕ × ℕ) → top < net.size → get_or cursors top 0 ≡ at → top < length cursors → get_elem? (net.row top) at ≡ Some arc
+    → Perm (ends_of (rest_of net cursors) net.size) ((top, arc.0) ∷ ends_of (rest_of net (set cursors top (at + 1))) net.size)
+take_one net cursors top at arc real was wide found = ends_take (rest_of net cursors) (rest_of net (set cursors top (at + 1))) net.size top arc real
+  (ap (λ c. drop c (net.row top)) was ∙ drop_next (net.row top) at found ∙ ap (λ c. arc ∷ drop c (net.row top)) (sym (get_or-set_same cursors top (at + 1) 0 wide)))
+  (rest_other net cursors top (at + 1))
+
+mod _ (net : Net) (start to : ℕ) (even : Even net net.size start to) where
+  mod _ (cursors : List ℕ) (top : ℕ) (below done : List ℕ) (join : ℕ) (it : Standing net start to cursors top below done join) where
+    -- It gets stuck only where it has to go on.
+    pub stuck : rest_of net cursors top ≡ [] → top ≡ join
+    stuck none =
+      let o = out_of top in let i = into top in let left = ends_of (rest_of net cursors) net.size in let b = back_from top below in let d = steps_from join done in
+      let all = ends_of net.row net.size in
+      let o1 = copies_append o left (b ++ d) in let o2 = copies_append o b d in let o3 = copies_perm o (left ++ (b ++ d)) all it.parts in let o4 = out_ends net.row net.size top it.real in
+      let o5 = out_ends (rest_of net cursors) net.size top it.real in let o6 = ap length none in
+      let i1 = copies_append i left (b ++ d) in let i2 = copies_append i b d in let i3 = copies_perm i (left ++ (b ++ d)) all it.parts in
+      let e1 = back_even top below top in let e2 = steps_even join done top in let e3 = even top it.real in
+      let s = one_same top top refl in let l1 = ap (one top) it.begins in let l2 = ap (one top) it.finishes in
+      elim (same_or top join) [
+        inl is ↦ is
+      | inr ne ↦ (let z = one_other top join ne in absurd (omega only (o1, o2, o3, o4, o5, o6, i1, i2, i3, e1, e2, e3, s, l1, l2, z)))
+      ]
+
+    pub standing_push : (at : ℕ) (arc : ℕ × ℕ) → get_or cursors top 0 ≡ at → top < length cursors → get_elem? (net.row top) at ≡ Some arc → arc.0 < net.size
+        → Standing net start to (set cursors top (at + 1)) arc.0 (top ∷ below) done join
+    standing_push at arc was wide found small = record {
+      real = small; begins = it.begins; finishes = it.finishes;
+      parts = Perm.trans (middle after rest) (Perm.trans (Perm.append_right rest (Perm.symm taken)) it.parts);
+    }
+      where
+        after : List (ℕ × ℕ)
+        after = ends_of (rest_of net (set cursors top (at + 1))) net.size
+        rest : List (ℕ × ℕ)
+        rest = back_from top below ++ steps_from join done
+        taken : Perm (ends_of (rest_of net cursors) net.size) ((top, arc.0) ∷ ends_of (rest_of net (set cursors top (at + 1))) net.size)
+        taken = take_one net cursors top at arc it.real was wide found
+
+  pub standing_pop : (cursors : List ℕ) (top from : ℕ) (below done : List ℕ) (join : ℕ) → Standing net start to cursors top (from ∷ below) done join → rest_of net cursors top ≡ []
+      → Standing net start to cursors from below (top ∷ done) from
+  standing_pop cursors top from below done join it none = record {
+    real = elim (below_or from net.size) [ inl lt ↦ lt | inr far ↦ absurd (none_far far) ];
+    begins = it.begins; finishes = ap (λ j. last_of j done) is ∙ it.finishes;
+    parts = Perm.trans (Perm.append_left (ends_of (rest_of net cursors) net.size) (middle (back_from from below) (steps_from top done)))
+      (subst (λ j. Perm (ends_of (rest_of net cursors) net.size ++ (back_from top (from ∷ below) ++ steps_from j done)) (ends_of net.row net.size)) (sym is) it.parts);
+  }
+    where
+      is : top ≡ join
+      is = stuck cursors top (from ∷ below) done join it none
+      none_far : net.size ≤ from → ⊥
+      none_far far =
+        let o = out_of from in let left = ends_of (rest_of net cursors) net.size in let b = back_from from below in let d = steps_from join done in
+        let o1 = copies_append o left (((from, top) ∷ b) ++ d) in let o2 = copies_perm o (left ++ (((from, top) ∷ b) ++ d)) (ends_of net.row net.size) it.parts in
+        let o3 = out_far net.row net.size from far in let o4 = plus (eqb from from) (copies o (b ++ d)) in let o5 = one_same from from refl in omega only (o1, o2, o3, o4, o5)
+
+  pub standing_ends : (cursors : List ℕ) (top : ℕ) (done : List ℕ) (join : ℕ) → Standing net start to cursors top [] done join → rest_of net cursors top ≡ []
+      → (top ≡ start) × Perm (ends_of (rest_of net cursors) net.size ++ steps_from start done) (ends_of net.row net.size)
+  standing_ends cursors top done join it none =
+    (it.begins, subst (λ j. Perm (ends_of (rest_of net cursors) net.size ++ steps_from j done) (ends_of net.row net.size)) (sym (stuck cursors top [] done join it none) ∙ it.begins) it.parts)
+
+-- ---- The stack and what came off it, as lists that have the newest node last.
+
+empty_not : (x : ℕ) (l : List ℕ) → [] ≢ reverse (x ∷ l)
+empty_not x l is = let a = ap length is in let b = length-reverse (x ∷ l) in omega only (a, b)
+
+pub none_of : {A : Type 0} (l : List A) → length l ≡ 0 → l ≡ []
+none_of [] _ = refl
+none_of (x ∷ l) is = absurd (omega only (is))
+
+one_some : (o : Option ℕ) (x y : ℕ) → o ≡ Some x → o ≡ Some y → x ≡ y
+one_some o x y a b = grind_qf only (a, b)
+
+some_none : {A : Type 0} (x : A) (l : List A) → x ∷ l ≡ [] → ⊥
+some_none x l is = let a = ap length is in omega only (a)
+
+take_front : (l : List ℕ) (x : ℕ) → take (length l) (l ++ [ x ]) ≡ l
+take_front [] x = refl
+take_front (y ∷ l) x = ap (λ l. y ∷ l) (take_front l x)
+
+push_reverse : (x : ℕ) (l k : List ℕ) → k ≡ reverse l → k ++ [ x ] ≡ reverse (x ∷ l)
+push_reverse x l k is = ap (λ k. k ++ [ x ]) is ∙ sym (reverse-cons x l)
+
+abbrev View : (net : Net) (start to : ℕ) (cursors stack out : List ℕ) → ℕ → Type 0
+View net start to cursors stack out node = (below : List ℕ) × ((done : List ℕ) × ((join : ℕ) × ((stack ≡ reverse (node ∷ below)) × ((take (length stack - 1) stack ≡ reverse below)
+    × ((out ≡ reverse done) × Standing net start to cursors node below done join)))))
+
+mod _ (net : Net) (start to : ℕ) (even : Even net net.size start to) (cursors stack out : List ℕ) (it : Walking net start to cursors stack out) (node : ℕ) (at_top : get_elem? stack (length stack - 1) ≡ Some node) where
+  view : View net start to cursors stack out node
+  view = elim it.state [
+      inr empty ↦ absurd (let a = at_bound stack (length stack - 1) at_top in let b = ap length empty.0 in omega only (a, b))
+    | inl on ↦ (let (top, (below, done, (join, (is, (outs, stand))))) = on in
+        let shape : stack ≡ reverse below ++ [ top ] = is ∙ reverse-cons top below in
+        let long : length stack - 1 ≡ length (reverse below) = (let a = ap length shape in let b = length-append (reverse below) [ top ] in omega only (a, b)) in
+        let same : top ≡ node = one_some (get_elem? stack (length stack - 1)) top node
+          (ap (λ l. get_elem? l (length stack - 1)) shape ∙ ap (get_elem? (reverse below ++ [ top ])) long ∙ at_end (reverse below) top) at_top in
+        subst (View net start to cursors stack out) same
+          (below, (done, (join, (is, (ap (take (length stack - 1)) shape ∙ ap (λ n. take n (reverse below ++ [ top ])) long ∙ take_front (reverse below) top, (outs, stand)))))))
+    ]
+
+  pub node_real : node < net.size
+  node_real = let (_, (_, (_, (_, (_, (_, stand)))))) = view in stand.real
+
+  pub walking_push : (at : ℕ) (arc : ℕ × ℕ) → get_or cursors node 0 ≡ at → get_elem? (net.row node) at ≡ Some arc → arc.0 < net.size
+      → Walking net start to (set cursors node (at + 1)) (stack ++ [ arc.0 ]) out
+  walking_push at arc was found small = let (below, (done, (join, (is, (_, (outs, stand)))))) = view in record {
+      long = length-set cursors node (at + 1) ∙ it.long;
+      spent = λ k v at_v. let none = it.spent k v at_v in elim (same_or v node) [
+          inl same ↦ absurd (some_none arc (drop (at + 1) (net.row node)) (sym (drop_next (net.row node) at found) ∙ ap (λ c. drop c (net.row node)) (sym was) ∙ ap (rest_of net cursors) (sym same) ∙ none))
+        | inr ne ↦ sym (rest_other net cursors node (at + 1) v ne) ∙ none
+        ];
+      state = inl (arc.0, (node ∷ below, done, (join, (push_reverse arc.0 (node ∷ below) stack is, (outs,
+        standing_push net start to even cursors node below done join stand at arc was (let a = it.long in let b = stand.real in omega only (a, b)) found small)))));
+    }
+
+  pub walking_pop : rest_of net cursors node ≡ [] → Walking net start to cursors (take (length stack - 1) stack) (out ++ [ node ])
+  walking_pop none = let (below, (done, (join, (_, (is, (outs, stand)))))) = view in record {
+      long = it.long;
+      spent = λ k v at_v. elim (at_pushed out node k v at_v) [ inl old ↦ it.spent k v old.1 | inr new ↦ ap (rest_of net cursors) new.1 ∙ none ];
+      state = go below done join is outs stand;
+    }
+    where
+      go : (below done : List ℕ) (join : ℕ) → take (length stack - 1) stack ≡ reverse below → out ≡ reverse done → Standing net start to cursors node below done join
+          → ((top : ℕ) × ((below done : List ℕ) × ((join : ℕ) × ((take (length stack - 1) stack ≡ reverse (top ∷ below)) × ((out ++ [ node ] ≡ reverse done) × Standing net start to cursors top below done join)))))
+            ⊎ ((take (length stack - 1) stack ≡ []) × ((done : List ℕ) × ((out ++ [ node ] ≡ reverse (start ∷ done))
+              × Perm (ends_of (rest_of net cursors) net.size ++ steps_from start done) (ends_of net.row net.size))))
+      go [] done join is outs stand = let (same, parts) = standing_ends net start to even cursors node done join stand none in
+        inr (is, (done, (push_reverse node done out outs ∙ ap (λ n. reverse (n ∷ done)) same, parts)))
+      go (from ∷ below) done join is outs stand =
+        inl (from, (below, node ∷ done, (from, (is, (push_reverse node done out outs, standing_pop net start to even cursors node from below done join stand none)))))
+
+pub walking_starts : (net : Net) (start to : ℕ) (cursors : List ℕ) → start < net.size → cursors ≡ replicate net.size 0 → Walking net start to cursors [ start ] []
+walking_starts net start to cursors small blank = record {
+  long = ap length blank ∙ length-replicate {A = ℕ} net.size 0;
+  spent = λ k v at. absurd (grind_qf only (at));
+  state = inl (start, ([], [], (to, (refl, (refl, record {
+    real = small; begins = refl; finishes = refl;
+    parts = subst (λ l. Perm l (ends_of net.row net.size)) (sym (append-nil (ends_of (rest_of net cursors) net.size) ∙
+      ends_same (rest_of net cursors) net.row net.size (λ u lt. ap (λ c. drop c (net.row u)) (ap (λ c. get_or c u 0) blank ∙ get_or-replicate 0 0 net.size lt)))) (Perm.refl (ends_of net.row net.size));
+  })))));
+}
+
+-- When the stack is empty.
+pub walked : (net : Net) (start to : ℕ) (cursors out : List ℕ) → Walking net start to cursors [] out
+    → (done : List ℕ) × ((out ≡ reverse (start ∷ done)) × (((k v : ℕ) → get_elem? (start ∷ done) k ≡ Some v → rest_of net cursors v ≡ [])
+      × Perm (ends_of (rest_of net cursors) net.size ++ steps_from start done) (ends_of net.row net.size)))
+walked net start to cursors out it = elim it.state [
+    inl on ↦ (let (top, (below, _, (_, (is, _)))) = on in absurd (empty_not top below is))
+  | inr end ↦ (let (_, (done, (is, parts))) = end in (done, (is, ((λ k v at.
+      let lt = at_bound (start ∷ done) k at in
+      it.spent (length done - k) v (ap (λ l. get_elem? l (length done - k)) is ∙ at_reverse (start ∷ done) (length done - k) k (omega only (lt)) ∙ at)), parts))))
+  ]
+
+-- ---- Where to start.
+
+one_most : (v w : ℕ) → one v w ≤ 1
+one_most v w = elim (same_or v w) [ inl is ↦ (let a = one_same v w is in omega only (a)) | inr ne ↦ (let a = one_other v w ne in omega only (a)) ]
+
+-- What the two sides of `Even` differ by at a node says which end of the path it is.
+starts_at : (v s t : ℕ) → one v t + 1 ≡ one v s → (v ≡ s) × (v ≢ t)
+starts_at v s t is = elim (same_or v s) [
+    inr ne ↦ absurd (let a = one_other v s ne in omega only (is, a))
+  | inl e ↦ (e, (λ f. let a = one_same v s e in let b = one_same v t f in omega only (is, a, b)))
+  ]
+
+mod _ (net : Net) (counts : List ℕ) (counted : (v : ℕ) → v < net.size → get_or counts v 0 ≡ copies (into v) (ends_of net.row net.size)) (s t : ℕ) (even : Even net net.size s t) where
+  pub too_many : (v : ℕ) → v < net.size → get_or counts v 0 + 1 < length (net.row v) → ⊥
+  too_many v lt more = let a = even v lt in let b = counted v lt in let c = one_most v s in omega only (a, b, c, more)
+
+  pub too_few : (v : ℕ) → v < net.size → length (net.row v) + 1 < get_or counts v 0 → ⊥
+  too_few v lt more = let a = even v lt in let b = counted v lt in let c = one_most v t in omega only (a, b, c, more)
+
+  is_start : (v : ℕ) → v < net.size → length (net.row v) ≡ get_or counts v 0 + 1 → (v ≡ s) × (v ≢ t)
+  is_start v lt is = starts_at v s t (let a = even v lt in let b = counted v lt in omega only (a, b, is))
+
+  is_end : (v : ℕ) → v < net.size → length (net.row v) + 1 ≡ get_or counts v 0 → (v ≡ t) × (v ≢ s)
+  is_end v lt is = starts_at v t s (let a = even v lt in let b = counted v lt in omega only (a, b, is))
+
+  mod _ (upto any over under : ℕ) (it : Judged net counts upto any over under) where
+    over_more : over < net.size → (over < upto) × (length (net.row over) ≡ get_or counts over 0 + 1)
+    over_more lt = elim it.over_in [
+        inr is ↦ absurd (omega only (lt, is))
+      | inl small ↦ (small, (let a = it.fair over small in let b = one_same over over refl in
+          let c = one_other over under (λ e. let z = it.apart e in omega only (lt, z)) in omega only (a, b, c)))
+      ]
+
+    under_less : under < net.size → (under < upto) × (length (net.row under) + 1 ≡ get_or counts under 0)
+    under_less lt = elim it.under_in [
+        inr is ↦ absurd (omega only (lt, is))
+      | inl small ↦ (small, (let a = it.fair under small in let b = one_same under under refl in
+          let c = one_other under over (λ e. let z = it.apart (sym e) in omega only (lt, z, e)) in omega only (a, b, c)))
+      ]
+
+    pub two_starts : upto < net.size → over < net.size → length (net.row upto) ≡ get_or counts upto 0 + 1 → ⊥
+    two_starts lt small is = let (before, more) = over_more small in let a = (is_start upto lt is).0 in let b = (is_start over small more).0 in omega only (before, a, b)
+
+    pub two_ends : upto < net.size → under < net.size → length (net.row upto) + 1 ≡ get_or counts upto 0 → ⊥
+    two_ends lt small is = let (before, less) = under_less small in let a = (is_end upto lt is).0 in let b = (is_end under small less).0 in omega only (before, a, b)
+
+    pub no_end : t < net.size → net.size ≤ upto → over < net.size → net.size ≤ under → ⊥
+    no_end t_in all small far =
+      let (is, ne) = is_start over small (over_more small).1 in
+      let a = it.fair t (omega only (t_in, all)) in let b = one_other t under (omega only (t_in, far)) in let c = one_other t over (λ e. ne (sym e)) in
+      let d = even t t_in in let e = counted t t_in in let f = one_same t t refl in let g = one_other t s (λ e. ne (is ∙ sym e)) in omega only (a, b, c, d, e, f, g)
+
+    pub no_start : s < net.size → net.size ≤ upto → under < net.size → net.size ≤ over → ⊥
+    no_start s_in all small far =
+      let (is, ne) = is_end under small (under_less small).1 in
+      let a = it.fair s (omega only (s_in, all)) in let b = one_other s over (omega only (s_in, far)) in let c = one_other s under (λ e. ne (sym e)) in
+      let d = even s s_in in let e = counted s s_in in let f = one_same s s refl in let g = one_other s t (λ e. ne (is ∙ sym e)) in omega only (a, b, c, d, e, f, g)
+
+-- ---- Any path along all arcs.
+
+mod _ (net : Net) (from : ℕ) (rest : List ℕ) (it : Perm (steps_from from rest) (ends_of net.row net.size)) where
+  pub euler_even : Even net net.size from (last_of from rest)
+  euler_even v lt = let a = copies_perm (out_of v) (steps_from from rest) (ends_of net.row net.size) it in let b = copies_perm (into v) (steps_from from rest) (ends_of net.row net.size) it in
+    let c = steps_even from rest v in let d = out_ends net.row net.size v lt in omega only (a, b, c, d)
+
+comes : (from next : ℕ) (rest : List ℕ) → 0 < copies (into (last_of next rest)) ((from, next) ∷ steps_from next rest)
+comes from next [] = let a = one_same next next refl in let b = plus (eqb next next) 0 in omega only (a, b)
+comes from next (x ∷ rest) = let r = comes next x rest in let b = plus (eqb (last_of x rest) next) (copies (into (last_of x rest)) ((next, x) ∷ steps_from x rest)) in omega only (r, b)
+
+-- Its ends are nodes, if there is any arc.
+pub euler_ends : (net : Net) → Closed net → (from : ℕ) (rest : List ℕ) → Perm (steps_from from rest) (ends_of net.row net.size) → 0 < length (ends_of net.row net.size)
+    → (from < net.size) × (last_of from rest < net.size)
+euler_ends net closed from [] it some = absurd (let a = Perm-length-eq it in omega only (a, some))
+euler_ends net closed from (next ∷ rest) it some = (
+    elim (below_or from net.size) [ inl lt ↦ lt | inr far ↦ absurd (
+      let a = copies_perm (out_of from) ((from, next) ∷ steps_from next rest) (ends_of net.row net.size) it in let b = out_far net.row net.size from far in
+      let c = plus (eqb from from) (copies (out_of from) (steps_from next rest)) in let d = one_same from from refl in omega only (a, b, c, d)) ],
+    elim (below_or (last_of next rest) net.size) [ inl lt ↦ lt | inr far ↦ absurd (
+      let a = copies_perm (into (last_of next rest)) ((from, next) ∷ steps_from next rest) (ends_of net.row net.size) it in let b = into_far net closed net.size (last_of next rest) far in
+      let c = comes from next rest in omega only (a, b, c)) ])
+
+-- ---- If the walk left some arc out, no path goes along all of them.
+
+abbrev Taken : (v x : ℕ) → List (ℕ × ℕ) → Type 0
+Taken v x l = 0 < copies (is_step v x) l
+
+taken_or : (v x a b : ℕ) (l : List (ℕ × ℕ)) → Taken v x ((a, b) ∷ l) → ((v ≡ a) × (x ≡ b)) ⊎ Taken v x l
+taken_or v x a b l some = elim (tested (is_step v x (a, b))) [
+    inl so ↦ inl (is_yes v x a b so)
+  | inr un ↦ inr (subst (λ t. 0 < cond t (suc (copies (is_step v x) l)) (copies (is_step v x) l)) un some)
+  ]
+
+taken_here : (a b : ℕ) (l : List (ℕ × ℕ)) → Taken a b ((a, b) ∷ l)
+taken_here a b l = subst (λ t. 0 < cond t (suc (copies (is_step a b) l)) (copies (is_step a b) l)) (sym (is_out a b a b refl refl)) (omega)
+
+taken_later : (v x a b : ℕ) (l : List (ℕ × ℕ)) → Taken v x l → Taken v x ((a, b) ∷ l)
+taken_later v x a b l some = let p = plus (is_step v x (a, b)) (copies (is_step v x) l) in omega only (p, some)
+
+some_step : (v : ℕ) (l : List (ℕ × ℕ)) → 0 < copies (out_of v) l → (x : ℕ) × Taken v x l
+some_step v [] lt = absurd (omega only (lt))
+some_step v ((a, b) ∷ rest) lt = elim (same_or v a) [
+    inl is ↦ (b, subst (λ v. Taken v b ((a, b) ∷ rest)) (sym is) (taken_here a b rest))
+  | inr ne ↦ (let p = plus (eqb v a) (copies (out_of v) rest) in let z = one_other v a ne in let (x, later) = some_step v rest (omega only (lt, p, z)) in (x, taken_later v x a b rest later))
+  ]
+
+mod _ (W : ℕ → Type 0) (all : List (ℕ × ℕ)) (shut : (v x : ℕ) → W v → Taken v x all → W x) where
+  -- A path that comes to `W` stays there.
+  stays : (from : ℕ) (rest : List ℕ) → ((v x : ℕ) → Taken v x (steps_from from rest) → Taken v x all) → W from
+      → W (last_of from rest) × ((v x : ℕ) → Taken v x (steps_from from rest) → W v)
+  stays from [] _ has = (has, (λ v x some. absurd (omega only (some))))
+  stays from (next ∷ rest) real has =
+    let (end, others) = stays next rest (λ v x some. real v x (taken_later v x from next (steps_from next rest) some)) (shut from next has (real from next (taken_here from next (steps_from next rest)))) in
+    (end, (λ v x some. elim (taken_or v x from next (steps_from next rest) some) [ inl is ↦ subst W (sym is.0) has | inr later ↦ others v x later ]))
+
+  comes_to : (from : ℕ) (rest : List ℕ) → ((v x : ℕ) → Taken v x (steps_from from rest) → Taken v x all) → (v x : ℕ) → W v → Taken v x (steps_from from rest) → W (last_of from rest)
+  comes_to from [] _ v x _ some = absurd (omega only (some))
+  comes_to from (next ∷ rest) real v x has some = elim (taken_or v x from next (steps_from next rest) some) [
+      inl is ↦ (stays from (next ∷ rest) real (subst W is.0 has)).0
+    | inr later ↦ comes_to next rest (λ v x some. real v x (taken_later v x from next (steps_from next rest) some)) v x has later
+    ]
+
+abbrev Among : ℕ → List ℕ → Type 0
+Among v l = (k : ℕ) × (get_elem? l k ≡ Some v)
+
+steps_among : (from : ℕ) (rest : List ℕ) (v x : ℕ) → Taken v x (steps_from from rest) → Among x rest
+steps_among from [] v x some = absurd (omega only (some))
+steps_among from (next ∷ rest) v x some = elim (taken_or v x from next (steps_from next rest) some) [
+    inl is ↦ (0, ap Some (sym is.1))
+  | inr later ↦ (let (k, at) = steps_among next rest v x later in (suc k, at))
+  ]
+
+pub unfinished : (net : Net) → Closed net → (start to : ℕ) → start < net.size → 0 < length (net.row start) → Even net net.size start to → (cursors done : List ℕ)
+    → ((k v : ℕ) → get_elem? (start ∷ done) k ≡ Some v → rest_of net cursors v ≡ [])
+    → Perm (ends_of (rest_of net cursors) net.size ++ steps_from start done) (ends_of net.row net.size) → length done ≢ length (ends_of net.row net.size)
+    → (from : ℕ) (rest : List ℕ) → to < net.size → ¬ (Perm (steps_from from rest) (ends_of net.row net.size))
+unfinished net closed start to start_in leaves even cursors done spent parts short from rest to_in it =
+  let (a, (b, missing)) = some_left in
+  let all_in : (v x : ℕ) → Taken v x all → Taken v x (steps_from from rest) = (λ v x some. let c = copies_perm (is_step v x) (steps_from from rest) all it in omega only (c, some)) in
+  let back_in : (v x : ℕ) → Taken v x (steps_from from rest) → Taken v x all = (λ v x some. let c = copies_perm (is_step v x) (steps_from from rest) all it in omega only (c, some)) in
+  let begun : Among from (start ∷ done) = elim (same_or from start) [
+      inl is ↦ (0, ap Some (sym is))
+    | inr ne ↦ (let (x, first) = some_step start all (let c = out_ends net.row net.size start start_in in omega only (c, leaves)) in
+        let end = comes_to (λ v. Among v (start ∷ done)) all shut from rest back_in start x (0, refl) (all_in start x first) in
+        let some = length_some in let (from_in, last_in) = euler_ends net closed from rest it some in
+        let e1 = even from from_in in let e2 = euler_even net from rest it from from_in in let e3 = even start start_in in let e4 = euler_even net from rest it start start_in in
+        let o1 = one_same from from refl in let o2 = one_other from start ne in let o3 = one_other start from (λ e. ne (sym e)) in let o4 = one_same start start refl in
+        subst (λ v. Among v (start ∷ done)) (closes ne from_in) end)
+    ] in
+  let inside = (stays (λ v. Among v (start ∷ done)) all shut from rest back_in begun).1 a b (all_in a b (left_all a b missing)) in
+  not_left inside missing
+  where
+    all : List (ℕ × ℕ)
+    all = ends_of net.row net.size
+    left : List (ℕ × ℕ)
+    left = ends_of (rest_of net cursors) net.size
+    left_all : (v x : ℕ) → Taken v x (ends_of (rest_of net cursors) net.size) → Taken v x (ends_of net.row net.size)
+    left_all v x some = let c = copies_perm (is_step v x) (ends_of (rest_of net cursors) net.size ++ steps_from start done) (ends_of net.row net.size) parts in
+      let d = copies_append (is_step v x) (ends_of (rest_of net cursors) net.size) (steps_from start done) in omega only (c, d, some)
+    first_of : (l : List (ℕ × ℕ)) → 0 < length l → (a b : ℕ) × Taken a b l
+    first_of [] lt = absurd (omega only (lt))
+    first_of ((a, b) ∷ l) _ = (a, b, taken_here a b l)
+    some_left : (a : ℕ) × ((b : ℕ) × Taken a b (ends_of (rest_of net cursors) net.size))
+    some_left = let l = Perm-length-eq parts in let m = length-append (ends_of (rest_of net cursors) net.size) (steps_from start done) in let n = steps_long start done in
+      let (a, b, some) = first_of (ends_of (rest_of net cursors) net.size) (omega only (l, m, n, short)) in (a, (b, some))
+    length_some : 0 < length (ends_of net.row net.size)
+    length_some = let c = out_ends net.row net.size start start_in in let d = copies_most (out_of start) (ends_of net.row net.size) in omega only (c, d, leaves)
+    outs : (v x : ℕ) (l : List (ℕ × ℕ)) → Taken v x l → 0 < copies (out_of v) l
+    outs v x [] some = absurd (omega only (some))
+    outs v x ((a, b) ∷ l) some = let p = plus (eqb v a) (copies (out_of v) l) in elim (taken_or v x a b l some) [
+        inl is ↦ (let o = one_same v a is.0 in omega only (p, o)) | inr later ↦ (let r = outs v x l later in omega only (p, r)) ]
+    not_left : {a b : ℕ} → Among a (start ∷ done) → Taken a b (ends_of (rest_of net cursors) net.size) → ⊥
+    not_left {a} {b} (k, at) some = let c = outs a b (ends_of (rest_of net cursors) net.size) some in elim (below_or a net.size) [
+        inl lt ↦ (let d = out_ends (rest_of net cursors) net.size a lt in let e = ap length (spent k a at) in omega only (c, d, e))
+      | inr far ↦ (let d = out_far (rest_of net cursors) net.size a far in omega only (c, d)) ]
+    shut : (v x : ℕ) → Among v (start ∷ done) → Taken v x (ends_of net.row net.size) → Among x (start ∷ done)
+    shut v x has some = elim (below_or 0 (copies (is_step v x) (ends_of (rest_of net cursors) net.size))) [
+        inl left ↦ absurd (not_left has left)
+      | inr none ↦ (let c = copies_perm (is_step v x) (ends_of (rest_of net cursors) net.size ++ steps_from start done) (ends_of net.row net.size) parts in
+          let d = copies_append (is_step v x) (ends_of (rest_of net cursors) net.size) (steps_from start done) in
+          let (k, at) = steps_among start done v x (omega only (c, d, none, some)) in (suc k, at))
+      ]
+    -- If it starts elsewhere, it ends where it starts.
+    closes : from ≢ start → from < net.size → last_of from rest ≡ from
+    closes ne from_in =
+      let e1 = even from from_in in let e2 = euler_even net from rest it from from_in in let e3 = even start start_in in let e4 = euler_even net from rest it start start_in in
+      let o1 = one_same from from refl in let o2 = one_other from start ne in let o3 = one_other start from (λ e. ne (sym e)) in let o4 = one_same start start refl in
+      elim (same_or (last_of from rest) from) [
+        inl is ↦ is
+      | inr far ↦ (let o5 = one_other from (last_of from rest) (λ e. far (sym e)) in absurd (elim (same_or start to) [
+            inl is ↦ (let o6 = ap (one from) (sym is) in omega only (e1, e2, o1, o2, o5, o6))
+          | inr other ↦ (let o6 = one_other start to other in omega only (e3, e4, o3, o4, o6))
+          ]))
+      ]
