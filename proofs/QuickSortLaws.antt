@@ -1,0 +1,162 @@
+-- What a split keeps, and how the sorted parts make a sorted whole.
+from RattleGenerated.Prelude use List, length, Option, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌-◌, ◌+◌, ◌⊎◌, inl, inr, take, drop, ◌++◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_itself, at_most_trans, flipped
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_drop, at_front, at_take
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsAtMost, IsSorted, IsTotalOrder, Less, Ordering, Perm
+from Rattle.rattle_ds.crate.proofs.HeapLaws use at_most_by, at_most_of_less, has_at, same_item, which
+from Rattle.rattle_ds.crate.proofs.HeapSortLaws use elsewhere, in_take, rest_stays
+from Rattle.rattle_ds.specs.Heap use Swapped
+from Rattle.rattle_ds.specs.QuickSort use IsSplit
+from native.List use get_elem?, length-drop, length-take_of_le, lengths, Perm-length-eq, take-append-drop
+use std.List.Perm
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} where
+  pub in_drop : (list : List A) (n i : ℕ) {x : A} → n ≤ length list → get_elem? (drop n list) i ≡ Some x → get_elem? list (n + i) ≡ Some x
+  in_drop list n i inside at =
+    let count = length-take_of_le n list inside in
+    sym (ap (λ l. get_elem? l (n + i)) (take-append-drop n list)) ∙ at_back (take n list) (drop n list) (n + i) i (ap (λ c. c + i) (sym count)) ∙ at
+
+  pub front_moved : (list front : List A) (n : ℕ) → Perm front (take n list) → Perm (front ++ drop n list) list
+  front_moved list front n moved = subst (Perm (front ++ drop n list)) (take-append-drop n list) (Perm.append moved (Perm.refl (drop n list)))
+
+  pub back_moved : (list back : List A) (n : ℕ) → Perm back (drop n list) → Perm (take n list ++ back) list
+  back_moved list back n moved = subst (Perm (take n list ++ back)) (take-append-drop n list) (Perm.append (Perm.refl (take n list)) moved)
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
+  at_most_of_equal : (x y : A) → cmp x y ≡ Equal → IsAtMost cmp x y × IsAtMost cmp y x
+  at_most_of_equal x y e = ((λ g. absurd (grind only (e, g))), (λ g. let f = flipped order g in absurd (grind only (e, f))))
+
+  pub split_starts : (list : List A) (high : ℕ) (p : A) → length list ≤ high → get_elem? list 0 ≡ Some p → IsSplit cmp 0 1 high list
+  split_starts list high p enough at_p = record {
+      pivot = p;
+      at_most = λ i x first at. let z : i ≡ 0 = omega in at_most_by order (same_item (sym (ap (get_elem? list) z) ∙ at) at_p) refl (at_most_itself order p);
+      at_least = λ i x _ where_i at. let b = at_bound list i at in elim where_i [
+          inl first ↦ let z : i ≡ 0 = omega in at_most_by order refl (same_item (sym (ap (get_elem? list) z) ∙ at) at_p) (at_most_itself order p)
+        | inr past ↦ absurd (omega (b, past, enough))
+        ];
+    }
+
+  -- An element that is equal to one of the pivot's kind stays.
+  pub split_equal : (list : List A) (low next high : ℕ) (x q : A) → low < next → get_elem? list next ≡ Some x → get_elem? list low ≡ Some q → cmp x q ≡ Equal
+      → IsSplit cmp low next high list → IsSplit cmp low (next + 1) high list
+  split_equal list low next high x q inside at_x at_q equal s =
+    let e = at_most_of_equal x q equal in
+    let q_most = s.at_most low q inside at_q in let q_least = s.at_least low q omega (inl inside) at_q in record {
+      pivot = s.pivot;
+      at_most = λ i y below at. elim (which i next) [
+          inl same ↦ at_most_by order (same_item at (ap (get_elem? list) same ∙ at_x)) refl (at_most_trans order x q s.pivot e.0 q_most)
+        | inr other ↦ s.at_most i y omega at
+        ];
+      at_least = λ i y above where_i at. elim (which i next) [
+          inl same ↦ at_most_by order refl (same_item at (ap (get_elem? list) same ∙ at_x)) (at_most_trans order s.pivot q x q_least e.1)
+        | inr other ↦ s.at_least i y above (elim where_i [ inl l ↦ inl omega | inr h ↦ inr h ]) at
+        ];
+    }
+
+  pub split_less : (old new : List A) (low next high : ℕ) (x q : A) → low < next → next < high → Swapped (get_elem? old) (get_elem? new) next low x q
+      → cmp x q ≡ Less → IsSplit cmp low next high old → IsSplit cmp (low + 1) (next + 1) high new
+  split_less old new low next high x q inside in_next sw less s =
+    let q_most = s.at_most low q inside sw.was_j in let q_least = s.at_least low q omega (inl inside) sw.was_j in record {
+      pivot = s.pivot;
+      at_most = λ i y below at. elim (which i next) [
+          inl same ↦ at_most_by order (same_item at (ap (get_elem? new) same ∙ sw.is_i)) refl q_most
+        | inr not_next ↦ elim (which i low) [
+            inl same ↦ at_most_by order (same_item at (ap (get_elem? new) same ∙ sw.is_j)) refl
+              (at_most_trans order x q s.pivot (at_most_of_less order less) q_most)
+          | inr not_low ↦ s.at_most i y omega (sym (sw.rest i not_next not_low) ∙ at)
+          ]
+        ];
+      at_least = λ i y above where_i at. elim (which i next) [
+          inl same ↦ at_most_by order refl (same_item at (ap (get_elem? new) same ∙ sw.is_i)) q_least
+        | inr not_next ↦ let not_low : i ≢ low = λ e. omega (e, above) in
+            s.at_least i y omega (elim where_i [ inl l ↦ inl omega | inr h ↦ inr h ]) (sym (sw.rest i not_next not_low) ∙ at)
+        ];
+    }
+
+  greater_than : (s : A) (x q : A) → cmp x q ≡ Greater → IsAtMost cmp s q → IsAtMost cmp s x
+  greater_than s x q greater le = at_most_trans order s q x le (at_most_of_less order (flipped order greater))
+
+  -- The last one in doubt is greater.
+  pub split_last : (list : List A) (low next high : ℕ) (x q : A) → low < next → high ≡ next + 1 → get_elem? list next ≡ Some x → get_elem? list low ≡ Some q
+      → cmp x q ≡ Greater → IsSplit cmp low next high list → IsSplit cmp low next next list
+  split_last list low next high x q inside last at_x at_q greater s =
+    let q_least = s.at_least low q omega (inl inside) at_q in record {
+      pivot = s.pivot;
+      at_most = s.at_most;
+      at_least = λ i y above where_i at. elim (which i next) [
+          inl same ↦ at_most_by order refl (same_item at (ap (get_elem? list) same ∙ at_x)) (greater_than s.pivot x q greater q_least)
+        | inr other ↦ s.at_least i y above (elim where_i [ inl l ↦ inl l | inr h ↦ inr omega ]) at
+        ];
+    }
+
+  pub split_greater : (old new : List A) (low next high end : ℕ) (x z q : A) → low < next → next < end → high ≡ end + 1
+      → Swapped (get_elem? old) (get_elem? new) next end x z → get_elem? old low ≡ Some q
+      → cmp x q ≡ Greater → IsSplit cmp low next high old → IsSplit cmp low next end new
+  split_greater old new low next high end x z q inside in_next last sw at_q greater s =
+    let q_least = s.at_least low q omega (inl inside) at_q in record {
+      pivot = s.pivot;
+      at_most = λ i y below at. s.at_most i y below (sym (sw.rest i (λ e. omega (e, below)) (λ e. omega (e, below, in_next))) ∙ at);
+      at_least = λ i y above where_i at. elim (which i end) [
+          inl same ↦ at_most_by order refl (same_item at (ap (get_elem? new) same ∙ sw.is_j)) (greater_than s.pivot x q greater q_least)
+        | inr not_end ↦ elim where_i [
+            inl l ↦ s.at_least i y above (inl l) (sym (sw.rest i (λ e. omega (e, l)) not_end) ∙ at)
+          | inr h ↦ s.at_least i y above (inr omega) (sym (sw.rest i (λ e. omega (e, h, in_next)) not_end) ∙ at)
+          ]
+        ];
+    }
+
+  -- Both ends of a split are sorted on their own.
+  pub whole : (list front back : List A) (low high : ℕ) → low < high → high ≤ length list → IsSplit cmp low high high list
+      → Perm front (take low list) → IsSorted cmp front
+      → Perm back (drop high (front ++ drop low list)) → IsSorted cmp back
+      → Perm (take high (front ++ drop low list) ++ back) list × IsSorted cmp (take high (front ++ drop low list) ++ back)
+  whole list front back low high some inside s moved_front sorted_front moved_back sorted_back = (all, sorted)
+    where
+      mid : List A
+      mid = front ++ drop low list
+      new : List A
+      new = take high mid ++ back
+      moved_mid : Perm mid list
+      moved_mid = front_moved list front low moved_front
+      count_mid : length mid ≡ length list
+      count_mid = Perm-length-eq moved_mid
+      count_front : length front ≡ low
+      count_front = Perm-length-eq moved_front ∙ length-take_of_le low list omega
+      count_take : length (take high mid) ≡ high
+      count_take = length-take_of_le high mid (omega (count_mid, inside))
+      all : Perm new list
+      all = Perm.trans (back_moved mid back high moved_back) moved_mid
+      before : (i : ℕ) (x : A) → i < high → get_elem? new i ≡ Some x → get_elem? mid i ≡ Some x
+      before i x below at = (in_take mid high i (sym (at_front (take high mid) back i (omega (below, count_take))) ∙ at)).1
+      after : (i : ℕ) (x : A) → high ≤ i → get_elem? new i ≡ Some x → get_elem? back (i - high) ≡ Some x
+      after i x past at = sym (at_back (take high mid) back i (i - high) (omega (past, count_take))) ∙ at
+      first : (i : ℕ) (x : A) → i < low → get_elem? mid i ≡ Some x → get_elem? front i ≡ Some x
+      first i x below at = sym (at_front front (drop low list) i (omega (below, count_front))) ∙ at
+      middle : (i : ℕ) (x : A) → low ≤ i → get_elem? mid i ≡ Some x → get_elem? list i ≡ Some x
+      middle i x past at = sym (rest_stays front list low i count_front omega past) ∙ at
+      most : (i : ℕ) (x : A) → i < high → get_elem? new i ≡ Some x → IsAtMost cmp x s.pivot
+      most i x below at =
+        let m = before i x below at in
+        let split : (i < low) ⊎ (low ≤ i) = omega in elim split [
+          inl l ↦ elsewhere front (take low list) i x {Q = λ x. cmp x s.pivot ≡ Greater} moved_front (first i x l m)
+            (λ k at'. let t = in_take list low k at' in s.at_most k x (omega (t.0, some)) t.1)
+        | inr h ↦ s.at_most i x below (middle i x h m)
+        ]
+      least : (i : ℕ) (x : A) → low ≤ i → get_elem? new i ≡ Some x → IsAtMost cmp s.pivot x
+      least i x past at =
+        let split : (i < high) ⊎ (high ≤ i) = omega in elim split [
+          inl l ↦ s.at_least i x past (inl l) (middle i x past (before i x l at))
+        | inr h ↦ elsewhere back (drop high mid) (i - high) x {Q = λ x. cmp s.pivot x ≡ Greater} moved_back (after i x h at)
+            (λ k at'. let t = in_drop mid high k (omega (count_mid, inside)) at' in
+              s.at_least (high + k) x (omega some) (inr omega) (middle (high + k) x (omega some) t))
+        ]
+      sorted : IsSorted cmp new
+      sorted i j x y below at_x at_y =
+        let one : (i < high) ⊎ (high ≤ i) = omega in let two : (low ≤ j) ⊎ (j < low) = omega in elim one [
+          inl l ↦ elim two [
+              inl h ↦ at_most_trans order x s.pivot y (most i x l at_x) (least j y h at_y)
+            | inr j_low ↦ sorted_front i j x y below (first i x (omega (below, j_low)) (before i x l at_x)) (first j y j_low (before j y (omega (j_low, some)) at_y))
+            ]
+        | inr h ↦ sorted_back (i - high) (j - high) x y (omega (h, below)) (after i x h at_x) (after j y (omega (h, below)) at_y)
+        ]

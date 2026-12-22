@@ -1,6 +1,6 @@
 # Catalog
 
-39 modules with 192 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+40 modules with 193 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -24,6 +24,7 @@
 | [`insertion_sort`](src/insertion_sort.rt) | A simple stable sort for short or nearly sorted slices. | `insertion_sort` |
 | [`merge_sort`](src/merge_sort.rt) | A fast stable sort. | `merge_sort` |
 | [`heap_sort`](src/heap_sort.rt) | A sort that needs no memory and never takes more than O(n log n) steps. | `heap_sort` |
+| [`quick_sort`](src/quick_sort.rt) | A fast sort that needs no extra memory. | `quick_sort` |
 | [`merge`](src/merge.rt) | Merging sorted lists, and treating them as sets. | `merge`, `dedup`, `union`, `intersection`, `difference` |
 | [`heap`](src/heap.rt) | A priority queue whose least element comes out first. | `new`, `from_vec`, `len`, `is_empty`, `peek`, `push`, `pop`, `push_pop`, `replace_least`, `clear`, `into_vec`, `into_sorted_vec` |
 | [`indexed_heap`](src/indexed_heap.rt) | A priority queue of numbered items whose priorities can change. | `new`, `size`, `is_empty`, `get`, `peek`, `set`, `lower`, `remove`, `pop`, `clear` |

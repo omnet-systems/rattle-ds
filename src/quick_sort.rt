@@ -1,0 +1,111 @@
+//! A fast sort that needs no extra memory.
+//!
+//! It takes O(n log n) steps on average, and also at worst, since it goes over to `heap_sort` when its splits
+//! turn out badly. Many equal elements make it faster. It isn't stable: for that there is `merge_sort`.
+//!
+//! ```
+//! let mut items = vec![3u32, 1, 2];
+//! quick_sort(&mut items);        // [1, 2, 3]
+//! ```
+
+use core::cmp::{Ord, Ordering};
+
+use crate::heap::less;
+use crate::heap_sort::heap_sort;
+use crate::insertion_sort::insertion_sort;
+
+ghost { from Rattle.rattle_ds.specs.QuickSort use IsSplit };
+
+/// Sorts `items` from the least to the greatest.
+pub fn quick_sort<T: Ord>(items: &mut [T])
+    ensures permutes { specs.Perm items.new items.old }
+    ensures sorted { specs.IsSorted T-Ord.cmp items.new }
+{
+    let levels = depth(items.len());
+    sort_within(items, levels);
+}
+
+/// How many splits deep a sort of `count` elements may go before it is going badly.
+pub(crate) fn depth(count: usize) -> usize {
+    2 * 64usize.saturating_sub(count.leading_zeros() as usize)
+}
+
+fn sort_within<T: Ord>(items: &mut [T], levels: usize)
+    ensures permutes { specs.Perm items.new items.old }
+    ensures sorted { specs.IsSorted T-Ord.cmp items.new }
+{
+    if items.len() <= 16 {
+        insertion_sort(items);
+        return;
+    }
+    if levels == 0 {
+        heap_sort(items);
+        return;
+    }
+    let (low, high) = split(items);
+    sort_within(&mut items[..low], levels - 1);
+    sort_within(&mut items[high..], levels - 1);
+}
+
+/// Puts the elements that are less than some pivot first, then those equal to it, then the greater ones. It
+/// gives where the equal ones start and end.
+pub(crate) fn split<T: Ord>(items: &mut [T]) -> (usize, usize)
+    requires { 0 < length items.old }
+    ensures permutes { specs.Perm items.new items.old }
+    ensures bounds { (result.0 < result.1) × (result.1 ≤ length items.new) }
+    ensures splits { IsSplit T-Ord.cmp result.0 result.1 result.1 items.new }
+{
+    let pivot = middle_of_three(items);
+    items.swap(0, pivot);
+    let mut low = 0;
+    let mut next = 1;
+    let mut high = items.len();
+    while next < high {
+        match items[next].cmp(&items[low]) {
+            Ordering::Less => {
+                items.swap(next, low);
+                low += 1;
+                next += 1;
+                continue;
+            }
+            Ordering::Equal => {
+                next += 1;
+                continue;
+            }
+            Ordering::Greater => {
+                high -= 1;
+                if high == next {
+                    continue;
+                }
+                items.swap(next, high);
+                continue;
+            }
+        }
+    }
+    (low, high)
+}
+
+/// The place of the middle one of three elements.
+fn middle_of_three<T: Ord>(items: &[T]) -> usize
+    requires { 0 < length items.now }
+    ensures { result < length items.now }
+{
+    let middle = items.len() / 2;
+    let last = items.len() - 1;
+    if less(&items[0], &items[middle]) {
+        if less(&items[middle], &items[last]) {
+            return middle;
+        }
+        if less(&items[0], &items[last]) {
+            return last;
+        }
+        return 0;
+    }
+    if less(&items[0], &items[last]) {
+        return 0;
+    }
+    if less(&items[middle], &items[last]) {
+        return last;
+    }
+    middle
+}

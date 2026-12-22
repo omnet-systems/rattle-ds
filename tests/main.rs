@@ -28,6 +28,7 @@ mod min_stack;
 mod mod_pow;
 mod prefix_sum;
 mod primality;
+mod quick_sort;
 mod ring_buffer;
 mod search;
 mod segment_tree;
@@ -69,6 +70,7 @@ fn main() {
     support::run("mod_pow", &only, mod_pow::test);
     support::run("prefix_sum", &only, prefix_sum::test);
     support::run("primality", &only, primality::test);
+    support::run("quick_sort", &only, quick_sort::test);
     support::run("ring_buffer", &only, ring_buffer::test);
     support::run("search", &only, search::test);
     support::run("segment_tree", &only, segment_tree::test);
