@@ -1,0 +1,131 @@
+//! A set kept as one sorted list: the smallest and the fastest to read of the ordered sets.
+//!
+//! `contains` takes O(log n) comparisons over memory that is side by side, and `get(i)` gives the member
+//! with `i` lesser ones in constant time. `insert` of a new member and `remove` also move every later
+//! member, so prefer the standard `BTreeSet` for a large set that changes often. The contracts are the
+//! same as for `BTreeSet`.
+//!
+//! ```
+//! let mut seen = FlatSet::new();
+//! seen.insert(5);                // true
+//! seen.insert(2);                // true
+//! seen.insert(5);                // false, since it was there
+//! seen.get(0);                   // Some(&2), the least
+//! seen.rank(&5);                 // 1
+//! seen.remove(&5);               // true
+//! ```
+
+use core::cmp::Ord;
+use core::marker::Model;
+use crate::flat_map::FlatMap;
+
+ghost { from Rattle.std.specs.Collections.BTree use Alters, BTreeMap, has, keys };
+ghost { from Rattle.rattle_ds.specs.FlatMap use Reached };
+ghost { from Rattle.rattle_ds.specs.Reads use Reads };
+
+/// Members in order, where no two are equal.
+#[derive(Drop)]
+#[keyed_by(Ord)]
+pub struct FlatSet<T: Ord> {
+    map: FlatMap<T, ()>,
+}
+
+impl<T: Ord> Model for FlatSet<T> {
+    ghost Value = { BTreeMap T Unit };
+    ghost FlatSet = { λ map. map };
+}
+
+impl<T: Ord> FlatSet<T> {
+    /// A set of nothing.
+    pub fn new() -> FlatSet<T>
+        ensures { result ≡ [] }
+    {
+        FlatSet { map: FlatMap::new() }
+    }
+
+    /// How many members there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.map.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.map.is_empty()
+    }
+
+    /// Whether `item` is a member.
+    pub fn contains(&self, item: &T) -> bool
+        ensures { result ≡ has (T-Ord.cmp item.now) self.now }
+    {
+        self.map.contains_key(item)
+    }
+
+    /// Adds `item`. It is true if `item` is new. A member that is equal to it stays, and `item` is dropped.
+    pub fn insert(&mut self, item: T) -> bool
+    where
+        T: Drop,
+        ensures new { result ≡ not (has (T-Ord.cmp item) self.old) }
+        ensures alters { Alters T-Ord.cmp self.old self.new (T-Ord.cmp item) (Some (item, tt)) (Some tt) }
+    {
+        self.map.insert(item, ()).is_none()
+    }
+
+    /// Takes `item` out. It is true if it was there.
+    pub fn remove(&mut self, item: &T) -> bool
+    where
+        T: Drop,
+        ensures there { result ≡ has (T-Ord.cmp item.now) self.old }
+        ensures alters { Alters T-Ord.cmp self.old self.new (T-Ord.cmp item.now) None None }
+    {
+        self.map.remove(item).is_some()
+    }
+
+    /// How many members are less than `item`.
+    pub fn rank(&self, item: &T) -> usize
+        ensures { Reached (T-Ord.cmp item.now) self.now result }
+    {
+        self.map.rank(item)
+    }
+
+    /// The member that has `index` lesser ones.
+    pub fn get(&self, index: usize) -> Option<&T>
+        ensures { Reads (keys self.now) index result }
+    {
+        let entries = self.map.as_slice();
+        if index >= entries.len() {
+            return None;
+        }
+        Some(&entries[index].0)
+    }
+
+    /// The least member.
+    pub fn first(&self) -> Option<&T>
+        ensures { Reads (keys self.now) 0 result }
+    {
+        self.get(0)
+    }
+
+    /// The greatest member.
+    pub fn last(&self) -> Option<&T>
+        ensures { Reads (keys self.now) (length self.now - 1) result }
+    {
+        let count = self.map.len();
+        if count == 0 {
+            return None;
+        }
+        self.get(count - 1)
+    }
+
+    /// Takes every member out.
+    pub fn clear(&mut self)
+    where
+        T: Drop,
+        ensures { self.new ≡ [] }
+    {
+        self.map.clear();
+    }
+}

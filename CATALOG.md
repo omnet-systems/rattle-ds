@@ -1,6 +1,6 @@
 # Catalog
 
-26 modules with 142 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+27 modules with 153 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -10,6 +10,7 @@
 | [`bit_set`](src/bit_set.rt) | A set of numbers below a fixed size, with one bit for each. | `new`, `size`, `contains`, `insert`, `remove`, `clear`, `count`, `next`, `union_with`, `intersect_with`, `subtract` |
 | [`sparse_set`](src/sparse_set.rt) | A set of numbers below a fixed limit that is fast to clear and to walk through. | `new`, `limit`, `len`, `is_empty`, `contains`, `insert`, `remove`, `clear`, `as_slice` |
 | [`flat_map`](src/flat_map.rt) | A map kept as one sorted list of entries: the smallest and the fastest to read of the ordered maps. | `new`, `len`, `is_empty`, `get`, `get_mut`, `contains_key`, `insert`, `remove`, `rank`, `first`, `last`, `as_slice`, `clear` |
+| [`flat_set`](src/flat_set.rt) | A set kept as one sorted list: the smallest and the fastest to read of the ordered sets. | `new`, `len`, `is_empty`, `contains`, `insert`, `remove`, `rank`, `get`, `first`, `last`, `clear` |
 | [`min_stack`](src/min_stack.rt) | A stack that always knows its least item. | `new`, `len`, `is_empty`, `push`, `pop`, `top`, `get`, `min` |
 | [`min_queue`](src/min_queue.rt) | A queue that always knows its least item, such as for the least of the last hundred readings. | `new`, `len`, `is_empty`, `push`, `pop`, `oldest`, `newest`, `min` |
 

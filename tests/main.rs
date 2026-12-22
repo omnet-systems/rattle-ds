@@ -7,6 +7,7 @@ mod dijkstra;
 mod edit_distance;
 mod fenwick;
 mod flat_map;
+mod flat_set;
 mod gcd;
 mod graph;
 mod heap;
@@ -35,6 +36,7 @@ fn main() {
     support::run("edit_distance", &only, edit_distance::test);
     support::run("fenwick", &only, fenwick::test);
     support::run("flat_map", &only, flat_map::test);
+    support::run("flat_set", &only, flat_set::test);
     support::run("gcd", &only, gcd::test);
     support::run("graph", &only, graph::test);
     support::run("heap", &only, heap::test);
