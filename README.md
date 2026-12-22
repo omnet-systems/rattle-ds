@@ -38,7 +38,10 @@ scripts/run --proved examples/demo/src/main.rs   # prove the library and the pro
 
 `scripts/run` takes any `.rs` file of yours that says `use rattle_ds::..`.
 
-[`examples/traffic`](examples/traffic/src/main.rs) solves a whole problem in steps: it finds a period in a server's log by binary search, adds up its traffic with prefix sums, and keeps the last requests in a ring buffer.
+These examples solve a whole problem in steps, each step with another module:
+
+- [`traffic`](examples/traffic/src/main.rs): how much a server sent in a period (`search`, `prefix_sum`, `ring_buffer`)
+- [`hotel`](examples/hotel/src/main.rs): guests, breakfasts and quiet nights from a list of bookings (`difference`, `prefix_sum`, `heap`)
 
 ## With an AI assistant
 
