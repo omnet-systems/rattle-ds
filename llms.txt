@@ -91,6 +91,162 @@ Drops every item. The capacity stays.
     ensures empty { self.new.items ≡ [] }
     ensures capacity { self.new.capacity ≡ self.old.capacity }
 
+## rattle_ds::linked_list
+
+A doubly linked list whose items have handles: put an item right before or after another one, take one out of the
+middle, or move it to an end, all without searching. For a play list, the open tabs of a window, a list that is
+dragged into order, or what was used last.
+
+Every function takes constant time, but `clear` and `entries`, which take a step for each item, and the times
+when a new item needs more memory. The items are in one block of memory, and the place of an item that was taken
+out is used again.
+
+A handle is two numbers that you can copy, compare and keep. It stays good until its item is removed, wherever
+the item moves. It is proved that a list never gives the same handle twice, so an old one is never mistaken for
+that of a newer item: it finds nothing. Use a handle only with the list that gave it: another list may have given
+an equal one.
+
+```
+let mut songs = LinkedList::new();
+let a = songs.push_back("intro");
+let c = songs.push_back("finale");
+songs.insert_before(c, "solo");        // Some(its handle): intro, solo, finale
+songs.move_to_front(c);                // true: finale, intro, solo
+songs.next(c);                         // Some(a)
+songs.remove(a);                       // Some("intro"): finale, solo
+songs.get(a);                          // None, also when other items came since
+
+let mut at = songs.front();            // from the first to the last
+while let Some(song) = at {
+    songs.get(song);                   // Some(&"finale"), then Some(&"solo")
+    at = songs.next(song);
+}
+```
+
+Often something else is better. `Vec` is smaller and faster to go through, reaches any place by its number, and is
+quick to insert into the middle of too, as long as it is short. `VecDeque` is best when items come and go only at
+the ends. `LinkedList` of the standard library has no handles, but joins two lists in constant time, which this one
+can't. To insert at a place that you know by its number in a long list, use `tree_list`.
+
+pub struct Handle
+Stands for one item of a `LinkedList`, wherever that is in the list. Contracts see its two numbers.
+
+pub struct LinkedList<T>
+Each slot has the number of its last handle, and the item, if that is still in the list. `spare` has slots without an item. One whose numbers are used up isn't used again.
+
+LinkedList: pub fn new() -> LinkedList<T>
+A list of nothing.
+    ensures items { result.items ≡ [] }
+    ensures given { (h : Name) → result.given h ≡ false }
+
+LinkedList: pub fn len(&self) -> usize
+How many items there are.
+    ensures { result ≡ length self.now.items }
+
+LinkedList: pub fn is_empty(&self) -> bool
+Whether there are none.
+    ensures { result ≡ eqb (length self.now.items) 0 }
+
+LinkedList: pub fn contains(&self, handle: Handle) -> bool
+Whether the item of `handle` is in the list. `given` says that this list gave the handle, if it is.
+    ensures there { result ≡ is_some (find handle self.now.items) }
+    ensures given { result ≡ true → self.now.given handle ≡ true }
+
+LinkedList: pub fn get(&self, handle: Handle) -> Option<&T>
+The item of `handle`. It is `None` only if that isn't in the list.
+    ensures { seen result ≡ find handle self.now.items }
+
+LinkedList: pub fn get_mut(&mut self, handle: Handle) -> Option<&mut T>
+The item of `handle`, to change in place.
+    ensures item { Lends self.old.items self.new.items handle result }
+    ensures given { (h : Name) → self.new.given h ≡ self.old.given h }
+
+LinkedList: pub fn front(&self) -> Option<Handle>
+The handle of the first item.
+    ensures { result ≡ name_of (item_at self.now.items 0) }
+
+LinkedList: pub fn back(&self) -> Option<Handle>
+The handle of the last item.
+    ensures { result ≡ name_of (item_at self.now.items (length self.now.items - 1)) }
+
+LinkedList: pub fn next(&self, handle: Handle) -> Option<Handle>
+The handle of the item right after that of `handle`. It is `None` if that is the last, or isn't in the list.
+    ensures { result ≡ after handle self.now.items }
+
+LinkedList: pub fn previous(&self, handle: Handle) -> Option<Handle>
+The handle of the item right before that of `handle`. It is `None` if that is the first, or isn't in the list.
+    ensures { result ≡ before handle self.now.items }
+
+LinkedList: pub fn push_front(&mut self, item: T) -> Handle where T: Drop,
+Puts `item` before all the others, and returns its handle, which was never given out before.
+    ensures items { self.new.items ≡ (result, item) ∷ self.old.items }
+    ensures fresh { self.old.given result ≡ false }
+    ensures given { (h : Name) → self.new.given h ≡ (same h result || self.old.given h) }
+
+LinkedList: pub fn push_back(&mut self, item: T) -> Handle where T: Drop,
+Puts `item` after all the others, and returns its handle, which was never given out before.
+    ensures items { self.new.items ≡ self.old.items ++ [ (result, item) ] }
+    ensures fresh { self.old.given result ≡ false }
+    ensures given { (h : Name) → self.new.given h ≡ (same h result || self.old.given h) }
+
+LinkedList: pub fn insert_after(&mut self, at: Handle, item: T) -> Option<Handle> where T: Drop,
+Puts `item` right after that of `at`, and returns its handle, which was never given out before. It is `None`, and nothing changes, only if `at` isn't in the list.
+    ensures none { result ≡ None → (find at self.old.items ≡ None) × (self.new ≡ self.old) }
+    ensures some {
+        (handle : Name) → result ≡ Some handle
+        → (is_some (find at self.old.items) ≡ true) × (self.new.items ≡ put_after at (handle, item) self.old.items)
+        × (self.old.given handle ≡ false) × ((h : Name) → self.new.given h ≡ (same h handle || self.old.given h))
+    }
+
+LinkedList: pub fn insert_before(&mut self, at: Handle, item: T) -> Option<Handle> where T: Drop,
+Puts `item` right before that of `at`, and returns its handle, which was never given out before. It is `None`, and nothing changes, only if `at` isn't in the list.
+    ensures none { result ≡ None → (find at self.old.items ≡ None) × (self.new ≡ self.old) }
+    ensures some {
+        (handle : Name) → result ≡ Some handle
+        → (is_some (find at self.old.items) ≡ true) × (self.new.items ≡ put_before at (handle, item) self.old.items)
+        × (self.old.given handle ≡ false) × ((h : Name) → self.new.given h ≡ (same h handle || self.old.given h))
+    }
+
+LinkedList: pub fn remove(&mut self, handle: Handle) -> Option<T>
+Takes out the item of `handle`, and returns it. It is `None`, and the items stay as they are, if that isn't in the list. The handle finds nothing from then on: no new item gets one that was given before.
+    ensures item { result ≡ find handle self.old.items }
+    ensures items { self.new.items ≡ cut handle self.old.items }
+    ensures gone { find handle self.new.items ≡ None }
+    ensures given { (h : Name) → self.new.given h ≡ self.old.given h }
+
+LinkedList: pub fn pop_front(&mut self) -> Option<T>
+Takes out the first item. It is `None` only if there are no items.
+    ensures item { result ≡ item_of (item_at self.old.items 0) }
+    ensures items { self.new.items ≡ skip 1 self.old.items }
+    ensures given { (h : Name) → self.new.given h ≡ self.old.given h }
+
+LinkedList: pub fn pop_back(&mut self) -> Option<T>
+Takes out the last item. It is `None` only if there are no items.
+    ensures item { result ≡ item_of (item_at self.old.items (length self.old.items - 1)) }
+    ensures items { self.new.items ≡ take (length self.old.items - 1) self.old.items }
+    ensures given { (h : Name) → self.new.given h ≡ self.old.given h }
+
+LinkedList: pub fn move_to_front(&mut self, handle: Handle) -> bool
+Moves the item of `handle` before all the others, and it keeps its handle. It is false, and the items stay as they are, if that isn't in the list.
+    ensures there { result ≡ is_some (find handle self.old.items) }
+    ensures items { self.new.items ≡ moved_front handle self.old.items }
+    ensures given { (h : Name) → self.new.given h ≡ self.old.given h }
+
+LinkedList: pub fn move_to_back(&mut self, handle: Handle) -> bool
+Moves the item of `handle` after all the others, and it keeps its handle. It is false, and the items stay as they are, if that isn't in the list.
+    ensures there { result ≡ is_some (find handle self.old.items) }
+    ensures items { self.new.items ≡ moved_back handle self.old.items }
+    ensures given { (h : Name) → self.new.given h ≡ self.old.given h }
+
+LinkedList: pub fn entries(&self) -> Vec<(Handle, &T)>
+Every item in order, each with its handle.
+    ensures { map (λ (e : Name × RefValue T). (e.0, e.1.now)) result ≡ self.now.items }
+
+LinkedList: pub fn clear(&mut self) where T: Drop,
+Takes every item out. Their handles find nothing from then on, and won't be given out again.
+    ensures items { self.new.items ≡ [] }
+    ensures given { (h : Name) → self.new.given h ≡ self.old.given h }
+
 ## rattle_ds::interner
 
 Gives names the numbers 0, 1, 2 and so on, and gets the names back: so that what has names, such as cities,
@@ -875,7 +1031,8 @@ An order of numbers below a size, where one can be taken out of the middle or mo
 constant time: what an `lru_cache` keeps its slots in, or the turns of the tasks of a scheduler.
 
 It is a doubly linked list with no allocation for each item: the numbers are the places of things that
-you keep in a list of your own. Every function takes constant time, but `new`.
+you keep in a list of your own. Every function takes constant time, but `new`, and `grow` when it must get more
+memory. For a list that keeps the items too, see `linked_list`.
 
 ```
 let mut turns = LinkedOrder::new(4).unwrap();      // for the numbers 0 to 3
@@ -886,6 +1043,7 @@ turns.move_to_front(0);                            // true: 0 3 2
 turns.remove(3);                                   // true: 0 2
 turns.back();                                      // Some(2)
 turns.after(0);                                    // Some(2)
+turns.insert_before(2, 1);                         // true: 0 1 2
 ```
 
 pub struct LinkedOrder
@@ -924,11 +1082,38 @@ LinkedOrder: pub fn after(&self, i: usize) -> Option<usize>
 The number right after `i`. It is `None` if `i` is the last, or isn't in the order.
     ensures { result ≡ after_of i self.now.items }
 
+LinkedOrder: pub fn before(&self, i: usize) -> Option<usize>
+The number right before `i`. It is `None` if `i` is the first, or isn't in the order.
+    ensures { result ≡ before_of i self.now.items }
+
 LinkedOrder: pub fn push_front(&mut self, i: usize) -> bool
 Puts `i` before all the others. It is false, and nothing changes, if `i` is in the order already or isn't below the size.
     ensures fits { result ≡ (ltb i self.old.size && not (holds i self.old.items)) }
     ensures items { self.new.items ≡ cond result (i ∷ self.old.items) self.old.items }
     ensures size { self.new.size ≡ self.old.size }
+
+LinkedOrder: pub fn push_back(&mut self, i: usize) -> bool
+Puts `i` after all the others. It is false, and nothing changes, if `i` is in the order already or isn't below the size.
+    ensures fits { result ≡ (ltb i self.old.size && not (holds i self.old.items)) }
+    ensures items { self.new.items ≡ cond result (self.old.items ++ [ i ]) self.old.items }
+    ensures size { self.new.size ≡ self.old.size }
+
+LinkedOrder: pub fn insert_after(&mut self, at: usize, i: usize) -> bool
+Puts `i` right after `at`. It is false, and nothing changes, if `at` isn't in the order, or `i` is in it already or isn't below the size.
+    ensures fits { result ≡ (holds at self.old.items && (ltb i self.old.size && not (holds i self.old.items))) }
+    ensures items { self.new.items ≡ cond result (put_after at i self.old.items) self.old.items }
+    ensures size { self.new.size ≡ self.old.size }
+
+LinkedOrder: pub fn insert_before(&mut self, at: usize, i: usize) -> bool
+Puts `i` right before `at`. It is false, and nothing changes, if `at` isn't in the order, or `i` is in it already or isn't below the size.
+    ensures fits { result ≡ (holds at self.old.items && (ltb i self.old.size && not (holds i self.old.items))) }
+    ensures items { self.new.items ≡ cond result (put_before at i self.old.items) self.old.items }
+    ensures size { self.new.size ≡ self.old.size }
+
+LinkedOrder: pub fn grow(&mut self)
+Makes room for one more number, the one that was the size.
+    ensures items { self.new.items ≡ self.old.items }
+    ensures size { self.new.size ≡ self.old.size + 1 }
 
 LinkedOrder: pub fn remove(&mut self, i: usize) -> bool
 Takes `i` out. It is true if it was in the order.
@@ -942,6 +1127,12 @@ LinkedOrder: pub fn move_to_front(&mut self, i: usize) -> bool
 Moves `i` before all the others. It is false, and nothing changes, if it isn't in the order.
     ensures there { result ≡ holds i self.old.items }
     ensures items { self.new.items ≡ cond result (i ∷ without i self.old.items) self.old.items }
+    ensures size { self.new.size ≡ self.old.size }
+
+LinkedOrder: pub fn move_to_back(&mut self, i: usize) -> bool
+Moves `i` after all the others. It is false, and nothing changes, if it isn't in the order.
+    ensures there { result ≡ holds i self.old.items }
+    ensures items { self.new.items ≡ cond result (without i self.old.items ++ [ i ]) self.old.items }
     ensures size { self.new.size ≡ self.old.size }
 
 ## rattle_ds::gap_buffer
@@ -3866,7 +4057,7 @@ Each caller may have `burst` at once, and then one more each `interval`, as in `
     ensures { result ≡ record { burst = burst; interval = interval; capacity = capacity; time = 0; busy = [] } }
 
 CallerLimits: pub fn allow(&mut self, key: K, now: u64, count: u64) -> bool where K: Copy + Drop,
-Whether this caller may have `count` more at the time `now`, and if so, takes them.  `allowed` and `refused` say that the answer is that of the caller's own `TokenBucket`, asked at the latest time that was given, with two exceptions, where it is false although the bucket would allow it: the caller has a full allowance and `capacity` others have less than that; or its allowance would be full again only at 2^64 or later. `this` and `others` say what is left: the caller's bucket loses what was allowed, and for no other one the time changes when it is full, unless that is over. So a caller is forgotten only when it has a full allowance, and `late` says that then it always is.
+Whether this caller may have `count` more at the time `now`, and if so, takes them.  `allowed` and `refused` say that the answer is that of the caller's own `TokenBucket`, asked at the latest time that was given, with two exceptions, where it is false although the bucket would allow it: the caller has a full allowance and `capacity` others have less than that; or its allowance would be full again only at 2^64 or later. `this` and `others` say what is left: the caller's bucket loses what was allowed, and for no other one the time changes when it is full, unless that is over. So a caller is forgotten only when it has a full allowance, and `late` says that then it always is. `sorted` says that each caller is remembered once.
     ensures allowed { result ≡ true → allows (bucket_of (K-Ord.cmp key) self.old) now count ≡ true }
     ensures refused {
         result ≡ false
@@ -3883,6 +4074,7 @@ Whether this caller may have `count` more at the time `now`, and if so, takes th
         → full_at (K-Ord.cmp other) self.new ≡ max (max self.old.time now) (full_at (K-Ord.cmp other) self.old)
     }
     ensures late { Late K-Ord.cmp self.new.time self.new.busy }
+    ensures sorted { Ascends K-Ord.cmp self.new.busy }
     ensures fits { length self.new.busy ≤ self.old.capacity }
     ensures time { self.new.time ≡ max self.old.time now }
     ensures rate {
@@ -4080,10 +4272,15 @@ Whether there is a server with the hash of this name.
     ensures { result ≡ holds (digest name.now) self.now.ids }
 
 NamedServers: pub fn add(&mut self, name: &[u8]) -> bool
-Adds a server. It is false, and nothing changes, if there is one with the hash of this name. `moves` says that each key stays where it was, or moves to the new server.
+Adds a server. It is false, and nothing changes, if there is one with the hash of this name. `moves` says that each key stays where it was, or moves to the new server, and `names` that the name is kept and no other one changes.
     ensures new { result ≡ not (holds (digest name.now) self.old.ids) }
     ensures refused { result ≡ false → self.new ≡ self.old }
     ensures ids { result ≡ true → self.new.ids ≡ self.old.ids ++ [ digest name.now ] }
+    ensures names {
+        result ≡ true
+        → (id : ℕ) → lookup (nat_cmp id) self.new.names
+        ≡ cond (eqb id (digest name.now)) (Some name.now) (lookup (nat_cmp id) self.old.names)
+    }
     ensures moves {
         (key : List ℕ) → (home self.new key ≡ home self.old key) ⊎ (home self.new key ≡ Some name.now)
     }
@@ -4092,6 +4289,12 @@ NamedServers: pub fn remove(&mut self, name: &[u8]) -> bool
 Takes a server out. It is false, and nothing changes, if there is none with the hash of this name. `moves` says that a key stays where it was, unless it was on this server.
     ensures there { result ≡ holds (digest name.now) self.old.ids }
     ensures ids { self.new.ids ≡ without (digest name.now) self.old.ids }
+    ensures gone { holds (digest name.now) self.new.ids ≡ false }
+    ensures names {
+        result ≡ true
+        → (id : ℕ) → lookup (nat_cmp id) self.new.names
+        ≡ cond (eqb id (digest name.now)) None (lookup (nat_cmp id) self.old.names)
+    }
     ensures refused { result ≡ false → self.new ≡ self.old }
     ensures moves {
         (key : List ℕ) → chosen (digest key) self.old.ids ≢ Some (digest name.now) → home self.new key ≡ home self.old key

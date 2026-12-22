@@ -1,0 +1,133 @@
+-- Items in order, each with a handle: the number of its slot, and how many items that slot had before.
+from Prim.Native.Nat use suc, zero
+from Rattle.rattle_ds.specs.LinkedOrder use Distinct, holds
+from Rattle.std.specs.Collections.BTree use put
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌
+from RattleOwnership.References use MutValue
+from native.List use get_elem?
+
+abbrev pub Name : Type 0
+Name = ℕ × ℕ
+
+abbrev pub same : Name → Name → Bool
+same a b = eqb a.0 b.0 && eqb a.1 b.1
+
+mod _ {A : Type 0} where
+  -- The item with this handle.
+  abbrev pub find : Name → List (Name × A) → Option A
+  find _ [] = None
+  find h (e ∷ rest) = cond (same h e.0) (Some e.1) (find h rest)
+
+  -- All the others.
+  abbrev pub cut : Name → List (Name × A) → List (Name × A)
+  cut _ [] = []
+  cut h (e ∷ rest) = cond (same h e.0) rest (e ∷ cut h rest)
+
+  abbrev pub name_of : Option (Name × A) → Option Name
+  name_of None = None
+  name_of (Some e) = Some e.0
+
+  abbrev pub item_of : Option (Name × A) → Option A
+  item_of None = None
+  item_of (Some e) = Some e.1
+
+  -- The handle right after this one.
+  abbrev pub after : Name → List (Name × A) → Option Name
+  after _ [] = None
+  after h (e ∷ rest) = cond (same h e.0) (name_of (get_elem? rest 0)) (after h rest)
+
+  -- The handle right before this one, where `first` is before the first one.
+  abbrev pub prior : (first : Option Name) → Name → List (Name × A) → Option Name
+  prior _ _ [] = None
+  prior first h (e ∷ rest) = cond (same h e.0) first (prior (Some e.0) h rest)
+
+  abbrev pub before : Name → List (Name × A) → Option Name
+  before = prior None
+
+  abbrev pub put_after : Name → Name × A → List (Name × A) → List (Name × A)
+  put_after _ _ [] = []
+  put_after h new (e ∷ rest) = cond (same h e.0) (e ∷ (new ∷ rest)) (e ∷ put_after h new rest)
+
+  abbrev pub put_before : Name → Name × A → List (Name × A) → List (Name × A)
+  put_before _ _ [] = []
+  put_before h new (e ∷ rest) = cond (same h e.0) (new ∷ (e ∷ rest)) (e ∷ put_before h new rest)
+
+  -- With another item under this handle.
+  abbrev pub written : Name → A → List (Name × A) → List (Name × A)
+  written _ _ [] = []
+  written h item (e ∷ rest) = cond (same h e.0) ((e.0, item) ∷ rest) (e ∷ written h item rest)
+
+  abbrev pub at_front : Name → Option A → List (Name × A) → List (Name × A)
+  at_front h None l = l
+  at_front h (Some item) l = (h, item) ∷ cut h l
+
+  -- With the item of this handle before all the others.
+  abbrev pub moved_front : Name → List (Name × A) → List (Name × A)
+  moved_front h l = at_front h (find h l) l
+
+  abbrev pub at_back : Name → Option A → List (Name × A) → List (Name × A)
+  at_back h None l = l
+  at_back h (Some item) l = cut h l ++ [ (h, item) ]
+
+  abbrev pub moved_back : Name → List (Name × A) → List (Name × A)
+  moved_back h l = at_back h (find h l) l
+
+  -- What a look at an item to change it gives: only that item may change.
+  abbrev pub Lends : (old new : List (Name × A)) → Name → Option (MutValue A) → Type 0
+  Lends old new h None = (find h old ≡ None) × (new ≡ old)
+  Lends old new h (Some value) = (find h old ≡ Some value.old) × (new ≡ written h value.new old)
+
+pub record Listed (A : Type 0) : Type 0 where
+  pub items : List (Name × A)
+  -- Whether this handle was ever given out.
+  pub given : Name → Bool
+
+-- ---- The slots
+
+mod _ {A : Type 0} where
+  abbrev pub item_in : ℕ → Option (ℕ × Option A) → Option (Name × A)
+  item_in s None = None
+  item_in s (Some (turn, None)) = None
+  item_in s (Some (turn, Some item)) = Some ((s, turn), item)
+
+  -- What a slot has, with its handle.
+  abbrev pub entry : List (ℕ × Option A) → ℕ → Option (Name × A)
+  entry nodes s = item_in s (get_elem? nodes s)
+
+  abbrev pub gathered : (ℕ → Option (Name × A)) → List ℕ → List (Name × A)
+  gathered f [] = []
+  gathered f (s ∷ rest) = put (f s) (gathered f rest)
+
+  abbrev pub reached : ℕ → Option (ℕ × Option A) → Bool
+  reached turn None = false
+  reached turn (Some node) = leb turn node.0
+
+  abbrev pub given_in : List (ℕ × Option A) → Name → Bool
+  given_in nodes h = reached h.1 (get_elem? nodes h.0)
+
+  abbrev pub item_if : ℕ → Option (ℕ × Option A) → Option A
+  item_if turn None = None
+  item_if turn (Some node) = cond (eqb node.0 turn) node.1 None
+
+  -- The item that a handle leads to.
+  abbrev pub looked : List (ℕ × Option A) → Name → Option A
+  looked nodes h = item_if h.1 (get_elem? nodes h.0)
+
+  -- Just the slots in the order have an item, and the spare ones have none and can still give handles.
+  pub record Kept (nodes : List (ℕ × Option A)) (spare : List ℕ) (size : ℕ) (order : List ℕ) : Type 0 where
+    pub count : length nodes ≡ size
+    pub live : (s : ℕ) → holds s order ≡ true → (turn : ℕ) × (item : A) × (get_elem? nodes s ≡ Some (turn, Some item))
+    pub empty : (s : ℕ) (node : ℕ × Option A) → holds s order ≡ false → get_elem? nodes s ≡ Some node → node.1 ≡ None
+    pub ready : (s : ℕ) → holds s spare ≡ true → (turn : ℕ) × (get_elem? nodes s ≡ Some (turn, None)) × (turn + 1 < 2 ^ 64)
+    pub once : Distinct spare
+    pub distinct : Distinct order
+
+  -- That a slot got an item and is not in the order yet.
+  pub record Settled (nodes nodes' : List (ℕ × Option A)) (spare' : List ℕ) (order : List ℕ) (size' : ℕ) (h : Name) (item : A) : Type 0 where
+    pub fresh : given_in nodes h ≡ false
+    pub given : (k : Name) → given_in nodes' k ≡ (same k h || given_in nodes k)
+    pub here : entry nodes' h.0 ≡ Some (h, item)
+    pub others : (s : ℕ) → holds s order ≡ true → entry nodes' s ≡ entry nodes s
+    pub inside : h.0 < size'
+    pub out : holds h.0 order ≡ false
+    pub kept : (order' : List ℕ) → ((s : ℕ) → holds s order' ≡ (eqb s h.0 || holds s order)) → Distinct order' → Kept nodes' spare' size' order'

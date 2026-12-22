@@ -31,7 +31,7 @@ use crate::flat_map::FlatMap;
 use crate::hashing::{hash_bytes, hash_number};
 
 ghost { from Rattle.rattle_ds.specs.ConsistentHash use Holding, IsBest, Named, Tells, chosen, digest, home, score };
-ghost { from Rattle.std.specs.Collections.BTree use Alters, Ascends, has, seen };
+ghost { from Rattle.std.specs.Collections.BTree use Alters, Ascends, has, lookup, seen };
 ghost { from Rattle.core.specs.Traits.Cmp use nat_cmp };
 ghost { from Rattle.rattle_ds.specs.LinkedOrder use Distinct, holds, without };
 
@@ -177,11 +177,17 @@ impl NamedServers {
     }
 
     /// Adds a server. It is false, and nothing changes, if there is one with the hash of this name. `moves` says that
-    /// each key stays where it was, or moves to the new server.
+    /// each key stays where it was, or moves to the new server, and `names` that the name is kept and no other one
+    /// changes.
     pub fn add(&mut self, name: &[u8]) -> bool
         ensures new { result ≡ not (holds (digest name.now) self.old.ids) }
         ensures refused { result ≡ false → self.new ≡ self.old }
         ensures ids { result ≡ true → self.new.ids ≡ self.old.ids ++ [ digest name.now ] }
+        ensures names {
+            result ≡ true
+            → (id : ℕ) → lookup (nat_cmp id) self.new.names
+                ≡ cond (eqb id (digest name.now)) (Some name.now) (lookup (nat_cmp id) self.old.names)
+        }
         ensures moves {
             (key : List ℕ) → (home self.new key ≡ home self.old key) ⊎ (home self.new key ≡ Some name.now)
         }
@@ -199,6 +205,12 @@ impl NamedServers {
     pub fn remove(&mut self, name: &[u8]) -> bool
         ensures there { result ≡ holds (digest name.now) self.old.ids }
         ensures ids { self.new.ids ≡ without (digest name.now) self.old.ids }
+        ensures gone { holds (digest name.now) self.new.ids ≡ false }
+        ensures names {
+            result ≡ true
+            → (id : ℕ) → lookup (nat_cmp id) self.new.names
+                ≡ cond (eqb id (digest name.now)) None (lookup (nat_cmp id) self.old.names)
+        }
         ensures refused { result ≡ false → self.new ≡ self.old }
         ensures moves {
             (key : List ℕ) → chosen (digest key) self.old.ids ≢ Some (digest name.now) → home self.new key ≡ home self.old key

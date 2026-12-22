@@ -64,6 +64,7 @@ mod kmp;
 mod knapsack;
 mod lazy_segment_tree;
 mod lcs;
+mod linked_list;
 mod linked_order;
 mod lru_cache;
 mod lz77;
@@ -192,6 +193,7 @@ fn main() {
     support::run("knapsack", &only, knapsack::test);
     support::run("lazy_segment_tree", &only, lazy_segment_tree::test);
     support::run("lcs", &only, lcs::test);
+    support::run("linked_list", &only, linked_list::test);
     support::run("linked_order", &only, linked_order::test);
     support::run("lru_cache", &only, lru_cache::test);
     support::run("lz77", &only, lz77::test);

@@ -1,8 +1,8 @@
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_set, at_set_other, at_set_same
-from Rattle.rattle_ds.specs.LinkedOrder use AllBelow, Chain, Distinct, Hop, Ring, Within, after_of, holds, walked, without
-from RattleGenerated.Prelude use Bool, List, None, Some, [], cond, eqb, false, inl, inr, length, not, refl, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
-from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-set, set
+from Rattle.rattle_ds.specs.LinkedOrder use AllBelow, Chain, Distinct, Hop, Ring, Within, after_of, before_of, holds, linked_after, prior_of, put_after, put_before, walked, without
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, not, refl, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-set, set
 from std.Path use ap, subst, sym, ◌∙◌
 
 pub by_bool : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
@@ -29,7 +29,7 @@ out_of x y rest ne no_ = let e = not_it x y ne in grind_qf only (e, no_)
 pub in_rest : (x y : ℕ) (rest : List ℕ) → holds x (y ∷ rest) ≡ true → x ≢ y → holds x rest ≡ true
 in_rest x y rest some ne = let e = not_it x y ne in grind_qf only (e, some)
 
-in_later : (x y : ℕ) (rest : List ℕ) → holds x rest ≡ true → holds x (y ∷ rest) ≡ true
+pub in_later : (x y : ℕ) (rest : List ℕ) → holds x rest ≡ true → holds x (y ∷ rest) ≡ true
 in_later x y rest some = elim (by_bool (eqb x y)) [ inl e ↦ grind_qf only (e, some) | inr e ↦ grind_qf only (e, some) ]
 
 -- Two numbers differ if one is in a list and the other isn't.
@@ -250,47 +250,294 @@ unlinked {next} {prev} {size} {list} ring x s p lt some at_s at_p =
         ];
     }
 
-pub linked : {next prev : List ℕ} {size : ℕ} {list : List ℕ} → Ring next prev size list → (x f : ℕ) → x < size → holds x list ≡ false
-    → x < length next → x < length prev → get_elem? next size ≡ Some f
-    → Ring (set (set next size x) x f) (set (set prev x size) f x) size (x ∷ list)
-linked {next} {prev} {size} {list} ring x f lt out in_next in_prev at_f =
-    let end_out = out_above size size list ring.below omega in
-    record {
-      chain = by_list list ring.chain ring.distinct out end_out;
-      below = (lt, ring.below);
-      distinct = (out, ring.distinct);
-      absent = λ i lt_i no_. let ne = apart_first i x list no_ in
-        at_set_other (set next size x) x i f ne ∙ at_set_other next size i x (λ e. let e = e in absurd omega) ∙ ring.absent i lt_i (apart_rest i x list no_);
-    }
+-- ---- One more number
+
+pub holds_put : (at x z : ℕ) (list : List ℕ) → holds at list ≡ true → holds z (put_after at x list) ≡ (eqb z x || holds z list)
+holds_put at x z [] never = absurd (grind_qf only (never))
+holds_put at x z (y ∷ rest) some = elim (by_bool (eqb at y)) [
+      inl here ↦ ap (λ b. holds z (cond b (y ∷ (x ∷ rest)) (y ∷ put_after at x rest))) here ∙ swap (eqb z y) (eqb z x) (holds z rest)
+    | inr there ↦ (let more = holds_put at x z rest (let a = some in grind_qf only (a, there)) in
+        ap (λ b. holds z (cond b (y ∷ (x ∷ rest)) (y ∷ put_after at x rest))) there ∙ ap (λ b. eqb z y || b) more ∙ swap (eqb z y) (eqb z x) (holds z rest)) ]
   where
-    apart_end : size ≢ x
-    apart_end e = absurd omega
-    first_hop : x ≢ f → Hop (set (set next size x) x f) (set (set prev x size) f x) size x
-    first_hop ne = record {
-        to = at_set_other (set next size x) x size f apart_end ∙ at_set_same next size x (at_bound next size at_f);
-        back = at_set_other (set prev x size) f x x ne ∙ at_set_same prev x size in_prev;
-      }
-    second_hop : (z : ℕ) → z ≡ f → z < length prev → Hop (set (set next size x) x f) (set (set prev x size) f x) x z
-    second_hop z is room = record {
-        to = at_set_same (set next size x) x f (let e = length-set next size x in omega) ∙ ap Some (sym is);
-        back = ap (get_elem? (set (set prev x size) f x)) is ∙ at_set_same (set prev x size) f x (let e = length-set prev x size in let is = is in omega);
-      }
-    by_list : (list : List ℕ) → Chain next prev size list size → Distinct list → holds x list ≡ false → holds size list ≡ false
-        → Chain (set (set next size x) x f) (set (set prev x size) f x) size (x ∷ list) size
-    by_list [] chain _ _ _ =
-        let is : size ≡ f = (let to = chain.to in grind_qf only (to, at_f)) in
-        (first_hop (λ e. apart_end (is ∙ sym e)), second_hop size is (at_bound prev size chain.back))
-    by_list (z ∷ rest) chain distinct out end_out =
-        let is : z ≡ f = (let to = chain.0.to in grind_qf only (to, at_f)) in
-        let x_z = apart_first x z rest out in let x_out = apart_rest x z rest out in
-        let end_z = apart_first size z rest end_out in let end_rest = apart_rest size z rest end_out in
-        let f_out : holds f rest ≡ false = ap (λ f. holds f rest) (sym is) ∙ distinct.0 in
-        (first_hop (λ e. x_z (e ∙ sym is)), (second_hop z is (at_bound prev z chain.0.back),
-         frame_prev f x z size rest
-           (frame_prev x size z size rest
-             (frame_next x f z size rest (frame_next size x z size rest chain.1 (λ e. end_z (sym e)) end_rest) (λ e. x_z (sym e)) x_out)
-             apart_end x_out)
-           (λ e. end_z (e ∙ sym is)) f_out))
+    swap : (a b c : Bool) → (a || (b || c)) ≡ (b || (a || c))
+    swap true true c = refl
+    swap true false c = refl
+    swap false true c = refl
+    swap false false c = refl
+
+pub length_put : (at x : ℕ) (list : List ℕ) → holds at list ≡ true → length (put_after at x list) ≡ length list + 1
+length_put at x [] never = absurd (grind_qf only (never))
+length_put at x (y ∷ rest) some = elim (by_bool (eqb at y)) [
+      inl here ↦ ap (λ b. length (cond b (y ∷ (x ∷ rest)) (y ∷ put_after at x rest))) here ∙ (let e : length (y ∷ (x ∷ rest)) ≡ length (y ∷ rest) + 1 = omega in e)
+    | inr there ↦ (let more = length_put at x rest (let a = some in grind_qf only (a, there)) in
+        ap (λ b. length (cond b (y ∷ (x ∷ rest)) (y ∷ put_after at x rest))) there ∙ (let e : length (y ∷ put_after at x rest) ≡ length (y ∷ rest) + 1 = omega only (more) in e)) ]
+
+below_put : (size at x : ℕ) (list : List ℕ) → x < size → AllBelow size list → AllBelow size (put_after at x list)
+below_put size at x [] _ _ = tt
+below_put size at x (y ∷ rest) lt all = go (eqb at y) (below_put size at x rest lt all.1)
+  where
+    go : (b : Bool) → AllBelow size (put_after at x rest) → AllBelow size (cond b (y ∷ (x ∷ rest)) (y ∷ put_after at x rest))
+    go true _ = (all.0, (lt, all.1))
+    go false more = (all.0, more)
+
+pub distinct_put : (at x : ℕ) (list : List ℕ) → holds x list ≡ false → Distinct list → holds at list ≡ true → Distinct (put_after at x list)
+distinct_put at x [] _ _ _ = tt
+distinct_put at x (y ∷ rest) out distinct some = let x_y = apart_first x y rest out in let x_rest = apart_rest x y rest out in elim (by_bool (eqb at y)) [
+      inl here ↦ subst (λ b. Distinct (cond b (y ∷ (x ∷ rest)) (y ∷ put_after at x rest))) (sym here)
+        (out_of y x rest (λ e. x_y (sym e)) distinct.0, (x_rest, distinct.1))
+    | inr there ↦ (let later : holds at rest ≡ true = (let a = some in grind_qf only (a, there)) in
+        subst (λ b. Distinct (cond b (y ∷ (x ∷ rest)) (y ∷ put_after at x rest))) (sym there)
+          (holds_put at x y rest later ∙ (let e = not_it y x (λ e. x_y (sym e)) in let d = distinct.0 in grind_qf only (e, d)), distinct_put at x rest x_rest distinct.1 later)) ]
+
+mod _ {next prev : List ℕ} (x : ℕ) (in_next : x < length next) (in_prev : x < length prev) where
+  -- The links after `x` went in after `at`, which `f` was after.
+  put_first : (a b f : ℕ) (list : List ℕ) → Chain next prev a list b → Distinct list → holds a list ≡ false → holds b list ≡ false → holds x list ≡ false
+      → a ≢ x → b ≢ x → get_elem? next a ≡ Some f → Chain (set (set next a x) x f) (set (set prev x a) f x) a (x ∷ list) b
+  put_first a b f [] chain _ _ _ _ a_x b_x at_f =
+      let is : b ≡ f = (let to = chain.to in grind_qf only (to, at_f)) in
+      (first_hop (λ e. b_x (is ∙ sym e)), second_hop b is (at_bound prev b chain.back))
+    where
+      first_hop : x ≢ f → Hop (set (set next a x) x f) (set (set prev x a) f x) a x
+      first_hop ne = record {
+          to = at_set_other (set next a x) x a f a_x ∙ at_set_same next a x (at_bound next a at_f);
+          back = at_set_other (set prev x a) f x x ne ∙ at_set_same prev x a in_prev; }
+      second_hop : (z : ℕ) → z ≡ f → z < length prev → Hop (set (set next a x) x f) (set (set prev x a) f x) x z
+      second_hop z is room = record {
+          to = at_set_same (set next a x) x f (let e = length-set next a x in omega) ∙ ap Some (sym is);
+          back = ap (get_elem? (set (set prev x a) f x)) is ∙ at_set_same (set prev x a) f x (let e = length-set prev x a in let is = is in omega); }
+  put_first a b f (z ∷ rest) chain distinct no_a no_b out a_x b_x at_f =
+      let is : z ≡ f = (let to = chain.0.to in grind_qf only (to, at_f)) in
+      let x_z = apart_first x z rest out in let x_out = apart_rest x z rest out in
+      let a_z = apart_first a z rest no_a in let a_rest = apart_rest a z rest no_a in let b_z = apart_first b z rest no_b in
+      let f_out : holds f rest ≡ false = ap (λ f. holds f rest) (sym is) ∙ distinct.0 in
+      (first_hop (λ e. x_z (e ∙ sym is)), (second_hop z is (at_bound prev z chain.0.back),
+       frame_prev f x z b rest
+         (frame_prev x a z b rest
+           (frame_next x f z b rest (frame_next a x z b rest chain.1 (λ e. a_z (sym e)) a_rest) (λ e. x_z (sym e)) x_out)
+           b_x x_out)
+         (λ e. b_z (e ∙ sym is)) f_out))
+    where
+      first_hop : x ≢ f → Hop (set (set next a x) x f) (set (set prev x a) f x) a x
+      first_hop ne = record {
+          to = at_set_other (set next a x) x a f a_x ∙ at_set_same next a x (at_bound next a at_f);
+          back = at_set_other (set prev x a) f x x ne ∙ at_set_same prev x a in_prev; }
+      second_hop : (z : ℕ) → z ≡ f → z < length prev → Hop (set (set next a x) x f) (set (set prev x a) f x) x z
+      second_hop z is room = record {
+          to = at_set_same (set next a x) x f (let e = length-set next a x in omega) ∙ ap Some (sym is);
+          back = ap (get_elem? (set (set prev x a) f x)) is ∙ at_set_same (set prev x a) f x (let e = length-set prev x a in let is = is in omega); }
+
+  put_later : (a b at f : ℕ) (list : List ℕ) → Chain next prev a list b → Distinct list → holds a list ≡ false → holds b list ≡ false → holds x list ≡ false
+      → a ≢ x → b ≢ x → holds at list ≡ true → get_elem? next at ≡ Some f → Chain (set (set next at x) x f) (set (set prev x at) f x) a (put_after at x list) b
+  put_later a b at f [] _ _ _ _ _ _ _ never _ = absurd (grind_qf only (never))
+  put_later a b at f (y ∷ rest) chain distinct no_a no_b out a_x b_x some at_f =
+      let y_x : y ≢ x = λ e. apart_first x y rest out (sym e) in let x_out = apart_rest x y rest out in let b_rest = apart_rest b y rest no_b in
+      let a_at : a ≢ at = λ e. differs (y ∷ rest) some no_a (sym e) in
+      let y_f : y ≢ f = elim (after_link a b (y ∷ rest) chain distinct at some) [
+            inl it ↦ elim (by_bool (eqb at y)) [
+                inl here ↦ (let same = is_it at y here in λ e. it.4 ((let t = it.2 in let e : it.0 ≡ f = grind_qf only (t, at_f) in e) ∙ sym e ∙ sym same))
+              | inr there ↦ (let later : holds at rest ≡ true = (let s = some in grind_qf only (s, there)) in elim (after_in y b rest chain.1 distinct.1 at f later at_f) [
+                    inl end ↦ λ e. apart_first b y rest no_b (sym (e ∙ end))
+                  | inr in_ ↦ λ e. differs rest in_ distinct.0 (sym e) ]) ]
+          | inr it ↦ (let t = it.1 in let e : b ≡ f = grind_qf only (t, at_f) in λ same. apart_first b y rest no_b (e ∙ sym same)) ] in
+      let hop : Hop (set (set next at x) x f) (set (set prev x at) f x) a y = record {
+            to = at_set_other (set next at x) x a f a_x ∙ at_set_other next at a x a_at ∙ chain.0.to;
+            back = at_set_other (set prev x at) f y x y_f ∙ at_set_other prev x y at y_x ∙ chain.0.back } in
+      elim (by_bool (eqb at y)) [
+          inl here ↦ (let same = is_it at y here in
+            subst (λ c. Chain (set (set next at x) x f) (set (set prev x at) f x) a (cond c (y ∷ (x ∷ rest)) (y ∷ put_after at x rest)) b) (sym here)
+              (hop, subst (λ at. Chain (set (set next at x) x f) (set (set prev x at) f x) y (x ∷ rest) b) (sym same)
+                (put_first y b f rest chain.1 distinct.1 distinct.0 b_rest x_out y_x b_x (ap (get_elem? next) (sym same) ∙ at_f))))
+        | inr there ↦ subst (λ c. Chain (set (set next at x) x f) (set (set prev x at) f x) a (cond c (y ∷ (x ∷ rest)) (y ∷ put_after at x rest)) b) (sym there)
+            (hop, put_later y b at f rest chain.1 distinct.1 distinct.0 b_rest x_out y_x b_x (let s = some in grind_qf only (s, there)) at_f) ]
+
+-- `at` is an item, or the end mark, with which the first one is meant.
+pub linked : {next prev : List ℕ} {size : ℕ} {list : List ℕ} → Ring next prev size list → (at x f : ℕ) → x < size → holds x list ≡ false
+    → x < length next → x < length prev → (at ≡ size) ⊎ (holds at list ≡ true) → get_elem? next at ≡ Some f
+    → Ring (set (set next at x) x f) (set (set prev x at) f x) size (linked_after size at x list)
+linked {next} {prev} {size} {list} ring at x f lt out in_next in_prev where_ at_f =
+    let end_out = out_above size size list ring.below omega in
+    let size_x : size ≢ x = λ e. absurd (omega only (e, lt)) in
+    let others : (i : ℕ) → i ≢ x → i ≢ at → get_elem? (set (set next at x) x f) i ≡ get_elem? next i = λ i i_x i_at. at_set_other (set next at x) x i f i_x ∙ at_set_other next at i x i_at in
+    elim where_ [
+        inl is ↦ subst (λ l. Ring (set (set next at x) x f) (set (set prev x at) f x) size l) (sym (ap (λ b. cond b (x ∷ list) (put_after at x list)) (let e : eqb at size ≡ true = grind only (is) in e)))
+          (record {
+            chain = subst (λ at. Chain (set (set next at x) x f) (set (set prev x at) f x) size (x ∷ list) size) (sym is)
+              (put_first x in_next in_prev size size f list ring.chain ring.distinct end_out end_out out size_x size_x (ap (get_elem? next) (sym is) ∙ at_f));
+            below = (lt, ring.below);
+            distinct = (out, ring.distinct);
+            absent = λ i lt_i no_. others i (apart_first i x list no_) (λ e. absurd (omega only (e, is, lt_i))) ∙ ring.absent i lt_i (apart_rest i x list no_); })
+      | inr some ↦ subst (λ l. Ring (set (set next at x) x f) (set (set prev x at) f x) size l)
+          (sym (ap (λ b. cond b (x ∷ list) (put_after at x list)) (not_it at size (λ e. absurd (let a = in_below size at list ring.below some in omega only (a, e))))))
+          (record {
+            chain = put_later x in_next in_prev size size at f list ring.chain ring.distinct end_out end_out out size_x size_x some at_f;
+            below = below_put size at x list lt ring.below;
+            distinct = distinct_put at x list out ring.distinct some;
+            absent = λ i lt_i no_. let apart = sym (holds_put at x i list some) ∙ no_ in
+              let i_x : i ≢ x = λ e. (let t : eqb i x ≡ true = grind only (e) in absurd (grind_qf only (apart, t))) in
+              let i_out : holds i list ≡ false = (let t = not_it i x i_x in grind_qf only (apart, t)) in
+              others i i_x (λ e. differs list some i_out (sym e)) ∙ ring.absent i lt_i i_out; }) ]
+
+pub at_end : (size x : ℕ) (list : List ℕ) → linked_after size size x list ≡ x ∷ list
+at_end size x list = ap (λ b. cond b (x ∷ list) (put_after size x list)) (let e : eqb size size ≡ true = grind in e)
+
+pub at_item : (size at x : ℕ) (list : List ℕ) → at ≢ size → linked_after size at x list ≡ put_after at x list
+at_item size at x list ne = ap (λ b. cond b (x ∷ list) (put_after at x list)) (not_it at size ne)
+
+pub empty_by : (list : List ℕ) → None ≡ get_elem? list (length list - 1) → list ≡ []
+empty_by [] _ = refl
+empty_by (x ∷ []) none = absurd (grind_qf only (none))
+empty_by (x ∷ y ∷ rest) none = absurd (more x (y ∷ rest) (none ∙ ap (get_elem? (x ∷ y ∷ rest)) (let e : length (x ∷ y ∷ rest) - 1 ≡ length (y ∷ rest) = omega in e)))
+  where
+    more : (x : ℕ) (l : List ℕ) → None ≡ get_elem? (x ∷ l) (length l) → ⊥
+    more x [] none = grind_qf only (none)
+    more x (y ∷ l) none = more y l none
+
+-- ---- A new end mark
+
+mod _ {next prev : List ℕ} where
+  -- What is after the last of the items is the end.
+  end_cut : (a m b : ℕ) (list : List ℕ) → Chain next prev a (list ++ [ m ]) b → Chain next prev a list m × Hop next prev m b
+  end_cut a m b [] chain = (chain.0, chain.1)
+  end_cut a m b (y ∷ rest) chain = let more = end_cut y m b rest chain.1 in ((chain.0, more.0), more.1)
+
+pub found_at : (x : ℕ) (list : List ℕ) (i : ℕ) → get_elem? list i ≡ Some x → holds x list ≡ true
+found_at x [] i at = absurd (grind_qf only (at))
+found_at x (y ∷ rest) zero at = let is : y ≡ x = grind_qf only (at) in let e : eqb x y ≡ true = grind only (is) in grind_qf only (e)
+found_at x (y ∷ rest) (suc i) at = in_later x y rest (found_at x rest i at)
+
+-- After the last one is at the end.
+pub put_last : (at x : ℕ) (list : List ℕ) → Distinct list → get_elem? list (length list - 1) ≡ Some at → put_after at x list ≡ list ++ [ x ]
+put_last at x [] _ last = absurd (grind_qf only (last))
+put_last at x (y ∷ []) _ last = ap (λ b. cond b (y ∷ (x ∷ [])) (y ∷ [])) (let is : at ≡ y = grind_qf only (last) in let e : eqb at y ≡ true = grind only (is) in e)
+put_last at x (y ∷ z ∷ rest) distinct last =
+  let there : get_elem? (z ∷ rest) (length (z ∷ rest) - 1) ≡ Some at = ap (get_elem? (y ∷ z ∷ rest)) (let e : suc (length (z ∷ rest) - 1) ≡ length (y ∷ z ∷ rest) - 1 = omega in e) ∙ last in
+  let in_ = found_at at (z ∷ rest) (length (z ∷ rest) - 1) there in
+  ap (λ b. cond b (y ∷ (x ∷ (z ∷ rest))) (y ∷ put_after at x (z ∷ rest))) (not_it at y (λ e. differs (z ∷ rest) in_ distinct.0 e))
+    ∙ ap (λ l. y ∷ l) (put_last at x (z ∷ rest) distinct.1 there)
+
+pub stretched : {next prev : List ℕ} {size : ℕ} {list : List ℕ} → Ring next prev size list → (at x f : ℕ) → x ≡ size + 1 → x < length next → x < length prev
+    → get_elem? prev size ≡ Some at → get_elem? next at ≡ Some f → Ring (set (set next at x) x f) (set (set prev x at) f x) x (size ∷ list)
+stretched {next} {prev} {size} {list} ring at x f is in_next in_prev at_last at_f =
+    let end_out = out_above size size list ring.below omega in let x_out = out_above size x list ring.below (omega only (is)) in
+    let size_x : size ≢ x = λ e. absurd (omega only (e, is)) in
+    let chain : Chain (set (set next at x) x f) (set (set prev x at) f x) size (list ++ [ x ]) size = elim (last_link size size list ring.chain) [
+        inl none ↦ (let empty = nothing list none.0 in let same : at ≡ size = (let b = none.1 in grind_qf only (b, at_last)) in
+          subst (λ l. Chain (set (set next at x) x f) (set (set prev x at) f x) size (l ++ [ x ]) size) (sym empty)
+            (subst (λ at. Chain (set (set next at x) x f) (set (set prev x at) f x) size (x ∷ []) size) (sym same)
+              (put_first x in_next in_prev size size f [] (subst (λ l. Chain next prev size l size) empty ring.chain) tt refl refl refl size_x size_x (ap (get_elem? next) (sym same) ∙ at_f))))
+      | inr it ↦ (let same : it.0 ≡ at = (let b = it.2 in grind_qf only (b, at_last)) in let last = it.1 ∙ ap Some same in let some = ap (λ p. holds p list) (sym same) ∙ it.3 in
+          subst (λ l. Chain (set (set next at x) x f) (set (set prev x at) f x) size l size) (put_last at x list ring.distinct last)
+            (put_later x in_next in_prev size size at f list ring.chain ring.distinct end_out end_out x_out size_x size_x some at_f)) ] in
+    let parts = end_cut size x size list chain in
+    let at_out : (i : ℕ) → i ≢ size → holds i list ≡ false → i ≢ at = λ i i_s i_out. elim (last_link size size list ring.chain) [
+        inl none ↦ (λ e. i_s (e ∙ (let b = none.1 in let same : at ≡ size = grind_qf only (b, at_last) in same)))
+      | inr it ↦ (λ e. differs list it.3 i_out ((let b = it.2 in let same : it.0 ≡ at = grind_qf only (b, at_last) in same) ∙ sym e)) ] in
+    record {
+      chain = (parts.1, parts.0);
+      below = (omega only (is), raised x list (omega only (is)) ring.below);
+      distinct = (end_out, ring.distinct);
+      absent = λ i lt_i no_. let i_s = apart_first i size list no_ in let i_out = apart_rest i size list no_ in
+        at_set_other (set next at x) x i f (λ e. absurd (omega only (e, lt_i))) ∙ at_set_other next at i x (at_out i i_s i_out)
+          ∙ ring.absent i (omega only (lt_i, is, i_s)) i_out; }
+  where
+    nothing : (l : List ℕ) → length l ≡ 0 → l ≡ []
+    nothing [] _ = refl
+    nothing (y ∷ l) e = absurd (omega only (e))
+    raised : (x : ℕ) (l : List ℕ) → size ≤ x → AllBelow size l → AllBelow x l
+    raised x [] _ _ = tt
+    raised x (y ∷ l) le all = ((let a = all.0 in omega only (a, le)), raised x l le all.1)
+
+-- Places that nothing links to make no difference.
+pub ring_longer : {next prev : List ℕ} {size : ℕ} {list : List ℕ} (more more' : List ℕ) → size < length next → Ring next prev size list → Ring (next ++ more) (prev ++ more') size list
+ring_longer {next} {prev} {size} {list} more more' room ring = record {
+    chain = go size size list ring.chain;
+    below = ring.below; distinct = ring.distinct;
+    absent = λ i lt out. at_front next more i (omega only (lt, room)) ∙ ring.absent i lt out; }
+  where
+    hop : (a b : ℕ) → Hop next prev a b → Hop (next ++ more) (prev ++ more') a b
+    hop a b h = record { to = at_front next more a (at_bound next a h.to) ∙ h.to; back = at_front prev more' b (at_bound prev b h.back) ∙ h.back }
+    go : (a b : ℕ) (l : List ℕ) → Chain next prev a l b → Chain (next ++ more) (prev ++ more') a l b
+    go a b [] chain = hop a b chain
+    go a b (y ∷ l) chain = (hop a y chain.0, go y b l chain.1)
+
+pub within_longer : {next prev : List ℕ} (v w : ℕ) → v ≤ length next → w ≤ length next → Within next prev → Within (next ++ [ v ]) (prev ++ [ w ])
+within_longer {next} {prev} v w v_in w_in within =
+  let a = length-append next [ v ] in let b = length-append prev [ w ] in let same = within.same in
+  record {
+    same = omega only (a, b, same);
+    next_in = λ i link at. elim (last_or next v i link at) [ inl old ↦ (let o = within.next_in i link old in omega only (o, a)) | inr is ↦ omega only (is, v_in, a) ];
+    prev_in = λ i link at. elim (last_or prev w i link at) [ inl old ↦ (let o = within.prev_in i link old in omega only (o, a)) | inr is ↦ omega only (is, w_in, a) ]; }
+  where
+    last_or : (l : List ℕ) (v i link : ℕ) → get_elem? (l ++ [ v ]) i ≡ Some link → (get_elem? l i ≡ Some link) ⊎ (link ≡ v)
+    last_or [] v zero link at = inr (grind_qf only (at))
+    last_or [] v (suc i) link at = absurd (grind_qf only (at))
+    last_or (y ∷ l) v zero link at = inl at
+    last_or (y ∷ l) v (suc i) link at = last_or l v i link at
+
+-- ---- What is before
+
+pub prior_none : (first : Option ℕ) (x : ℕ) (list : List ℕ) → holds x list ≡ false → prior_of first x list ≡ None
+prior_none first x [] _ = refl
+prior_none first x (y ∷ rest) out = ap (λ b. cond b first (prior_of (Some y) x rest)) (not_it x y (apart_first x y rest out)) ∙ prior_none (Some y) x rest (apart_rest x y rest out)
+
+mod _ {next prev : List ℕ} where
+  prior_link : (a b : ℕ) (list : List ℕ) (first : Option ℕ) → Chain next prev a list b → Distinct list → (x p : ℕ) → holds x list ≡ true → get_elem? prev x ≡ Some p
+      → ((p ≡ a) × (prior_of first x list ≡ first)) ⊎ ((holds p list ≡ true) × (prior_of first x list ≡ Some p))
+  prior_link a b [] first _ _ x p never _ = absurd (grind_qf only (never))
+  prior_link a b (y ∷ rest) first chain distinct x p some at = elim (by_bool (eqb x y)) [
+      inl here ↦ inl ((let back = ap (get_elem? prev) (is_it x y here) ∙ chain.0.back in grind_qf only (back, at)), ap (λ b. cond b first (prior_of (Some y) x rest)) here)
+    | inr there ↦ (let step = ap (λ b. cond b first (prior_of (Some y) x rest)) there in
+        inr (elim (prior_link y b rest (Some y) chain.1 distinct.1 x p (let s = some in grind_qf only (s, there)) at) [
+            inl it ↦ (let is = it.0 in ((let e : eqb p y ≡ true = grind only (is) in grind_qf only (e)), step ∙ it.1 ∙ ap Some (sym is)))
+          | inr it ↦ (in_later p y rest it.0, step ∙ it.1) ])) ]
+
+pub read_before : {next prev : List ℕ} {size : ℕ} {list : List ℕ} → Ring next prev size list → (i v : ℕ) → holds i list ≡ true → get_elem? prev i ≡ Some v
+    → (v ≡ size → None ≡ before_of i list) × (v ≢ size → Some v ≡ before_of i list)
+read_before {size = size} {list = list} ring i v some at = elim (prior_link size size list None ring.chain ring.distinct i v some at) [
+      inl it ↦ ((λ _. sym it.1), λ ne. absurd (ne it.0))
+    | inr it ↦ ((λ is. absurd (let a = in_below size v list ring.below it.0 in omega only (a, is))), λ _. sym it.1) ]
+
+-- Before one is after the one before it.
+pub before_put : (at x p : ℕ) (list : List ℕ) (first : Option ℕ) → Distinct list → prior_of first at list ≡ Some p → first ≢ Some p
+    → (holds p list ≡ true) × (put_after p x list ≡ put_before at x list)
+before_put at x p [] first _ is _ = absurd (grind_qf only (is))
+before_put at x p (y ∷ rest) first distinct is ne = elim (by_bool (eqb at y)) [
+      inl here ↦ absurd (ne (sym (ap (λ b. cond b first (prior_of (Some y) at rest)) here) ∙ is))
+    | inr there ↦ (let more : prior_of (Some y) at rest ≡ Some p = sym (ap (λ b. cond b first (prior_of (Some y) at rest)) there) ∙ is in
+        elim (by_bool (eqb p y)) [
+            inl same ↦ (let e = is_it p y same in ((let s = same in grind_qf only (s)),
+              ap (λ b. cond b (y ∷ (x ∷ rest)) (y ∷ put_after p x rest)) same ∙ ap (λ l. y ∷ l) (sym (next_one rest (subst (λ p. prior_of (Some y) at rest ≡ Some p) e more) distinct.0))
+                ∙ sym (ap (λ b. cond b (x ∷ (y ∷ rest)) (y ∷ put_before at x rest)) there)))
+          | inr apart ↦ (let it = before_put at x p rest (Some y) distinct.1 more (other apart) in
+              (in_later p y rest it.0, ap (λ b. cond b (y ∷ (x ∷ rest)) (y ∷ put_after p x rest)) apart ∙ ap (λ l. y ∷ l) it.1
+                ∙ sym (ap (λ b. cond b (x ∷ (y ∷ rest)) (y ∷ put_before at x rest)) there))) ]) ]
+  where
+    other : eqb p y ≡ false → Some y ≢ Some p
+    other apart e = let is : p ≡ y = grind_qf only (e) in let t : eqb p y ≡ true = grind only (is) in absurd (grind_qf only (t, apart))
+    -- If `y` itself is before `at`, then `at` is the first of the rest.
+    next_one : (rest : List ℕ) → prior_of (Some y) at rest ≡ Some y → holds y rest ≡ false → put_before at x rest ≡ x ∷ rest
+    next_one [] is _ = absurd (grind_qf only (is))
+    next_one (z ∷ more) is out = elim (by_bool (eqb at z)) [
+        inl here ↦ ap (λ b. cond b (x ∷ (z ∷ more)) (z ∷ put_before at x more)) here
+      | inr there ↦ absurd (prior_in at (Some z) more (sym (ap (λ b. cond b (Some y) (prior_of (Some z) at more)) there) ∙ is) (λ e. apart_first y z more out (let s : y ≡ z = grind_qf only (e) in s)) (apart_rest y z more out)) ]
+      where
+        prior_in : (at : ℕ) (first : Option ℕ) (l : List ℕ) → prior_of first at l ≡ Some y → first ≢ Some y → holds y l ≡ false → ⊥
+        prior_in at first [] is _ _ = grind_qf only (is)
+        prior_in at first (w ∷ l) is ne out = elim (by_bool (eqb at w)) [
+            inl here ↦ ne (sym (ap (λ b. cond b first (prior_of (Some w) at l)) here) ∙ is)
+          | inr there ↦ prior_in at (Some w) l (sym (ap (λ b. cond b first (prior_of (Some w) at l)) there) ∙ is) (λ e. apart_first y w l out (let s : y ≡ w = grind_qf only (e) in s)) (apart_rest y w l out) ]
+
+pub first_put : (at x : ℕ) (list : List ℕ) → Distinct list → holds at list ≡ true → before_of at list ≡ None → put_before at x list ≡ x ∷ list
+first_put at x [] _ never _ = absurd (grind_qf only (never))
+first_put at x (y ∷ rest) distinct some none = elim (by_bool (eqb at y)) [
+      inl here ↦ ap (λ b. cond b (x ∷ (y ∷ rest)) (y ∷ put_before at x rest)) here
+    | inr there ↦ absurd (never y rest (let s = some in grind_qf only (s, there)) (sym (ap (λ b. cond b None (prior_of (Some y) at rest)) there) ∙ none)) ]
+  where
+    never : (y : ℕ) (l : List ℕ) → holds at l ≡ true → prior_of (Some y) at l ≡ None → ⊥
+    never y [] some _ = grind_qf only (some)
+    never y (z ∷ l) some none = elim (by_bool (eqb at z)) [
+        inl here ↦ (let e = sym (ap (λ b. cond b (Some y) (prior_of (Some z) at l)) here) ∙ none in grind_qf only (e))
+      | inr there ↦ never z l (let s = some in grind_qf only (s, there)) (sym (ap (λ b. cond b (Some y) (prior_of (Some z) at l)) there) ∙ none) ]
 
 -- ---- Links stay inside.
 pub set_next : {next prev : List ℕ} → Within next prev → (i v : ℕ) → v < length next → Within (set next i v) prev

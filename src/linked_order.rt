@@ -2,7 +2,8 @@
 //! constant time: what an `lru_cache` keeps its slots in, or the turns of the tasks of a scheduler.
 //!
 //! It is a doubly linked list with no allocation for each item: the numbers are the places of things that
-//! you keep in a list of your own. Every function takes constant time, but `new`.
+//! you keep in a list of your own. Every function takes constant time, but `new`, and `grow` when it must get more
+//! memory. For a list that keeps the items too, see `linked_list`.
 //!
 //! ```
 //! let mut turns = LinkedOrder::new(4).unwrap();      // for the numbers 0 to 3
@@ -13,12 +14,13 @@
 //! turns.remove(3);                                   // true: 0 2
 //! turns.back();                                      // Some(2)
 //! turns.after(0);                                    // Some(2)
+//! turns.insert_before(2, 1);                         // true: 0 1 2
 //! ```
 
 use core::marker::Model;
 use std::vec::Vec;
 
-ghost { from Rattle.rattle_ds.specs.LinkedOrder use Order, Ring, Within, after_of, holds, walked, without };
+ghost { from Rattle.rattle_ds.specs.LinkedOrder use Order, Ring, Within, after_of, before_of, holds, linked_after, put_after, put_before, walked, without };
 ghost { from native.List use get_elem? as item_at };
 
 /// The number after and the number before each one. One that isn't in the order is after itself.
@@ -124,6 +126,23 @@ impl LinkedOrder {
         Some(next)
     }
 
+    /// The number right before `i`. It is `None` if `i` is the first, or isn't in the order.
+    pub fn before(&self, i: usize) -> Option<usize>
+        ensures { result ≡ before_of i self.now.items }
+    {
+        if i >= self.size {
+            return None;
+        }
+        if self.next.as_slice()[i] == i {
+            return None;
+        }
+        let prev = self.prev.as_slice()[i];
+        if prev == self.size {
+            return None;
+        }
+        Some(prev)
+    }
+
     /// Puts `i` before all the others. It is false, and nothing changes, if `i` is in the order already or
     /// isn't below the size.
     pub fn push_front(&mut self, i: usize) -> bool
@@ -140,6 +159,78 @@ impl LinkedOrder {
         link(self.next.as_mut_slice(), self.prev.as_mut_slice(), self.size, i);
         self.count += 1;
         true
+    }
+
+    /// Puts `i` after all the others. It is false, and nothing changes, if `i` is in the order already or
+    /// isn't below the size.
+    pub fn push_back(&mut self, i: usize) -> bool
+        ensures fits { result ≡ (ltb i self.old.size && not (holds i self.old.items)) }
+        ensures items { self.new.items ≡ cond result (self.old.items ++ [ i ]) self.old.items }
+        ensures size { self.new.size ≡ self.old.size }
+    {
+        let last = self.prev.as_slice()[self.size];
+        if last == self.size {
+            return self.push_front(i);
+        }
+        self.insert_after(last, i)
+    }
+
+    /// Puts `i` right after `at`. It is false, and nothing changes, if `at` isn't in the order, or `i` is in it
+    /// already or isn't below the size.
+    pub fn insert_after(&mut self, at: usize, i: usize) -> bool
+        ensures fits { result ≡ (holds at self.old.items && (ltb i self.old.size && not (holds i self.old.items))) }
+        ensures items { self.new.items ≡ cond result (put_after at i self.old.items) self.old.items }
+        ensures size { self.new.size ≡ self.old.size }
+    {
+        if at >= self.size {
+            return false;
+        }
+        if i >= self.size {
+            return false;
+        }
+        if self.next.as_slice()[at] == at {
+            return false;
+        }
+        if self.next.as_slice()[i] != i {
+            return false;
+        }
+        link(self.next.as_mut_slice(), self.prev.as_mut_slice(), at, i);
+        self.count += 1;
+        true
+    }
+
+    /// Puts `i` right before `at`. It is false, and nothing changes, if `at` isn't in the order, or `i` is in it
+    /// already or isn't below the size.
+    pub fn insert_before(&mut self, at: usize, i: usize) -> bool
+        ensures fits { result ≡ (holds at self.old.items && (ltb i self.old.size && not (holds i self.old.items))) }
+        ensures items { self.new.items ≡ cond result (put_before at i self.old.items) self.old.items }
+        ensures size { self.new.size ≡ self.old.size }
+    {
+        if at >= self.size {
+            return false;
+        }
+        if self.next.as_slice()[at] == at {
+            return false;
+        }
+        let before = self.prev.as_slice()[at];
+        if before == self.size {
+            return self.push_front(i);
+        }
+        self.insert_after(before, i)
+    }
+
+    /// Makes room for one more number, the one that was the size.
+    pub fn grow(&mut self)
+        ensures items { self.new.items ≡ self.old.items }
+        ensures size { self.new.size ≡ self.old.size + 1 }
+    {
+        let end = self.size;
+        let last = self.prev.as_slice()[end];
+        self.next.push(end + 1);
+        self.prev.push(end + 1);
+        link(self.next.as_mut_slice(), self.prev.as_mut_slice(), last, end + 1);
+        unlink(self.next.as_mut_slice(), self.prev.as_mut_slice(), end);
+        self.size = end + 1;
     }
 
     /// Takes `i` out. It is true if it was in the order.
@@ -172,24 +263,41 @@ impl LinkedOrder {
         }
         self.push_front(i)
     }
+
+    /// Moves `i` after all the others. It is false, and nothing changes, if it isn't in the order.
+    pub fn move_to_back(&mut self, i: usize) -> bool
+        ensures there { result ≡ holds i self.old.items }
+        ensures items { self.new.items ≡ cond result (without i self.old.items ++ [ i ]) self.old.items }
+        ensures size { self.new.size ≡ self.old.size }
+    {
+        if !self.remove(i) {
+            return false;
+        }
+        self.push_back(i)
+    }
 }
 
-/// Puts `i` right after the end mark `size`.
-fn link(next: &mut [usize], prev: &mut [usize], size: usize, i: usize)
+/// Puts `i` right after `at`, which may be the end mark: then `i` is the first. `stretched` is for `grow`: with
+/// `i` as the new end mark, the old one is a number like the others.
+fn link(next: &mut [usize], prev: &mut [usize], at: usize, i: usize)
     requires within { Within next.old prev.old }
-    requires size { size < length next.old }
-    requires i { i < size }
+    requires at { at < length next.old }
+    requires i { i < length next.old }
     ensures length { length next.new ≡ length next.old }
     ensures within { Within next.new prev.new }
     ensures ring {
-        (items : List ℕ) → Ring next.old prev.old size items → holds i items ≡ false
-            → Ring next.new prev.new size (i ∷ items)
+        (size : ℕ) (items : List ℕ) → Ring next.old prev.old size items → i < size → holds i items ≡ false
+            → (at ≡ size) ⊎ (holds at items ≡ true) → Ring next.new prev.new size (linked_after size at i items)
+    }
+    ensures stretched {
+        (size : ℕ) (items : List ℕ) → Ring next.old prev.old size items → i ≡ size + 1
+            → item_at prev.old size ≡ Some at → Ring next.new prev.new i (size ∷ items)
     }
 {
-    let first = next[size];
-    next[size] = i;
+    let first = next[at];
+    next[at] = i;
     next[i] = first;
-    prev[i] = size;
+    prev[i] = at;
     prev[first] = i;
 }
 

@@ -1,6 +1,6 @@
 # Catalog
 
-127 modules with 634 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+128 modules with 661 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 The basic structures are in `std`, proved: `Vec`, `VecDeque`, `LinkedList`, `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet` and `BinaryHeap`.
 
@@ -9,6 +9,7 @@ The basic structures are in `std`, proved: `Vec`, `VecDeque`, `LinkedList`, `Has
 | Module | What it does | Functions |
 |---|---|---|
 | [`ring_buffer`](src/ring_buffer.rt) | A queue of fixed size. | `new`, `capacity`, `len`, `is_empty`, `is_full`, `push`, `pop`, `get`, `oldest`, `newest`, `as_slices`, `clear` |
+| [`linked_list`](src/linked_list.rt) | A doubly linked list whose items have handles: put an item right before or after another one, take one out of the middle, or move it to an end, all without searching. | `new`, `len`, `is_empty`, `contains`, `get`, `get_mut`, `front`, `back`, `next`, `previous`, `push_front`, `push_back`, `insert_after`, `insert_before`, `remove`, `pop_front`, `pop_back`, `move_to_front`, `move_to_back`, `entries`, `clear` |
 | [`interner`](src/interner.rt) | Gives names the numbers 0, 1, 2 and so on, and gets the names back: so that what has names, such as cities, tasks or users, can go into a graph, a grid, or a table, which want numbers. | `new`, `len`, `is_empty`, `number_of`, `find`, `name_of`, `as_slice` |
 | [`history`](src/history.rt) | Undo and redo: for a text field, a drawing, a form, or the moves of a game. | `new`, `current`, `change`, `undo`, `redo`, `undo_count`, `redo_count` |
 | [`bit_set`](src/bit_set.rt) | A set of numbers below a fixed size, with one bit for each. | `new`, `size`, `contains`, `insert`, `remove`, `clear`, `count`, `next`, `members`, `union_with`, `intersect_with`, `subtract` |
@@ -19,7 +20,7 @@ The basic structures are in `std`, proved: `Vec`, `VecDeque`, `LinkedList`, `Has
 | [`multiset`](src/multiset.rt) | A set that remembers how many times each thing was put in: word counts, votes, an inventory, or the sorted contents of a window that slides over a list. | `new`, `len`, `distinct`, `is_empty`, `count`, `contains`, `insert`, `remove`, `remove_all`, `at`, `rank`, `as_slice`, `clear` |
 | [`bi_map`](src/bi_map.rt) | A map that can be asked in both directions: a user's name and their number, a word and its code, or a host and its address. | `new`, `len`, `is_empty`, `get_by_left`, `get_by_right`, `insert`, `remove_by_left`, `remove_by_right`, `by_left`, `by_right`, `clear` |
 | [`lru_cache`](src/lru_cache.rt) | A cache that keeps the entries that were used last, up to a number of them: for pages, for answers of a database or of another service, or for anything that is slow to make again. | `new`, `len`, `is_empty`, `capacity`, `contains_key`, `peek`, `get`, `get_mut`, `insert`, `remove`, `pop_oldest` |
-| [`linked_order`](src/linked_order.rt) | An order of numbers below a size, where one can be taken out of the middle or moved to the front in constant time: what an `lru_cache` keeps its slots in, or the turns of the tasks of a scheduler. | `new`, `len`, `is_empty`, `size`, `contains`, `front`, `back`, `after`, `push_front`, `remove`, `move_to_front` |
+| [`linked_order`](src/linked_order.rt) | An order of numbers below a size, where one can be taken out of the middle or moved to the front in constant time: what an `lru_cache` keeps its slots in, or the turns of the tasks of a scheduler. | `new`, `len`, `is_empty`, `size`, `contains`, `front`, `back`, `after`, `before`, `push_front`, `push_back`, `insert_after`, `insert_before`, `grow`, `remove`, `move_to_front`, `move_to_back` |
 | [`gap_buffer`](src/gap_buffer.rt) | A sequence with a cursor, where changes at the cursor are fast: the text of an editor or of an input line, or an undo and redo history. | `new`, `from_vec`, `cursor`, `remaining`, `is_empty`, `get`, `insert`, `delete_back`, `delete_forward`, `move_left`, `move_right`, `move_to`, `into_vec` |
 | [`min_stack`](src/min_stack.rt) | A stack that always knows its least item. | `new`, `len`, `is_empty`, `push`, `pop`, `top`, `get`, `min` |
 | [`min_queue`](src/min_queue.rt) | A queue that always knows its least item, such as for the least of the last hundred readings. | `new`, `len`, `is_empty`, `push`, `pop`, `oldest`, `newest`, `min` |

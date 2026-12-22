@@ -1,0 +1,445 @@
+//! A doubly linked list whose items have handles: put an item right before or after another one, take one out of the
+//! middle, or move it to an end, all without searching. For a play list, the open tabs of a window, a list that is
+//! dragged into order, or what was used last.
+//!
+//! Every function takes constant time, but `clear` and `entries`, which take a step for each item, and the times
+//! when a new item needs more memory. The items are in one block of memory, and the place of an item that was taken
+//! out is used again.
+//!
+//! A handle is two numbers that you can copy, compare and keep. It stays good until its item is removed, wherever
+//! the item moves. It is proved that a list never gives the same handle twice, so an old one is never mistaken for
+//! that of a newer item: it finds nothing. Use a handle only with the list that gave it: another list may have given
+//! an equal one.
+//!
+//! ```
+//! let mut songs = LinkedList::new();
+//! let a = songs.push_back("intro");
+//! let c = songs.push_back("finale");
+//! songs.insert_before(c, "solo");        // Some(its handle): intro, solo, finale
+//! songs.move_to_front(c);                // true: finale, intro, solo
+//! songs.next(c);                         // Some(a)
+//! songs.remove(a);                       // Some("intro"): finale, solo
+//! songs.get(a);                          // None, also when other items came since
+//!
+//! let mut at = songs.front();            // from the first to the last
+//! while let Some(song) = at {
+//!     songs.get(song);                   // Some(&"finale"), then Some(&"solo")
+//!     at = songs.next(song);
+//! }
+//! ```
+//!
+//! Often something else is better. `Vec` is smaller and faster to go through, reaches any place by its number, and is
+//! quick to insert into the middle of too, as long as it is short. `VecDeque` is best when items come and go only at
+//! the ends. `LinkedList` of the standard library has no handles, but joins two lists in constant time, which this one
+//! can't. To insert at a place that you know by its number in a long list, use `tree_list`.
+
+use core::cmp::Ordering;
+use core::marker::Model;
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+
+use crate::linked_order::LinkedOrder;
+
+ghost { from Rattle.rattle_ds.specs.LinkedList use Kept, Lends, Listed, Name, Settled, after, before, cut, entry, find, gathered, given_in, item_of, looked, moved_back, moved_front, name_of, put_after, put_before, same };
+ghost { from Rattle.rattle_ds.specs.TimerQueue use by_due as by_parts, due_total as parts_total };
+ghost { from Rattle.std.specs.Collections.BTree use is_some, seen };
+ghost { use Rattle.core.specs.Traits.Cmp as order };
+ghost { use Rattle.core.specs.Lemmas.Traits.Cmp as orders };
+ghost { use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial_orders };
+ghost { from native.List use drop as skip, get_elem? as item_at, set, take };
+ghost { from RattleOwnership.References use RefValue };
+ghost { from std.List use map };
+
+/// Stands for one item of a `LinkedList`, wherever that is in the list. Contracts see its two numbers.
+#[derive(Clone, Copy, Drop)]
+pub struct Handle {
+    slot: usize,
+    turn: u64,
+}
+
+impl Model for Handle {
+    ghost Value = { ℕ × ℕ };
+    ghost Handle = { λ slot turn. (slot, turn) };
+}
+
+impl PartialEq for Handle {
+    ghost eq = { λ x y. order.is_eq (by_parts x y) };
+    ghost laws = { partial_orders.of_ties parts_total };
+
+    fn eq(&self, other: &Self) -> bool {
+        self.slot == other.slot && self.turn == other.turn
+    }
+}
+
+impl Eq for Handle {
+    ghost laws = { orders.ties parts_total };
+}
+
+impl PartialOrd for Handle {
+    ghost partial_cmp = { λ x y. Some (by_parts x y) };
+    ghost laws = { partial_orders.of_total parts_total };
+
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// So that handles can be keys of a map. The order says nothing about where the items are in the list.
+impl Ord for Handle {
+    ghost cmp = { by_parts };
+    ghost total = { parts_total };
+    ghost matches_partial_cmp = { λ _ _. refl };
+    ghost matches_eq = { λ _ _. refl };
+
+    fn cmp(&self, other: &Self) -> Ordering {
+        match self.slot.cmp(&other.slot) {
+            Ordering::Equal => self.turn.cmp(&other.turn),
+            other => other,
+        }
+    }
+}
+
+/// Each slot has the number of its last handle, and the item, if that is still in the list. `spare` has slots without
+/// an item. One whose numbers are used up isn't used again.
+#[derive(Drop)]
+pub struct LinkedList<T> {
+    nodes: Vec<(u64, Option<T>)>,
+    spare: Vec<usize>,
+    order: LinkedOrder,
+    ghost kept: { Kept nodes spare order.size order.items },
+}
+
+/// Contracts see the items in order, each with its handle, and which handles were ever given out.
+impl<T> Model for LinkedList<T> {
+    ghost Value = { Listed T };
+    ghost LinkedList = {
+        λ nodes spare order. record { items = gathered (entry nodes) order.items; given = given_in nodes }
+    };
+}
+
+impl<T> LinkedList<T> {
+    /// A list of nothing.
+    pub fn new() -> LinkedList<T>
+        ensures items { result.items ≡ [] }
+        ensures given { (h : Name) → result.given h ≡ false }
+    {
+        LinkedList { nodes: Vec::new(), spare: Vec::new(), order: LinkedOrder::new(0).unwrap() }
+    }
+
+    /// How many items there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.items }
+    {
+        self.order.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.items) 0 }
+    {
+        self.len() == 0
+    }
+
+    /// Whether the item of `handle` is in the list. `given` says that this list gave the handle, if it is.
+    pub fn contains(&self, handle: Handle) -> bool
+        ensures there { result ≡ is_some (find handle self.now.items) }
+        ensures given { result ≡ true → self.now.given handle ≡ true }
+    {
+        look(self.nodes.as_slice(), handle).is_some()
+    }
+
+    /// The item of `handle`. It is `None` only if that isn't in the list.
+    pub fn get(&self, handle: Handle) -> Option<&T>
+        ensures { seen result ≡ find handle self.now.items }
+    {
+        look(self.nodes.as_slice(), handle)
+    }
+
+    /// The item of `handle`, to change in place.
+    pub fn get_mut(&mut self, handle: Handle) -> Option<&mut T>
+        ensures item { Lends self.old.items self.new.items handle result }
+        ensures given { (h : Name) → self.new.given h ≡ self.old.given h }
+    {
+        if handle.slot >= self.nodes.len() {
+            return None;
+        }
+        let nodes = self.nodes.as_mut_slice();
+        let node = &mut nodes[handle.slot];
+        if node.0 != handle.turn {
+            return None;
+        }
+        match &mut node.1 {
+            Some(item) => return Some(item),
+            None => return None,
+        }
+    }
+
+    /// The handle of the first item.
+    pub fn front(&self) -> Option<Handle>
+        ensures { result ≡ name_of (item_at self.now.items 0) }
+    {
+        match self.order.front() {
+            Some(slot) => Some(Handle { slot, turn: self.nodes.as_slice()[slot].0 }),
+            None => None,
+        }
+    }
+
+    /// The handle of the last item.
+    pub fn back(&self) -> Option<Handle>
+        ensures { result ≡ name_of (item_at self.now.items (length self.now.items - 1)) }
+    {
+        match self.order.back() {
+            Some(slot) => Some(Handle { slot, turn: self.nodes.as_slice()[slot].0 }),
+            None => None,
+        }
+    }
+
+    /// The handle of the item right after that of `handle`. It is `None` if that is the last, or isn't in the list.
+    pub fn next(&self, handle: Handle) -> Option<Handle>
+        ensures { result ≡ after handle self.now.items }
+    {
+        if !self.contains(handle) {
+            return None;
+        }
+        match self.order.after(handle.slot) {
+            Some(slot) => Some(Handle { slot, turn: self.nodes.as_slice()[slot].0 }),
+            None => None,
+        }
+    }
+
+    /// The handle of the item right before that of `handle`. It is `None` if that is the first, or isn't in the list.
+    pub fn previous(&self, handle: Handle) -> Option<Handle>
+        ensures { result ≡ before handle self.now.items }
+    {
+        if !self.contains(handle) {
+            return None;
+        }
+        match self.order.before(handle.slot) {
+            Some(slot) => Some(Handle { slot, turn: self.nodes.as_slice()[slot].0 }),
+            None => None,
+        }
+    }
+
+    /// Puts `item` before all the others, and returns its handle, which was never given out before.
+    pub fn push_front(&mut self, item: T) -> Handle
+    where
+        T: Drop,
+        ensures items { self.new.items ≡ (result, item) ∷ self.old.items }
+        ensures fresh { self.old.given result ≡ false }
+        ensures given { (h : Name) → self.new.given h ≡ (same h result || self.old.given h) }
+    {
+        let handle = settle(&mut self.nodes, &mut self.spare, &mut self.order, item);
+        self.order.push_front(handle.slot);
+        handle
+    }
+
+    /// Puts `item` after all the others, and returns its handle, which was never given out before.
+    pub fn push_back(&mut self, item: T) -> Handle
+    where
+        T: Drop,
+        ensures items { self.new.items ≡ self.old.items ++ [ (result, item) ] }
+        ensures fresh { self.old.given result ≡ false }
+        ensures given { (h : Name) → self.new.given h ≡ (same h result || self.old.given h) }
+    {
+        let handle = settle(&mut self.nodes, &mut self.spare, &mut self.order, item);
+        self.order.push_back(handle.slot);
+        handle
+    }
+
+    /// Puts `item` right after that of `at`, and returns its handle, which was never given out before. It is `None`,
+    /// and nothing changes, only if `at` isn't in the list.
+    pub fn insert_after(&mut self, at: Handle, item: T) -> Option<Handle>
+    where
+        T: Drop,
+        ensures none { result ≡ None → (find at self.old.items ≡ None) × (self.new ≡ self.old) }
+        ensures some {
+            (handle : Name) → result ≡ Some handle
+                → (is_some (find at self.old.items) ≡ true) × (self.new.items ≡ put_after at (handle, item) self.old.items)
+                    × (self.old.given handle ≡ false) × ((h : Name) → self.new.given h ≡ (same h handle || self.old.given h))
+        }
+    {
+        if !self.contains(at) {
+            return None;
+        }
+        let handle = settle(&mut self.nodes, &mut self.spare, &mut self.order, item);
+        self.order.insert_after(at.slot, handle.slot);
+        Some(handle)
+    }
+
+    /// Puts `item` right before that of `at`, and returns its handle, which was never given out before. It is `None`,
+    /// and nothing changes, only if `at` isn't in the list.
+    pub fn insert_before(&mut self, at: Handle, item: T) -> Option<Handle>
+    where
+        T: Drop,
+        ensures none { result ≡ None → (find at self.old.items ≡ None) × (self.new ≡ self.old) }
+        ensures some {
+            (handle : Name) → result ≡ Some handle
+                → (is_some (find at self.old.items) ≡ true) × (self.new.items ≡ put_before at (handle, item) self.old.items)
+                    × (self.old.given handle ≡ false) × ((h : Name) → self.new.given h ≡ (same h handle || self.old.given h))
+        }
+    {
+        if !self.contains(at) {
+            return None;
+        }
+        let handle = settle(&mut self.nodes, &mut self.spare, &mut self.order, item);
+        self.order.insert_before(at.slot, handle.slot);
+        Some(handle)
+    }
+
+    /// Takes out the item of `handle`, and returns it. It is `None`, and the items stay as they are, if that isn't
+    /// in the list. The handle finds nothing from then on: no new item gets one that was given before.
+    pub fn remove(&mut self, handle: Handle) -> Option<T>
+        ensures item { result ≡ find handle self.old.items }
+        ensures items { self.new.items ≡ cut handle self.old.items }
+        ensures gone { find handle self.new.items ≡ None }
+        ensures given { (h : Name) → self.new.given h ≡ self.old.given h }
+    {
+        if !self.contains(handle) {
+            return None;
+        }
+        self.order.remove(handle.slot);
+        let item = vacate(self.nodes.as_mut_slice(), handle.slot);
+        if handle.turn < u64::MAX {
+            self.spare.push(handle.slot);
+        }
+        item
+    }
+
+    /// Takes out the first item. It is `None` only if there are no items.
+    pub fn pop_front(&mut self) -> Option<T>
+        ensures item { result ≡ item_of (item_at self.old.items 0) }
+        ensures items { self.new.items ≡ skip 1 self.old.items }
+        ensures given { (h : Name) → self.new.given h ≡ self.old.given h }
+    {
+        let slot = match self.order.front() {
+            Some(slot) => slot,
+            None => return None,
+        };
+        let turn = self.nodes.as_slice()[slot].0;
+        self.remove(Handle { slot, turn })
+    }
+
+    /// Takes out the last item. It is `None` only if there are no items.
+    pub fn pop_back(&mut self) -> Option<T>
+        ensures item { result ≡ item_of (item_at self.old.items (length self.old.items - 1)) }
+        ensures items { self.new.items ≡ take (length self.old.items - 1) self.old.items }
+        ensures given { (h : Name) → self.new.given h ≡ self.old.given h }
+    {
+        let slot = match self.order.back() {
+            Some(slot) => slot,
+            None => return None,
+        };
+        let turn = self.nodes.as_slice()[slot].0;
+        self.remove(Handle { slot, turn })
+    }
+
+    /// Moves the item of `handle` before all the others, and it keeps its handle. It is false, and the items
+    /// stay as they are, if that isn't in the list.
+    pub fn move_to_front(&mut self, handle: Handle) -> bool
+        ensures there { result ≡ is_some (find handle self.old.items) }
+        ensures items { self.new.items ≡ moved_front handle self.old.items }
+        ensures given { (h : Name) → self.new.given h ≡ self.old.given h }
+    {
+        if !self.contains(handle) {
+            return false;
+        }
+        self.order.move_to_front(handle.slot);
+        true
+    }
+
+    /// Moves the item of `handle` after all the others, and it keeps its handle. It is false, and the items
+    /// stay as they are, if that isn't in the list.
+    pub fn move_to_back(&mut self, handle: Handle) -> bool
+        ensures there { result ≡ is_some (find handle self.old.items) }
+        ensures items { self.new.items ≡ moved_back handle self.old.items }
+        ensures given { (h : Name) → self.new.given h ≡ self.old.given h }
+    {
+        if !self.contains(handle) {
+            return false;
+        }
+        self.order.move_to_back(handle.slot);
+        true
+    }
+
+    /// Every item in order, each with its handle.
+    pub fn entries(&self) -> Vec<(Handle, &T)>
+        ensures { map (λ (e : Name × RefValue T). (e.0, e.1.now)) result ≡ self.now.items }
+    {
+        let mut out = Vec::new();
+        let mut at = self.order.front();
+        let mut left = self.order.len();
+        while left > 0 {
+            let slot = match at {
+                Some(slot) => slot,
+                None => return out,
+            };
+            let node = &self.nodes.as_slice()[slot];
+            if let Some(item) = &node.1 {
+                out.push((Handle { slot, turn: node.0 }, item));
+            }
+            at = self.order.after(slot);
+            left -= 1;
+        }
+        out
+    }
+
+    /// Takes every item out. Their handles find nothing from then on, and won't be given out again.
+    pub fn clear(&mut self)
+    where
+        T: Drop,
+        ensures items { self.new.items ≡ [] }
+        ensures given { (h : Name) → self.new.given h ≡ self.old.given h }
+    {
+        let mut left = self.len();
+        while left > 0 {
+            self.pop_front();
+            left -= 1;
+        }
+    }
+}
+
+/// The item that `handle` leads to.
+fn look<T>(nodes: &[(u64, Option<T>)], handle: Handle) -> Option<&T>
+    ensures { seen result ≡ looked nodes.now handle }
+{
+    if handle.slot >= nodes.len() {
+        return None;
+    }
+    let node = &nodes[handle.slot];
+    if node.0 != handle.turn {
+        return None;
+    }
+    node.1.as_ref()
+}
+
+/// Puts `item` into a slot that has none, with the next handle for that. The slot is not in the order yet.
+fn settle<T: Drop>(nodes: &mut Vec<(u64, Option<T>)>, spare: &mut Vec<usize>, order: &mut LinkedOrder, item: T) -> Handle
+    requires { Kept nodes.old spare.old order.old.size order.old.items }
+    ensures settled { Settled nodes.old nodes.new spare.new order.old.items order.new.size result item }
+    ensures order { order.new.items ≡ order.old.items }
+{
+    match spare.pop() {
+        Some(slot) => {
+            let turn = nodes.as_slice()[slot].0 + 1;
+            nodes.as_mut_slice()[slot] = (turn, Some(item));
+            Handle { slot, turn }
+        }
+        None => {
+            let slot = nodes.len();
+            nodes.push((0, Some(item)));
+            order.grow();
+            Handle { slot, turn: 0 }
+        }
+    }
+}
+
+/// Takes the item out of a slot, whose number stays.
+fn vacate<T>(nodes: &mut [(u64, Option<T>)], slot: usize) -> Option<T>
+    requires { slot < length nodes.old }
+    ensures {
+        (node : ℕ × Option T) → item_at nodes.old slot ≡ Some node
+            → (result ≡ node.1) × (nodes.new ≡ set nodes.old slot (node.0, None))
+    }
+{
+    nodes[slot].1.take()
+}

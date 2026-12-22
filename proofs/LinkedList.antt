@@ -1,0 +1,620 @@
+from RattleGenerated.Prelude use ThisTarget
+mod LinkedList ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+use Rattle.rattle_ds.specs.LinkedOrder as orders
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from Rattle.rattle_ds.crate.proofs.LinkedListLaws use Led, after_at, append_in, cut_in, last_none, led_at, settled_is, take_all, after_in, after_none, after_there, before_there, fits_at, given_set, kept_is, named, none_by, placed, set_itself, at_in, at_slot, cut_none, cut_out, drop_in, found, gone_in, kept_good, kept_out, kept_set, led, length_in, leads, new_after, new_back, new_before, new_fits, new_front, prior_in, prior_none, settle_new, settle_spare, take_in, to_back, to_front, written_in
+from Rattle.rattle_ds.crate.proofs.LinkedOrderLaws use by_bool, found_at, not_it
+from Rattle.rattle_ds.crate.proofs.LruCacheLaws use without_last
+from Rattle.rattle_ds.specs.LinkedList use Kept, Name, Settled, after, before, cut, entry, find, gathered, given_in, item_if, item_in, item_of, looked, moved_back, moved_front, name_of, put_after, put_before, same, written
+from Rattle.rattle_ds.specs.LinkedOrder use Distinct, holds, without
+from Rattle.std.specs.Collections.BTree use is_some, seen
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, not, refl, take, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌&&◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from std.List use map
+from Prim.Native.Nat use suc
+from Rattle.rattle_ds.crate.proofs.CountingSortLaws use take_more
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, length-set, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- An index into a list is one into an equal list.
+bound_in : {A : Type 0} {l l' : List A} {i : ℕ} → l' ≡ l → i < length l → i < length l'
+bound_in {i = i} is lt = subst (λ l. i < length l) (sym is) lt
+
+the_one : {a b : Name} → ◌≡◌ {A = Option Name} (Some a) (Some b) → a ≡ b
+the_one {a} is = ap or_else is
+  where
+    or_else : Option Name → Name
+    or_else None = a
+    or_else (Some b) = b
+
+-- A chosen branch.
+chosen : {A : Type 0} {b : Bool} {x y : A} → b ≡ true → cond b x y ≡ x
+chosen {x = x} {y = y} is = ap (λ b. cond b x y) is
+
+sees : {A : Type 0} (o : Option (RefValue A)) → is_some o ≡ is_some (seen o)
+sees None = refl
+sees (Some _) = refl
+
+abbrev node_of : {A : Type 0} → ℕ → Option A → ℕ × Option A
+node_of t o = (t, o)
+
+either : {A : Type 0} (b : Bool) {o : Option A} → o ≡ None → cond b o None ≡ None
+either true is = is
+either false is = refl
+
+map_push : {A B : Type 0} (g : A → B) (l : List A) (x : A) → map g (l ++ [ x ]) ≡ map g l ++ [ g x ]
+map_push g [] x = refl
+map_push g (y ∷ rest) x = ap (λ l. g y ∷ l) (map_push g rest x)
+
+take_whole : {A : Type 0} (l : List A) → take (length l) l ≡ l
+take_whole [] = refl
+take_whole (x ∷ rest) = ap (λ l. x ∷ l) (take_whole rest)
+
+same_entry : {A : Type 0} (s t t' : ℕ) (x x' : A) → ◌≡◌ {A = Option (ℕ × Option A)} (Some (t, Some x)) (Some (t', Some x')) → ◌≡◌ {A = Name × A} ((s, t), x) ((s, t'), x')
+same_entry {A} s t t' x x' is = ap get is
+  where
+    get : Option (ℕ × Option A) → Name × A
+    get None = ((s, t), x)
+    get (Some (u, None)) = ((s, t), x)
+    get (Some (u, Some y)) = ((s, u), y)
+
+never : {A : Type 0} {t t' : ℕ} {x : A} → ◌≡◌ {A = Option (ℕ × Option A)} (Some (t, None)) (Some (t', Some x)) → ⊥
+never is = absurd (grind_qf only (is))
+
+-- That a handle's item is there, or isn't, in terms of the slots.
+present : {A : Type 0} {f : ℕ → Option (Name × A)} {order : List ℕ} {items : List (Name × A)} {h k : Name} {b : Bool}
+    → h ≡ k → items ≡ gathered f order → b ≡ is_some (find h items) → b ≡ true → is_some (find k (gathered f order)) ≡ true
+present {f = f} {order = order} {items = items} {h = h} {k = k} he is there yes_ =
+  sym (ap (λ h. is_some (find h items)) he ∙ ap (λ l. is_some (find k l)) is) ∙ sym there ∙ yes_
+
+absent : {A : Type 0} {items : List (Name × A)} {h : Name} {b : Bool} → b ≡ is_some (find h items) → b ≡ false → find h items ≡ None
+absent there no_ = none_by _ (sym there ∙ no_)
+
+first_of : {h k : Name} → h ≡ k → h.0 ≡ k.0
+first_of is = ap (λ (h : Name). h.0) is
+
+-- ---- Looking
+pub linked_list-look-returns-then-slot-len {𝓁} : needs.linked_list-look-returns-then-slot-len-goal {𝓁}
+linked_list-look-returns-then-slot-len g known =
+  let H = known.fields_of-handle in
+  sym (ap (λ h. looked known.args.nodes.now h) H.is ∙ ap (item_if H.turn) (get_elem?-eq-none known.args.nodes.now (let a = known.if-slot-len.is in let b = known.len.ensures.value in omega)))
+
+pub linked_list-impl-LinkedList-T-len-returns {𝓁} : needs.linked_list-impl-LinkedList-T-len-returns-goal {𝓁}
+linked_list-impl-LinkedList-T-len-returns g known =
+  let F = known.fields_of-self in
+  known.len.ensures.value ∙ sym (length_in (entry F.nodes) F.order.items (kept_good known.invariant_of-self.kept)) ∙ ap (λ it. length it.items) (sym F.is)
+
+pub linked_list-impl-LinkedList-T-get-returns {𝓁} : needs.linked_list-impl-LinkedList-T-get-returns-goal {𝓁}
+linked_list-impl-LinkedList-T-get-returns g known =
+  let F = known.fields_of-self in let h = known.args.handle in
+  known.look.ensures.value ∙ ap (λ l. looked l h) known.as_slice.ensures.value ∙ sym (found known.invariant_of-self.kept h) ∙ ap (λ it. find h it.items) (sym F.is)
+
+pub linked_list-impl-LinkedList-T-contains-returns-clause-there {𝓁} : needs.linked_list-impl-LinkedList-T-contains-returns-clause-there-goal {𝓁}
+linked_list-impl-LinkedList-T-contains-returns-clause-there g known =
+  let F = known.fields_of-self in let h = known.args.handle in
+  known.is_some.ensures.value ∙ sees known.look.result
+    ∙ ap is_some (known.look.ensures.value ∙ ap (λ l. looked l h) known.as_slice.ensures.value ∙ sym (found known.invariant_of-self.kept h) ∙ ap (λ it. find h it.items) (sym F.is))
+
+-- ---- The ends
+pub linked_list-impl-LinkedList-T-front-in_bounds-value {𝓁} : needs.linked_list-impl-LinkedList-T-front-in_bounds-value-goal {𝓁}
+linked_list-impl-LinkedList-T-front-in_bounds-value g known =
+  let F = known.fields_of-self in let s = known.in-Some.field-0 in let kept = known.invariant_of-self.kept in
+  bound_in known.as_slice.ensures.value (at_bound F.nodes s (kept.live s (found_at s F.order.items 0 (sym known.front.ensures.value ∙ known.in-Some.is))).2)
+
+pub linked_list-impl-LinkedList-T-pop_front-in_bounds-value {𝓁} : needs.linked_list-impl-LinkedList-T-pop_front-in_bounds-value-goal {𝓁}
+linked_list-impl-LinkedList-T-pop_front-in_bounds-value g known =
+  let F = known.fields_of-self in let s = known.in-Some.field-0 in let kept = known.invariant_of-self.kept in
+  bound_in known.as_slice-turn.ensures.value (at_bound F.nodes s (kept.live s (found_at s F.order.items 0 (sym known.front.ensures.value ∙ known.in-Some.is))).2)
+
+pub linked_list-impl-LinkedList-T-back-in_bounds-value {𝓁} : needs.linked_list-impl-LinkedList-T-back-in_bounds-value-goal {𝓁}
+linked_list-impl-LinkedList-T-back-in_bounds-value g known =
+  let F = known.fields_of-self in let s = known.in-Some.field-0 in let kept = known.invariant_of-self.kept in
+  bound_in known.as_slice.ensures.value (at_bound F.nodes s (kept.live s (found_at s F.order.items (length F.order.items - 1) (sym known.back.ensures.value ∙ known.in-Some.is))).2)
+
+pub linked_list-impl-LinkedList-T-pop_back-in_bounds-value {𝓁} : needs.linked_list-impl-LinkedList-T-pop_back-in_bounds-value-goal {𝓁}
+linked_list-impl-LinkedList-T-pop_back-in_bounds-value g known =
+  let F = known.fields_of-self in let s = known.in-Some.field-0 in let kept = known.invariant_of-self.kept in
+  bound_in known.as_slice-turn.ensures.value (at_bound F.nodes s (kept.live s (found_at s F.order.items (length F.order.items - 1) (sym known.back.ensures.value ∙ known.in-Some.is))).2)
+
+pub linked_list-impl-LinkedList-T-back-returns {𝓁} : needs.linked_list-impl-LinkedList-T-back-returns-goal {𝓁}
+linked_list-impl-LinkedList-T-back-returns g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.now.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let last : known.back.result ≡ get_elem? O (length O - 1) = known.back.ensures.value in
+  let value : known.match-back.value ≡ name_of (at_slot f known.back.result) = elim known.match-back.branch [
+      inl way ↦ (let s = way.in-Some.field-0 in
+        way.value-is ∙ sym (named kept s way.element-value.value (found_at s O (length O - 1) (sym last ∙ way.in-Some.is)) (ap (λ l. get_elem? l s) (sym way.as_slice.ensures.value) ∙ way.element-value.is))
+          ∙ ap (λ o. name_of (at_slot f o)) (sym way.in-Some.is))
+    | inr way ↦ way.value-is ∙ ap (λ o. name_of (at_slot f o)) (sym way.in-None.is)
+    ] in
+  value ∙ ap (λ o. name_of (at_slot f o)) last ∙ ap name_of (sym (at_in f O good (length O - 1)))
+    ∙ ap (λ n. name_of (get_elem? (gathered f O) (n - 1))) (sym (length_in f O good)) ∙ ap (λ l. name_of (get_elem? l (length l - 1))) (sym items_is)
+
+pub linked_list-impl-LinkedList-T-next-returns-then-not-contains {𝓁} : needs.linked_list-impl-LinkedList-T-next-returns-then-not-contains-goal {𝓁}
+linked_list-impl-LinkedList-T-next-returns-then-not-contains g known =
+  sym (after_none known.args.handle _ (absent {items = known.args.self.now.items} {h = known.args.handle} known.contains.ensures.there known.if-not-contains.is))
+
+pub linked_list-impl-LinkedList-T-next-in_bounds-value {𝓁} : needs.linked_list-impl-LinkedList-T-next-in_bounds-value-goal {𝓁}
+linked_list-impl-LinkedList-T-next-in_bounds-value g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let s = known.in-Some.field-0 in
+  bound_in known.as_slice.ensures.value (at_bound N s (kept.live s (after_there known.fields_of-handle.slot s O (sym known.after.ensures.value ∙ known.in-Some.is))).2)
+
+pub linked_list-impl-LinkedList-T-next-returns {𝓁} : needs.linked_list-impl-LinkedList-T-next-returns-goal {𝓁}
+linked_list-impl-LinkedList-T-next-returns g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.now.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let L = led kept h (present {f = f} {order = O} H.is items_is known.contains.ensures.there known.if-not-contains.is) in
+  let value : known.match-after.value ≡ name_of (at_slot f known.after.result) = elim known.match-after.branch [
+      inl way ↦ (let s = way.in-Some.field-0 in
+        way.value-is ∙ sym (named kept s way.element-value.value (after_there H.slot s O (sym known.after.ensures.value ∙ way.in-Some.is)) (ap (λ l. get_elem? l s) (sym way.as_slice.ensures.value) ∙ way.element-value.is))
+          ∙ ap (λ o. name_of (at_slot f o)) (sym way.in-Some.is))
+    | inr way ↦ way.value-is ∙ ap (λ o. name_of (at_slot f o)) (sym way.in-None.is)
+    ] in
+  value ∙ ap (λ o. name_of (at_slot f o)) known.after.ensures.value ∙ sym (after_in f h L.item L.here O good) ∙ ap (after h) (sym items_is) ∙ ap (λ h. after h known.args.self.now.items) (sym H.is)
+
+pub linked_list-impl-LinkedList-T-previous-returns-then-not-contains {𝓁} : needs.linked_list-impl-LinkedList-T-previous-returns-then-not-contains-goal {𝓁}
+linked_list-impl-LinkedList-T-previous-returns-then-not-contains g known =
+  sym (prior_none None known.args.handle _ (absent {items = known.args.self.now.items} {h = known.args.handle} known.contains.ensures.there known.if-not-contains.is))
+
+pub linked_list-impl-LinkedList-T-previous-in_bounds-value {𝓁} : needs.linked_list-impl-LinkedList-T-previous-in_bounds-value-goal {𝓁}
+linked_list-impl-LinkedList-T-previous-in_bounds-value g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let s = known.in-Some.field-0 in
+  bound_in known.as_slice.ensures.value (at_bound N s (kept.live s (before_there known.fields_of-handle.slot s O (sym known.before-2.ensures.value ∙ known.in-Some.is))).2)
+
+pub linked_list-impl-LinkedList-T-previous-returns {𝓁} : needs.linked_list-impl-LinkedList-T-previous-returns-goal {𝓁}
+linked_list-impl-LinkedList-T-previous-returns g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.now.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let L = led kept h (present {f = f} {order = O} H.is items_is known.contains.ensures.there known.if-not-contains.is) in
+  let value : known.match-before.value ≡ name_of (at_slot f known.before-2.result) = elim known.match-before.branch [
+      inl way ↦ (let s = way.in-Some.field-0 in
+        way.value-is ∙ sym (named kept s way.element-value.value (before_there H.slot s O (sym known.before-2.ensures.value ∙ way.in-Some.is)) (ap (λ l. get_elem? l s) (sym way.as_slice.ensures.value) ∙ way.element-value.is))
+          ∙ ap (λ o. name_of (at_slot f o)) (sym way.in-Some.is))
+    | inr way ↦ way.value-is ∙ ap (λ o. name_of (at_slot f o)) (sym way.in-None.is)
+    ] in
+  value ∙ ap (λ o. name_of (at_slot f o)) known.before-2.ensures.value ∙ sym (prior_in f h L.item L.here O good None) ∙ ap (before h) (sym items_is) ∙ ap (λ h. before h known.args.self.now.items) (sym H.is)
+
+pub linked_list-impl-LinkedList-T-push_front-returns-clause-items {𝓁} : needs.linked_list-impl-LinkedList-T-push_front-returns-clause-items-goal {𝓁}
+linked_list-impl-LinkedList-T-push_front-returns-clause-items g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let S = known.settle-handle.ensures.settled in let R = known.settle-handle.result in let r0 : R.0 ≡ known.fields_of-handle.slot = first_of known.fields_of-handle.is in let same_o = known.settle-handle.ensures.order in
+  let order_is = placed (λ i o. i ∷ o) known.push_front.ensures.fits known.push_front.ensures.items same_o r0 (new_fits kept S) in let it = new_front kept S in
+  ap (λ it. it.items) known.end-self ∙ ap (gathered (entry known.borrow-settle.new)) order_is ∙ it.1 ∙ ap (λ l. (R, known.args.item) ∷ l) (sym items_is)
+
+pub linked_list-impl-LinkedList-T-push_back-invariant_of-self {𝓁} : needs.linked_list-impl-LinkedList-T-push_back-invariant_of-self-goal {𝓁}
+linked_list-impl-LinkedList-T-push_back-invariant_of-self g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let S = known.settle-handle.ensures.settled in let R = known.settle-handle.result in let r0 : R.0 ≡ known.fields_of-handle.slot = first_of known.fields_of-handle.is in let same_o = known.settle-handle.ensures.order in
+  let order_is = placed (λ i o. o ++ [ i ]) known.push_back.ensures.fits known.push_back.ensures.items same_o r0 (new_fits kept S) in let it = new_back kept S in
+  record { kept = kept_is refl refl known.push_back.ensures.size order_is it.0 }
+
+pub linked_list-impl-LinkedList-T-push_back-returns-clause-items {𝓁} : needs.linked_list-impl-LinkedList-T-push_back-returns-clause-items-goal {𝓁}
+linked_list-impl-LinkedList-T-push_back-returns-clause-items g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let S = known.settle-handle.ensures.settled in let R = known.settle-handle.result in let r0 : R.0 ≡ known.fields_of-handle.slot = first_of known.fields_of-handle.is in let same_o = known.settle-handle.ensures.order in
+  let order_is = placed (λ i o. o ++ [ i ]) known.push_back.ensures.fits known.push_back.ensures.items same_o r0 (new_fits kept S) in let it = new_back kept S in
+  ap (λ it. it.items) known.end-self ∙ ap (gathered (entry known.borrow-settle.new)) order_is ∙ it.1 ∙ ap (λ l. l ++ [ (R, known.args.item) ]) (sym items_is)
+
+pub linked_list-impl-LinkedList-T-insert_after-invariant_of-self {𝓁} : needs.linked_list-impl-LinkedList-T-insert_after-invariant_of-self-goal {𝓁}
+linked_list-impl-LinkedList-T-insert_after-invariant_of-self g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let S = known.settle-handle.ensures.settled in let R = known.settle-handle.result in let r0 : R.0 ≡ known.fields_of-handle.slot = first_of known.fields_of-handle.is in let same_o = known.settle-handle.ensures.order in
+  let H = known.fields_of-at in let h : Name = (H.slot, H.turn) in
+  let L = led kept h (present {f = f} {order = O} H.is items_is known.contains.ensures.there known.if-not-contains.is) in
+  let order_is = placed (orders.put_after H.slot) (fits_at known.insert_after.ensures.fits same_o L.some) known.insert_after.ensures.items same_o r0 (new_fits kept S) in
+  let it = new_after kept S h L in
+  record { kept = kept_is refl refl known.insert_after.ensures.size order_is it.0 }
+
+pub linked_list-impl-LinkedList-T-insert_after-returns-clause-some {𝓁} : needs.linked_list-impl-LinkedList-T-insert_after-returns-clause-some-goal {𝓁}
+linked_list-impl-LinkedList-T-insert_after-returns-clause-some g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let S = known.settle-handle.ensures.settled in let R = known.settle-handle.result in let r0 : R.0 ≡ known.fields_of-handle.slot = first_of known.fields_of-handle.is in let same_o = known.settle-handle.ensures.order in
+  let H = known.fields_of-at in let h : Name = (H.slot, H.turn) in
+  let L = led kept h (present {f = f} {order = O} H.is items_is known.contains.ensures.there known.if-not-contains.is) in
+  let order_is = placed (orders.put_after H.slot) (fits_at known.insert_after.ensures.fits same_o L.some) known.insert_after.ensures.items same_o r0 (new_fits kept S) in
+  let it = new_after kept S h L in
+  λ handle is.
+    let same_ : R ≡ handle = the_one is in
+    let old_given : (k : Name) → known.args.self.old.given k ≡ given_in N k = λ k. ap (λ it. it.given k) F.is in
+    let new_given : (k : Name) → known.args.self.new.given k ≡ given_in known.borrow-settle.new k = λ k. ap (λ it. it.given k) known.end-self in
+    (sym known.contains.ensures.there ∙ known.if-not-contains.is,
+     ap (λ it. it.items) known.end-self ∙ ap (gathered (entry known.borrow-settle.new)) order_is ∙ it.1 ∙ ap (λ r. put_after h (r, known.args.item) (gathered f O)) same_
+       ∙ ap (put_after h (handle, known.args.item)) (sym items_is) ∙ ap (λ h. put_after h (handle, known.args.item) known.args.self.old.items) (sym H.is),
+     old_given handle ∙ ap (given_in N) (sym same_) ∙ S.fresh,
+     λ k. new_given k ∙ S.given k ∙ ap (λ r. same k r || given_in N k) same_ ∙ ap (λ b. same k handle || b) (sym (old_given k)))
+
+pub linked_list-impl-LinkedList-T-insert_before-invariant_of-self {𝓁} : needs.linked_list-impl-LinkedList-T-insert_before-invariant_of-self-goal {𝓁}
+linked_list-impl-LinkedList-T-insert_before-invariant_of-self g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let S = known.settle-handle.ensures.settled in let R = known.settle-handle.result in let r0 : R.0 ≡ known.fields_of-handle.slot = first_of known.fields_of-handle.is in let same_o = known.settle-handle.ensures.order in
+  let H = known.fields_of-at in let h : Name = (H.slot, H.turn) in
+  let L = led kept h (present {f = f} {order = O} H.is items_is known.contains.ensures.there known.if-not-contains.is) in
+  let order_is = placed (orders.put_before H.slot) (fits_at known.insert_before.ensures.fits same_o L.some) known.insert_before.ensures.items same_o r0 (new_fits kept S) in
+  let it = new_before kept S h L in
+  record { kept = kept_is refl refl known.insert_before.ensures.size order_is it.0 }
+
+pub linked_list-impl-LinkedList-T-insert_before-returns-clause-some {𝓁} : needs.linked_list-impl-LinkedList-T-insert_before-returns-clause-some-goal {𝓁}
+linked_list-impl-LinkedList-T-insert_before-returns-clause-some g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let S = known.settle-handle.ensures.settled in let R = known.settle-handle.result in let r0 : R.0 ≡ known.fields_of-handle.slot = first_of known.fields_of-handle.is in let same_o = known.settle-handle.ensures.order in
+  let H = known.fields_of-at in let h : Name = (H.slot, H.turn) in
+  let L = led kept h (present {f = f} {order = O} H.is items_is known.contains.ensures.there known.if-not-contains.is) in
+  let order_is = placed (orders.put_before H.slot) (fits_at known.insert_before.ensures.fits same_o L.some) known.insert_before.ensures.items same_o r0 (new_fits kept S) in
+  let it = new_before kept S h L in
+  λ handle is.
+    let same_ : R ≡ handle = the_one is in
+    let old_given : (k : Name) → known.args.self.old.given k ≡ given_in N k = λ k. ap (λ it. it.given k) F.is in
+    let new_given : (k : Name) → known.args.self.new.given k ≡ given_in known.borrow-settle.new k = λ k. ap (λ it. it.given k) known.end-self in
+    (sym known.contains.ensures.there ∙ known.if-not-contains.is,
+     ap (λ it. it.items) known.end-self ∙ ap (gathered (entry known.borrow-settle.new)) order_is ∙ it.1 ∙ ap (λ r. put_before h (r, known.args.item) (gathered f O)) same_
+       ∙ ap (put_before h (handle, known.args.item)) (sym items_is) ∙ ap (λ h. put_before h (handle, known.args.item) known.args.self.old.items) (sym H.is),
+     old_given handle ∙ ap (given_in N) (sym same_) ∙ S.fresh,
+     λ k. new_given k ∙ S.given k ∙ ap (λ r. same k r || given_in N k) same_ ∙ ap (λ b. same k handle || b) (sym (old_given k)))
+
+pub linked_list-impl-LinkedList-T-remove-returns-then-not-contains-clause-items {𝓁} : needs.linked_list-impl-LinkedList-T-remove-returns-then-not-contains-clause-items-goal {𝓁}
+linked_list-impl-LinkedList-T-remove-returns-then-not-contains-clause-items g known =
+  ap (λ it. it.items) known.end-self ∙ sym (cut_none known.args.handle _ (absent {items = known.args.self.old.items} {h = known.args.handle} known.contains.ensures.there known.if-not-contains.is))
+
+pub linked_list-impl-LinkedList-T-remove-vacate-item-requires {𝓁} : needs.linked_list-impl-LinkedList-T-remove-vacate-item-requires-goal {𝓁}
+linked_list-impl-LinkedList-T-remove-vacate-item-requires g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let L = led kept h (present {f = f} {order = O} H.is items_is known.contains.ensures.there known.if-not-contains.is) in
+  bound_in known.as_mut_slice.ensures.before (at_bound N H.slot L.at)
+
+pub linked_list-impl-LinkedList-T-remove-invariant_of-self {𝓁} : needs.linked_list-impl-LinkedList-T-remove-invariant_of-self-goal {𝓁}
+linked_list-impl-LinkedList-T-remove-invariant_of-self g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let L = led kept h (present {f = f} {order = O} H.is items_is known.contains.ensures.there known.if-not-contains.is) in
+  let old_is = known.as_mut_slice.ensures.before in
+  let out = known.vacate-item.ensures.value (H.turn, Some L.item) (ap (λ l. get_elem? l H.slot) old_is ∙ L.at) in
+  let nodes_is : known.borrow-as_mut_slice.new ≡ set N H.slot (H.turn, None) = known.as_mut_slice.ensures.after ∙ known.end-value ∙ out.1 ∙ ap (λ l. set l H.slot (H.turn, None)) old_is in
+  let spare' = known.if-turn-lt18446744073709551615.self-spare in
+  let how : (spare' ≡ F.spare) ⊎ ((spare' ≡ F.spare ++ [ H.slot ]) × (H.turn + 1 < 2 ^ 64)) = elim known.if-turn-lt18446744073709551615.branch [
+      inl way ↦ inr (way.self-spare-is ∙ way.push.ensures.value, (let lt = way.if-turn-lt18446744073709551615.is in omega only (lt)))
+    | inr way ↦ inl way.self-spare-is
+    ] in
+  record { kept = kept_is nodes_is refl known.remove.ensures.size known.remove.ensures.items (kept_out H.slot H.turn L.item L.at how kept) }
+
+pub linked_list-impl-LinkedList-T-remove-returns-clause-item {𝓁} : needs.linked_list-impl-LinkedList-T-remove-returns-clause-item-goal {𝓁}
+linked_list-impl-LinkedList-T-remove-returns-clause-item g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let L = led kept h (present {f = f} {order = O} H.is items_is known.contains.ensures.there known.if-not-contains.is) in
+  let old_is = known.as_mut_slice.ensures.before in
+  let out = known.vacate-item.ensures.value (H.turn, Some L.item) (ap (λ l. get_elem? l H.slot) old_is ∙ L.at) in
+  let nodes_is : known.borrow-as_mut_slice.new ≡ set N H.slot (H.turn, None) = known.as_mut_slice.ensures.after ∙ known.end-value ∙ out.1 ∙ ap (λ l. set l H.slot (H.turn, None)) old_is in
+  out.0 ∙ sym L.finds ∙ ap (find h) (sym items_is) ∙ ap (λ h. find h known.args.self.old.items) (sym H.is)
+
+pub linked_list-impl-LinkedList-T-remove-returns-clause-items {𝓁} : needs.linked_list-impl-LinkedList-T-remove-returns-clause-items-goal {𝓁}
+linked_list-impl-LinkedList-T-remove-returns-clause-items g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let L = led kept h (present {f = f} {order = O} H.is items_is known.contains.ensures.there known.if-not-contains.is) in
+  let old_is = known.as_mut_slice.ensures.before in
+  let out = known.vacate-item.ensures.value (H.turn, Some L.item) (ap (λ l. get_elem? l H.slot) old_is ∙ L.at) in
+  let nodes_is : known.borrow-as_mut_slice.new ≡ set N H.slot (H.turn, None) = known.as_mut_slice.ensures.after ∙ known.end-value ∙ out.1 ∙ ap (λ l. set l H.slot (H.turn, None)) old_is in
+  let new_is : known.args.self.new.items ≡ cut h (gathered f O) =
+    ap (λ it. it.items) known.end-self ∙ ap (λ l. gathered (entry l) known.borrow-remove.new.items) nodes_is ∙ ap (gathered (entry (set N H.slot (H.turn, None)))) known.remove.ensures.items ∙ cut_out kept h L in
+  new_is ∙ ap (cut h) (sym items_is) ∙ ap (λ h. cut h known.args.self.old.items) (sym H.is)
+
+pub linked_list-impl-LinkedList-T-remove-returns-clause-gone {𝓁} : needs.linked_list-impl-LinkedList-T-remove-returns-clause-gone-goal {𝓁}
+linked_list-impl-LinkedList-T-remove-returns-clause-gone g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let L = led kept h (present {f = f} {order = O} H.is items_is known.contains.ensures.there known.if-not-contains.is) in
+  let old_is = known.as_mut_slice.ensures.before in
+  let out = known.vacate-item.ensures.value (H.turn, Some L.item) (ap (λ l. get_elem? l H.slot) old_is ∙ L.at) in
+  let nodes_is : known.borrow-as_mut_slice.new ≡ set N H.slot (H.turn, None) = known.as_mut_slice.ensures.after ∙ known.end-value ∙ out.1 ∙ ap (λ l. set l H.slot (H.turn, None)) old_is in
+  let new_is : known.args.self.new.items ≡ cut h (gathered f O) =
+    ap (λ it. it.items) known.end-self ∙ ap (λ l. gathered (entry l) known.borrow-remove.new.items) nodes_is ∙ ap (gathered (entry (set N H.slot (H.turn, None)))) known.remove.ensures.items ∙ cut_out kept h L in
+  ap (λ h. find h known.args.self.new.items) H.is ∙ ap (find h) new_is ∙ gone_in kept h L
+
+pub linked_list-impl-LinkedList-T-remove-returns-clause-given {𝓁} : needs.linked_list-impl-LinkedList-T-remove-returns-clause-given-goal {𝓁}
+linked_list-impl-LinkedList-T-remove-returns-clause-given g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let L = led kept h (present {f = f} {order = O} H.is items_is known.contains.ensures.there known.if-not-contains.is) in
+  let old_is = known.as_mut_slice.ensures.before in
+  let out = known.vacate-item.ensures.value (H.turn, Some L.item) (ap (λ l. get_elem? l H.slot) old_is ∙ L.at) in
+  let nodes_is : known.borrow-as_mut_slice.new ≡ set N H.slot (H.turn, None) = known.as_mut_slice.ensures.after ∙ known.end-value ∙ out.1 ∙ ap (λ l. set l H.slot (H.turn, None)) old_is in
+  λ k. ap (λ it. it.given k) known.end-self ∙ ap (λ l. given_in l k) nodes_is ∙ given_set N H.slot H.turn (Some L.item) None L.at k ∙ ap (λ it. it.given k) (sym F.is)
+
+pub linked_list-impl-LinkedList-T-move_to_front-invariant_of-self {𝓁} : needs.linked_list-impl-LinkedList-T-move_to_front-invariant_of-self-goal {𝓁}
+linked_list-impl-LinkedList-T-move_to_front-invariant_of-self g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let L = led kept h (present {f = f} {order = O} H.is items_is known.contains.ensures.there known.if-not-contains.is) in
+  let order_is : known.borrow-move_to_front.new.items ≡ H.slot ∷ without H.slot O = known.move_to_front.ensures.items ∙ chosen (known.move_to_front.ensures.there ∙ L.some) in
+  let it = to_front kept h L in
+  record { kept = kept_is refl refl known.move_to_front.ensures.size order_is it.0 }
+
+pub linked_list-impl-LinkedList-T-move_to_front-returns-clause-items {𝓁} : needs.linked_list-impl-LinkedList-T-move_to_front-returns-clause-items-goal {𝓁}
+linked_list-impl-LinkedList-T-move_to_front-returns-clause-items g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let L = led kept h (present {f = f} {order = O} H.is items_is known.contains.ensures.there known.if-not-contains.is) in
+  let order_is : known.borrow-move_to_front.new.items ≡ H.slot ∷ without H.slot O = known.move_to_front.ensures.items ∙ chosen (known.move_to_front.ensures.there ∙ L.some) in
+  let it = to_front kept h L in
+  ap (λ it. it.items) known.end-self ∙ ap (gathered f) order_is ∙ it.1 ∙ ap (moved_front h) (sym items_is) ∙ ap (λ h. moved_front h known.args.self.old.items) (sym H.is)
+
+pub linked_list-impl-LinkedList-T-move_to_back-invariant_of-self {𝓁} : needs.linked_list-impl-LinkedList-T-move_to_back-invariant_of-self-goal {𝓁}
+linked_list-impl-LinkedList-T-move_to_back-invariant_of-self g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let L = led kept h (present {f = f} {order = O} H.is items_is known.contains.ensures.there known.if-not-contains.is) in
+  let order_is : known.borrow-move_to_back.new.items ≡ without H.slot O ++ [ H.slot ] = known.move_to_back.ensures.items ∙ chosen (known.move_to_back.ensures.there ∙ L.some) in
+  let it = to_back kept h L in
+  record { kept = kept_is refl refl known.move_to_back.ensures.size order_is it.0 }
+
+pub linked_list-impl-LinkedList-T-move_to_back-returns-clause-items {𝓁} : needs.linked_list-impl-LinkedList-T-move_to_back-returns-clause-items-goal {𝓁}
+linked_list-impl-LinkedList-T-move_to_back-returns-clause-items g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let L = led kept h (present {f = f} {order = O} H.is items_is known.contains.ensures.there known.if-not-contains.is) in
+  let order_is : known.borrow-move_to_back.new.items ≡ without H.slot O ++ [ H.slot ] = known.move_to_back.ensures.items ∙ chosen (known.move_to_back.ensures.there ∙ L.some) in
+  let it = to_back kept h L in
+  ap (λ it. it.items) known.end-self ∙ ap (gathered f) order_is ∙ it.1 ∙ ap (moved_back h) (sym items_is) ∙ ap (λ h. moved_back h known.args.self.old.items) (sym H.is)
+
+pub linked_list-settle-in_bounds-value {𝓁} : needs.linked_list-settle-in_bounds-value-goal {𝓁}
+linked_list-settle-in_bounds-value g known =
+  let s = known.in-Some.field-0 in
+  let ready = known.requires.ready s (found_at s known.args.spare.old (length known.args.spare.old - 1) (sym known.pop.ensures.last ∙ known.in-Some.is)) in
+  bound_in known.as_slice.ensures.value (at_bound known.args.nodes.old s ready.1)
+
+pub linked_list-settle-in_bounds-value-2 {𝓁} : needs.linked_list-settle-in_bounds-value-2-goal {𝓁}
+linked_list-settle-in_bounds-value-2 g known =
+  let s = known.in-Some.field-0 in
+  let ready = known.requires.ready s (found_at s known.args.spare.old (length known.args.spare.old - 1) (sym known.pop.ensures.last ∙ known.in-Some.is)) in
+  bound_in known.as_mut_slice.ensures.before (at_bound known.args.nodes.old s ready.1)
+
+pub linked_list-settle-overflow_add-turn {𝓁} : needs.linked_list-settle-overflow_add-turn-goal {𝓁}
+linked_list-settle-overflow_add-turn g known =
+  let s = known.in-Some.field-0 in let node = known.element-value.value in
+  let at : get_elem? known.args.nodes.old s ≡ Some node = ap (λ l. get_elem? l s) (sym known.as_slice.ensures.value) ∙ known.element-value.is in
+  let it = settle_spare known.requires known.args.item s (sym known.pop.ensures.last ∙ known.in-Some.is) node.0 node.1 at in
+  it.1
+
+pub linked_list-settle-returns-clause-settled {𝓁} : needs.linked_list-settle-returns-clause-settled-goal {𝓁}
+linked_list-settle-returns-clause-settled g known =
+  elim known.match-pop.branch [
+      inl way ↦ (let s = way.in-Some.field-0 in let node = way.element-value.value in
+        let at : get_elem? known.args.nodes.old s ≡ Some node = ap (λ l. get_elem? l s) (sym way.as_slice.ensures.value) ∙ way.element-value.is in
+        let it = settle_spare known.requires known.args.item s (sym known.pop.ensures.last ∙ way.in-Some.is) node.0 node.1 at in
+        settled_is (way.as_mut_slice.ensures.after ∙ way.end-value ∙ ap (λ l. set l s (way.turn.result, Some known.args.item)) way.as_mut_slice.ensures.before
+            ∙ ap (λ t. set known.args.nodes.old s (t, Some known.args.item)) way.turn.is)
+          known.pop.ensures.rest (ap (λ o. o.size) way.end-order) (way.value-is ∙ ap (λ (t : ℕ). named_by s t) way.turn.is) it.2)
+    | inr way ↦
+        settled_is way.push.ensures.value refl way.grow.ensures.size (way.value-is ∙ ap (λ (n : ℕ). named_by n 0) way.len-slot.ensures.value)
+          (settle_new known.requires known.args.item known.args.spare.new (known.pop.ensures.rest ∙ take_all known.args.spare.old _ (known.pop.ensures.some way.in-None.is)))
+    ]
+  where
+    named_by : ℕ → ℕ → Name
+    named_by s t = (s, t)
+
+pub linked_list-impl-LinkedList-T-pop_back-returns-in-None-clause-item {𝓁} : needs.linked_list-impl-LinkedList-T-pop_back-returns-in-None-clause-item-goal {𝓁}
+linked_list-impl-LinkedList-T-pop_back-returns-in-None-clause-item g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let none : get_elem? O (length O - 1) ≡ None = sym known.back.ensures.value ∙ known.in-None.is in
+  sym (ap (λ l. item_of (get_elem? l (length l - 1))) (items_is ∙ ap (gathered f) (last_none O none)))
+
+pub linked_list-impl-LinkedList-T-pop_back-returns-in-None-clause-items {𝓁} : needs.linked_list-impl-LinkedList-T-pop_back-returns-in-None-clause-items-goal {𝓁}
+linked_list-impl-LinkedList-T-pop_back-returns-in-None-clause-items g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let none : get_elem? O (length O - 1) ≡ None = sym known.back.ensures.value ∙ known.in-None.is in
+  let empty : known.args.self.old.items ≡ [] = items_is ∙ ap (gathered f) (last_none O none) in
+  ap (λ it. it.items) known.end-self ∙ sym (take_all known.args.self.old.items _ (ap length empty))
+
+pub linked_list-impl-LinkedList-T-pop_back-returns-clause-item {𝓁} : needs.linked_list-impl-LinkedList-T-pop_back-returns-clause-item-goal {𝓁}
+linked_list-impl-LinkedList-T-pop_back-returns-clause-item g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let s = known.in-Some.field-0 in let node = known.element-value.value in let last : get_elem? O (length O - 1) ≡ Some s = sym known.back.ensures.value ∙ known.in-Some.is in
+  let L = led_at kept s node (found_at s O (length O - 1) last) (ap (λ l. get_elem? l s) (sym known.as_slice-turn.ensures.value) ∙ known.element-value.is) in
+  known.remove.ensures.item ∙ ap (find (s, node.0)) items_is ∙ L.finds ∙ ap item_of (sym L.here) ∙ ap (λ o. item_of (at_slot f o)) (sym last)
+    ∙ ap item_of (sym (at_in f O good (length O - 1))) ∙ ap (λ n. item_of (get_elem? (gathered f O) (n - 1))) (sym (length_in f O good)) ∙ ap (λ l. item_of (get_elem? l (length l - 1))) (sym items_is)
+
+pub linked_list-impl-LinkedList-T-pop_back-returns-clause-items {𝓁} : needs.linked_list-impl-LinkedList-T-pop_back-returns-clause-items-goal {𝓁}
+linked_list-impl-LinkedList-T-pop_back-returns-clause-items g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let s = known.in-Some.field-0 in let node = known.element-value.value in let last : get_elem? O (length O - 1) ≡ Some s = sym known.back.ensures.value ∙ known.in-Some.is in
+  let L = led_at kept s node (found_at s O (length O - 1) last) (ap (λ l. get_elem? l s) (sym known.as_slice-turn.ensures.value) ∙ known.element-value.is) in
+  known.remove.ensures.items ∙ ap (cut (s, node.0)) items_is ∙ cut_in f (s, node.0) L.item L.here O good ∙ ap (gathered f) (without_last O s kept.distinct last)
+    ∙ take_in f O (length O - 1) good ∙ ap (λ n. take (n - 1) (gathered f O)) (sym (length_in f O good)) ∙ ap (λ l. take (length l - 1) l) (sym items_is)
+
+pub linked_list-impl-LinkedList-T-get_mut-returns-then-slot-len-clause-item {𝓁} : needs.linked_list-impl-LinkedList-T-get_mut-returns-then-slot-len-clause-item-goal {𝓁}
+linked_list-impl-LinkedList-T-get_mut-returns-then-slot-len-clause-item g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let finds : find known.args.handle known.args.self.old.items ≡ item_if H.turn (get_elem? N H.slot) = ap (λ h. find h known.args.self.old.items) H.is ∙ ap (find h) items_is ∙ found kept h in
+  (finds ∙ ap (item_if H.turn) (get_elem?-eq-none N (let a = known.if-slot-len.is in let b = known.len.ensures.value in omega only (a, b))), ap (λ it. it.items) known.end-self)
+
+pub linked_list-impl-LinkedList-T-get_mut-invariant_of-self {𝓁} : needs.linked_list-impl-LinkedList-T-get_mut-invariant_of-self-goal {𝓁}
+linked_list-impl-LinkedList-T-get_mut-invariant_of-self g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let finds : find known.args.handle known.args.self.old.items ≡ item_if H.turn (get_elem? N H.slot) = ap (λ h. find h known.args.self.old.items) H.is ∙ ap (find h) items_is ∙ found kept h in
+  let node = known.element-nodes.value in let slice = known.as_mut_slice-nodes in
+  let at : get_elem? N H.slot ≡ Some node = ap (λ l. get_elem? l H.slot) (sym slice.ensures.before) ∙ known.element-nodes.is in
+  let nodes_is : known.borrow-as_mut_slice.new ≡ N = slice.ensures.after ∙ known.end-nodes ∙ ap (λ n. set slice.result.old H.slot n) (known.end-node)
+      ∙ ap (λ l. set l H.slot node) slice.ensures.before ∙ set_itself N H.slot node at in
+  record { kept = kept_is nodes_is refl refl refl kept }
+
+pub linked_list-impl-LinkedList-T-get_mut-returns-then-node-turn-clause-item {𝓁} : needs.linked_list-impl-LinkedList-T-get_mut-returns-then-node-turn-clause-item-goal {𝓁}
+linked_list-impl-LinkedList-T-get_mut-returns-then-node-turn-clause-item g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let finds : find known.args.handle known.args.self.old.items ≡ item_if H.turn (get_elem? N H.slot) = ap (λ h. find h known.args.self.old.items) H.is ∙ ap (find h) items_is ∙ found kept h in
+  let node = known.element-nodes.value in let slice = known.as_mut_slice-nodes in
+  let at : get_elem? N H.slot ≡ Some node = ap (λ l. get_elem? l H.slot) (sym slice.ensures.before) ∙ known.element-nodes.is in
+  let nodes_is : known.borrow-as_mut_slice.new ≡ N = slice.ensures.after ∙ known.end-nodes ∙ ap (λ n. set slice.result.old H.slot n) (known.end-node)
+      ∙ ap (λ l. set l H.slot node) slice.ensures.before ∙ set_itself N H.slot node at in
+  (finds ∙ ap (item_if H.turn) at ∙ ap (λ b. cond b node.1 None) (not_it node.0 H.turn known.if-node-turn.is),
+   ap (λ it. it.items) known.end-self ∙ ap (λ l. gathered (entry l) O) nodes_is ∙ sym items_is)
+
+pub linked_list-impl-LinkedList-T-get_mut-returns-then-node-turn-clause-given {𝓁} : needs.linked_list-impl-LinkedList-T-get_mut-returns-then-node-turn-clause-given-goal {𝓁}
+linked_list-impl-LinkedList-T-get_mut-returns-then-node-turn-clause-given g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let finds : find known.args.handle known.args.self.old.items ≡ item_if H.turn (get_elem? N H.slot) = ap (λ h. find h known.args.self.old.items) H.is ∙ ap (find h) items_is ∙ found kept h in
+  let node = known.element-nodes.value in let slice = known.as_mut_slice-nodes in
+  let at : get_elem? N H.slot ≡ Some node = ap (λ l. get_elem? l H.slot) (sym slice.ensures.before) ∙ known.element-nodes.is in
+  let nodes_is : known.borrow-as_mut_slice.new ≡ N = slice.ensures.after ∙ known.end-nodes ∙ ap (λ n. set slice.result.old H.slot n) (known.end-node)
+      ∙ ap (λ l. set l H.slot node) slice.ensures.before ∙ set_itself N H.slot node at in
+  λ k. ap (λ it. it.given k) known.end-self ∙ ap (λ l. given_in l k) nodes_is ∙ ap (λ it. it.given k) (sym F.is)
+
+pub linked_list-impl-LinkedList-T-get_mut-invariant_of-self-in-None {𝓁} : needs.linked_list-impl-LinkedList-T-get_mut-invariant_of-self-in-None-goal {𝓁}
+linked_list-impl-LinkedList-T-get_mut-invariant_of-self-in-None g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let finds : find known.args.handle known.args.self.old.items ≡ item_if H.turn (get_elem? N H.slot) = ap (λ h. find h known.args.self.old.items) H.is ∙ ap (find h) items_is ∙ found kept h in
+  let node = known.element-nodes.value in let slice = known.as_mut_slice-nodes in
+  let at : get_elem? N H.slot ≡ Some node = ap (λ l. get_elem? l H.slot) (sym slice.ensures.before) ∙ known.element-nodes.is in
+  let nodes_is : known.borrow-as_mut_slice.new ≡ N = slice.ensures.after ∙ known.end-nodes ∙ ap (λ n. set slice.result.old H.slot n) (known.end-node ∙ ap (λ o. node_of node.0 o) known.end-value)
+      ∙ ap (λ l. set l H.slot node) slice.ensures.before ∙ set_itself N H.slot node at in
+  record { kept = kept_is nodes_is refl refl refl kept }
+
+pub linked_list-impl-LinkedList-T-get_mut-returns-in-None-clause-item {𝓁} : needs.linked_list-impl-LinkedList-T-get_mut-returns-in-None-clause-item-goal {𝓁}
+linked_list-impl-LinkedList-T-get_mut-returns-in-None-clause-item g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let finds : find known.args.handle known.args.self.old.items ≡ item_if H.turn (get_elem? N H.slot) = ap (λ h. find h known.args.self.old.items) H.is ∙ ap (find h) items_is ∙ found kept h in
+  let node = known.element-nodes.value in let slice = known.as_mut_slice-nodes in
+  let at : get_elem? N H.slot ≡ Some node = ap (λ l. get_elem? l H.slot) (sym slice.ensures.before) ∙ known.element-nodes.is in
+  let nodes_is : known.borrow-as_mut_slice.new ≡ N = slice.ensures.after ∙ known.end-nodes ∙ ap (λ n. set slice.result.old H.slot n) (known.end-node ∙ ap (λ o. node_of node.0 o) known.end-value)
+      ∙ ap (λ l. set l H.slot node) slice.ensures.before ∙ set_itself N H.slot node at in
+  (finds ∙ ap (item_if H.turn) at ∙ either (eqb node.0 H.turn) known.in-None.is,
+   ap (λ it. it.items) known.end-self ∙ ap (λ l. gathered (entry l) O) nodes_is ∙ sym items_is)
+
+pub linked_list-impl-LinkedList-T-get_mut-returns-in-None-clause-given {𝓁} : needs.linked_list-impl-LinkedList-T-get_mut-returns-in-None-clause-given-goal {𝓁}
+linked_list-impl-LinkedList-T-get_mut-returns-in-None-clause-given g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let finds : find known.args.handle known.args.self.old.items ≡ item_if H.turn (get_elem? N H.slot) = ap (λ h. find h known.args.self.old.items) H.is ∙ ap (find h) items_is ∙ found kept h in
+  let node = known.element-nodes.value in let slice = known.as_mut_slice-nodes in
+  let at : get_elem? N H.slot ≡ Some node = ap (λ l. get_elem? l H.slot) (sym slice.ensures.before) ∙ known.element-nodes.is in
+  let nodes_is : known.borrow-as_mut_slice.new ≡ N = slice.ensures.after ∙ known.end-nodes ∙ ap (λ n. set slice.result.old H.slot n) (known.end-node ∙ ap (λ o. node_of node.0 o) known.end-value)
+      ∙ ap (λ l. set l H.slot node) slice.ensures.before ∙ set_itself N H.slot node at in
+  λ k. ap (λ it. it.given k) known.end-self ∙ ap (λ l. given_in l k) nodes_is ∙ ap (λ it. it.given k) (sym F.is)
+
+pub linked_list-impl-LinkedList-T-get_mut-invariant_of-self-in-Some {𝓁} : needs.linked_list-impl-LinkedList-T-get_mut-invariant_of-self-in-Some-goal {𝓁}
+linked_list-impl-LinkedList-T-get_mut-invariant_of-self-in-Some g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let finds : find known.args.handle known.args.self.old.items ≡ item_if H.turn (get_elem? N H.slot) = ap (λ h. find h known.args.self.old.items) H.is ∙ ap (find h) items_is ∙ found kept h in
+  let node = known.element-nodes.value in let slice = known.as_mut_slice-nodes in
+  let at : get_elem? N H.slot ≡ Some node = ap (λ l. get_elem? l H.slot) (sym slice.ensures.before) ∙ known.element-nodes.is in
+  let old = known.in-Some.field-0 in let new = known.borrow-item.new in
+  let at2 : get_elem? N H.slot ≡ Some (node_of H.turn (Some old)) = at ∙ ap (λ t. Some (node_of t node.1)) known.if-node-turn.is ∙ ap (λ o. Some (node_of H.turn o)) known.in-Some.is in
+  let nodes_is : known.borrow-as_mut_slice.new ≡ set N H.slot (H.turn, Some new) = slice.ensures.after ∙ known.end-nodes
+      ∙ ap (λ n. set slice.result.old H.slot n) (known.end-node ∙ ap (λ o. node_of node.0 o) known.end-value ∙ ap (λ t. node_of t (Some new)) known.if-node-turn.is)
+      ∙ ap (λ l. set l H.slot (H.turn, Some new)) slice.ensures.before in
+  record { kept = kept_is nodes_is refl refl refl (kept_set H.slot H.turn old new at2 kept) }
+
+pub linked_list-impl-LinkedList-T-get_mut-returns-in-Some-clause-item {𝓁} : needs.linked_list-impl-LinkedList-T-get_mut-returns-in-Some-clause-item-goal {𝓁}
+linked_list-impl-LinkedList-T-get_mut-returns-in-Some-clause-item g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let finds : find known.args.handle known.args.self.old.items ≡ item_if H.turn (get_elem? N H.slot) = ap (λ h. find h known.args.self.old.items) H.is ∙ ap (find h) items_is ∙ found kept h in
+  let node = known.element-nodes.value in let slice = known.as_mut_slice-nodes in
+  let at : get_elem? N H.slot ≡ Some node = ap (λ l. get_elem? l H.slot) (sym slice.ensures.before) ∙ known.element-nodes.is in
+  let old = known.in-Some.field-0 in let new = known.borrow-item.new in
+  let at2 : get_elem? N H.slot ≡ Some (node_of H.turn (Some old)) = at ∙ ap (λ t. Some (node_of t node.1)) known.if-node-turn.is ∙ ap (λ o. Some (node_of H.turn o)) known.in-Some.is in
+  let nodes_is : known.borrow-as_mut_slice.new ≡ set N H.slot (H.turn, Some new) = slice.ensures.after ∙ known.end-nodes
+      ∙ ap (λ n. set slice.result.old H.slot n) (known.end-node ∙ ap (λ o. node_of node.0 o) known.end-value ∙ ap (λ t. node_of t (Some new)) known.if-node-turn.is)
+      ∙ ap (λ l. set l H.slot (H.turn, Some new)) slice.ensures.before in
+  let same_turn : eqb H.turn H.turn ≡ true = grind in
+  (finds ∙ ap (item_if H.turn) at2 ∙ chosen same_turn,
+   ap (λ it. it.items) known.end-self ∙ ap (λ l. gathered (entry l) O) nodes_is
+     ∙ written_in f (entry (set N H.slot (H.turn, Some new))) h old new (ap (item_in H.slot) at2) (ap (item_in H.slot) (at_set_same N H.slot (H.turn, Some new) (at_bound N H.slot at2)))
+         (λ s ne. ap (item_in s) (at_set_other N H.slot s (H.turn, Some new) ne)) O good kept.distinct
+     ∙ ap (written h new) (sym items_is) ∙ ap (λ h. written h new known.args.self.old.items) (sym H.is))
+
+pub linked_list-impl-LinkedList-T-get_mut-returns-in-Some-clause-given {𝓁} : needs.linked_list-impl-LinkedList-T-get_mut-returns-in-Some-clause-given-goal {𝓁}
+linked_list-impl-LinkedList-T-get_mut-returns-in-Some-clause-given g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in let good = kept_good kept in
+  let items_is : known.args.self.old.items ≡ gathered f O = ap (λ it. it.items) F.is in
+  let H = known.fields_of-handle in let h : Name = (H.slot, H.turn) in
+  let finds : find known.args.handle known.args.self.old.items ≡ item_if H.turn (get_elem? N H.slot) = ap (λ h. find h known.args.self.old.items) H.is ∙ ap (find h) items_is ∙ found kept h in
+  let node = known.element-nodes.value in let slice = known.as_mut_slice-nodes in
+  let at : get_elem? N H.slot ≡ Some node = ap (λ l. get_elem? l H.slot) (sym slice.ensures.before) ∙ known.element-nodes.is in
+  let old = known.in-Some.field-0 in let new = known.borrow-item.new in
+  let at2 : get_elem? N H.slot ≡ Some (node_of H.turn (Some old)) = at ∙ ap (λ t. Some (node_of t node.1)) known.if-node-turn.is ∙ ap (λ o. Some (node_of H.turn o)) known.in-Some.is in
+  let nodes_is : known.borrow-as_mut_slice.new ≡ set N H.slot (H.turn, Some new) = slice.ensures.after ∙ known.end-nodes
+      ∙ ap (λ n. set slice.result.old H.slot n) (known.end-node ∙ ap (λ o. node_of node.0 o) known.end-value ∙ ap (λ t. node_of t (Some new)) known.if-node-turn.is)
+      ∙ ap (λ l. set l H.slot (H.turn, Some new)) slice.ensures.before in
+  λ k. ap (λ it. it.given k) known.end-self ∙ ap (λ l. given_in l k) nodes_is ∙ given_set N H.slot H.turn (Some old) (Some new) at2 k ∙ ap (λ it. it.given k) (sym F.is)
+
+pub linked_list-impl-LinkedList-T-entries-returns {𝓁} : needs.linked_list-impl-LinkedList-T-entries-returns-goal {𝓁}
+linked_list-impl-LinkedList-T-entries-returns g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in
+  let inv = known.loop-left.invariant in let left = known.loop-left.left in let le = inv.0 in
+  let n_is : length O - left ≡ length O = (let a = known.loop-left-test.is in omega only (a)) in
+  inv.1 ∙ ap (λ n. gathered f (take n O)) n_is ∙ ap (gathered f) (take_whole O) ∙ ap (λ it. it.items) (sym F.is)
+
+pub linked_list-impl-LinkedList-T-entries-returns-in-None {𝓁} : needs.linked_list-impl-LinkedList-T-entries-returns-in-None-goal {𝓁}
+linked_list-impl-LinkedList-T-entries-returns-in-None g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in
+  let inv = known.loop-left.invariant in let left = known.loop-left.left in let le = inv.0 in
+  absurd (let lt = known.loop-left-test.is in let a = get_elem?-eq-get_or O 0 {n = length O - left} (omega only (lt, le)) in let b = inv.2 in let c = known.in-None.is in grind_qf only (a, b, c))
+
+pub linked_list-impl-LinkedList-T-entries-in_bounds-value {𝓁} : needs.linked_list-impl-LinkedList-T-entries-in_bounds-value-goal {𝓁}
+linked_list-impl-LinkedList-T-entries-in_bounds-value g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in
+  let inv = known.loop-left.invariant in let left = known.loop-left.left in let le = inv.0 in
+  let i = length O - left in let s = known.in-Some.field-0 in let at : get_elem? O i ≡ Some s = sym inv.2 ∙ known.in-Some.is in let it = kept.live s (found_at s O i at) in
+  bound_in known.as_slice-node.ensures.value (at_bound N s it.2)
+
+pub linked_list-impl-LinkedList-T-entries-loop-left-preserved {𝓁} : needs.linked_list-impl-LinkedList-T-entries-loop-left-preserved-goal {𝓁}
+linked_list-impl-LinkedList-T-entries-loop-left-preserved g known =
+  let F = known.fields_of-self in let N = F.nodes in let O = F.order.items in let kept = known.invariant_of-self.kept in let f = entry N in
+  let inv = known.loop-left.invariant in let left = known.loop-left.left in let le = inv.0 in
+  let i = length O - left in let s = known.in-Some.field-0 in let at : get_elem? O i ≡ Some s = sym inv.2 ∙ known.in-Some.is in let it = kept.live s (found_at s O i at) in
+  let lt = known.loop-left-test.is in let less = known.left.is in
+  let next_i : length O - known.left.result ≡ i + 1 = omega only (lt, le, less) in
+  let node = known.element-value.value in
+  let node_is : ◌≡◌ {A = Option (ℕ × Option _)} (Some node) (Some (it.0, Some it.1)) = sym known.element-value.is ∙ (ap (λ l. get_elem? l s) known.as_slice-node.ensures.value ∙ it.2) in
+  let view : (Name × RefValue g.T.Value) → (Name × g.T.Value) = λ e. (e.0, e.1.now) in
+  let grown : map view known.after-match-node.out ≡ gathered f (take i O) ++ [ ((s, it.0), it.1) ] = elim known.after-match-node.branch [
+      inl way ↦ ap (map view) (way.out-is ∙ way.push.ensures.value) ∙ map_push view known.loop-left.out _ ∙ ap (λ l. l ++ [ ((s, node.0), way.in-Some-node.field-0) ]) inv.1
+        ∙ ap (λ e. gathered f (take i O) ++ [ e ]) (same_entry s node.0 it.0 way.in-Some-node.field-0 it.1 (ap (λ o. Some (node.0, o)) (sym way.in-Some-node.is) ∙ node_is))
+    | inr way ↦ absurd (let a = ap (λ o. Some (node.0, o)) (sym way.in-None-node.is) ∙ node_is in never a)
+    ] in
+  (omega only (lt, le, less),
+   grown ∙ sym (append_in f (take i O) s ((s, it.0), it.1) (ap (item_in s) it.2)) ∙ ap (gathered f) (sym (take_more O i s at)) ∙ ap (λ n. gathered f (take n O)) (sym next_i),
+   known.after-at.ensures.value ∙ after_at s i O kept.distinct at ∙ ap (get_elem? O) (let e : suc i ≡ length O - known.left.result = omega only (next_i) in e))

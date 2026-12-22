@@ -1,0 +1,634 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_set_other, at_set_same, same_or_not
+from Rattle.std.specs.Collections.BTree use is_some, put
+from Rattle.rattle_ds.crate.proofs.LinkedOrderLaws use before_put, by_bool, distinct_put, distinct_without, first_put, found_at, gone, holds_put, holds_without, in_later, is_it, not_it
+from Rattle.rattle_ds.crate.proofs.LruCacheLaws use distinct_push, holds_push, holds_self, without_last
+from Rattle.rattle_ds.specs.LinkedList use Kept, Name, Settled, after, at_back as at_back_of, at_front as at_front_of, before, cut, entry, find, gathered, given_in, item_if, item_in, looked, moved_back, moved_front, name_of, prior, put_after, put_before, reached, same, written
+from Rattle.rattle_ds.specs.LinkedOrder use Distinct, after_of, before_of, holds, prior_of, without
+use Rattle.rattle_ds.specs.LinkedOrder as orders
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌&&◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-set, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} where
+  -- Each slot in the list has an item, under its own number.
+  abbrev pub Good : (ℕ → Option (Name × A)) → List ℕ → Type 0
+  Good f l = (s : ℕ) → holds s l ≡ true → (t : ℕ) × (item : A) × (f s ≡ Some ((s, t), item))
+
+  abbrev pub at_slot : (ℕ → Option (Name × A)) → Option ℕ → Option (Name × A)
+  at_slot f None = None
+  at_slot f (Some s) = f s
+
+  abbrev pub pick : Name → Option (Name × A) → Option A
+  pick h None = None
+  pick h (Some e) = cond (same h e.0) (Some e.1) None
+
+  pub good_rest : {f : ℕ → Option (Name × A)} {s : ℕ} {rest : List ℕ} → Good f (s ∷ rest) → Good f rest
+  good_rest {s = s} {rest = rest} good k some = good k (in_later k s rest some)
+
+  -- For the item that a handle has, looking for the handle is looking for the slot.
+  pub key : (f : ℕ → Option (Name × A)) (h : Name) (item : A) (s t : ℕ) (other : A) → f h.0 ≡ Some (h, item) → f s ≡ Some ((s, t), other) → same h (s, t) ≡ eqb h.0 s
+  key f h item s t other here at = elim (by_bool (eqb h.0 s)) [
+        inl e ↦ (let is = is_it h.0 s e in let a : Some (h, item) ≡ Some ((s, t), other) = sym here ∙ ap f is ∙ at in
+          let b : h.1 ≡ t = ap (λ (o : Option (Name × A)). name_or o) a in let c : eqb h.1 t ≡ true = grind only (b) in grind_qf only (e, c))
+      | inr e ↦ grind_qf only (e)
+      ]
+    where
+      name_or : Option (Name × A) → ℕ
+      name_or None = 0
+      name_or (Some e) = e.0.1
+
+  pub length_in : (f : ℕ → Option (Name × A)) (l : List ℕ) → Good f l → length (gathered f l) ≡ length l
+  length_in f [] _ = refl
+  length_in f (s ∷ rest) good = let at = good s (holds_self s rest) in
+    ap (λ o. length (put o (gathered f rest))) at.2 ∙ ap suc (length_in f rest (good_rest good))
+
+  pub at_in : (f : ℕ → Option (Name × A)) (l : List ℕ) → Good f l → (i : ℕ) → get_elem? (gathered f l) i ≡ at_slot f (get_elem? l i)
+  at_in f [] _ i = refl
+  at_in f (s ∷ rest) good zero = let at = good s (holds_self s rest) in ap (λ o. get_elem? (put o (gathered f rest)) 0) at.2 ∙ sym at.2
+  at_in f (s ∷ rest) good (suc i) = let at = good s (holds_self s rest) in
+    ap (λ o. get_elem? (put o (gathered f rest)) (suc i)) at.2 ∙ at_in f rest (good_rest good) i
+
+  pub find_in : (f : ℕ → Option (Name × A)) (l : List ℕ) → Good f l → Distinct l → (h : Name) → find h (gathered f l) ≡ cond (holds h.0 l) (pick h (f h.0)) None
+  find_in f [] _ _ h = refl
+  find_in f (s ∷ rest) good distinct h =
+    let at = good s (holds_self s rest) in let more = find_in f rest (good_rest good) distinct.1 h in
+    ap (λ o. find h (put o (gathered f rest))) at.2 ∙ elim (by_bool (eqb h.0 s)) [
+        inl e ↦ (let is = is_it h.0 s e in let there : f h.0 ≡ Some ((s, at.0), at.1) = ap f is ∙ at.2 in
+          let out : holds h.0 rest ≡ false = ap (λ k. holds k rest) is ∙ distinct.0 in grind_qf only (e, there, out, more))
+      | inr e ↦ grind_qf only (e, more)
+      ]
+
+  -- ---- One item among the others
+  mod _ (f : ℕ → Option (Name × A)) (h : Name) (item : A) (here : f h.0 ≡ Some (h, item)) where
+    pub cut_in : (l : List ℕ) → Good f l → cut h (gathered f l) ≡ gathered f (without h.0 l)
+    cut_in [] _ = refl
+    cut_in (s ∷ rest) good =
+      let at = good s (holds_self s rest) in let more = cut_in rest (good_rest good) in let k = key f h item s at.0 at.1 here at.2 in
+      ap (λ o. cut h (put o (gathered f rest))) at.2 ∙ ap (λ b. cond b (gathered f rest) (((s, at.0), at.1) ∷ cut h (gathered f rest))) k
+        ∙ elim (by_bool (eqb h.0 s)) [
+          inl e ↦ ap (λ b. cond b (gathered f rest) (((s, at.0), at.1) ∷ cut h (gathered f rest))) e ∙ ap (λ b. gathered f (cond b rest (s ∷ without h.0 rest))) (sym e)
+        | inr e ↦ ap (λ b. cond b (gathered f rest) (((s, at.0), at.1) ∷ cut h (gathered f rest))) e ∙ ap (λ l. ((s, at.0), at.1) ∷ l) more
+            ∙ ap (λ o. put o (gathered f (without h.0 rest))) (sym at.2) ∙ ap (λ b. gathered f (cond b rest (s ∷ without h.0 rest))) (sym e)
+        ]
+
+    pub after_in : (l : List ℕ) → Good f l → after h (gathered f l) ≡ name_of (at_slot f (after_of h.0 l))
+    after_in [] _ = refl
+    after_in (s ∷ rest) good =
+      let at = good s (holds_self s rest) in let more = after_in rest (good_rest good) in let k = key f h item s at.0 at.1 here at.2 in
+      let next = at_in f rest (good_rest good) 0 in
+      ap (λ o. after h (put o (gathered f rest))) at.2 ∙ ap (λ b. cond b (name_of (get_elem? (gathered f rest) 0)) (after h (gathered f rest))) k
+        ∙ elim (by_bool (eqb h.0 s)) [ inl e ↦ grind_qf only (e, next) | inr e ↦ grind_qf only (e, more) ]
+
+    pub prior_in : (l : List ℕ) → Good f l → (first : Option ℕ) → prior (name_of (at_slot f first)) h (gathered f l) ≡ name_of (at_slot f (prior_of first h.0 l))
+    prior_in [] _ first = refl
+    prior_in (s ∷ rest) good first =
+      let at = good s (holds_self s rest) in let k = key f h item s at.0 at.1 here at.2 in
+      let more : prior (Some (s, at.0)) h (gathered f rest) ≡ name_of (at_slot f (prior_of (Some s) h.0 rest)) =
+        ap (λ o. prior (name_of o) h (gathered f rest)) (sym at.2) ∙ prior_in rest (good_rest good) (Some s) in
+      let p = name_of (at_slot f first) in
+      ap (λ o. prior p h (put o (gathered f rest))) at.2 ∙ ap (λ b. cond b p (prior (Some (s, at.0)) h (gathered f rest))) k
+        ∙ elim (by_bool (eqb h.0 s)) [ inl e ↦ grind_qf only (e) | inr e ↦ grind_qf only (e, more) ]
+
+    mod _ (x : ℕ) (new : Name × A) (is : f x ≡ Some new) where
+      pub put_after_in : (l : List ℕ) → Good f l → put_after h new (gathered f l) ≡ gathered f (orders.put_after h.0 x l)
+      put_after_in [] _ = refl
+      put_after_in (s ∷ rest) good =
+        let at = good s (holds_self s rest) in let more = put_after_in rest (good_rest good) in let k = key f h item s at.0 at.1 here at.2 in
+        let e0 : Name × A = ((s, at.0), at.1) in
+        ap (λ o. put_after h new (put o (gathered f rest))) at.2 ∙ ap (λ b. cond b (e0 ∷ (new ∷ gathered f rest)) (e0 ∷ put_after h new (gathered f rest))) k
+          ∙ elim (by_bool (eqb h.0 s)) [
+            inl e ↦ ap (λ b. cond b (e0 ∷ (new ∷ gathered f rest)) (e0 ∷ put_after h new (gathered f rest))) e
+              ∙ ap (λ o. e0 ∷ put o (gathered f rest)) (sym is) ∙ ap (λ o. put o (put (f x) (gathered f rest))) (sym at.2)
+              ∙ ap (λ b. gathered f (cond b (s ∷ (x ∷ rest)) (s ∷ orders.put_after h.0 x rest))) (sym e)
+          | inr e ↦ ap (λ b. cond b (e0 ∷ (new ∷ gathered f rest)) (e0 ∷ put_after h new (gathered f rest))) e ∙ ap (λ l. e0 ∷ l) more
+              ∙ ap (λ o. put o (gathered f (orders.put_after h.0 x rest))) (sym at.2)
+              ∙ ap (λ b. gathered f (cond b (s ∷ (x ∷ rest)) (s ∷ orders.put_after h.0 x rest))) (sym e)
+          ]
+
+      pub put_before_in : (l : List ℕ) → Good f l → put_before h new (gathered f l) ≡ gathered f (orders.put_before h.0 x l)
+      put_before_in [] _ = refl
+      put_before_in (s ∷ rest) good =
+        let at = good s (holds_self s rest) in let more = put_before_in rest (good_rest good) in let k = key f h item s at.0 at.1 here at.2 in
+        let e0 : Name × A = ((s, at.0), at.1) in
+        ap (λ o. put_before h new (put o (gathered f rest))) at.2 ∙ ap (λ b. cond b (new ∷ (e0 ∷ gathered f rest)) (e0 ∷ put_before h new (gathered f rest))) k
+          ∙ elim (by_bool (eqb h.0 s)) [
+            inl e ↦ ap (λ b. cond b (new ∷ (e0 ∷ gathered f rest)) (e0 ∷ put_before h new (gathered f rest))) e
+              ∙ ap (λ o. new ∷ put o (gathered f rest)) (sym at.2) ∙ ap (λ o. put o (put (f s) (gathered f rest))) (sym is)
+              ∙ ap (λ b. gathered f (cond b (x ∷ (s ∷ rest)) (s ∷ orders.put_before h.0 x rest))) (sym e)
+          | inr e ↦ ap (λ b. cond b (new ∷ (e0 ∷ gathered f rest)) (e0 ∷ put_before h new (gathered f rest))) e ∙ ap (λ l. e0 ∷ l) more
+              ∙ ap (λ o. put o (gathered f (orders.put_before h.0 x rest))) (sym at.2)
+              ∙ ap (λ b. gathered f (cond b (x ∷ (s ∷ rest)) (s ∷ orders.put_before h.0 x rest))) (sym e)
+          ]
+
+  -- Only what the slots in the list have matters.
+  pub gathered_same : (f g : ℕ → Option (Name × A)) (l : List ℕ) → ((s : ℕ) → holds s l ≡ true → g s ≡ f s) → gathered g l ≡ gathered f l
+  gathered_same f g [] _ = refl
+  gathered_same f g (s ∷ rest) each = ap (λ o. put o (gathered g rest)) (each s (holds_self s rest))
+    ∙ ap (put (f s)) (gathered_same f g rest (λ k some. each k (in_later k s rest some)))
+
+  pub written_in : (f g : ℕ → Option (Name × A)) (h : Name) (item new : A) → f h.0 ≡ Some (h, item) → g h.0 ≡ Some (h, new) → ((s : ℕ) → s ≢ h.0 → g s ≡ f s)
+      → (l : List ℕ) → Good f l → Distinct l → gathered g l ≡ written h new (gathered f l)
+  written_in f g h item new here now others [] _ _ = refl
+  written_in f g h item new here now others (s ∷ rest) good distinct =
+    let at = good s (holds_self s rest) in let k = key f h item s at.0 at.1 here at.2 in
+    let more = written_in f g h item new here now others rest (good_rest good) distinct.1 in
+    let e0 : Name × A = ((s, at.0), at.1) in
+    let right : written h new (gathered f (s ∷ rest)) ≡ cond (eqb h.0 s) ((e0.0, new) ∷ gathered f rest) (e0 ∷ written h new (gathered f rest)) =
+      ap (λ o. written h new (put o (gathered f rest))) at.2 ∙ ap (λ b. cond b ((e0.0, new) ∷ gathered f rest) (e0 ∷ written h new (gathered f rest))) k in
+    elim (by_bool (eqb h.0 s)) [
+        inl e ↦ (let is = is_it h.0 s e in
+          let rest_same = gathered_same f g rest (λ k some. others k (λ it. absurd (let a = ap (λ k. holds k rest) (it ∙ is) in let b = distinct.0 in grind_qf only (a, b, some)))) in
+          let name : h ≡ (s, at.0) = the_name (sym here ∙ ap f is ∙ at.2) in
+          ap (λ o. put o (gathered g rest)) (ap g (sym is) ∙ now) ∙ ap (λ l. (h, new) ∷ l) rest_same ∙ ap (λ h. (h, new) ∷ gathered f rest) name
+            ∙ ap (λ b. cond b ((e0.0, new) ∷ gathered f rest) (e0 ∷ written h new (gathered f rest))) (sym e) ∙ sym right)
+      | inr e ↦ (let same_ : g s ≡ f s = others s (λ it. absurd (let a : eqb h.0 s ≡ true = grind only (it) in grind_qf only (a, e))) in
+          ap (λ o. put o (gathered g rest)) (same_ ∙ at.2) ∙ ap (λ l. e0 ∷ l) more
+            ∙ ap (λ b. cond b ((e0.0, new) ∷ gathered f rest) (e0 ∷ written h new (gathered f rest))) (sym e) ∙ sym right)
+      ]
+    where
+      name_or : Name → Option (Name × A) → Name
+      name_or d None = d
+      name_or d (Some e) = e.0
+      the_name : {a b : Name} {x y : A} → ◌≡◌ {A = Option (Name × A)} (Some (a, x)) (Some (b, y)) → a ≡ b
+      the_name {a} is = ap (name_or a) is
+
+  pub append_in : (f : ℕ → Option (Name × A)) (l : List ℕ) (x : ℕ) (new : Name × A) → f x ≡ Some new → gathered f (l ++ [ x ]) ≡ gathered f l ++ [ new ]
+  append_in f [] x new is = ap (λ o. put o []) is
+  append_in f (s ∷ rest) x new is = ap (put (f s)) (append_in f rest x new is) ∙ put_append (f s) (gathered f rest) [ new ]
+    where
+      put_append : (o : Option (Name × A)) (l r : List (Name × A)) → put o (l ++ r) ≡ put o l ++ r
+      put_append None l r = refl
+      put_append (Some e) l r = refl
+
+  pub drop_in : (f : ℕ → Option (Name × A)) (l : List ℕ) → Good f l → gathered f (drop 1 l) ≡ drop 1 (gathered f l)
+  drop_in f [] _ = refl
+  drop_in f (s ∷ rest) good = let at = good s (holds_self s rest) in ap (λ o. drop 1 (put o (gathered f rest))) (sym at.2)
+
+  pub take_in : (f : ℕ → Option (Name × A)) (l : List ℕ) (n : ℕ) → Good f l → gathered f (take n l) ≡ take n (gathered f l)
+  take_in f l zero _ = refl
+  take_in f [] (suc n) _ = refl
+  take_in f (s ∷ rest) (suc n) good = let at = good s (holds_self s rest) in
+    ap (λ o. put o (gathered f (take n rest))) at.2 ∙ ap (λ l. ((s, at.0), at.1) ∷ l) (take_in f rest n (good_rest good)) ∙ ap (λ o. take (suc n) (put o (gathered f rest))) (sym at.2)
+
+  -- ---- A handle whose item isn't in the list
+  pub cut_none : (h : Name) (l : List (Name × A)) → find h l ≡ None → cut h l ≡ l
+  cut_none h [] _ = refl
+  cut_none h (e ∷ rest) none = elim (by_bool (same h e.0)) [
+        inl yes_ ↦ absurd (let a = ap (λ b. cond b (Some e.1) (find h rest)) (sym yes_) ∙ none in grind_qf only (a))
+      | inr no_ ↦ ap (λ b. cond b rest (e ∷ cut h rest)) no_ ∙ ap (λ l. e ∷ l) (cut_none h rest (ap (λ b. cond b (Some e.1) (find h rest)) (sym no_) ∙ none))
+      ]
+
+  pub after_none : (h : Name) (l : List (Name × A)) → find h l ≡ None → after h l ≡ None
+  after_none h [] _ = refl
+  after_none h (e ∷ rest) none = elim (by_bool (same h e.0)) [
+        inl yes_ ↦ absurd (let a = ap (λ b. cond b (Some e.1) (find h rest)) (sym yes_) ∙ none in grind_qf only (a))
+      | inr no_ ↦ ap (λ b. cond b (name_of (get_elem? rest 0)) (after h rest)) no_ ∙ after_none h rest (ap (λ b. cond b (Some e.1) (find h rest)) (sym no_) ∙ none)
+      ]
+
+  pub prior_none : (first : Option Name) (h : Name) (l : List (Name × A)) → find h l ≡ None → prior first h l ≡ None
+  prior_none first h [] _ = refl
+  prior_none first h (e ∷ rest) none = elim (by_bool (same h e.0)) [
+        inl yes_ ↦ absurd (let a = ap (λ b. cond b (Some e.1) (find h rest)) (sym yes_) ∙ none in grind_qf only (a))
+      | inr no_ ↦ ap (λ b. cond b first (prior (Some e.0) h rest)) no_ ∙ prior_none (Some e.0) h rest (ap (λ b. cond b (Some e.1) (find h rest)) (sym no_) ∙ none)
+      ]
+
+  -- ---- The slots
+  pub kept_good : {nodes : List (ℕ × Option A)} {spare : List ℕ} {size : ℕ} {order : List ℕ} → Kept nodes spare size order → Good (entry nodes) order
+  kept_good kept s some = let it = kept.live s some in (it.0, it.1, ap (item_in s) it.2)
+
+  pick_looks : (h : Name) (o : Option (ℕ × Option A)) → pick h (item_in h.0 o) ≡ item_if h.1 o
+  pick_looks h None = refl
+  pick_looks h (Some (t, None)) = elim (by_bool (eqb t h.1)) [ inl e ↦ grind_qf only (e) | inr e ↦ grind_qf only (e) ]
+  pick_looks h (Some (t, Some item)) = let a : eqb h.0 h.0 ≡ true = grind in let b : eqb h.1 t ≡ eqb t h.1 = grind in grind_qf only (a, b)
+
+  empty_looks : (turn : ℕ) (o : Option (ℕ × Option A)) → ((node : ℕ × Option A) → o ≡ Some node → node.1 ≡ None) → item_if turn o ≡ None
+  empty_looks turn None _ = refl
+  empty_looks turn (Some node) none = let a = none node refl in elim (by_bool (eqb node.0 turn)) [ inl e ↦ grind_qf only (e, a) | inr e ↦ grind_qf only (e) ]
+
+  mod _ {nodes : List (ℕ × Option A)} {spare : List ℕ} {size : ℕ} {order : List ℕ} (kept : Kept nodes spare size order) where
+    -- Looking into the slot finds what the list has.
+    pub found : (h : Name) → find h (gathered (entry nodes) order) ≡ looked nodes h
+    found h = find_in (entry nodes) order (kept_good kept) kept.distinct h ∙ elim (by_bool (holds h.0 order)) [
+          inl yes_ ↦ ap (λ b. cond b (pick h (entry nodes h.0)) None) yes_ ∙ pick_looks h (get_elem? nodes h.0)
+        | inr no_ ↦ ap (λ b. cond b (pick h (entry nodes h.0)) None) no_ ∙ sym (empty_looks h.1 (get_elem? nodes h.0) (λ node at. kept.empty h.0 node no_ at))
+        ]
+
+    -- What a slot in the order has, and the handle for that.
+    pub holds_it : (h : Name) (item : A) → get_elem? nodes h.0 ≡ Some (h.1, Some item) → holds h.0 order ≡ true
+    holds_it h item at = elim (by_bool (holds h.0 order)) [ inl yes_ ↦ yes_ | inr no_ ↦ absurd (let a = kept.empty h.0 (h.1, Some item) no_ at in grind_qf only (a)) ]
+
+    pub inside : (s : ℕ) → holds s order ≡ true → s < length nodes
+    inside s some = at_bound nodes s (kept.live s some).2
+
+    -- With an order of the same slots.
+    pub kept_order : (order' : List ℕ) → ((s : ℕ) → holds s order' ≡ holds s order) → Distinct order' → Kept nodes spare size order'
+    kept_order order' same_ distinct = record {
+        count = kept.count;
+        live = λ s some. kept.live s (sym (same_ s) ∙ some);
+        empty = λ s node out at. kept.empty s node (sym (same_ s) ∙ out) at;
+        ready = kept.ready; once = kept.once; distinct = distinct;
+      }
+
+  -- What a handle that finds something leads to.
+  pub leads : (h : Name) (o : Option (ℕ × Option A)) → is_some (item_if h.1 o) ≡ true → (item : A) × (o ≡ Some (h.1, Some item))
+  leads h None never = absurd (grind_qf only (never))
+  leads h (Some (t, o)) some = elim (by_bool (eqb t h.1)) [
+        inl e ↦ (let is = is_it t h.1 e in inner o is (ap (λ b. is_some (cond b o None)) (sym e) ∙ some))
+      | inr e ↦ absurd (let a = ap (λ b. is_some (cond b o None)) (sym e) ∙ some in grind_qf only (a))
+      ]
+    where
+      inner : {t t' : ℕ} (o : Option A) → t ≡ t' → is_some o ≡ true → (item : A) × (◌≡◌ {A = Option (ℕ × Option A)} (Some (t, o)) (Some (t', Some item)))
+      inner None _ never = absurd (grind_qf only (never))
+      inner (Some item) is _ = (item, ap (λ t. Some (t, Some item)) is)
+
+-- ---- Which slots have an item doesn't depend on the items.
+unfoldable pub shape : {A : Type 0} → Option (ℕ × Option A) → Option (ℕ × Bool)
+shape None = None
+shape (Some n) = Some (n.0, is_some n.1)
+
+mod _ {A B : Type 0} where
+  shape_full : (t : ℕ) (o : Option (ℕ × Option B)) → shape o ≡ Some (t, true) → (item : B) × (o ≡ Some (t, Some item))
+  unfolding shape
+  shape_full t None is = absurd (grind_qf only (is))
+  shape_full t (Some (u, None)) is = absurd (grind_qf only (is))
+  shape_full t (Some (u, Some item)) is = (item, ap (λ t. Some (t, Some item)) (grind_qf only (is)))
+
+  shape_empty : (t : ℕ) (o : Option (ℕ × Option B)) → shape o ≡ Some (t, false) → o ≡ Some (t, None)
+  unfolding shape
+  shape_empty t None is = absurd (grind_qf only (is))
+  shape_empty t (Some (u, None)) is = ap (λ t. Some (t, None)) (grind_qf only (is))
+  shape_empty t (Some (u, Some item)) is = absurd (grind_qf only (is))
+
+  shape_none : (o : Option (ℕ × Option A)) (node : ℕ × Option B) → ((n : ℕ × Option A) → o ≡ Some n → n.1 ≡ None) → Some (node.0, is_some node.1) ≡ shape o → node.1 ≡ None
+  unfolding shape
+  shape_none None node _ is = absurd (grind_qf only (is))
+  shape_none (Some n) (t, None) none is = refl
+  shape_none (Some n) (t, Some item) none is = absurd (let a = ap is_some (none n refl) in grind_qf only (a, is))
+
+  pub kept_shape : {nodes : List (ℕ × Option A)} {nodes' : List (ℕ × Option B)} {spare : List ℕ} {size : ℕ} {order : List ℕ}
+      → length nodes' ≡ length nodes → ((s : ℕ) → shape (get_elem? nodes' s) ≡ shape (get_elem? nodes s)) → Kept nodes spare size order → Kept nodes' spare size order
+  unfolding shape
+  kept_shape {nodes} {nodes'} {spare} {size} {order} len same_ kept = record {
+      count = len ∙ kept.count;
+      live = λ s some. (let it = kept.live s some in let b = shape_full it.0 (get_elem? nodes' s) (same_ s ∙ ap shape it.2) in (it.0, b.0, b.1));
+      empty = λ s node out at. shape_none (get_elem? nodes s) node (λ n is. kept.empty s n out is) (ap shape (sym at) ∙ same_ s);
+      ready = λ s some. (let it = kept.ready s some in (it.0, shape_empty it.0 (get_elem? nodes' s) (same_ s ∙ ap shape it.1), it.2));
+      once = kept.once; distinct = kept.distinct;
+    }
+
+lt_of : {a b c : ℕ} → a < b → b ≡ c → a < c
+lt_of lt is = omega
+
+up_one : (k t : ℕ) → leb k (t + 1) ≡ (eqb k (t + 1) || leb k t)
+up_one k t = grind
+
+none_below : (k : ℕ) → leb k 0 ≡ (eqb k 0 || false)
+none_below k = grind
+
+rest_of : {b : Bool} (k s : ℕ) → k ≢ s → (eqb k s || b) ≡ true → b ≡ true
+rest_of k s ne some = let e = not_it k s ne in grind_qf only (e, some)
+
+neither : {b : Bool} (k s : ℕ) → (eqb k s || b) ≡ false → (k ≢ s) × (b ≡ false)
+neither {b} k s none = elim (by_bool (eqb k s)) [
+      inl e ↦ absurd (grind_qf only (e, none))
+    | inr e ↦ ((λ is. absurd (let a : eqb k s ≡ true = grind only (is) in grind_qf only (a, e))), (grind_qf only (e, none)))
+    ]
+
+mod _ {A : Type 0} where
+  turn_of : {t t' : ℕ} {o o' : Option A} → ◌≡◌ {A = Option (ℕ × Option A)} (Some (t, o)) (Some (t', o')) → t ≡ t'
+  turn_of is = grind_qf only (is)
+  item_of_node : {t t' : ℕ} {o o' : Option A} → ◌≡◌ {A = Option (ℕ × Option A)} (Some (t, o)) (Some (t', o')) → o ≡ o'
+  item_of_node is = grind_qf only (is)
+  no_item : {t t' : ℕ} {item : A} → ◌≡◌ {A = Option (ℕ × Option A)} (Some (t', None)) (Some (t, Some item)) → ⊥
+  no_item is = absurd (grind_qf only (is))
+
+-- ---- One slot with something else
+mod _ {A : Type 0} where
+  -- With the same number, no other handles were given.
+  pub given_set : (nodes : List (ℕ × Option A)) (s t : ℕ) (o o' : Option A) → get_elem? nodes s ≡ Some (t, o) → (h : Name)
+      → given_in (set nodes s (t, o')) h ≡ given_in nodes h
+  given_set nodes s t o o' at h = elim (same_or_not h.0 s) [
+        inl is ↦ ap (λ k. reached h.1 (get_elem? (set nodes s (t, o')) k)) is ∙ ap (reached h.1) (at_set_same nodes s (t, o') (at_bound nodes s at))
+          ∙ ap (reached h.1) (sym at) ∙ ap (λ k. reached h.1 (get_elem? nodes k)) (sym is)
+      | inr ne ↦ ap (reached h.1) (at_set_other nodes s h.0 (t, o') ne)
+      ]
+
+  same_shape : (t : ℕ) (a b : A) → shape (Some (t, Some a)) ≡ shape (Some (t, Some b))
+  unfolding shape
+  same_shape t a b = refl
+
+  -- Another item in a slot that has one.
+  pub kept_set : {nodes : List (ℕ × Option A)} {spare : List ℕ} {size : ℕ} {order : List ℕ} (s t : ℕ) (item new : A) → get_elem? nodes s ≡ Some (t, Some item)
+      → Kept nodes spare size order → Kept (set nodes s (t, Some new)) spare size order
+  kept_set {nodes} s t item new at kept = kept_shape (length-set nodes s (t, Some new)) (λ k. elim (same_or_not k s) [
+        inl is ↦ ap (λ k. shape (get_elem? (set nodes s (t, Some new)) k)) is ∙ ap shape (at_set_same nodes s (t, Some new) (at_bound nodes s at))
+          ∙ same_shape t new item ∙ ap shape (sym at) ∙ ap (λ k. shape (get_elem? nodes k)) (sym is)
+      | inr ne ↦ ap shape (at_set_other nodes s k (t, Some new) ne)
+      ]) kept
+
+  -- A slot whose item was taken out.
+  pub kept_out : {nodes : List (ℕ × Option A)} {spare spare' : List ℕ} {size : ℕ} {order : List ℕ} (s t : ℕ) (item : A) → get_elem? nodes s ≡ Some (t, Some item)
+      → ((spare' ≡ spare) ⊎ ((spare' ≡ spare ++ [ s ]) × (t + 1 < 2 ^ 64)))
+      → Kept nodes spare size order → Kept (set nodes s (t, None)) spare' size (without s order)
+  kept_out {nodes} {spare} {spare'} {size} {order} s t item at how kept =
+    let nodes' = set nodes s (t, None) in
+    let lt = at_bound nodes s at in
+    let some : holds s order ≡ true = holds_it kept (s, t) item at in
+    let not_spare : holds s spare ≡ false = elim (by_bool (holds s spare)) [ inl yes_ ↦ absurd (let a = sym at ∙ (kept.ready s yes_).1 in no_item a) | inr no_ ↦ no_ ] in
+    let old : (k : ℕ) → holds k spare ≡ true → (turn : ℕ) × (get_elem? nodes' k ≡ Some (turn, None)) × (turn + 1 < 2 ^ 64) = λ k yes_. (
+      let it = kept.ready k yes_ in let ne : k ≢ s = λ is. absurd (let a = ap (λ k. holds k spare) is in grind_qf only (a, yes_, not_spare)) in
+      (it.0, at_set_other nodes s k (t, None) ne ∙ it.1, it.2)) in
+    record {
+      count = length-set nodes s (t, None) ∙ kept.count;
+      live = λ k yes_. (
+        let ne : k ≢ s = λ is. absurd (let a = ap (λ k. holds k (without s order)) is in let b = gone s order kept.distinct in grind_qf only (a, b, yes_)) in
+        let it = kept.live k (sym (holds_without s k order ne) ∙ yes_) in (it.0, it.1, at_set_other nodes s k (t, None) ne ∙ it.2));
+      empty = λ k node out is. elim (same_or_not k s) [
+          inl same_ ↦ (let a : Some (t, None) ≡ Some node = sym (at_set_same nodes s (t, None) lt) ∙ ap (get_elem? nodes') (sym same_) ∙ is in in_none a)
+        | inr ne ↦ kept.empty k node (sym (holds_without s k order ne) ∙ out) (sym (at_set_other nodes s k (t, None) ne) ∙ is)
+        ];
+      ready = λ k yes_. elim how [
+          inl is ↦ old k (ap (holds k) (sym is) ∙ yes_)
+        | inr is ↦ elim (by_bool (holds k spare)) [
+            inl before_ ↦ old k before_
+          | inr new ↦ (let a = holds_push k s spare in let b = ap (holds k) (sym is.0) ∙ yes_ in let c : k ≡ s = is_it k s (grind_qf only (a, b, new)) in
+              (t, ap (get_elem? nodes') c ∙ at_set_same nodes s (t, None) lt, is.1))
+          ]
+        ];
+      once = elim how [ inl is ↦ subst Distinct (sym is) kept.once | inr is ↦ subst Distinct (sym is.0) (distinct_push s spare kept.once not_spare) ];
+      distinct = distinct_without s order kept.distinct;
+    }
+    where
+      no_item : {t t' : ℕ} {item : A} → ◌≡◌ {A = Option (ℕ × Option A)} (Some (t, Some item)) (Some (t', None)) → ⊥
+      no_item is = absurd (grind_qf only (is))
+      in_none : {t : ℕ} {node : ℕ × Option A} → ◌≡◌ {A = Option (ℕ × Option A)} (Some (t, None)) (Some node) → node.1 ≡ None
+      in_none is = grind_qf only (is)
+
+  -- An item in a spare slot, or in a new one.
+  mod _ {nodes : List (ℕ × Option A)} {spare : List ℕ} {size : ℕ} {order : List ℕ} (kept : Kept nodes spare size order) (item : A) where
+    pub settle_spare : (s : ℕ) → get_elem? spare (length spare - 1) ≡ Some s → (t : ℕ) (o : Option A) → get_elem? nodes s ≡ Some (t, o)
+        → (o ≡ None) × (t + 1 < 2 ^ 64) × Settled nodes (set nodes s (t + 1, Some item)) (take (length spare - 1) spare) order size (s, t + 1) item
+    settle_spare s last t o at =
+      let is_spare = found_at s spare (length spare - 1) last in let ready = kept.ready s is_spare in
+      let e : ◌≡◌ {A = Option (ℕ × Option A)} (Some (t, o)) (Some (ready.0, None)) = sym at ∙ ready.1 in
+      let same_t : t ≡ ready.0 = turn_of e in let is_none : o ≡ None = item_of_node e in
+      let room : t + 1 < 2 ^ 64 = (let a = ready.2 in omega only (a, same_t)) in
+      let nodes' = set nodes s (t + 1, Some item) in let lt = at_bound nodes s at in let now = at_set_same nodes s (t + 1, Some item) lt in
+      let out : holds s order ≡ false = elim (by_bool (holds s order)) [ inl yes_ ↦ absurd (let a = sym ready.1 ∙ (kept.live s yes_).2 in no_item a) | inr no_ ↦ no_ ] in
+      let fewer = without_last spare s kept.once last in
+      let apart : (k : ℕ) → holds k order ≡ true → k ≢ s = λ k yes_ is. absurd (let a = ap (λ k. holds k order) is in grind_qf only (a, yes_, out)) in
+      (is_none, room, record {
+        fresh = ap (reached (t + 1)) at ∙ (let e : leb (t + 1) t ≡ false = grind in e);
+        given = λ k. elim (same_or_not k.0 s) [
+            inl is ↦ (let a : given_in nodes' k ≡ leb k.1 (t + 1) = ap (λ j. reached k.1 (get_elem? nodes' j)) is ∙ ap (reached k.1) now in
+              let b : given_in nodes k ≡ leb k.1 t = ap (λ j. reached k.1 (get_elem? nodes j)) is ∙ ap (reached k.1) at in
+              let c : eqb k.0 s ≡ true = grind only (is) in a ∙ up_one k.1 t ∙ ap (λ b. eqb k.1 (t + 1) || b) (sym b) ∙ ap (λ c. (c && eqb k.1 (t + 1)) || given_in nodes k) (sym c))
+          | inr ne ↦ ap (reached k.1) (at_set_other nodes s k.0 (t + 1, Some item) ne) ∙ ap (λ c. (c && eqb k.1 (t + 1)) || given_in nodes k) (sym (not_it k.0 s ne))
+          ];
+        here = ap (item_in s) now;
+        others = λ k yes_. ap (item_in k) (at_set_other nodes s k (t + 1, Some item) (apart k yes_));
+        inside = lt_of lt kept.count;
+        out = out;
+        kept = λ order' members distinct'. record {
+          count = length-set nodes s (t + 1, Some item) ∙ kept.count;
+          live = λ k yes_. elim (same_or_not k s) [
+              inl is ↦ (t + 1, item, ap (get_elem? nodes') is ∙ now)
+            | inr ne ↦ (let it = kept.live k (rest_of k s ne (sym (members k) ∙ yes_)) in (it.0, it.1, at_set_other nodes s k (t + 1, Some item) ne ∙ it.2))
+            ];
+          empty = λ k node no_ is. (let two = neither k s (sym (members k) ∙ no_) in
+            kept.empty k node two.1 (sym (at_set_other nodes s k (t + 1, Some item) two.0) ∙ is));
+          ready = λ k yes_. (
+            let yes2 : holds k (without s spare) ≡ true = ap (holds k) fewer ∙ yes_ in
+            let ne : k ≢ s = λ is. absurd (let a = ap (λ k. holds k (without s spare)) is in let b = gone s spare kept.once in grind_qf only (a, b, yes2)) in
+            let it = kept.ready k (sym (holds_without s k spare ne) ∙ yes2) in (it.0, at_set_other nodes s k (t + 1, Some item) ne ∙ it.1, it.2));
+          once = subst Distinct fewer (distinct_without s spare kept.once);
+          distinct = distinct';
+        };
+      })
+
+    pub settle_new : (spare' : List ℕ) → spare' ≡ spare → Settled nodes (nodes ++ [ (0, Some item) ]) spare' order (size + 1) (length nodes, 0) item
+    settle_new spare' same_spare =
+      let n = length nodes in let nodes' = nodes ++ [ (0, Some item) ] in
+      let now : get_elem? nodes' n ≡ Some (0, Some item) = at_back nodes [ (0, Some item) ] n 0 omega in
+      let old : (k : ℕ) → k < n → get_elem? nodes' k ≡ get_elem? nodes k = λ k lt. at_front nodes [ (0, Some item) ] k lt in
+      let none : get_elem? nodes n ≡ None = get_elem?-eq-none nodes omega in
+      let below : (k : ℕ) → holds k order ≡ true → k < n = λ k yes_. inside kept k yes_ in
+      let out : holds n order ≡ false = elim (by_bool (holds n order)) [ inl yes_ ↦ absurd (let a = below n yes_ in omega) | inr no_ ↦ no_ ] in
+      record {
+        fresh = ap (reached 0) none;
+        given = λ k. (let cases : (k.0 < n) ⊎ (k.0 ≡ n) ⊎ (n < k.0) = omega in elim cases [
+            inl lt ↦ ap (reached k.1) (old k.0 lt) ∙ ap (λ c. (c && eqb k.1 0) || given_in nodes k) (sym (not_it k.0 n (λ is. absurd (let e = is in omega))))
+          | inr (inl is) ↦ (let a : given_in nodes' k ≡ leb k.1 0 = ap (λ j. reached k.1 (get_elem? nodes' j)) is ∙ ap (reached k.1) now in
+              let b : given_in nodes k ≡ false = ap (λ j. reached k.1 (get_elem? nodes j)) is ∙ ap (reached k.1) none in
+              let c : eqb k.0 n ≡ true = grind only (is) in a ∙ none_below k.1 ∙ ap (λ b. eqb k.1 0 || b) (sym b) ∙ ap (λ c. (c && eqb k.1 0) || given_in nodes k) (sym c))
+          | inr (inr gt) ↦ (let len = length-append nodes [ (0, Some item) ] in
+              ap (reached k.1) (get_elem?-eq-none nodes' (omega only (gt, len)) ∙ sym (get_elem?-eq-none nodes (omega only (gt))))
+              ∙ ap (λ c. (c && eqb k.1 0) || given_in nodes k) (sym (not_it k.0 n (λ is. absurd (let e = is in omega)))))
+          ]);
+        here = ap (item_in n) now;
+        others = λ k yes_. ap (item_in k) (old k (below k yes_));
+        inside = (let a = kept.count in omega);
+        out = out;
+        kept = λ order' members distinct'. record {
+          count = length-append nodes [ (0, Some item) ] ∙ ap (λ n. n + 1) kept.count;
+          live = λ k yes_. elim (same_or_not k n) [
+              inl is ↦ (0, item, ap (get_elem? nodes') is ∙ now)
+            | inr ne ↦ (let some = rest_of k n ne (sym (members k) ∙ yes_) in let it = kept.live k some in (it.0, it.1, old k (below k some) ∙ it.2))
+            ];
+          empty = λ k node no_ is. (let two = neither k n (sym (members k) ∙ no_) in
+            let lt : k < n = (let a = at_bound nodes' k is in let b = length-append nodes [ (0, Some item) ] in let ne = two.0 in omega) in
+            kept.empty k node two.1 (sym (old k lt) ∙ is));
+          ready = λ k yes_. (let it = kept.ready k (ap (holds k) (sym same_spare) ∙ yes_) in (it.0, old k (at_bound nodes k it.1) ∙ it.1, it.2));
+          once = subst Distinct (sym same_spare) kept.once;
+          distinct = distinct';
+        };
+      }
+
+
+-- ---- The changes of the list
+mod _ {A : Type 0} {nodes : List (ℕ × Option A)} {spare : List ℕ} {size : ℕ} {order : List ℕ} (kept : Kept nodes spare size order) where
+  -- What a handle that is in the list leads to.
+  pub record Led (h : Name) : Type 0 where
+    pub item : A
+    pub at : get_elem? nodes h.0 ≡ Some (h.1, Some item)
+    pub some : holds h.0 order ≡ true
+    pub here : entry nodes h.0 ≡ Some (h, item)
+    pub finds : find h (gathered (entry nodes) order) ≡ Some item
+
+  pub led : (h : Name) → is_some (find h (gathered (entry nodes) order)) ≡ true → Led h
+  led h some = let it = leads h (get_elem? nodes h.0) (ap is_some (sym (found kept h)) ∙ some) in record {
+      item = it.0; at = it.1; some = holds_it kept h it.0 it.1; here = ap (item_in h.0) it.1;
+      finds = found kept h ∙ ap (item_if h.1) it.1 ∙ (let e : eqb h.1 h.1 ≡ true = grind in ap (λ b. cond b (Some it.0) None) e);
+    }
+
+  pub gone_in : (h : Name) → Led h → find h (cut h (gathered (entry nodes) order)) ≡ None
+  gone_in h it = ap (find h) (cut_in (entry nodes) h it.item it.here order (kept_good kept))
+    ∙ find_in (entry nodes) (without h.0 order) (λ s some. kept_good kept s (stays s some)) (distinct_without h.0 order kept.distinct) h
+    ∙ ap (λ b. cond b (pick h (entry nodes h.0)) None) (gone h.0 order kept.distinct)
+    where
+      stays : (s : ℕ) → holds s (without h.0 order) ≡ true → holds s order ≡ true
+      stays s some = elim (same_or_not s h.0) [
+          inl is ↦ absurd (let a = ap (λ k. holds k (without h.0 order)) is in let b = gone h.0 order kept.distinct in grind_qf only (a, b, some))
+        | inr ne ↦ sym (holds_without h.0 s order ne) ∙ some
+        ]
+
+  -- Without the item of a slot, the others are read as before.
+  pub cut_out : (h : Name) → Led h → gathered (entry (set nodes h.0 (h.1, None))) (without h.0 order) ≡ cut h (gathered (entry nodes) order)
+  cut_out h it = gathered_same (entry nodes) (entry (set nodes h.0 (h.1, None))) (without h.0 order) (λ s some.
+        ap (item_in s) (at_set_other nodes h.0 s (h.1, None) (λ is. absurd (let a = ap (λ k. holds k (without h.0 order)) is in let b = gone h.0 order kept.distinct in grind_qf only (a, b, some)))))
+    ∙ sym (cut_in (entry nodes) h it.item it.here order (kept_good kept))
+
+  front_members : (i s : ℕ) → holds i order ≡ true → holds s (i ∷ without i order) ≡ holds s order
+  front_members i s some = elim (same_or_not s i) [
+        inl is ↦ (let a : eqb s i ≡ true = grind only (is) in let b = ap (λ k. holds k order) is in grind_qf only (a, b, some))
+      | inr ne ↦ (let a = not_it s i ne in let b = holds_without i s order ne in grind_qf only (a, b))
+      ]
+
+  pub to_front : (h : Name) (it : Led h) → Kept nodes spare size (h.0 ∷ without h.0 order)
+      × (gathered (entry nodes) (h.0 ∷ without h.0 order) ≡ moved_front h (gathered (entry nodes) order))
+  to_front h it = (kept_order kept (h.0 ∷ without h.0 order) (λ s. front_members h.0 s it.some) (gone h.0 order kept.distinct, distinct_without h.0 order kept.distinct),
+      ap (λ o. put o (gathered (entry nodes) (without h.0 order))) it.here
+        ∙ ap (λ l. (h, it.item) ∷ l) (sym (cut_in (entry nodes) h it.item it.here order (kept_good kept)))
+        ∙ ap (λ o. at_front_of h o (gathered (entry nodes) order)) (sym it.finds))
+
+  pub to_back : (h : Name) (it : Led h) → Kept nodes spare size (without h.0 order ++ [ h.0 ])
+      × (gathered (entry nodes) (without h.0 order ++ [ h.0 ]) ≡ moved_back h (gathered (entry nodes) order))
+  to_back h it = (kept_order kept (without h.0 order ++ [ h.0 ]) (λ s. holds_push s h.0 (without h.0 order) ∙ turned s (holds s (without h.0 order)) h.0 ∙ front_members h.0 s it.some)
+        (distinct_push h.0 (without h.0 order) (distinct_without h.0 order kept.distinct) (gone h.0 order kept.distinct)),
+      append_in (entry nodes) (without h.0 order) h.0 (h, it.item) it.here
+        ∙ ap (λ l. l ++ [ (h, it.item) ]) (sym (cut_in (entry nodes) h it.item it.here order (kept_good kept)))
+        ∙ ap (λ o. at_back_of h o (gathered (entry nodes) order)) (sym it.finds))
+    where
+      turned : (s : ℕ) (b : Bool) (i : ℕ) → (b || eqb s i) ≡ (eqb s i || b)
+      turned s true i = elim (by_bool (eqb s i)) [ inl e ↦ grind_qf only (e) | inr e ↦ grind_qf only (e) ]
+      turned s false i = elim (by_bool (eqb s i)) [ inl e ↦ grind_qf only (e) | inr e ↦ grind_qf only (e) ]
+
+  -- With a new item in a slot that is not in the order yet.
+  mod _ {nodes' : List (ℕ × Option A)} {spare' : List ℕ} {size' : ℕ} {h : Name} {item : A} (new : Settled nodes nodes' spare' order size' h item) where
+    pub same_items : gathered (entry nodes') order ≡ gathered (entry nodes) order
+    same_items = gathered_same (entry nodes) (entry nodes') order new.others
+
+    good_now : Good (entry nodes') order
+    good_now s some = let it = kept_good kept s some in (it.0, it.1, new.others s some ∙ it.2)
+
+    pub new_fits : (ltb h.0 size' && not (holds h.0 order)) ≡ true
+    new_fits = let a : ltb h.0 size' ≡ true = (let lt = new.inside in grind only (lt)) in let b = new.out in grind_qf only (a, b)
+
+    pub new_front : Kept nodes' spare' size' (h.0 ∷ order) × (gathered (entry nodes') (h.0 ∷ order) ≡ (h, item) ∷ gathered (entry nodes) order)
+    new_front = (new.kept (h.0 ∷ order) (λ s. refl) (new.out, kept.distinct),
+      ap (λ o. put o (gathered (entry nodes') order)) new.here ∙ ap (λ l. (h, item) ∷ l) same_items)
+
+    pub new_back : Kept nodes' spare' size' (order ++ [ h.0 ]) × (gathered (entry nodes') (order ++ [ h.0 ]) ≡ gathered (entry nodes) order ++ [ (h, item) ])
+    new_back = (new.kept (order ++ [ h.0 ]) (λ s. holds_push s h.0 order ∙ turned (holds s order) (eqb s h.0)) (distinct_push h.0 order kept.distinct new.out),
+      append_in (entry nodes') order h.0 (h, item) new.here ∙ ap (λ l. l ++ [ (h, item) ]) same_items)
+      where
+        turned : (a b : Bool) → (a || b) ≡ (b || a)
+        turned true true = refl
+        turned true false = refl
+        turned false true = refl
+        turned false false = refl
+
+    pub new_after : (at : Name) → Led at → Kept nodes' spare' size' (orders.put_after at.0 h.0 order)
+        × (gathered (entry nodes') (orders.put_after at.0 h.0 order) ≡ put_after at (h, item) (gathered (entry nodes) order))
+    new_after at it = (new.kept (orders.put_after at.0 h.0 order) (λ s. holds_put at.0 h.0 s order it.some) (distinct_put at.0 h.0 order new.out kept.distinct it.some),
+      sym (put_after_in (entry nodes') at it.item (new.others at.0 it.some ∙ it.here) h.0 (h, item) new.here order good_now) ∙ ap (put_after at (h, item)) same_items)
+
+    pub new_before : (at : Name) → Led at → Kept nodes' spare' size' (orders.put_before at.0 h.0 order)
+        × (gathered (entry nodes') (orders.put_before at.0 h.0 order) ≡ put_before at (h, item) (gathered (entry nodes) order))
+    new_before at it = (place (before_of at.0 order) refl,
+      sym (put_before_in (entry nodes') at it.item (new.others at.0 it.some ∙ it.here) h.0 (h, item) new.here order good_now) ∙ ap (put_before at (h, item)) same_items)
+      where
+        place : (p : Option ℕ) → before_of at.0 order ≡ p → Kept nodes' spare' size' (orders.put_before at.0 h.0 order)
+        place None is = subst (Kept nodes' spare' size') (sym (first_put at.0 h.0 order kept.distinct it.some is)) new_front.0
+        place (Some p) is = let two = before_put at.0 h.0 p order None kept.distinct is (λ e. absurd (grind_qf only (e))) in
+          subst (Kept nodes' spare' size') two.1
+            (new.kept (orders.put_after p h.0 order) (λ s. holds_put p h.0 s order two.0) (distinct_put p h.0 order new.out kept.distinct two.0))
+
+-- ---- Around an item
+pub after_there : (x s : ℕ) (l : List ℕ) → after_of x l ≡ Some s → holds s l ≡ true
+after_there x s [] is = absurd (grind_qf only (is))
+after_there x s (y ∷ rest) is = elim (by_bool (eqb x y)) [
+      inl e ↦ in_later s y rest (found_at s rest 0 (ap (λ b. cond b (get_elem? rest 0) (after_of x rest)) (sym e) ∙ is))
+    | inr e ↦ in_later s y rest (after_there x s rest (ap (λ b. cond b (get_elem? rest 0) (after_of x rest)) (sym e) ∙ is))
+    ]
+
+prior_there : (first : Option ℕ) (x s : ℕ) (l : List ℕ) → prior_of first x l ≡ Some s → (first ≡ Some s) ⊎ (holds s l ≡ true)
+prior_there first x s [] is = absurd (grind_qf only (is))
+prior_there first x s (y ∷ rest) is = elim (by_bool (eqb x y)) [
+      inl e ↦ inl (ap (λ b. cond b first (prior_of (Some y) x rest)) (sym e) ∙ is)
+    | inr e ↦ elim (prior_there (Some y) x s rest (ap (λ b. cond b first (prior_of (Some y) x rest)) (sym e) ∙ is)) [
+          inl it ↦ (let same_ : y ≡ s = grind_qf only (it) in inr (ap (λ s. holds s (y ∷ rest)) (sym same_) ∙ holds_self y rest))
+        | inr it ↦ inr (in_later s y rest it)
+        ]
+    ]
+
+pub before_there : (x s : ℕ) (l : List ℕ) → before_of x l ≡ Some s → holds s l ≡ true
+before_there x s l is = elim (prior_there None x s l is) [ inl never ↦ absurd (grind_qf only (never)) | inr some ↦ some ]
+
+pub after_at : (x i : ℕ) (l : List ℕ) → Distinct l → get_elem? l i ≡ Some x → after_of x l ≡ get_elem? l (suc i)
+after_at x i [] _ at = absurd (grind only (at))
+after_at x zero (y ∷ rest) _ at = let is : x ≡ y = grind_qf only (at) in let e : eqb x y ≡ true = grind only (is) in ap (λ b. cond b (get_elem? rest 0) (after_of x rest)) e
+after_at x (suc i) (y ∷ rest) distinct at =
+    let ne : eqb x y ≡ false = not_it x y (λ is. absurd (let a = found_at x rest i at in let b = ap (λ k. holds k rest) is in let c = distinct.0 in grind_qf only (a, b, c))) in
+    ap (λ b. cond b (get_elem? rest 0) (after_of x rest)) ne ∙ after_at x i rest distinct.1 at
+
+mod _ {A : Type 0} where
+  pub none_by : (o : Option A) → is_some o ≡ false → o ≡ None
+  none_by None _ = refl
+  none_by (Some x) never = absurd (grind_qf only (never))
+
+  pub set_itself : (l : List A) (i : ℕ) (x : A) → get_elem? l i ≡ Some x → set l i x ≡ l
+  set_itself [] i x _ = refl
+  set_itself (y ∷ rest) zero x at = ap (λ y. y ∷ rest) (sym (let is : y ≡ x = grind_qf only (at) in is))
+  set_itself (y ∷ rest) (suc i) x at = ap (λ l. y ∷ l) (set_itself rest i x at)
+
+  -- The handle in a slot of the order.
+  pub named : {nodes : List (ℕ × Option A)} {spare : List ℕ} {size : ℕ} {order : List ℕ} → Kept nodes spare size order → (s : ℕ) (node : ℕ × Option A)
+      → holds s order ≡ true → get_elem? nodes s ≡ Some node → name_of (entry nodes s) ≡ Some (s, node.0)
+  named {nodes} kept s node some at = let it = kept.live s some in
+    ap (λ o. name_of (item_in s o)) it.2 ∙ ap (λ (t : ℕ). name_some (s, t)) (turn_of (sym it.2 ∙ at))
+    where
+      name_some : Name → Option Name
+      name_some h = Some h
+
+  pub kept_is : {nodes nodes' : List (ℕ × Option A)} {spare spare' : List ℕ} {size size' : ℕ} {order order' : List ℕ}
+      → nodes' ≡ nodes → spare' ≡ spare → size' ≡ size → order' ≡ order → Kept nodes spare size order → Kept nodes' spare' size' order'
+  kept_is {nodes} {nodes'} {spare} {spare'} {size} {size'} {order} {order'} a b c d is =
+    subst (λ it. Kept it spare' size' order') (sym a) (subst (λ it. Kept nodes it size' order') (sym b)
+      (subst (λ it. Kept nodes spare it order') (sym c) (subst (λ it. Kept nodes spare size it) (sym d) is)))
+
+-- What the order is after a new number was put into it.
+pub placed : (f : ℕ → List ℕ → List ℕ) {r : Bool} {i i' size : ℕ} {o was o' : List ℕ} → r ≡ (ltb i size && not (holds i was)) → o' ≡ cond r (f i was) was
+    → was ≡ o → i' ≡ i → (ltb i' size && not (holds i' o)) ≡ true → o' ≡ f i' o
+placed f {r} {i} {i'} {size} {o} {was} {o'} fits is same_ i_is good =
+    let r_true : r ≡ true = fits ∙ ap (λ l. ltb i size && not (holds i l)) same_ ∙ ap (λ i. ltb i size && not (holds i o)) (sym i_is) ∙ good in
+    is ∙ ap (λ b. cond b (f i was) was) r_true ∙ ap (f i) same_ ∙ ap (λ i. f i o) (sym i_is)
+
+pub fits_at : {r : Bool} {at i size : ℕ} {o was : List ℕ} → r ≡ (holds at was && (ltb i size && not (holds i was))) → was ≡ o → holds at o ≡ true
+    → r ≡ (ltb i size && not (holds i was))
+fits_at {r} {at} {i} {size} {o} {was} fits same_ some =
+    fits ∙ ap (λ b. b && (ltb i size && not (holds i was))) (ap (holds at) same_ ∙ some)
+
+mod _ {A : Type 0} where
+  pub settled_is : {nodes nodes' made : List (ℕ × Option A)} {spare spare' order : List ℕ} {size size' : ℕ} {h h' : Name} {item : A}
+      → made ≡ nodes' → spare' ≡ spare → size' ≡ size → h' ≡ h → Settled nodes nodes' spare order size h item → Settled nodes made spare' order size' h' item
+  settled_is {nodes} {nodes'} {made} {spare} {spare'} {order} {size} {size'} {h} {h'} {item} a b c d is =
+    subst (λ it. Settled nodes it spare' order size' h' item) (sym a) (subst (λ it. Settled nodes nodes' it order size' h' item) (sym b)
+      (subst (λ it. Settled nodes nodes' spare order it h' item) (sym c) (subst (λ it. Settled nodes nodes' spare order size it item) (sym d) is)))
+
+  pub take_all : (l : List A) (n : ℕ) → length l ≡ 0 → take n l ≡ l
+  take_all [] zero _ = refl
+  take_all [] (suc n) _ = refl
+  take_all (x ∷ rest) n none = absurd (omega)
+
+  pub last_none : (l : List A) → get_elem? l (length l - 1) ≡ None → l ≡ []
+  last_none [] _ = refl
+  last_none (x ∷ rest) none = absurd (let a = get_elem?-eq-get_or (x ∷ rest) x {n = length (x ∷ rest) - 1} omega in grind_qf only (a, none))
+
+  -- What a slot in the order leads to.
+  pub led_at : {nodes : List (ℕ × Option A)} {spare : List ℕ} {size : ℕ} {order : List ℕ} (kept : Kept nodes spare size order) (s : ℕ) (node : ℕ × Option A)
+      → holds s order ≡ true → get_elem? nodes s ≡ Some node → Led kept (s, node.0)
+  led_at {nodes} kept s node some at = let it = kept.live s some in let is : it.0 ≡ node.0 = turn_of (sym it.2 ∙ at) in
+    led kept (s, node.0) (ap is_some (found kept (s, node.0) ∙ ap (item_if node.0) it.2)
+      ∙ (let e : eqb it.0 node.0 ≡ true = grind only (is) in ap (λ b. is_some (cond b (Some it.1) None)) e))

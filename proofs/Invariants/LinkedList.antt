@@ -1,0 +1,61 @@
+from RattleGenerated.Prelude use ThisTarget
+mod LinkedList ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.contracts use option-Option-read
+from Rattle.rattle_ds.crate.given use linked_list-LinkedList-is_parametric-goal, linked_list-impl-LinkedList-T-clear-given, linked_list-impl-LinkedList-T-entries-given
+from Rattle.rattle_ds.crate.proofs.LinkedListLaws use kept_shape, shape
+from Rattle.rattle_ds.specs.LinkedList use Kept, Name, entry, gathered
+from RattleGenerated.Logic.Types.Forms use read_code
+from RattleGenerated.Prelude use List, Option, Some, [], length, refl, take, ℕ, ◌-◌, ◌∷◌, ◌≡◌, ◌≤◌
+from RattleOwnership.References use RefValue
+from RattleOwnership.Ends use Ends
+from RattleOwnership.Model use Model, left_of, number, pair, right_of, unlisted
+from native.List use get_elem?
+from std.List use map
+from std.Path use ap
+
+mod _ {M A B : Type 0} (one : M → ℕ × Option A) (two : M → ℕ × Option B) where
+  slots_alike : ((m : M) → shape (Some (two m)) ≡ shape (Some (one m))) → (models : List M) (k : ℕ)
+      → shape (get_elem? (map two models) k) ≡ shape (get_elem? (map one models) k)
+  unfolding shape
+  slots_alike same [] k = refl
+  slots_alike same (m ∷ rest) zero = same m
+  slots_alike same (m ∷ rest) (suc k) = slots_alike same rest k
+
+  as_long : (models : List M) → length (map two models) ≡ length (map one models)
+  as_long [] = refl
+  as_long (m ∷ rest) = ap suc (as_long rest)
+
+  pub kept_alike : {spare : List ℕ} {size : ℕ} {order : List ℕ} → ((m : M) → shape (Some (two m)) ≡ shape (Some (one m))) → (models : List M)
+      → Kept (map one models) spare size order → Kept (map two models) spare size order
+  kept_alike same models = kept_shape (as_long models) (slots_alike same models)
+
+-- How an item is read makes no difference to whether a slot has one.
+pub slot_alike {𝓁} : (D : _) (A B : Type 0) (ends : Ends) (one : _) (two : _) (t : ℕ) (m : Model)
+    → shape (Some (t, option-Option-read {𝓁} D B ends two m)) ≡ shape (Some (t, option-Option-read {𝓁} D A ends one m))
+unfolding shape
+slot_alike D A B ends one two t (pair (number zero) _) = refl
+slot_alike D A B ends one two t (pair (number (suc _)) _) = refl
+slot_alike D A B ends one two t (pair (pair _ _) _) = refl
+slot_alike D A B ends one two t (number _) = refl
+
+abbrev pub linked_list-LinkedList-is_parametric {𝓁} : linked_list-LinkedList-is_parametric-goal {𝓁}
+linked_list-LinkedList-is_parametric D T ends read m =
+  (λ it. record { lower = record { kept = kept_alike _ _ (λ x. slot_alike {𝓁} D Model T ends (read_code {𝓁}) read _ (left_of (right_of (right_of x)))) (unlisted (left_of (right_of m))) it.lower.kept } },
+   λ it. record { lower = record { kept = kept_alike _ _ (λ x. slot_alike {𝓁} D T Model ends read (read_code {𝓁}) _ (left_of (right_of (right_of x)))) (unlisted (left_of (right_of m))) it.lower.kept } })
+
+abbrev pub linked_list-impl-LinkedList-T-clear {𝓁} : (g : _) → linked_list-impl-LinkedList-T-clear-given {𝓁, _} g
+linked_list-impl-LinkedList-T-clear g = record {
+  loop-left = λ now. (length now.self.old.items ≡ now.left) × ((h : Name) → now.self.old.given h ≡ now.args.self.old.given h);
+  loop-left-measure = λ now. now.left;
+}
+
+-- The first items are out, and `at` is the slot of the next one.
+abbrev pub linked_list-impl-LinkedList-T-entries {𝓁} : (g : _) → linked_list-impl-LinkedList-T-entries-given {𝓁, _} g
+linked_list-impl-LinkedList-T-entries g = record {
+  loop-left = λ now. (now.left ≤ length now.fields_of-self.order.items)
+    × (map (λ (e : Name × RefValue _). (e.0, e.1.now)) now.out ≡ gathered (entry now.fields_of-self.nodes) (take (length now.fields_of-self.order.items - now.left) now.fields_of-self.order.items))
+    × (now.at ≡ get_elem? now.fields_of-self.order.items (length now.fields_of-self.order.items - now.left));
+  loop-left-measure = λ now. now.left;
+}
