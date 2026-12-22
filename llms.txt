@@ -1806,6 +1806,52 @@ For each index `i`, the largest `n` such that the `n` items from `i` on equal th
         → (n : ℕ) × (item_at result i ≡ Some n) × IsLongestRun T-PartialEq.eq items.now 0 i n
     }
 
+## rattle_ds::rolling_hash
+
+Hashes of any range of a text, each in constant time once the text has been read.
+
+The hash of a text is the polynomial with its bytes (plus one, so that leading zeros count) as
+coefficients, at a base that you choose, modulo the prime 2^61 - 1. Equal texts have equal hashes.
+Different texts of n bytes have equal hashes for fewer than n of the 2^61 - 1 bases, so choose the
+base at random when the text may come from someone who wants them to collide.
+
+Building takes one pass and memory for two numbers a byte.
+
+```text
+use rattle_ds::rolling_hash::{hash, RollingHash};
+
+let hashes = RollingHash::new(b"banana", 911382323);
+hashes.range(1, 4) == hashes.range(3, 6)       // true, as both are "ana"
+hashes.range(0, 2) == Some(hash(b"ba", 911382323))   // true
+```
+
+pub fn hash(text: &[u8], base: u64) -> u64
+The hash of a whole text, without memory.  Proved: it is the polynomial's value modulo 2^61 - 1.
+    ensures value { result ≡ hash_of base text.now }
+
+pub fn join(left: u64, right: u64, right_len: u64, base: u64) -> u64
+The hash of two texts, one after the other, from the hashes of both and the length of the second.  Proved: it is the hash of the joined text, whatever the two texts are.
+    ensures value {
+        (a b : List ℕ) → left ≡ hash_of base a → right ≡ hash_of base b → right_len ≡ length b
+        → result ≡ hash_of base (a ++ b)
+    }
+
+pub struct RollingHash
+Contracts see it as the text and the base.
+
+RollingHash: pub fn new(text: &[u8], base: u64) -> RollingHash
+Reads the text once. Any base is allowed, but 0 and other multiples of 2^61 - 1 tell only last bytes apart.
+    ensures { result ≡ (text.now, base) }
+
+RollingHash: pub fn text(&self) -> &[u8]
+The text that was hashed.
+    ensures { result.now ≡ self.now.0 }
+
+RollingHash: pub fn range(&self, from: usize, to: usize) -> Option<u64>
+The hash of the bytes at `from` and after it but before `to`. It is `None` if `from` is past `to`, or `to` past the end.  Proved: it is what `hash` gives for just those bytes, so ranges with equal bytes have equal hashes.
+    ensures inside { from ≤ to → to ≤ length self.now.0 → result ≡ Some (hash_of self.now.1 (part self.now.0 from to)) }
+    ensures outside { (to < from) ⊎ (length self.now.0 < to) → result ≡ None }
+
 ## rattle_ds::palindrome
 
 Palindromes: runs of items that are the same read in both directions, and the longest one by Manacher's

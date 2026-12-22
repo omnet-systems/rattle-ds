@@ -1,0 +1,88 @@
+from RattleGenerated.Prelude use ThisTarget
+mod RollingHash ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.rattle_ds.crate.proofs.RollingHashLaws use joined_hash, one_more, part_size, parts, power_pushed, pushed, read
+from Rattle.rattle_ds.specs.RollingHash use hash_of
+from Rattle.rattle_ds.specs.Sums use part
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, get_or, length-append, take, take-length
+from native.Nat use pow-zero
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub rolling_hash-hash-loop-i-preserved {𝓁} : needs.rolling_hash-hash-loop-i-preserved-goal {𝓁}
+rolling_hash-hash-loop-i-preserved known =
+  let text = known.args.text.now in let i = known.loop-i.i in let base = known.args.base in let x = known.element-text.value in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  known.push-hash.ensures.value ∙ ap (λ b. (known.loop-i.hash * b + (x + 1)) % (2 ^ 61 - 1)) known.base.is
+    ∙ pushed base known.loop-i.hash x (take i text) known.loop-i.invariant
+    ∙ ap (hash_of base) (sym (take_next text i known.element-text.is) ∙ ap (λ n. take n text) (sym next))
+
+pub rolling_hash-hash-returns {𝓁} : needs.rolling_hash-hash-returns-goal {𝓁}
+rolling_hash-hash-returns known =
+  let text = known.args.text.now in
+  let e : known.loop-i.i ≡ length text = omega only (known.loop-i-test.is, known.loop-i.is-between, known.len.ensures.value) in
+  known.loop-i.invariant ∙ ap (hash_of known.args.base) (ap (λ n. take n text) e ∙ take-length text)
+
+pub rolling_hash-join-returns {𝓁} : needs.rolling_hash-join-returns-goal {𝓁}
+rolling_hash-join-returns known = λ a b is_a is_b size.
+  let base = known.args.base in let m = 2 ^ 61 - 1 in
+  let power = known.mod_pow-power.ensures.value omega ∙ ap (λ n. base ^ n % m) size in
+  let left : known.args.left % m ≡ hash_of base a = omega only (is_a) in
+  let one = known.times.ensures.value ∙ ap (λ l. l * known.mod_pow-power.result % m) left ∙ ap (λ p. hash_of base a * p % m) power in
+  let two = joined_hash base a b in
+  omega only (known.plus.ensures.value, one, two, is_b)
+
+pub rolling_hash-impl-RollingHash-new-loop-i-init {𝓁} : needs.rolling_hash-impl-RollingHash-new-loop-i-init-goal {𝓁}
+rolling_hash-impl-RollingHash-new-loop-i-init known =
+  let base = known.args.base in let m = 2 ^ 61 - 1 in
+  let one : known.borrow-push.new ≡ [ 0 ] = known.push.ensures.value ∙ ap (λ l. l ++ [ 0 ]) known.with_capacity-hashes.ensures.value in
+  let two : known.borrow-push-2.new ≡ [ 1 ] = known.push-2.ensures.value ∙ ap (λ l. l ++ [ 1 ]) known.with_capacity-powers.ensures.value in
+  let start : 1 ≡ base ^ 0 % m = ap (λ r. r % m) (sym (pow-zero base)) in
+  (refl, start, ap length one, ap length two,
+   (λ k le. let e : 0 ≡ k = omega only (le) in
+      subst (λ k. get_or known.borrow-push.new k 0 ≡ hash_of base (take k known.args.text.now)) e (ap (λ l. get_or l 0 0) one)),
+   (λ k le. let e : 0 ≡ k = omega only (le) in
+      subst (λ k. get_or known.borrow-push-2.new k 0 ≡ base ^ k % m) e (ap (λ l. get_or l 0 0) two ∙ start)))
+
+pub rolling_hash-impl-RollingHash-new-loop-i-preserved {𝓁} : needs.rolling_hash-impl-RollingHash-new-loop-i-preserved-goal {𝓁}
+rolling_hash-impl-RollingHash-new-loop-i-preserved known =
+  let text = known.args.text.now in let i = known.loop-i.i in let base = known.args.base in let x = known.element-text.value in
+  let m = 2 ^ 61 - 1 in let old = known.loop-i.invariant in
+  let hash = known.push-hash.result in let power = known.times-power.result in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let one : hash ≡ hash_of base (take (i + 1) text) =
+    known.push-hash.ensures.value ∙ ap (λ b. (known.loop-i.hash * b + (x + 1)) % m) known.small.is
+      ∙ pushed base known.loop-i.hash x (take i text) old.0 ∙ ap (hash_of base) (sym (take_next text i known.element-text.is)) in
+  let two : power ≡ base ^ (i + 1) % m =
+    known.times-power.ensures.value ∙ ap (λ b. known.loop-i.power * b % m) known.small.is ∙ power_pushed base known.loop-i.power i old.1 in
+  subst (λ n. (hash ≡ hash_of base (take n text)) × (power ≡ base ^ n % m)
+      × (length known.borrow-push-3.new ≡ n + 1) × (length known.borrow-push-4.new ≡ n + 1)
+      × ((k : ℕ) → k ≤ n → get_or known.borrow-push-3.new k 0 ≡ hash_of base (take k text))
+      × ((k : ℕ) → k ≤ n → get_or known.borrow-push-4.new k 0 ≡ base ^ k % m)) (sym next)
+    (one, two,
+     ap length known.push-3.ensures.value ∙ length-append known.loop-i.hashes [ hash ] ∙ ap (λ n. n + 1) old.2,
+     ap length known.push-4.ensures.value ∙ length-append known.loop-i.powers [ power ] ∙ ap (λ n. n + 1) old.3,
+     (λ k le. ap (λ l. get_or l k 0) known.push-3.ensures.value ∙ one_more (λ k. hash_of base (take k text)) known.loop-i.hashes hash i old.2 old.4 one k le),
+     (λ k le. ap (λ l. get_or l k 0) known.push-4.ensures.value ∙ one_more (λ k. base ^ k % m) known.loop-i.powers power i old.3 old.5 two k le))
+
+pub rolling_hash-impl-RollingHash-range-returns-clause-inside {𝓁} : needs.rolling_hash-impl-RollingHash-range-returns-clause-inside-goal {𝓁}
+rolling_hash-impl-RollingHash-range-returns-clause-inside known order inside =
+  let f = known.fields_of-self in let text = f.text in let base = f.base in let m = 2 ^ 61 - 1 in
+  let from = known.args.from in let to = known.args.to in
+  let valid = known.invariant_of-self.valid in
+  let fits : to ≤ length text = omega only (known.if-to-len.is, known.len.ensures.value) in
+  let piece = part text from to in
+  let size = part_size text from to order fits in
+  let a = read f.hashes from (ap (λ l. get_elem? l from) (sym known.deref.ensures.value) ∙ known.element-value.is) ∙ valid.2 from (omega only (order, fits)) in
+  let w = read f.powers (to - from) (ap (λ l. get_elem? l (to - from)) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is)
+    ∙ valid.3 (to - from) (omega only (order, fits)) ∙ ap (λ n. base ^ n % m) (sym size) in
+  let c = read f.hashes to (ap (λ l. get_elem? l to) (sym known.deref-after.ensures.value) ∙ known.element-value-3.is) ∙ valid.2 to fits
+    ∙ ap (hash_of base) (parts text from to order) ∙ sym (joined_hash base (take from text) piece) in
+  let before = known.times-before.ensures.value ∙ ap (λ a. a * known.element-value-2.value % m) a ∙ ap (λ w. hash_of base (take from text) * w % m) w in
+  let answer : known.if-after-before.value ≡ Some (hash_of base piece) = elim known.if-after-before.branch [
+      inl way ↦ way.value-is ∙ ap Some (omega only (way.if-after-before.is, before, c))
+    | inr way ↦ way.value-is ∙ ap Some (omega only (way.if-after-before.is, before, c)) ] in
+  answer ∙ sym (ap (λ s. Some (hash_of s.1 (part s.0 from to))) f.is)

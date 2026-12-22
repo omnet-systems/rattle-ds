@@ -1,0 +1,143 @@
+//! Hashes of any range of a text, each in constant time once the text has been read.
+//!
+//! The hash of a text is the polynomial with its bytes (plus one, so that leading zeros count) as
+//! coefficients, at a base that you choose, modulo the prime 2^61 - 1. Equal texts have equal hashes.
+//! Different texts of n bytes have equal hashes for fewer than n of the 2^61 - 1 bases, so choose the
+//! base at random when the text may come from someone who wants them to collide.
+//!
+//! Building takes one pass and memory for two numbers a byte.
+//!
+//! ```text
+//! use rattle_ds::rolling_hash::{hash, RollingHash};
+//!
+//! let hashes = RollingHash::new(b"banana", 911382323);
+//! hashes.range(1, 4) == hashes.range(3, 6)       // true, as both are "ana"
+//! hashes.range(0, 2) == Some(hash(b"ba", 911382323))   // true
+//! ```
+
+use crate::mod_pow::mod_pow;
+use core::marker::Model;
+use std::vec::Vec;
+
+ghost { from native.List use get_or, take };
+ghost { from Rattle.rattle_ds.specs.Sums use part };
+ghost { from Rattle.rattle_ds.specs.RollingHash use IsHashes, hash_of };
+
+/// 2^61 - 1, which is prime. Remainders by it take no division.
+const PRIME: u64 = 2305843009213693951;
+
+/// The hash of a whole text, without memory.
+///
+/// Proved: it is the polynomial's value modulo 2^61 - 1.
+pub fn hash(text: &[u8], base: u64) -> u64
+    ensures value { result ≡ hash_of base text.now }
+{
+    let base = base % PRIME;
+    let mut hash = 0;
+    for i in 0..text.len() {
+        hash = push(hash, base, text[i]);
+    }
+    hash
+}
+
+/// The hash of two texts, one after the other, from the hashes of both and the length of the second.
+///
+/// Proved: it is the hash of the joined text, whatever the two texts are.
+pub fn join(left: u64, right: u64, right_len: u64, base: u64) -> u64
+    ensures value {
+        (a b : List ℕ) → left ≡ hash_of base a → right ≡ hash_of base b → right_len ≡ length b
+          → result ≡ hash_of base (a ++ b)
+    }
+{
+    let power = mod_pow(base, right_len, PRIME);
+    plus(times(left % PRIME, power), right % PRIME)
+}
+
+/// Contracts see it as the text and the base.
+#[derive(Drop)]
+pub struct RollingHash {
+    text: Vec<u8>,
+    base: u64,
+    hashes: Vec<u64>,
+    powers: Vec<u64>,
+    ghost valid: { IsHashes base text hashes powers },
+}
+
+impl Model for RollingHash {
+    ghost Value = { List ℕ × ℕ };
+    ghost RollingHash = { λ text base hashes powers. (text, base) };
+}
+
+impl RollingHash {
+    /// Reads the text once. Any base is allowed, but 0 and other multiples of 2^61 - 1 tell only last bytes apart.
+    pub fn new(text: &[u8], base: u64) -> RollingHash
+        ensures { result ≡ (text.now, base) }
+    {
+        let small = base % PRIME;
+        let mut hashes = Vec::with_capacity(text.len().wrapping_add(1));
+        let mut powers = Vec::with_capacity(text.len().wrapping_add(1));
+        let mut hash = 0;
+        let mut power = 1;
+        hashes.push(0);
+        powers.push(1);
+        for i in 0..text.len() {
+            hash = push(hash, small, text[i]);
+            power = times(power, small);
+            hashes.push(hash);
+            powers.push(power);
+        }
+        RollingHash { text: text.to_vec(), base, hashes, powers }
+    }
+
+    /// The text that was hashed.
+    pub fn text(&self) -> &[u8]
+        ensures { result.now ≡ self.now.0 }
+    {
+        self.text.as_slice()
+    }
+
+    /// The hash of the bytes at `from` and after it but before `to`. It is `None` if `from` is past `to`, or
+    /// `to` past the end.
+    ///
+    /// Proved: it is what `hash` gives for just those bytes, so ranges with equal bytes have equal hashes.
+    pub fn range(&self, from: usize, to: usize) -> Option<u64>
+        ensures inside { from ≤ to → to ≤ length self.now.0 → result ≡ Some (hash_of self.now.1 (part self.now.0 from to)) }
+        ensures outside { (to < from) ⊎ (length self.now.0 < to) → result ≡ None }
+    {
+        if from > to || to > self.text.len() {
+            return None;
+        }
+        let before = times(self.hashes[from], self.powers[to - from]);
+        let after = self.hashes[to];
+        if after >= before { Some(after - before) } else { Some(after + PRIME - before) }
+    }
+}
+
+/// The hash of a text with one more byte.
+#[inline]
+fn push(hash: u64, base: u64, byte: u8) -> u64
+    requires small { (hash < 2 ^ 61 - 1) × (base < 2 ^ 61 - 1) }
+    ensures value { result ≡ (hash * base + (byte + 1)) % (2 ^ 61 - 1) }
+{
+    plus(times(hash, base), byte as u64 + 1)
+}
+
+#[inline]
+fn plus(a: u64, b: u64) -> u64
+    requires small { (a < 2 ^ 61 - 1) × (b < 2 ^ 61 - 1) }
+    ensures value { result ≡ (a + b) % (2 ^ 61 - 1) }
+{
+    let sum = a + b;
+    if sum >= PRIME { sum - PRIME } else { sum }
+}
+
+/// The product's bits from 61 on count as much as the ones below, as 2^61 is 1 more than the prime.
+#[inline]
+fn times(a: u64, b: u64) -> u64
+    requires small { (a < 2 ^ 61 - 1) × (b < 2 ^ 61 - 1) }
+    ensures value { result ≡ a * b % (2 ^ 61 - 1) }
+{
+    let product = a as u128 * b as u128;
+    let sum = (product / 2305843009213693952) as u64 + (product % 2305843009213693952) as u64;
+    if sum >= PRIME { sum - PRIME } else { sum }
+}

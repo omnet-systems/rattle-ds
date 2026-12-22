@@ -1,0 +1,70 @@
+-- How the polynomial of a text comes from those of its parts, exactly and modulo the prime.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, take_next
+from Rattle.rattle_ds.crate.proofs.ModPowLaws use pow_of_mod
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or
+from Rattle.rattle_ds.specs.RollingHash use hash_of, polynomial
+from Rattle.rattle_ds.specs.Sums use part
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length-append, length-drop, length-take, take, take-add
+from native.Nat use add-mul, mod-mul-mod, mul-mod-mod, mul_assoc, pow-add, pow-suc, one-mul, pow-zero
+from std.Path use ap, sym, ◌∙◌
+
+pub joined : (base : ℕ) (a b : List ℕ) → polynomial base (a ++ b) ≡ polynomial base a * base ^ length b + polynomial base b
+joined base [] b = omega
+joined base (x ∷ a) b =
+  let one = joined base a b in
+  let two = ap (λ n. (x + 1) * base ^ n) (length-append a b) ∙ ap (λ p. (x + 1) * p) (pow-add base (length a) (length b))
+    ∙ sym (mul_assoc (x + 1) (base ^ length a) (base ^ length b)) in
+  let three = add-mul ((x + 1) * base ^ length a) (polynomial base a) (base ^ length b) in
+  omega only (one, two, three)
+
+-- Reducing the base first changes nothing.
+pub base_of_mod : (base : ℕ) (text : List ℕ) → hash_of (base % (2 ^ 61 - 1)) text ≡ hash_of base text
+base_of_mod base [] = refl
+base_of_mod base (x ∷ rest) =
+  let p = 2 ^ 61 - 1 in let n = length rest in
+  let one = sym (mul-mod-mod (x + 1) ((base % p) ^ n) p) ∙ ap (λ r. (x + 1) * r % p) (pow_of_mod base p n) ∙ mul-mod-mod (x + 1) (base ^ n) p in
+  let two = base_of_mod base rest in
+  omega only (one, two)
+
+-- The hash of one more byte.
+pub pushed : (base h x : ℕ) (text : List ℕ) → h ≡ hash_of base text
+    → (h * (base % (2 ^ 61 - 1)) + (x + 1)) % (2 ^ 61 - 1) ≡ hash_of base (text ++ [ x ])
+pushed base h x text is =
+  let p = 2 ^ 61 - 1 in let t = polynomial base text in
+  let one = mul-mod-mod h base p ∙ ap (λ h. h * base % p) is ∙ mod-mul-mod t base p in
+  let two = joined base text [ x ] ∙ ap (λ b. t * b + polynomial base [ x ]) (pow-suc base 0 ∙ ap (λ r. r * base) (pow-zero base) ∙ one-mul base) in
+  let three : polynomial base [ x ] ≡ x + 1 = ap (λ b. (x + 1) * b + 0) (pow-zero base) ∙ omega in
+  omega only (one, two, three)
+
+pub joined_hash : (base : ℕ) (a b : List ℕ) → (hash_of base a * (base ^ length b % (2 ^ 61 - 1)) + hash_of base b) % (2 ^ 61 - 1) ≡ hash_of base (a ++ b)
+joined_hash base a b =
+  let p = 2 ^ 61 - 1 in let t = polynomial base a in let w = base ^ length b in
+  let one = mul-mod-mod (hash_of base a) w p ∙ mod-mul-mod t w p in
+  let two = joined base a b in
+  omega only (one, two)
+
+pub parts : (text : List ℕ) (from to : ℕ) → from ≤ to → take to text ≡ take from text ++ part text from to
+parts text from to order = ap (λ n. take n text) (let e : to ≡ from + (to - from) = omega in e) ∙ take-add from (to - from) text
+
+pub part_size : (text : List ℕ) (from to : ℕ) → from ≤ to → to ≤ length text → length (part text from to) ≡ to - from
+part_size text from to order inside =
+  let a = length-take (to - from) (drop from text) in let b = length-drop from text in omega only (a, b, order, inside)
+
+pub read : (l : List ℕ) (i : ℕ) {v : ℕ} → get_elem? l i ≡ Some v → v ≡ get_or l i 0
+read l i at = let e = get_elem?-eq-get_or l 0 (at_bound l i at) in grind_qf only (at, e)
+
+-- A list with entries `f 0` to `f i` gets `f (i + 1)`.
+pub one_more : (f : ℕ → ℕ) (l : List ℕ) (x i : ℕ) → length l ≡ i + 1 → ((k : ℕ) → k ≤ i → get_or l k 0 ≡ f k) → x ≡ f (i + 1)
+    → (k : ℕ) → k ≤ i + 1 → get_or (l ++ [ x ]) k 0 ≡ f k
+one_more f l x i size old new k le = elim (below_or k (length l)) [
+    inl less ↦ sym (read (l ++ [ x ]) k (at_front l [ x ] k less ∙ get_elem?-eq-get_or l 0 less)) ∙ old k (omega only (less, size))
+  | inr more ↦ let e : k ≡ length l = omega only (more, size, le) in
+      sym (read (l ++ [ x ]) k (ap (get_elem? (l ++ [ x ])) e ∙ at_end l x)) ∙ new ∙ ap f (let e : i + 1 ≡ k = omega only (more, size, le) in e) ]
+
+pub power_pushed : (base p i : ℕ) → p ≡ base ^ i % (2 ^ 61 - 1) → p * (base % (2 ^ 61 - 1)) % (2 ^ 61 - 1) ≡ base ^ (i + 1) % (2 ^ 61 - 1)
+power_pushed base p i is =
+  let m = 2 ^ 61 - 1 in
+  mul-mod-mod p base m ∙ ap (λ r. r * base % m) is ∙ mod-mul-mod (base ^ i) base m
+  ∙ ap (λ r. r % m) (sym (pow-suc base i) ∙ ap (λ n. base ^ n) (let e : suc i ≡ i + 1 = omega in e))
