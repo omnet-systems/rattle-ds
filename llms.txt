@@ -120,10 +120,12 @@ No members, with room for the numbers `0..size`.
 BitSet: pub fn size(&self) -> usize
 Every member is less than this. It never changes.
     ensures { result ≡ self.now.size }
+    ensures above { (i : ℕ) → self.now.has i ≡ true → i < result }
 
 BitSet: pub fn contains(&self, i: usize) -> bool
 Whether `i` is a member. A number that is too large never is.
     ensures { result ≡ self.now.has i }
+    ensures large { self.now.size ≤ i → result ≡ false }
 
 BitSet: pub fn insert(&mut self, i: usize) -> bool
 Adds `i`. It is true if `i` is new, and false if it was there or is too large, when nothing changes.
@@ -211,21 +213,25 @@ The value that `key` stands for, if there is one.
 Slab: pub fn get_mut(&mut self, key: usize) -> Option<&mut T>
 The value that `key` stands for, to change in place.
     ensures { Lends self.old self.new key result }
+    ensures slots { length self.new ≡ length self.old }
 
 Slab: pub fn contains(&self, key: usize) -> bool
 Whether `key` stands for a value.
     ensures { result ≡ elim (held self.now key) [ Some _ ↦ true | None ↦ false ] }
 
 Slab: pub fn insert(&mut self, value: T) -> usize where T: Drop,
-Puts `value` in, and returns its key, which stood for nothing before.
+Puts `value` in, and returns its key, which stood for nothing before. There is a new slot only if every other holds a value.
     ensures was_free { held self.old result ≡ None }
     ensures small { result ≤ length self.old }
     ensures held { (key : ℕ) → held self.new key ≡ cond (eqb key result) (Some value) (held self.old key) }
+    ensures packed { result ≡ length self.old → (key : ℕ) → key < result → held self.old key ≢ None }
+    ensures slots { length self.new ≡ max (length self.old) (result + 1) }
 
 Slab: pub fn remove(&mut self, key: usize) -> Option<T>
 Takes out the value that `key` stands for.
     ensures value { result ≡ held self.old key }
     ensures held { (other : ℕ) → held self.new other ≡ cond (eqb other key) None (held self.old other) }
+    ensures slots { length self.new ≡ length self.old }
 
 Slab: pub fn clear(&mut self) where T: Drop,
 Takes everything out.
@@ -368,10 +374,12 @@ How many keys are less than `key`: where it is in `as_slice`, or where it would 
 FlatMap: pub fn first(&self) -> Option<&(K, V)>
 The entry with the least key.
     ensures { Reads self.now 0 result }
+    ensures ascends { Ascends K-Ord.cmp self.now }
 
 FlatMap: pub fn last(&self) -> Option<&(K, V)>
 The entry with the greatest key.
     ensures { Reads self.now (length self.now - 1) result }
+    ensures ascends { Ascends K-Ord.cmp self.now }
 
 FlatMap: pub fn as_slice(&self) -> &[(K, V)]
 Every entry, in order of the keys.
@@ -437,14 +445,17 @@ How many members are less than `item`.
 FlatSet: pub fn get(&self, index: usize) -> Option<&T>
 The member that has `index` lesser ones.
     ensures { Reads (keys self.now) index result }
+    ensures ascends { Ascends T-Ord.cmp self.now }
 
 FlatSet: pub fn first(&self) -> Option<&T>
 The least member.
     ensures { Reads (keys self.now) 0 result }
+    ensures ascends { Ascends T-Ord.cmp self.now }
 
 FlatSet: pub fn last(&self) -> Option<&T>
 The greatest member.
     ensures { Reads (keys self.now) (length self.now - 1) result }
+    ensures ascends { Ascends T-Ord.cmp self.now }
 
 FlatSet: pub fn clear(&mut self) where T: Drop,
 Takes every member out.
@@ -1011,7 +1022,8 @@ A grid with `value` in every cell. There is none only if a `usize` can't count t
 Grid: pub fn from_vec(height: usize, width: usize, cells: Vec<T>) -> Result<Grid<T>, Vec<T>>
 A grid of these cells: the first `width` of them are the first row. If their number isn't `height * width`, it gives them back as the error.
     ensures made {
-        (it : Table T) → result ≡ Ok it → it ≡ record { cells = cells; height = height; width = width }
+        (it : Table T) → result ≡ Ok it
+        → (it ≡ record { cells = cells; height = height; width = width }) × (length cells ≡ height * width)
     }
     ensures refused {
         (back : _) → result ≡ Err back → (back ≡ cells) × (length cells ≢ height * width)
@@ -3301,7 +3313,8 @@ The list that the runs stand for, or `None` if it has more than `limit` items. E
 ## rattle_ds::hashing
 
 Hashes that are the same on every machine and in every run, for the structures here that take a hash:
-`bloom_filter` and `count_min`. They spread well, but an attacker can find keys that collide.
+`bloom_filter`, `count_min` and `hyper_log_log`. They spread well in tests, which is not proved, and an
+attacker can find keys that collide.
 
 ```
 let user = hash_bytes(b"ada");             // for text and other bytes
@@ -3313,15 +3326,16 @@ place(user, 1, 1000);                      // and another one, for a second tabl
 The contracts say exactly which function each one is, so equal keys always give equal hashes.
 
 pub fn hash_number(number: u64) -> u64
-Mixes the bits of a number, so that near numbers land far apart. Different numbers may collide only once they are cut down to a place.
+Mixes the bits of a number, so that near numbers land far apart. Different numbers have different hashes, and may collide only once they are cut down to a place.
     ensures { result ≡ scrambled number }
+    ensures differs { (other : ℕ) → other < 2 ^ 64 → scrambled other ≡ result → other ≡ number }
 
 pub fn hash_bytes(bytes: &[u8]) -> u64
 A hash of bytes, in time proportional to how many there are.
     ensures { result ≡ scrambled (absorbed 14695981039346656037 bytes.now) }
 
 pub fn place(hash: u64, table: usize, size: usize) -> usize
-The place of a hash in table number `table`, where each table has `size` places. Different tables give places that hardly depend on each other. It is 0 if `size` is.
+The place of a hash in table number `table`, where each table has `size` places. It is 0 if `size` is. Different tables should give places that hardly depend on each other, which is not proved.
     ensures is { result ≡ place_of hash table size }
     ensures inside { 0 < size → result < size }
 

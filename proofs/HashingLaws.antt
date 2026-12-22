@@ -1,8 +1,11 @@
 from Prim.Native.Nat use suc, zero
-from Rattle.rattle_ds.specs.Hashing use absorbed
-from RattleGenerated.Prelude use List, Some, [], bit_xor, drop, length, refl, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.rattle_ds.specs.Hashing use absorbed, folded, round, scrambled
+from RattleGenerated.Prelude use Bool, List, Some, [], bit_xor, drop, length, not, refl, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.Bits use bit_xor-lt-two-pow, eq_of_test_bit-eq_of_lt, test_bit, test_bit-bit_xor, test_bit-div-two-pow, test_bit_of_lt-two-pow
 from native.List use drop_of_length-le, get_elem?
-from std.Path use ap, ◌∙◌
+from native.Nat use div-le_self, mod-eq_of_lt, mod-lt, mod-mul-mod, mul-mod-mod, mul_assoc
+from std.Bool use beq
+from std.Path use ap, sym, ◌∙◌
 
 pub drop_next : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → drop i list ≡ x ∷ drop (i + 1) list
 drop_next [] i x at = absurd (grind_qf only (at))
@@ -16,3 +19,56 @@ absorbed_next hash i byte bytes at = let e = ap (absorbed hash) (drop_next bytes
 
 pub absorbed_all : (hash i : ℕ) (bytes : List ℕ) → length bytes ≤ i → absorbed hash (drop i bytes) ≡ hash
 absorbed_all hash i bytes le = ap (absorbed hash) (drop_of_length-le bytes le)
+
+-- ---- Mixing a number loses nothing: each step can be undone
+
+same_part : (a b c d : Bool) → not (beq a c) ≡ not (beq b d) → c ≡ d → a ≡ b
+same_part a b c d whole part = grind_qf only (whole, part)
+
+mod _ (shift x y : ℕ) (some : 0 < shift) (small_x : x < 2 ^ 64) (small_y : y < 2 ^ 64) (same : folded x shift ≡ folded y shift) where
+  bit_of_fold : (n i : ℕ) → test_bit (folded n shift) i ≡ not (beq (test_bit n i) (test_bit n (shift + i)))
+  bit_of_fold n i = test_bit-bit_xor n (n / 2 ^ shift) i ∙ ap (λ b. not (beq (test_bit n i) b)) (test_bit-div-two-pow shift n i)
+
+  -- From the highest bit down, each one follows from those above it.
+  bits_same : (k i : ℕ) → 64 ≤ i + k → test_bit x i ≡ test_bit y i
+  bits_same zero i high = test_bit_of_lt-two-pow 64 x i small_x omega ∙ sym (test_bit_of_lt-two-pow 64 y i small_y omega)
+  bits_same (suc k) i high =
+      same_part _ _ _ _ (sym (bit_of_fold x i) ∙ ap (λ n. test_bit n i) same ∙ bit_of_fold y i) (bits_same k (shift + i) omega)
+
+  pub unfold_same : x ≡ y
+  unfold_same = eq_of_test_bit-eq_of_lt 64 x y small_x small_y (λ i _. bits_same 64 i omega)
+
+pub fold_small : (x shift : ℕ) → x < 2 ^ 64 → folded x shift < 2 ^ 64
+fold_small x shift small = bit_xor-lt-two-pow 64 x (x / 2 ^ shift) small (let le = div-le_self x (2 ^ shift) in omega)
+
+-- A factor that has an inverse can be taken away again.
+unmultiply : (x y factor inverse : ℕ) → x < 2 ^ 64 → y < 2 ^ 64 → (factor * inverse) % 2 ^ 64 ≡ 1
+    → (x * factor) % 2 ^ 64 ≡ (y * factor) % 2 ^ 64 → x ≡ y
+unmultiply x y factor inverse small_x small_y inverts same = sym (back x small_x) ∙ ap (λ n. (n * inverse) % 2 ^ 64) same ∙ back y small_y
+  where
+    back : (n : ℕ) → n < 2 ^ 64 → (((n * factor) % 2 ^ 64) * inverse) % 2 ^ 64 ≡ n
+    back n small = mod-mul-mod (n * factor) inverse (2 ^ 64) ∙ ap (λ m. m % 2 ^ 64) (mul_assoc n factor inverse)
+      ∙ sym (mul-mod-mod n (factor * inverse) (2 ^ 64)) ∙ ap (λ m. (n * m) % 2 ^ 64) inverts
+      ∙ (let one : n * 1 ≡ n = omega in ap (λ m. m % 2 ^ 64) one) ∙ mod-eq_of_lt small
+
+round_same : (x y shift factor inverse : ℕ) → 0 < shift → x < 2 ^ 64 → y < 2 ^ 64 → (factor * inverse) % 2 ^ 64 ≡ 1
+    → round x shift factor ≡ round y shift factor → x ≡ y
+round_same x y shift factor inverse some small_x small_y inverts same =
+    unfold_same shift x y some small_x small_y
+      (unmultiply (folded x shift) (folded y shift) factor inverse (fold_small x shift small_x) (fold_small y shift small_y) inverts same)
+
+round_small : (x shift factor : ℕ) → round x shift factor < 2 ^ 64
+round_small x shift factor = mod-lt (bit_xor x (x / 2 ^ shift) * factor) omega
+
+shift_same : (x y : ℕ) → x < 2 ^ 64 → y < 2 ^ 64 → (x + 11400714819323198485) % 2 ^ 64 ≡ (y + 11400714819323198485) % 2 ^ 64 → x ≡ y
+shift_same x y small_x small_y same = omega
+
+pub scrambled_same : (x y : ℕ) → x < 2 ^ 64 → y < 2 ^ 64 → scrambled x ≡ scrambled y → x ≡ y
+scrambled_same x y small_x small_y same =
+    let a = (x + 11400714819323198485) % 2 ^ 64 in let b = (y + 11400714819323198485) % 2 ^ 64 in
+    let sa : a < 2 ^ 64 = mod-lt (x + 11400714819323198485) omega in let sb : b < 2 ^ 64 = mod-lt (y + 11400714819323198485) omega in
+    let ra = round_small a 30 13787848793156543929 in let rb = round_small b 30 13787848793156543929 in
+    let one = unfold_same 31 (round (round a 30 13787848793156543929) 27 10723151780598845931) (round (round b 30 13787848793156543929) 27 10723151780598845931) omega
+      (round_small (round a 30 13787848793156543929) 27 10723151780598845931) (round_small (round b 30 13787848793156543929) 27 10723151780598845931) same in
+    let two = round_same (round a 30 13787848793156543929) (round b 30 13787848793156543929) 27 10723151780598845931 3573116690164977347 omega ra rb refl one in
+    shift_same x y small_x small_y (round_same a b 30 13787848793156543929 10871156337175269513 omega sa sb refl two)

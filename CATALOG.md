@@ -106,7 +106,7 @@
 | [`crc32`](src/crc32.rt) | The CRC-32 checksum of zlib, gzip, PNG and Ethernet, to notice bytes that were damaged by accident. | `crc32`, `extend` |
 | [`adler32`](src/adler32.rt) | The Adler-32 checksum of zlib streams, to notice bytes that were damaged by accident. | `adler32`, `extend` |
 | [`run_length`](src/run_length.rt) | Run-length encoding: a list as its runs of equal items, each with its length. | `encode`, `decode` |
-| [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter` and `count_min`. | `hash_number`, `hash_bytes`, `place` |
+| [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter`, `count_min` and `hyper_log_log`. | `hash_number`, `hash_bytes`, `place` |
 
 ## Numbers
 

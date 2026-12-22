@@ -1,5 +1,6 @@
 //! Hashes that are the same on every machine and in every run, for the structures here that take a hash:
-//! `bloom_filter` and `count_min`. They spread well, but an attacker can find keys that collide.
+//! `bloom_filter`, `count_min` and `hyper_log_log`. They spread well in tests, which is not proved, and an
+//! attacker can find keys that collide.
 //!
 //! ```
 //! let user = hash_bytes(b"ada");             // for text and other bytes
@@ -12,10 +13,11 @@
 
 ghost { from Rattle.rattle_ds.specs.Hashing use absorbed, place_of, scrambled };
 
-/// Mixes the bits of a number, so that near numbers land far apart. Different numbers may collide only
-/// once they are cut down to a place.
+/// Mixes the bits of a number, so that near numbers land far apart. Different numbers have different hashes,
+/// and may collide only once they are cut down to a place.
 pub fn hash_number(number: u64) -> u64
     ensures { result ≡ scrambled number }
+    ensures differs { (other : ℕ) → other < 2 ^ 64 → scrambled other ≡ result → other ≡ number }
 {
     let a = number.wrapping_add(0x9e3779b97f4a7c15);
     let b = (a ^ (a >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
@@ -36,8 +38,8 @@ pub fn hash_bytes(bytes: &[u8]) -> u64
     hash_number(hash)
 }
 
-/// The place of a hash in table number `table`, where each table has `size` places. Different tables give
-/// places that hardly depend on each other. It is 0 if `size` is.
+/// The place of a hash in table number `table`, where each table has `size` places. It is 0 if
+/// `size` is. Different tables should give places that hardly depend on each other, which is not proved.
 pub fn place(hash: u64, table: usize, size: usize) -> usize
     ensures is { result ≡ place_of hash table size }
     ensures inside { 0 < size → result < size }

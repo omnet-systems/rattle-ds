@@ -19,6 +19,7 @@ use core::marker::Model;
 use std::vec::Vec;
 
 ghost { from Rattle.rattle_ds.specs.Slab use Free, Lends, full, held, occupied };
+ghost { from RattleGenerated.Prelude use max, ◌≢◌ };
 ghost { from Rattle.std.specs.Collections.BTree use seen };
 
 /// `free` lists the slots that hold nothing.
@@ -78,6 +79,7 @@ impl<T> Slab<T> {
     /// The value that `key` stands for, to change in place.
     pub fn get_mut(&mut self, key: usize) -> Option<&mut T>
         ensures { Lends self.old self.new key result }
+        ensures slots { length self.new ≡ length self.old }
     {
         if key >= self.slots.len() {
             return None;
@@ -96,13 +98,16 @@ impl<T> Slab<T> {
         self.get(key).is_some()
     }
 
-    /// Puts `value` in, and returns its key, which stood for nothing before.
+    /// Puts `value` in, and returns its key, which stood for nothing before. There is a new slot only if
+    /// every other holds a value.
     pub fn insert(&mut self, value: T) -> usize
     where
         T: Drop,
         ensures was_free { held self.old result ≡ None }
         ensures small { result ≤ length self.old }
         ensures held { (key : ℕ) → held self.new key ≡ cond (eqb key result) (Some value) (held self.old key) }
+        ensures packed { result ≡ length self.old → (key : ℕ) → key < result → held self.old key ≢ None }
+        ensures slots { length self.new ≡ max (length self.old) (result + 1) }
     {
         let key = match self.free.pop() {
             Some(key) => key,
@@ -121,6 +126,7 @@ impl<T> Slab<T> {
     pub fn remove(&mut self, key: usize) -> Option<T>
         ensures value { result ≡ held self.old key }
         ensures held { (other : ℕ) → held self.new other ≡ cond (eqb other key) None (held self.old other) }
+        ensures slots { length self.new ≡ length self.old }
     {
         if key >= self.slots.len() {
             return None;
