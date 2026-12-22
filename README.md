@@ -42,6 +42,7 @@ These examples solve a whole problem in steps, each step with another module:
 
 - [`traffic`](examples/traffic/src/main.rs): how much a server sent in a period (`search`, `prefix_sum`, `ring_buffer`)
 - [`hotel`](examples/hotel/src/main.rs): guests, breakfasts and quiet nights from a list of bookings (`difference`, `prefix_sum`, `heap`)
+- [`maze`](examples/maze/src/main.rs): the shortest way out of a maze (`graph`, `bfs`, `sieve`). An AI assistant wrote it at its first try, from `llms.txt` and the problem alone
 
 ## With an AI assistant
 
