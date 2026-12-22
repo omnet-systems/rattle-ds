@@ -1,0 +1,112 @@
+//! Palindromes: runs of items that are the same read in both directions, and the longest one by Manacher's
+//! algorithm.
+//!
+//! Each function takes O(n) comparisons, whatever the items are. `longest_palindrome` keeps a number for
+//! each item while it runs.
+//!
+//! ```text
+//! use rattle_ds::palindrome::{is_palindrome, longest_palindrome};
+//!
+//! is_palindrome(b"level")              // true
+//! longest_palindrome(b"bananas")       // (1, 6), which is "anana"
+//! ```
+
+use core::cmp::Eq;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Palindrome use IsPalindrome };
+
+/// Whether the items are the same read in both directions. No items at all are.
+///
+/// Proved: the answer is true exactly when each item equals the one as far from the other end.
+pub fn is_palindrome<T: Eq>(items: &[T]) -> bool
+    ensures right { result ≡ true → IsPalindrome T-PartialEq.eq items.now 0 (length items.now) }
+    ensures complete { IsPalindrome T-PartialEq.eq items.now 0 (length items.now) → result ≡ true }
+{
+    for i in 0..items.len() / 2 {
+        if items[i] != items[items.len() - 1 - i] {
+            return false;
+        }
+    }
+    true
+}
+
+/// Where a longest run of neighbouring items that is a palindrome starts, and where it ends (just past its
+/// last item).
+///
+/// Proved: that run is a palindrome, and no other run that is one has more items.
+pub fn longest_palindrome<T: Eq>(items: &[T]) -> (usize, usize)
+    ensures palindrome { IsPalindrome T-PartialEq.eq items.now result.0 result.1 }
+    ensures longest { (from to : ℕ) → IsPalindrome T-PartialEq.eq items.now from to → to - from ≤ result.1 - result.0 }
+{
+    let odd = longest_around(items, 1);
+    let even = longest_around(items, 0);
+    if even.1 - even.0 > odd.1 - odd.0 { even } else { odd }
+}
+
+/// The longest palindrome of an odd size (`middle` is 1) or an even one (`middle` is 0).
+fn longest_around<T: Eq>(items: &[T], middle: usize) -> (usize, usize)
+    requires bit { middle ≤ 1 }
+    ensures palindrome { IsPalindrome T-PartialEq.eq items.now result.0 result.1 }
+    ensures longest {
+        (i arm : ℕ) → i < length items.now → arm ≤ i → IsPalindrome T-PartialEq.eq items.now (i - arm) (i + arm + middle)
+          → arm + arm + middle ≤ result.1 - result.0
+    }
+{
+    // For each index, how far the longest palindrome around it reaches to the left.
+    let mut arms: Vec<usize> = Vec::with_capacity(items.len());
+    // The palindrome seen so far that ends last is around `centre`, and `end - centre` is its arm.
+    let mut centre = 0;
+    let mut end = 0;
+    let mut from = 0;
+    let mut to = 0;
+    for i in 0..items.len() {
+        let mut known = 0;
+        if i < end {
+            // The left half of that palindrome is the mirror image of the right one.
+            known = least(arms[centre - (i - centre)], end - i);
+        }
+        let arm = arm_from(items, i, middle, known);
+        if i + arm > end {
+            centre = i;
+            end = i + arm;
+        }
+        if arm + arm + middle > to - from {
+            from = i - arm;
+            to = i + arm + middle;
+        }
+        arms.push(arm);
+    }
+    (from, to)
+}
+
+/// How far the longest palindrome around `i` reaches, when it is known to reach `known` items.
+fn arm_from<T: Eq>(items: &[T], i: usize, middle: usize, known: usize) -> usize
+    requires start { known ≤ i }
+    requires palindrome { IsPalindrome T-PartialEq.eq items.now (i - known) (i + known + middle) }
+    ensures inside { result ≤ i }
+    ensures is { IsPalindrome T-PartialEq.eq items.now (i - result) (i + result + middle) }
+    ensures longest {
+        (other : ℕ) → other ≤ i → IsPalindrome T-PartialEq.eq items.now (i - other) (i + other + middle) → other ≤ result
+    }
+{
+    let mut arm = known;
+    while arm < i {
+        let to = i + arm + middle;
+        if to >= items.len() {
+            return arm;
+        }
+        if items[i - arm - 1] != items[to] {
+            return arm;
+        }
+        arm += 1;
+    }
+    arm
+}
+
+#[inline]
+fn least(a: usize, b: usize) -> usize
+    ensures value { (result ≤ a) × (result ≤ b) }
+{
+    if a < b { a } else { b }
+}

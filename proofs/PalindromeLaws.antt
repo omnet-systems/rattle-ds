@@ -1,0 +1,55 @@
+-- How palindromes grow, shrink, and are mirrored in larger ones.
+from RattleGenerated.Prelude use Bool, List, Option, Some, inl, inr, length, refl, true, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from Rattle.core.specs.Traits.Cmp use IsEquivalence
+from Rattle.rattle_ds.crate.proofs.KmpLaws use alike_symm, alike_trans
+from Rattle.rattle_ds.specs.Kmp use Alike
+from Rattle.rattle_ds.specs.Palindrome use IsPalindrome
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} {eq : A → A → Bool} (laws : IsEquivalence eq) (items : List A) where
+  -- Two equal items, at indices that are written in other ways.
+  pub moved : (a b x y : ℕ) → a ≡ x → b ≡ y → Alike eq (get_elem? items a) (get_elem? items b) → Alike eq (get_elem? items x) (get_elem? items y)
+  moved a b x y ax by are = subst (λ x. Alike eq (get_elem? items x) (get_elem? items y)) ax (subst (λ y. Alike eq (get_elem? items a) (get_elem? items y)) by are)
+
+  pub small : (from to : ℕ) → from ≤ to → to ≤ from + 1 → to ≤ length items → IsPalindrome eq items from to
+  small from to order one inside = (order, inside, λ a b le_a le_b is.
+    let (x, at) = has_some items a omega in
+    moved a a a b refl omega (subst (λ o. Alike eq o o) (sym at) (laws.refl x)))
+
+  pub wider : (from to : ℕ) → 0 < from → to < length items → Alike eq (get_elem? items (from - 1)) (get_elem? items to)
+      → IsPalindrome eq items from to → IsPalindrome eq items (from - 1) (to + 1)
+  wider from to some more ends (order, inside, same) = (omega, omega, λ a b le_a le_b is.
+    let cases : (a ≡ from - 1) ⊎ (b ≡ from - 1) ⊎ ((from ≤ a) × (from ≤ b)) = omega in
+    elim cases [
+      inl first ↦ moved (from - 1) to a b (sym first) omega ends
+    | inr (inl last) ↦ moved to (from - 1) a b omega (sym last) (alike_symm laws _ _ ends)
+    | inr (inr (x, y)) ↦ same a b x y omega ])
+
+  pub narrower : (from to less : ℕ) → from + less ≤ to - less → less ≤ to → IsPalindrome eq items from to → IsPalindrome eq items (from + less) (to - less)
+  narrower from to less order some (_, inside, same) = (order, omega, λ a b le_a le_b is. same a b omega omega omega)
+
+  -- A palindrome inside another has its mirror image there.
+  pub mirrored : (low high from to : ℕ) → low ≤ from → to ≤ high → IsPalindrome eq items low high → IsPalindrome eq items from to
+      → IsPalindrome eq items (low + high - to) (low + high - from)
+  mirrored low high from to first last (_, inside, outer) (order, _, inner) = (omega, omega, λ a b le_a le_b is.
+    let x = low + high - 1 - a in let y = low + high - 1 - b in
+    alike_trans laws _ _ _ (outer a x omega omega omega)
+      (alike_trans laws _ _ _ (inner x y omega omega omega) (outer y b omega omega omega)))
+
+  pub at_ends : (from to a b : ℕ) → from ≤ a → from ≤ b → a + b + 1 ≡ from + to → IsPalindrome eq items from to → Alike eq (get_elem? items a) (get_elem? items b)
+  at_ends from to a b le_a le_b is (_, _, same) = same a b le_a le_b is
+
+  -- Equal items in the first half are enough.
+  pub by_halves : ((i : ℕ) → i < length items / 2 → Alike eq (get_elem? items i) (get_elem? items (length items - 1 - i))) → IsPalindrome eq items 0 (length items)
+  by_halves half = (omega, omega, λ a b _ _ is.
+    let cases : (a < length items / 2) ⊎ (b < length items / 2) ⊎ ((a ≡ b) × (a < length items)) = omega in
+    elim cases [
+      inl first ↦ moved a (length items - 1 - a) a b refl omega (half a first)
+    | inr (inl last) ↦ moved (length items - 1 - b) b a b omega refl (alike_symm laws _ _ (half b last))
+    | inr (inr (e, here)) ↦ let (x, at) = has_some items a here in moved a a a b refl e (subst (λ o. Alike eq o o) (sym at) (laws.refl x)) ])
+
+  -- The comparison that the program makes, from what is known of the two places.
+  pub told : (a b : Option A) (x y : A) → a ≡ Some x → b ≡ Some y → Alike eq a b → eq x y ≡ true
+  told a b x y at_a at_b are = subst (λ o. Alike eq (Some x) o) at_b (subst (λ o. Alike eq o b) at_a are)

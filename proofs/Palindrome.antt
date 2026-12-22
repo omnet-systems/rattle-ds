@@ -1,0 +1,124 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Palindrome ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use
+    Some, inl, inr, length, ℕ, ◌%◌, ◌/◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌, []
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or
+from Rattle.rattle_ds.crate.proofs.PalindromeLaws use at_ends, by_halves, mirrored, narrower, small, told
+from Rattle.rattle_ds.specs.Palindrome use IsPalindrome
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, length-append
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub palindrome-is_palindrome-returns-then-not-eq-clause-complete {𝓁} : needs.palindrome-is_palindrome-returns-then-not-eq-clause-complete-goal {𝓁}
+palindrome-is_palindrome-returns-then-not-eq-clause-complete g known = λ is.
+  let laws = g.T-Eq.laws in let s = known.args.items.now in let i = known.loop-i.i in let n = known.len-2.result in
+  let e = known.len.ensures.value in let e2 = known.len-2.ensures.value in let less = known.loop-i-test.is in
+  let equal = told laws s _ _ _ _ known.element-items.is known.element-items-2.is
+    (at_ends laws s 0 (length s) i (n - 1 - i) omega omega (omega only (e, e2, less)) is) in
+  sym (known.if-not-eq.is) ∙ known.eq.ensures.value ∙ equal
+
+pub palindrome-longest_palindrome-returns-clause-longest {𝓁} : needs.palindrome-longest_palindrome-returns-clause-longest-goal {𝓁}
+palindrome-longest_palindrome-returns-clause-longest g known = λ from to is.
+  let eq = g.T-PartialEq.eq in let s = known.args.items.now in
+  let odd = known.longest_around-odd.result in let even = known.longest_around-even.result in
+  let answer = known.if-even-odd.value in
+  let best : (odd.1 - odd.0 ≤ answer.1 - answer.0) × (even.1 - even.0 ≤ answer.1 - answer.0) = elim known.if-even-odd.branch [
+      inl way ↦ subst (λ r. (odd.1 - odd.0 ≤ r.1 - r.0) × (even.1 - even.0 ≤ r.1 - r.0)) (sym way.value-is) (omega only (way.if-even-odd.is), omega)
+    | inr way ↦ subst (λ r. (odd.1 - odd.0 ≤ r.1 - r.0) × (even.1 - even.0 ≤ r.1 - r.0)) (sym way.value-is) (omega, omega only (way.if-even-odd.is)) ] in
+  let arm = (to - from) / 2 in
+  let order = is.0 in let inside = is.1 in
+  let cases : (to ≡ from) ⊎ ((to ≡ from + arm + arm) × (0 < arm)) ⊎ (to ≡ from + arm + arm + 1) = omega only (order) in
+  let at : (low high : ℕ) → from ≡ low → to ≡ high → IsPalindrome eq s low high =
+    λ low high a b. subst (λ x. IsPalindrome eq s x high) a (subst (λ x. IsPalindrome eq s from x) b is) in
+  elim cases [
+    inl none ↦ omega only (none)
+  | inr (inl (size, some)) ↦
+      let m = known.longest_around-even.ensures.longest (from + arm) arm (omega only (size, some, inside)) omega
+        (at _ _ omega (omega only (size))) in omega only (m, size, best.1)
+  | inr (inr size) ↦
+      let m = known.longest_around-odd.ensures.longest (from + arm) arm (omega only (size, inside)) omega
+        (at _ _ omega (omega only (size))) in omega only (m, size, best.0) ]
+
+pub palindrome-longest_around-arm_from-arm-requires-clause-palindrome {𝓁} : needs.palindrome-longest_around-arm_from-arm-requires-clause-palindrome-goal {𝓁}
+palindrome-longest_around-arm_from-arm-requires-clause-palindrome g known =
+  let eq = g.T-PartialEq.eq in let laws = g.T-Eq.laws in let s = known.args.items.now in let middle = known.args.middle in
+  let old = known.loop-i.invariant in let i = known.loop-i.i in let c = known.loop-i.centre in let end = known.loop-i.end in
+  let k = known.if-i-end.known in let bit = known.requires.bit in
+  let here : i < length s = omega only (known.loop-i-test.is, known.len-2.ensures.value) in
+  let at : (a b x y : ℕ) → a ≡ x → b ≡ y → IsPalindrome eq s a b → IsPalindrome eq s x y =
+    λ a b x y ax by is. subst (λ x. IsPalindrome eq s x y) ax (subst (λ y. IsPalindrome eq s a y) by is) in
+  elim known.if-i-end.branch [
+    inl way ↦
+      let less = way.if-i-end.is in let from = old.3 (omega only (less)) in let j = c - (i - c) in
+      let (arm, is, within, around) = old.5 j (omega only (from, less)) in
+      let same : way.element-value.value ≡ arm = grind_qf only (way.element-value.is, way.deref.ensures.value, is) in
+      let least = way.least-known.ensures.value in let k_is = way.known-is in
+      let short : (k ≤ arm) × (k ≤ end - i) = (omega only (k_is, least, same), omega only (k_is, least)) in
+      let window = old.2 in
+      let inner = narrower laws s (j - arm) (j + arm + middle) (arm - k) (omega only (short, within)) omega around in
+      let inner = at _ _ (j - k) (j + k + middle) (omega only (short, within)) (omega only (short)) inner in
+      let image = mirrored laws s (c + c - end) (end + middle) (j - k) (j + k + middle) (omega only (short, window, from, less)) (omega only (short, window, from, less)) (old.4 (omega only (less))) inner in
+      at _ _ (i - k) (i + k + middle) (omega only (short, window, from, less, within)) (omega only (short, window, from, less, within)) image
+  | inr way ↦ small laws s (i - k) (i + k + middle) omega (omega only (bit, way.known-is)) (omega only (bit, way.known-is, here)) ]
+
+pub palindrome-longest_around-loop-i-preserved {𝓁} : needs.palindrome-longest_around-loop-i-preserved-goal {𝓁}
+palindrome-longest_around-loop-i-preserved g known =
+  let eq = g.T-PartialEq.eq in let laws = g.T-Eq.laws in let s = known.args.items.now in let middle = known.args.middle in
+  let old = known.loop-i.invariant in let i = known.loop-i.i in let arms = known.loop-i.arms in
+  let arm = known.arm_from-arm.result in let news = known.arm_from-arm.ensures in let inside = news.inside in
+  let c = known.if-i-end-2.centre in let end = known.if-i-end-2.end in let from = known.if-arm-to.from in let to = known.if-arm-to.to in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let at : (a b x y : ℕ) → a ≡ x → b ≡ y → IsPalindrome eq s a b → IsPalindrome eq s x y =
+    λ a b x y ax by is. subst (λ x. IsPalindrome eq s x y) ax (subst (λ y. IsPalindrome eq s a y) by is) in
+  let window : (c ≤ end) × (end ≤ c + c) × (0 < end → c < i + 1) × (0 < end → IsPalindrome eq s (c + c - end) (end + middle)) =
+    elim known.if-i-end-2.branch [
+      inl way ↦ let a = way.centre-is in let b : end ≡ i + arm = omega only (way.end-is, way.end.is) in
+        (omega only (a, b), omega only (a, b, inside), (λ _. omega only (a)),
+         (λ _. at _ _ _ _ (omega only (a, b, inside)) (omega only (a, b)) news.is))
+    | inr way ↦ let a = way.centre-is in let b = way.end-is in
+        (omega only (a, b, old.1), omega only (a, b, old.2), (λ some. let m = old.3 (omega only (some, b)) in omega only (a, m)),
+         (λ some. at _ _ _ _ (omega only (a, b)) (omega only (a, b)) (old.4 (omega only (some, b))))) ] in
+  let best : IsPalindrome eq s from to × (known.loop-i.to - known.loop-i.from ≤ to - from) × (arm + arm + middle ≤ to - from) =
+    elim known.if-arm-to.branch [
+      inl way ↦ let a : from ≡ i - arm = omega only (way.from-is, way.from.is) in let b : to ≡ i + arm + middle = omega only (way.to-is, way.to.is) in
+        (at _ _ _ _ (sym a) (sym b) news.is, omega only (a, b, way.if-arm-to.is, inside), omega only (a, b, inside))
+    | inr way ↦ let a = way.from-is in let b = way.to-is in
+        (at _ _ _ _ (sym a) (sym b) old.6, omega only (a, b), omega only (a, b, way.if-arm-to.is)) ] in
+  subst (λ n. (length known.borrow-push.new ≡ n) × (c ≤ end) × (end ≤ c + c) × (0 < end → c < n)
+      × (0 < end → IsPalindrome eq s (c + c - end) (end + middle))
+      × ((k : ℕ) → k < n → (arm : ℕ) × (get_elem? known.borrow-push.new k ≡ Some arm) × (arm ≤ k) × IsPalindrome eq s (k - arm) (k + arm + middle))
+      × IsPalindrome eq s from to
+      × ((k arm : ℕ) → k < n → arm ≤ k → IsPalindrome eq s (k - arm) (k + arm + middle) → arm + arm + middle ≤ to - from)) (sym next)
+    (ap length known.push.ensures.value ∙ length-append arms [ arm ] ∙ ap (λ n. n + 1) old.0,
+     window.0, window.1, window.2, window.3,
+     (λ x less. elim (below_or x i) [
+        inl less ↦ let (n, is, small, it) = old.5 x less in
+          (n, ap (λ l. get_elem? l x) known.push.ensures.value ∙ at_front arms [ arm ] x (at_bound arms x is) ∙ is, small, it)
+      | inr more ↦ let e : x ≡ i = omega only (less, more) in
+          (arm, ap (λ l. get_elem? l x) known.push.ensures.value ∙ ap (get_elem? (arms ++ [ arm ])) (e ∙ sym old.0) ∙ at_end arms arm,
+           omega only (e, inside), at _ _ _ _ (omega only (e)) (omega only (e)) news.is) ]),
+     best.0,
+     (λ x other less within is. elim (below_or x i) [
+        inl less ↦ let m = old.7 x other less within is in omega only (m, best.1)
+      | inr more ↦ let e : x ≡ i = omega only (less, more) in
+          let m = news.longest other (omega only (e, within)) (at _ _ _ _ (omega only (e)) (omega only (e)) is) in omega only (m, best.2) ]))
+
+pub palindrome-arm_from-returns-then-not-eq-clause-longest {𝓁} : needs.palindrome-arm_from-returns-then-not-eq-clause-longest-goal {𝓁}
+palindrome-arm_from-returns-then-not-eq-clause-longest g known = λ other within is.
+  let laws = g.T-Eq.laws in let s = known.args.items.now in let i = known.args.i in let arm = known.loop-arm.arm in
+  let to = known.to.is in let less = known.loop-arm-test.is in
+  elim (below_or arm other) [
+    inr fits ↦ fits
+  | inl more ↦
+      let equal = told laws s _ _ _ _ known.element-items.is known.element-items-2.is
+        (at_ends laws s (i - other) (i + other + known.args.middle) (i - arm - 1) known.to.result
+          (omega only (more, less, within)) (omega only (more, to, within)) (omega only (more, less, to, within)) is) in
+      let clash = sym known.if-not-eq.is ∙ known.eq.ensures.value ∙ equal in absurd (grind_qf only (clash)) ]
+
+pub palindrome-is_palindrome-returns-clause-right {𝓁} : needs.palindrome-is_palindrome-returns-clause-right-goal {𝓁}
+palindrome-is_palindrome-returns-clause-right g known = λ _.
+  let e = known.len.ensures.value in let over = known.loop-i-test.is in
+  by_halves g.T-Eq.laws known.args.items.now (λ i less. known.loop-i.invariant i (omega only (e, over, less)))

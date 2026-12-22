@@ -32,6 +32,7 @@ mod min_queue;
 mod min_stack;
 mod mod_pow;
 mod multiset;
+mod palindrome;
 mod prefix_sum;
 mod primality;
 mod quick_sort;
@@ -83,6 +84,7 @@ fn main() {
     support::run("min_stack", &only, min_stack::test);
     support::run("mod_pow", &only, mod_pow::test);
     support::run("multiset", &only, multiset::test);
+    support::run("palindrome", &only, palindrome::test);
     support::run("prefix_sum", &only, prefix_sum::test);
     support::run("primality", &only, primality::test);
     support::run("quick_sort", &only, quick_sort::test);

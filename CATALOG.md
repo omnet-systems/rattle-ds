@@ -1,6 +1,6 @@
 # Catalog
 
-50 modules with 235 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+51 modules with 237 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -62,6 +62,7 @@
 |---|---|---|
 | [`kmp`](src/kmp.rt) | Finds a pattern in a text by the Knuth-Morris-Pratt algorithm, for any items that can be compared. | `find`, `find_all`, `borders` |
 | [`z_function`](src/z_function.rt) | The Z function: for each index, how many items from there on equal the first items of the list. | `z_function` |
+| [`palindrome`](src/palindrome.rt) | Palindromes: runs of items that are the same read in both directions, and the longest one by Manacher's algorithm. | `is_palindrome`, `longest_palindrome` |
 | [`edit_distance`](src/edit_distance.rt) | The edit distance of two lists: the fewest single items to change, remove or insert to get from one to the other. | `edit_distance` |
 | [`lcs`](src/lcs.rt) | A longest common subsequence of two lists: the most items that both have in the same order, though not always next to each other. | `lcs_length`, `lcs` |
 
