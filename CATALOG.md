@@ -1,6 +1,6 @@
 # Catalog
 
-15 modules with 84 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+16 modules with 87 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -31,6 +31,12 @@
 |---|---|---|
 | [`graph`](src/graph.rt) | Compact directed graphs with weights, for the graph algorithms in this library. | `from_edges`, `len`, `arcs` |
 | [`union_find`](src/union_find.rt) | Disjoint sets of the numbers `0..n`, which can be joined but not split. | `new`, `len`, `find`, `union`, `same` |
+
+## Text
+
+| Module | What it does | Functions |
+|---|---|---|
+| [`kmp`](src/kmp.rt) | Finds a pattern in a text by the Knuth-Morris-Pratt algorithm, for any items that can be compared. | `find`, `find_all`, `borders` |
 
 ## Numbers
 

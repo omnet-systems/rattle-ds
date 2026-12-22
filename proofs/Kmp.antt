@@ -1,0 +1,151 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Kmp ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], false, inl, inr, length, refl, true, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front
+from Rattle.core.specs.Traits.Cmp use IsEquivalence
+from Rattle.rattle_ds.crate.proofs.KmpLaws use
+    border_of_end, end_of_border, ends_match, longest_grown, match_ends, no_items, none_grown, tail_at
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, below_or, same_or
+from Rattle.rattle_ds.specs.Kmp use Alike, Ends, HasBorders, IsLongest, IsMatch
+from RattleLanguage.Target use address_space
+from native.List use drop, get_elem?, get_elem?-eq-none, length-append
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub kmp-advance-in_bounds-table {𝓁} : needs.kmp-advance-in_bounds-table-goal {𝓁}
+kmp-advance-in_bounds-table g known =
+  let k = known.loop-k.k in
+  let (b, at, _) = known.requires.borders (k - 1) (omega (known.if-k-eq0.is, known.loop-k.invariant.0)) in
+  at_bound known.args.table.now (k - 1) at
+
+pub kmp-advance-loop-k-preserved {𝓁} : needs.kmp-advance-loop-k-preserved-goal {𝓁}
+kmp-advance-loop-k-preserved g known =
+  let eq = g.T-PartialEq.eq in let laws = g.T-Eq.laws in
+  let p = known.args.pattern.now in let item = known.args.item.now in let k = known.loop-k.k in
+  let old = known.loop-k.invariant in let some = known.if-k-eq0.is in let next = known.element-table.value in
+  let (b, at, (border, longest)) = known.requires.borders (k - 1) (omega (some, old.0)) in
+  let same : next ≡ b = grind_qf only (known.element-table.is, at) in
+  let misses : Alike eq (get_elem? p k) (Some item) → ⊥ = λ fits. elim known.if-k-len.branch [
+      inl way ↦
+        let hit : eq way.element-pattern.value item ≡ true = subst (λ o. Alike eq o (Some item)) way.element-pattern.is fits in
+        grind_qf only (hit, way.eq.ensures.value, way.if-eq.is)
+    | inr way ↦ subst (λ o. Alike eq o (Some item)) (get_elem?-eq-none p (omega only (way.if-k-len.is, known.len.ensures.value))) fits
+    ] in
+  (omega only (same, border.0, old.0), λ text j here start.
+    let (ends, most) = old.1 text j here start in
+    (subst (Ends eq p text j) (sym same) (end_of_border laws p text j k b (omega only (some)) ends border),
+     λ c shorter fits.
+       let c_most = most c shorter fits in
+       let c_other : c ≢ k = λ is. misses (subst (λ x. Alike eq (get_elem? p x) (Some item)) is fits) in
+       let less : c < k = omega only (c_most, c_other) in
+       omega only (same, longest c (border_of_end laws p text j k c ends shorter less))))
+
+pub kmp-find-returns-then-state-len-clause-first {𝓁} : needs.kmp-find-returns-then-state-len-clause-first-goal {𝓁}
+kmp-find-returns-then-state-len-clause-first g known =
+  let eq = g.T-PartialEq.eq in let laws = g.T-Eq.laws in
+  let p = known.args.pattern.now in let text = known.args.text.now in let j = known.loop-j.j in
+  let old = known.loop-j.invariant in let state = known.advance-state.result in
+  let whole : state ≡ length p = omega only (known.if-state-len.is, known.len-3.ensures.value) in
+  let inside : j < length text = omega only (known.loop-j-test.is, known.len-2.ensures.value) in
+  let step = known.advance-state.ensures.step text j known.element-text.is old.1 in
+  subst (λ r. IsMatch eq p text (j + 1 - r) × ((b : ℕ) → b < j + 1 - r → IsMatch eq p text b → ⊥)) (sym whole)
+    (ends_match laws p text (j + 1) (omega only (inside)) (subst (Ends eq p text (j + 1)) whole step.0),
+     λ b before found. old.2 b (omega only (before)) found)
+
+-- A match that ends just past `j` would be a longer end there.
+no_match : {A : Type 0} {eq : A → A → Bool} (laws : IsEquivalence eq) (p text : List A) (j state : ℕ)
+    → IsLongest eq p text j state → state < length p → (b : ℕ) → b + length p ≡ j → IsMatch eq p text b → ⊥
+no_match laws p text j state (_, most) short b is found =
+  let m = most (length p) (match_ends laws p text b j is found) in omega only (m, short)
+
+pub kmp-find-loop-j-preserved {𝓁} : needs.kmp-find-loop-j-preserved-goal {𝓁}
+kmp-find-loop-j-preserved g known =
+  let eq = g.T-PartialEq.eq in let laws = g.T-Eq.laws in
+  let p = known.args.pattern.now in let text = known.args.text.now in let j = known.loop-j.j in
+  let old = known.loop-j.invariant in let state = known.advance-state.result in
+  let next : (j + 1) % address_space known.target ≡ j + 1 = grind_qf in
+  let short : state < length p = omega only (known.if-state-len.is, known.len-3.ensures.value, known.advance-state.ensures.within) in
+  let step = known.advance-state.ensures.step text j known.element-text.is old.1 in
+  subst (λ n. (state < length p) × IsLongest eq p text n state × ((b : ℕ) → b + length p ≤ n → IsMatch eq p text b → ⊥)) (sym next)
+    (short, step, λ b small found.
+      let cases : (b + length p ≤ j) ⊎ (b + length p ≡ j + 1) = omega only (small) in
+      elim cases [ inl before ↦ old.2 b before found | inr is ↦ no_match laws p text (j + 1) state step short b is found ])
+
+-- What holds of the list of matches after the first `j` items.
+abbrev Found : {A : Type 0} (eq : A → A → Bool) (p text : List A) (j state : ℕ) (found : List ℕ) → Type 0
+Found eq p text j state found =
+  (state ≤ length p) × IsLongest eq p text j state
+  × ((i k a b : ℕ) → i < k → get_elem? found i ≡ Some a → get_elem? found k ≡ Some b → a < b)
+  × ((i at : ℕ) → get_elem? found i ≡ Some at → IsMatch eq p text at × (at + length p ≤ j))
+  × ((at : ℕ) → at + length p ≤ j → IsMatch eq p text at → (i : ℕ) × (get_elem? found i ≡ Some at))
+
+pub kmp-find_all-loop-j-preserved {𝓁} : needs.kmp-find_all-loop-j-preserved-goal {𝓁}
+kmp-find_all-loop-j-preserved g known =
+  let eq = g.T-PartialEq.eq in let laws = g.T-Eq.laws in
+  let p = known.args.pattern.now in let text = known.args.text.now in let j = known.loop-j.j in
+  let old = known.loop-j.invariant in let state = known.advance-state.result in let found = known.loop-j.found in
+  let next : (j + 1) % address_space known.target ≡ j + 1 = grind_qf in
+  let within = known.advance-state.ensures.within in
+  let inside : j < length text = omega only (known.loop-j-test.is, known.len-2.ensures.value) in
+  let step = known.advance-state.ensures.step text j known.element-text.is old.1 in
+  subst (λ n. Found eq p text n state known.if-state-len.found) (sym next) (elim known.if-state-len.branch [
+    inl way ↦
+      let whole : state ≡ length p = omega only (way.if-state-len.is, known.len-3.ensures.value) in
+      let at = j + 1 - state in
+      let here : at ≡ j + 1 - length p = omega only (whole) in
+      let hit : IsMatch eq p text at =
+        subst (IsMatch eq p text) (sym here) (ends_match laws p text (j + 1) (omega only (inside)) (subst (Ends eq p text (j + 1)) whole step.0)) in
+      let fits : length p ≤ j + 1 = let e = step.0.0 in omega only (e, whole) in
+      subst (Found eq p text (j + 1) state) (sym (way.found-is ∙ way.push-then-state-len.ensures.value)) (
+        within.0, step,
+        (λ i k a b less at_a at_b. elim (at_pushed found at k b at_b) [
+            inl second ↦ elim (at_pushed found at i a at_a) [
+                inl first ↦ old.2 i k a b less first.1 second.1
+              | inr last ↦ absurd (omega only (last.0, less, second.0)) ]
+          | inr is ↦ elim (at_pushed found at i a at_a) [
+                inl first ↦ let l = (old.3 i a first.1).1 in omega only (l, is.1, here, fits)
+              | inr last ↦ absurd (omega only (last.0, less, is.0)) ] ]),
+        (λ i a at_a. elim (at_pushed found at i a at_a) [
+            inl first ↦ let (m, l) = old.3 i a first.1 in (m, omega only (l))
+          | inr last ↦ (subst (IsMatch eq p text) (sym last.1) hit, omega only (last.1, here, fits)) ]),
+        (λ a small m. elim (below_or j (a + length p)) [
+            inl after ↦ let e : a ≡ at = omega only (after, small, here) in
+              (length found, at_end found at ∙ ap Some (sym e))
+          | inr before ↦ let (i, is) = old.4 a before m in (i, at_front found [ at ] i (at_bound found i is) ∙ is) ]))
+  | inr way ↦
+      let short : state < length p = omega only (way.if-state-len.is, known.len-3.ensures.value, within) in
+      subst (Found eq p text (j + 1) state) (sym way.found-is) (
+        within.0, step, old.2,
+        (λ i a at_a. let (m, l) = old.3 i a at_a in (m, omega only (l))),
+        (λ a small m.
+          let cases : (a + length p ≤ j) ⊎ (a + length p ≡ j + 1) = omega only (small) in
+          elim cases [ inl before ↦ old.4 a before m | inr is ↦ absurd (no_match laws p text (j + 1) state step short a is m) ]))
+  ])
+
+pub kmp-borders-loop-i-preserved {𝓁} : needs.kmp-borders-loop-i-preserved-goal {𝓁}
+kmp-borders-loop-i-preserved g known =
+  let eq = g.T-PartialEq.eq in
+  let p = known.args.pattern.now in let i = known.loop-i.i in let table = known.loop-i.table in
+  let old = known.loop-i.invariant in let state = known.advance-state.result in
+  let some : 1 ≤ i = known.loop-i.is-between.0 in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let within = known.advance-state.ensures.within in
+  let here : get_elem? (drop 1 p) (i - 1) ≡ Some known.element-pattern.value =
+    tail_at p (i - 1) ∙ ap (get_elem? p) (let e : suc (i - 1) ≡ i = omega only (some) in e) ∙ known.element-pattern.is in
+  let step : IsLongest eq p (drop 1 p) i state =
+    subst (λ n. IsLongest eq p (drop 1 p) n state) (let e : i - 1 + 1 ≡ i = omega only (some) in e)
+      (known.advance-state.ensures.step (drop 1 p) (i - 1) here (old.3 (i - 1) (omega only (some)))) in
+  subst (λ n. (length known.borrow-push-2.new ≡ n) × (state < n) × HasBorders eq p known.borrow-push-2.new n
+      × ((j : ℕ) → j + 1 ≡ n → IsLongest eq p (drop 1 p) j state)) (sym next)
+    (subst (λ l. (length l ≡ i + 1) × (state < i + 1) × HasBorders eq p l (i + 1)
+      × ((j : ℕ) → j + 1 ≡ i + 1 → IsLongest eq p (drop 1 p) j state)) (sym known.push-2.ensures.value)
+      (length-append table [ state ] ∙ ap (λ n. n + 1) old.0, omega only (within.1, old.1),
+       (λ k small. elim (below_or k i) [
+          inl less ↦ let (b, is, it) = old.2 k less in (b, at_front table [ state ] k (at_bound table k is) ∙ is, it)
+        | inr more ↦ let e : k ≡ i = omega only (small, more) in
+            (state, ap (get_elem? (table ++ [ state ])) (e ∙ sym old.0) ∙ at_end table state,
+             subst (λ n. IsLongest eq p (drop 1 p) n state) (sym e) step) ]),
+       (λ j is. subst (λ n. IsLongest eq p (drop 1 p) n state) (let e : i ≡ j = omega only (is) in e) step)))

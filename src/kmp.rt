@@ -1,0 +1,114 @@
+//! Finds a pattern in a text by the Knuth-Morris-Pratt algorithm, for any items that can be compared.
+//!
+//! A search takes O(n + m) comparisons for n items of text and a pattern of m, whatever they are, and
+//! memory for m numbers. It never steps back in the text.
+//!
+//! ```text
+//! use rattle_ds::kmp::{borders, find, find_all};
+//!
+//! find(b"abcabd", b"abd")      // Some(3)
+//! find_all(b"aaaa", b"aa")     // [0, 1, 2], as matches may overlap
+//! borders(b"abab")             // [0, 0, 1, 2]
+//! ```
+
+use core::cmp::Eq;
+use std::vec::Vec;
+
+ghost { from native.List use get_elem? as item_at };
+ghost { from Rattle.rattle_ds.specs.Kmp use HasBorders, IsLongest, IsMatch };
+
+/// The first index in the text at which the pattern stands, or `None` if it stands nowhere. The empty
+/// pattern stands at 0.
+///
+/// Proved: the pattern is at that index and at none before it, or at no index at all.
+pub fn find<T: Eq>(text: &[T], pattern: &[T]) -> Option<usize>
+    ensures first {
+        elim result [
+          Some at ↦ IsMatch T-PartialEq.eq pattern.now text.now at
+            × ((b : ℕ) → b < at → IsMatch T-PartialEq.eq pattern.now text.now b → ⊥)
+        | None ↦ (b : ℕ) → IsMatch T-PartialEq.eq pattern.now text.now b → ⊥
+        ]
+    }
+{
+    if pattern.len() == 0 {
+        return Some(0);
+    }
+    let table = borders(pattern);
+    let mut state = 0;
+    for j in 0..text.len() {
+        state = advance(pattern, table.as_slice(), state, &text[j]);
+        if state == pattern.len() {
+            return Some(j + 1 - state);
+        }
+    }
+    None
+}
+
+/// Every index in the text at which the pattern stands, in ascending order. Matches may overlap, and
+/// the empty pattern stands at each index up to the length.
+///
+/// Proved: the indices ascend, the pattern is at each, and it is at no other.
+pub fn find_all<T: Eq>(text: &[T], pattern: &[T]) -> Vec<usize>
+    ensures ascending { (i j p q : ℕ) → i < j → item_at result i ≡ Some p → item_at result j ≡ Some q → p < q }
+    ensures right { (i at : ℕ) → item_at result i ≡ Some at → IsMatch T-PartialEq.eq pattern.now text.now at }
+    ensures complete { (at : ℕ) → IsMatch T-PartialEq.eq pattern.now text.now at → (i : ℕ) × (item_at result i ≡ Some at) }
+{
+    let table = borders(pattern);
+    let mut found = Vec::new();
+    if pattern.len() == 0 {
+        found.push(0);
+    }
+    let mut state = 0;
+    for j in 0..text.len() {
+        state = advance(pattern, table.as_slice(), state, &text[j]);
+        if state == pattern.len() {
+            found.push(j + 1 - state);
+        }
+    }
+    found
+}
+
+/// For each index `i`, the length of the longest border of the first `i + 1` items: the most items, but
+/// not all of them, that both begin and end that part. This is also called the prefix function.
+///
+/// Proved: there is an entry for each item, it is such a border, and no border is longer.
+pub fn borders<T: Eq>(pattern: &[T]) -> Vec<usize>
+    ensures size { length result ≡ length pattern.now }
+    ensures longest { HasBorders T-PartialEq.eq pattern.now result (length pattern.now) }
+{
+    let mut table = Vec::with_capacity(pattern.len());
+    if pattern.len() == 0 {
+        return table;
+    }
+    table.push(0);
+    let mut state = 0;
+    for i in 1..pattern.len() {
+        state = advance(pattern, table.as_slice(), state, &pattern[i]);
+        table.push(state);
+    }
+    table
+}
+
+/// How much of the pattern ends at the next item of a text, if `state` of it end just before that item.
+fn advance<T: Eq>(pattern: &[T], table: &[usize], state: usize, item: &T) -> usize
+    requires within { state ≤ length pattern.now }
+    requires borders { HasBorders T-PartialEq.eq pattern.now table.now state }
+    ensures within { (result ≤ length pattern.now) × (result ≤ state + 1) }
+    ensures step {
+        (text : List T) (j : ℕ) → item_at text j ≡ Some item.now
+          → IsLongest T-PartialEq.eq pattern.now text j state → IsLongest T-PartialEq.eq pattern.now text (j + 1) result
+    }
+{
+    let mut k = state;
+    loop {
+        if k < pattern.len() {
+            if pattern[k] == *item {
+                return k + 1;
+            }
+        }
+        if k == 0 {
+            return 0;
+        }
+        k = table[k - 1];
+    }
+}

@@ -1,0 +1,97 @@
+-- Runs of equal items: how they combine, and how the longest one that ends at an item is found from
+-- the one that ends just before it.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], inl, inr, length, refl, true, ℕ,
+    ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Traits.Cmp use IsEquivalence
+from Rattle.rattle_ds.specs.Kmp use Agree, Alike, Ends, IsLongest, IsMatch
+from native.List use drop, get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub tail_at : {A : Type 0} (list : List A) (i : ℕ) → get_elem? (drop 1 list) i ≡ get_elem? list (suc i)
+tail_at [] i = refl
+tail_at (x ∷ rest) i = refl
+
+mod _ {A : Type 0} {eq : A → A → Bool} (laws : IsEquivalence eq) where
+  pub alike_symm : (one other : Option A) → Alike eq one other → Alike eq other one
+  alike_symm (Some x) (Some y) is = laws.symm y x ∙ is
+  alike_symm (Some x) None is = is
+  alike_symm None _ is = absurd is
+
+  pub alike_trans : (one two three : Option A) → Alike eq one two → Alike eq two three → Alike eq one three
+  alike_trans (Some x) (Some y) (Some z) a b = laws.congr x y z a ∙ b
+  alike_trans (Some x) (Some y) None a b = b
+  alike_trans (Some x) None _ a b = absurd a
+  alike_trans None _ _ a b = absurd a
+
+  -- The items of a run, at indices that are written in other ways.
+  pub item_of : (one : List A) (i : ℕ) (other : List A) (j n : ℕ) → Agree eq one i other j n
+      → (k a b : ℕ) → k < n → a ≡ i + k → b ≡ j + k → Alike eq (get_elem? one a) (get_elem? other b)
+  item_of one i other j n run k a b less at_a at_b =
+    subst (λ x. Alike eq (get_elem? one x) (get_elem? other b)) (sym at_a)
+      (subst (λ y. Alike eq (get_elem? one (i + k)) (get_elem? other y)) (sym at_b) (run k less))
+
+  mod _ (pattern text : List A) where
+    -- Of two parts of the pattern that end at one place in the text, the shorter is a border of the longer.
+    pub border_of_end : (j k c : ℕ) → Ends eq pattern text j k → Ends eq pattern text j c → c < k
+        → Ends eq pattern (drop 1 pattern) (k - 1) c
+    border_of_end j k c (k_small, long) (c_small, short) less = (omega, λ i inside.
+      let s = k - c + i in
+      let one = item_of pattern 0 text (j - c) c short i (0 + i) (j - c + i) inside refl refl in
+      let two = item_of pattern 0 text (j - k) k long s s (j - c + i) omega omega omega in
+      let both = alike_trans _ _ _ one (alike_symm _ _ two) in
+      subst (λ o. Alike eq (get_elem? pattern (0 + i)) o)
+        (ap (λ n. get_elem? pattern n) (let e : s ≡ suc (k - 1 - c + i) = omega in e) ∙ sym (tail_at pattern (k - 1 - c + i))) both)
+
+    pub end_of_border : (j k c : ℕ) → 0 < k → Ends eq pattern text j k → Ends eq pattern (drop 1 pattern) (k - 1) c
+        → Ends eq pattern text j c
+    end_of_border j k c some (k_small, long) (c_small, border) = (omega, λ i inside.
+      let s = k - c + i in
+      let one = subst (λ o. Alike eq (get_elem? pattern (0 + i)) o)
+        (tail_at pattern (k - 1 - c + i) ∙ ap (λ n. get_elem? pattern n) (let e : suc (k - 1 - c + i) ≡ s = omega in e)) (border i inside) in
+      alike_trans _ _ _ one (item_of pattern 0 text (j - k) k long s s (j - c + i) omega omega omega))
+
+    pub grow : (j c : ℕ) → Ends eq pattern text j c → Alike eq (get_elem? pattern c) (get_elem? text j) → Ends eq pattern text (j + 1) (c + 1)
+    grow j c (small, run) last = (omega, λ i inside.
+      let cases : (i < c) ⊎ (i ≡ c) = omega in
+      elim cases [
+        inl less ↦ item_of pattern 0 text (j - c) c run i (0 + i) (j + 1 - (c + 1) + i) less refl omega
+      | inr is ↦ subst (λ x. Alike eq (get_elem? pattern x) (get_elem? text (j + 1 - (c + 1) + i))) (let e : c ≡ 0 + i = omega in e)
+          (subst (λ y. Alike eq (get_elem? pattern c) (get_elem? text y)) (let e : j ≡ j + 1 - (c + 1) + i = omega in e) last)
+      ])
+
+    pub shrink : (j c : ℕ) → Ends eq pattern text (j + 1) (c + 1) → Ends eq pattern text j c × Alike eq (get_elem? pattern c) (get_elem? text j)
+    shrink j c (small, run) =
+      ((omega, λ i inside. item_of pattern 0 text (j + 1 - (c + 1)) (c + 1) run i (0 + i) (j - c + i) omega refl omega),
+       item_of pattern 0 text (j + 1 - (c + 1)) (c + 1) run c c j omega omega omega)
+
+    pub no_items : (j : ℕ) → Ends eq pattern text j 0
+    no_items j = (omega, λ i inside. absurd omega)
+
+    pub match_ends : (b j : ℕ) → b + length pattern ≡ j → IsMatch eq pattern text b → Ends eq pattern text j (length pattern)
+    match_ends b j is (_, run) = (omega, λ i inside. item_of pattern 0 text b (length pattern) run i (0 + i) _ inside refl omega)
+
+    pub ends_match : (j : ℕ) → j ≤ length text → Ends eq pattern text j (length pattern) → IsMatch eq pattern text (j - length pattern)
+    ends_match j inside (small, run) = (omega, run)
+
+    -- A part that ends one item later is one that ends here, with the next item of the pattern.
+    grown : (j c : ℕ) → Ends eq pattern text (j + 1) (suc c) → Ends eq pattern text j c × Alike eq (get_elem? pattern c) (get_elem? text j)
+    grown j c longer = shrink j c (subst (Ends eq pattern text (j + 1)) (let e : suc c ≡ c + 1 = omega in e) longer)
+
+    pub longest_grown : (j k : ℕ) → Ends eq pattern text j k → Alike eq (get_elem? pattern k) (get_elem? text j)
+        → ((c : ℕ) → Ends eq pattern text j c → Alike eq (get_elem? pattern c) (get_elem? text j) → c ≤ k)
+        → IsLongest eq pattern text (j + 1) (k + 1)
+    longest_grown j k ends fits most = (grow j k ends fits, at_most)
+      where
+        at_most : (c : ℕ) → Ends eq pattern text (j + 1) c → c ≤ k + 1
+        at_most zero _ = omega
+        at_most (suc c) longer = let (e, f) = grown j c longer in let m = most c e f in omega
+
+    pub none_grown : (j : ℕ) → ((c : ℕ) → Ends eq pattern text j c → Alike eq (get_elem? pattern c) (get_elem? text j) → ⊥)
+        → IsLongest eq pattern text (j + 1) 0
+    none_grown j none = (no_items (j + 1), at_most)
+      where
+        at_most : (c : ℕ) → Ends eq pattern text (j + 1) c → c ≤ 0
+        at_most zero _ = omega
+        at_most (suc c) longer = let (e, f) = grown j c longer in absurd (none c e f)
