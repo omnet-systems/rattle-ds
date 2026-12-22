@@ -81,7 +81,7 @@ The first clause says what it returns. The second says that the shortcuts it lea
 ## What is and isn't proved
 
 - **Proved:** each contract, for the code as Rattle's compiler sees it. `scripts/prove` then gives a verdict for a whole program, which covers the executable. There are no axioms and no skipped proofs. Run it yourself: the first time takes a minute or two, and later runs only redo what changed.
-- **Contracts can say too little.** A proof shows that code meets its contract, not that the contract says all that the comment does. So we had a reviewer look for just that. It found 17 gaps, one of them hiding a real bug, and we closed them. If you find another, please open an issue.
+- **Contracts can say too little.** A proof shows that code meets its contract, not that the contract says all that the comment does. So we had a reviewer look for just that. It found 18 gaps, one of them hiding a real bug, and we closed them. If you find another, please open an issue.
 - **Tested too:** each structure is compared with a plain model on random inputs, to check that the contracts describe what really runs.
 - **Speed is measured, not proved.** The costs in the comments, such as "about log n steps", are ordinary claims.
 - **Memory can still run out.** A program that exhausts the heap or the stack stops.
