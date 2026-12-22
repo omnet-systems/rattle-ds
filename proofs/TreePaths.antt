@@ -1,0 +1,242 @@
+from RattleGenerated.Prelude use ThisTarget
+mod TreePaths ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, [], eqb, false, inl, inr, length, ltb, refl, true, ℕ, ◌++◌, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.rattle_ds.crate.proofs.AncestryLaws use starts
+from Rattle.rattle_ds.crate.proofs.ListLaws use same_or, same_some
+from Rattle.rattle_ds.crate.proofs.PersistentVectorLaws use pick_at, pick_both, pick_one, pick_size
+from Rattle.rattle_ds.crate.proofs.SegmentTreeLaws use both_none, both_regroup
+from Rattle.rattle_ds.crate.proofs.SumsLaws use set_past
+from Rattle.rattle_ds.crate.proofs.TreePathsLaws use Along_way, comes_each, comes_of, down_is, laid_back, last_part, order_under, past, plan_each, plan_of,
+  reads_through, starts_with, stays, step, strict, take_next, taken_under, to_top, value_set, values_size, way_is
+from Rattle.rattle_ds.specs.Ancestry use Lowest, climb
+from Rattle.rattle_ds.specs.Combine use both, joined
+from Rattle.rattle_ds.specs.PersistentVector use pick
+from Rattle.rattle_ds.specs.Reads use Reads
+from Rattle.rattle_ds.specs.Sums use part
+from Rattle.rattle_ds.specs.TreePaths use Comes, Down, Plan, Tree, Way, trail
+from RattleLanguage.Target use address_space
+from native.List use drop, get_elem?, get_elem?-eq-none, length-append, length-set, set, take, take_of_length-le
+from native.Nat use mod-eq_of_lt
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Building it
+
+pub tree_paths-plan-loop-v-preserved {𝓁} : needs.tree_paths-plan-loop-v-preserved-goal {𝓁}
+tree_paths-plan-loop-v-preserved known =
+  let each = known.loop-v.each in let v = known.loop-v.v in let old = known.loop-v.invariant in let push = known.push.ensures.value in
+  let e : (v + 1) % address_space known.target ≡ v + 1 = mod-eq_of_lt (omega only (known.loop-v-test.is, known.len-n.range)) in let size = at_end each v in let long = old.0 in
+  (ap length push ∙ (grind only (length-append, long, e)),
+   λ i x there. (let at : get_elem? (each ++ [ v ]) i ≡ Some x = ap (λ l. get_elem? l i) (sym push) ∙ there in
+     let b = at_bound (each ++ [ v ]) i at in let n = length-append each [ v ] in
+     elim (same_or i (length each)) [
+         inl same ↦ same_some x v (sym at ∙ ap (get_elem? (each ++ [ v ])) same ∙ size) ∙ sym long ∙ sym same
+       | inr other ↦ old.1 i x (sym (at_front each [ v ] i (omega only (b, n, other))) ∙ at) ]))
+
+pub tree_paths-plan-returns-clause-plan {𝓁} : needs.tree_paths-plan-returns-clause-plan-goal {𝓁}
+tree_paths-plan-returns-clause-plan known =
+  let old = known.loop-v.invariant in let n = known.len-n.ensures in
+  let size : length known.loop-v.each ≡ length known.args.tree.now = omega only (old.0, n.value, known.loop-v.is-between, known.loop-v-test.is) in
+  subst (λ l. Plan known.args.tree.now l known.clone-2.result) (sym (equal_clones known.loop-v.each known.clone.result known.clone.ensures.value))
+    (subst (Plan known.args.tree.now known.loop-v.each) (sym (equal_clones known.loop-v.each known.clone-2.result known.clone-2.ensures.value))
+      (plan_each known.args.tree.now known.loop-v.each (size, old.1) n.order))
+
+pub tree_paths-plan-returns-clause-order {𝓁} : needs.tree_paths-plan-returns-clause-order-goal {𝓁}
+tree_paths-plan-returns-clause-order known =
+  let old = known.loop-v.invariant in let n = known.len-n.ensures in
+  let size : length known.loop-v.each ≡ length known.args.tree.now = omega only (old.0, n.value, known.loop-v.is-between, known.loop-v-test.is) in
+  subst (λ l. Comes l known.loop-v.each) (sym (equal_clones known.loop-v.each known.clone-2.result known.clone-2.ensures.value))
+    (comes_each known.args.tree.now known.loop-v.each (size, old.1) n.order)
+
+pub tree_paths-check-returns {𝓁} : needs.tree_paths-check-returns-goal {𝓁}
+tree_paths-check-returns known _ =
+  let n = known.len-n.ensures in let up = known.args.tree.now in
+  let heads : length known.args.head.now ≡ length up = omega only (known.len.ensures.value, known.if-len-n.is, n.value) in
+  let places : length known.args.place.now ≡ length up = omega only (known.len-else-len-n.ensures.value, known.if-len-n-else-len-n.is, n.value) in
+  let orders : length known.args.order.now ≡ length up = omega only (known.len-else-len-n-2.ensures.value, known.if-len-n-else-len-n-2.is, n.value) in
+  let fine = λ (v : ℕ) (less : v < length up). known.loop-v.invariant v (omega only (less, n.value, known.loop-v-test.is)) in
+  (plan_of up known.args.head.now known.args.place.now known.args.order.now heads places orders n.order fine,
+   comes_of up known.args.head.now known.args.place.now known.args.order.now heads places orders n.order fine)
+
+pub tree_paths-impl-TreePaths-T-new-loop-j-preserved {𝓁} : needs.tree_paths-impl-TreePaths-T-new-loop-j-preserved-goal {𝓁}
+tree_paths-impl-TreePaths-T-new-loop-j-preserved g known =
+  let values = known.args.values in let order = known.plan-head.result.2 in let j = known.loop-j.j in
+  let comes = known.plan-head.ensures.order in let plan = known.plan-head.ensures.plan in
+  let size : length known.plan-head.result.1 ≡ length values = plan.places ∙ (omega only (known.if-len-n.is, known.len.ensures.value, known.len-n.ensures.value)) in
+  let i = known.element-value.value in let x = known.element-value-2.value in
+  let at : get_elem? order j ≡ Some i = ap (λ l. get_elem? l j) (sym known.deref-2.ensures.value) ∙ known.element-value.is in
+  let there : get_elem? values i ≡ Some x = ap (λ l. get_elem? l i) (sym known.deref.ensures.value) ∙ known.element-value-2.is in
+  let under = taken_under values known.plan-head.result.1 order size comes j in
+  known.push.ensures.value ∙ ap (λ l. l ++ [ x ]) known.loop-j.invariant ∙ ap (λ l. pick values (take j order) ++ l) (sym (pick_one values i x [] there))
+    ∙ sym (pick_both values (take j order) [ i ] under) ∙ ap (pick values) (sym (take_next order j i at))
+    ∙ ap (λ n. pick values (take n order)) (let e : (j + 1) % address_space known.target ≡ j + 1 = mod-eq_of_lt (omega only (known.loop-j-test.is, known.len-n.range)) in (let f : suc j ≡ j + 1 = omega in f) ∙ sym e)
+
+pub tree_paths-impl-TreePaths-T-new-invariant_of-result {𝓁} : needs.tree_paths-impl-TreePaths-T-new-invariant_of-result-goal {𝓁}
+tree_paths-impl-TreePaths-T-new-invariant_of-result g known =
+  let values = known.args.values in let order = known.plan-head.result.2 in let place = known.plan-head.result.1 in
+  let comes = known.plan-head.ensures.order in let plan = known.plan-head.ensures.plan in
+  let size : length place ≡ length values = plan.places ∙ (omega only (known.if-len-n.is, known.len.ensures.value, known.len-n.ensures.value)) in
+  let whole = take_of_length-le order {i = known.loop-j.j} (omega only (comes.size, plan.places, known.len-n.ensures.value, known.loop-j-test.is)) in
+  record { plan = plan;
+    full = ap length (known.new.ensures.value ∙ known.loop-j.invariant ∙ ap (pick values) whole)
+      ∙ pick_size values order (order_under values place order size comes) ∙ comes.size ∙ plan.places; }
+
+pub tree_paths-impl-TreePaths-T-new-returns-clause-made {𝓁} : needs.tree_paths-impl-TreePaths-T-new-returns-clause-made-goal {𝓁}
+tree_paths-impl-TreePaths-T-new-returns-clause-made g known fits =
+  let values = known.args.values in let order = known.plan-head.result.2 in let place = known.plan-head.result.1 in
+  let comes = known.plan-head.ensures.order in let plan = known.plan-head.ensures.plan in
+  let size : length place ≡ length values = plan.places ∙ sym fits in
+  let whole = take_of_length-le order {i = known.loop-j.j} (omega only (comes.size, plan.places, known.len-n.ensures.value, known.loop-j-test.is)) in
+  (record { tree = known.args.tree; values = pick known.new.result place; }, refl, refl,
+   ap (λ l. pick l place) (known.new.ensures.value ∙ known.loop-j.invariant ∙ ap (pick values) whole) ∙ laid_back values place order size comes)
+
+-- ---- Reading and changing
+
+pub tree_paths-impl-TreePaths-T-len-returns {𝓁} : needs.tree_paths-impl-TreePaths-T-len-returns-goal {𝓁}
+tree_paths-impl-TreePaths-T-len-returns g known =
+  let f = known.fields_of-self in let i = known.invariant_of-self in
+  known.len.ensures.value ∙ i.plan.places ∙ sym (ap (λ s. length s.values) f.is ∙ values_size f.tree f.head f.place i.plan f.values i.full)
+
+pub tree_paths-impl-TreePaths-T-is_empty-returns {𝓁} : needs.tree_paths-impl-TreePaths-T-is_empty-returns-goal {𝓁}
+tree_paths-impl-TreePaths-T-is_empty-returns g known =
+  let f = known.fields_of-self in let i = known.invariant_of-self in
+  ap (λ n. eqb n 0) (known.len.ensures.value ∙ i.plan.places ∙ sym (ap (λ s. length s.values) f.is ∙ values_size f.tree f.head f.place i.plan f.values i.full))
+
+pub tree_paths-impl-TreePaths-T-get-returns-then-node-len {𝓁} : needs.tree_paths-impl-TreePaths-T-get-returns-then-node-len-goal {𝓁}
+tree_paths-impl-TreePaths-T-get-returns-then-node-len g known =
+  let f = known.fields_of-self in let i = known.invariant_of-self in let size = values_size f.tree f.head f.place i.plan f.values i.full in
+  ap (λ s. get_elem? s.values known.args.node) f.is
+    ∙ get_elem?-eq-none (pick f.values f.place) (omega only (size, i.plan.places, known.len.ensures.value, known.if-node-len.is))
+
+pub tree_paths-impl-TreePaths-T-get-returns {𝓁} : needs.tree_paths-impl-TreePaths-T-get-returns-goal {𝓁}
+tree_paths-impl-TreePaths-T-get-returns g known =
+  let f = known.fields_of-self in let i = known.invariant_of-self in let v = known.args.node in
+  subst (λ (s : Tree g.T.Value). Reads s.values v known.get.result) (sym f.is)
+    (reads_through f.tree f.head f.place i.plan f.values i.full v known.element-value.value
+      (ap (λ l. get_elem? l v) (sym known.deref.ensures.value) ∙ known.element-value.is) known.get.result known.get.ensures.value)
+
+pub tree_paths-impl-TreePaths-T-set-returns-then-node-len {𝓁} : needs.tree_paths-impl-TreePaths-T-set-returns-then-node-len-goal {𝓁}
+tree_paths-impl-TreePaths-T-set-returns-then-node-len g known =
+  let f = known.fields_of-self in let i = known.invariant_of-self in let size = values_size f.tree f.head f.place i.plan f.values i.full in
+  let long = ap (λ (s : Tree g.T.Value). length s.values) f.is in
+  let past : length known.args.self.old.values ≤ known.args.node = omega only (long, size, i.plan.places, known.len.ensures.value, known.if-node-len.is) in grind only (past)
+
+pub tree_paths-impl-TreePaths-T-set-returns-then-node-len-clause-changes {𝓁} : needs.tree_paths-impl-TreePaths-T-set-returns-then-node-len-clause-changes-goal {𝓁}
+tree_paths-impl-TreePaths-T-set-returns-then-node-len-clause-changes g known =
+  let f = known.fields_of-self in let i = known.invariant_of-self in let size = values_size f.tree f.head f.place i.plan f.values i.full in
+  let long = ap (λ (s : Tree g.T.Value). length s.values) f.is in
+  ap (λ (s : Tree g.T.Value). s.values) known.end-self
+    ∙ sym (set_past known.args.self.old.values known.args.node known.args.value (omega only (long, size, i.plan.places, known.len.ensures.value, known.if-node-len.is)))
+
+pub tree_paths-impl-TreePaths-T-set-returns {𝓁} : needs.tree_paths-impl-TreePaths-T-set-returns-goal {𝓁}
+tree_paths-impl-TreePaths-T-set-returns g known =
+  let f = known.fields_of-self in let i = known.invariant_of-self in let size = values_size f.tree f.head f.place i.plan f.values i.full in
+  let long = ap (λ (s : Tree g.T.Value). length s.values) f.is in let v = known.args.node in
+  let at = ap (λ l. get_elem? l v) (sym known.deref.ensures.value) ∙ known.element-value.is in
+  let one : known.element-value.value < length f.values = let w = i.plan.within v known.element-value.value at in omega only (w, i.full) in
+  let two : v < length known.args.self.old.values = omega only (long, size, i.plan.places, known.len.ensures.value, known.if-node-len.is) in
+  known.set.ensures.value ∙ (grind only (one, two))
+
+pub tree_paths-impl-TreePaths-T-set-returns-clause-changes {𝓁} : needs.tree_paths-impl-TreePaths-T-set-returns-clause-changes-goal {𝓁}
+tree_paths-impl-TreePaths-T-set-returns-clause-changes g known =
+  let f = known.fields_of-self in let i = known.invariant_of-self in let v = known.args.node in let p = known.element-value.value in let x = known.args.value in
+  let at = ap (λ l. get_elem? l v) (sym known.deref.ensures.value) ∙ known.element-value.is in
+  ap (λ (s : Tree g.T.Value). s.values) known.end-self ∙ ap (λ l. pick l f.place) known.set.ensures.changes
+    ∙ value_set f.tree f.head f.place i.plan f.values i.full v p x at ∙ ap (λ (s : Tree g.T.Value). set s.values v x) (sym f.is)
+
+-- ---- Asking
+
+pub tree_paths-impl-TreePaths-T-down-returns {𝓁} : needs.tree_paths-impl-TreePaths-T-down-returns-goal {𝓁}
+tree_paths-impl-TreePaths-T-down-returns g known =
+  let f = known.fields_of-self in let i = known.invariant_of-self in let v = known.args.node in let top = known.args.top in
+  subst (λ (s : Tree g.T.Value). Down g.T-Combine.join s top v known.walk.result) (sym f.is)
+    (down_is f.tree f.head f.place i.plan f.values i.full g.T-Combine.regroup top v (known.is_above.ensures.yes known.if-not-is_above.is) known.walk.result
+      (λ s way. known.walk.ensures.value s way ∙ ap (λ p. joined g.T-Combine.join (drop 0 (pick (pick f.values p) (trail f.tree s v)))) known.as_slice-2.ensures.value))
+
+pub tree_paths-impl-TreePaths-T-path-returns {𝓁} : needs.tree_paths-impl-TreePaths-T-path-returns-goal {𝓁}
+tree_paths-impl-TreePaths-T-path-returns g known =
+  let f = known.fields_of-self in let i = known.invariant_of-self in let a = known.args.first in let b = known.args.second in
+  subst (λ (s : Tree g.T.Value). Way g.T-Combine.join s a b known.link.result) (sym f.is)
+    (way_is f.tree f.head f.place i.plan f.values i.full g.T-Combine.regroup a b known.in-Some.field-0
+      (subst (Lowest f.tree a b) known.in-Some.is known.lowest_common.ensures.value) known.link.result known.walk-left.result known.walk.result
+      (λ s way. known.walk-left.ensures.value s way ∙ ap (λ p. joined g.T-Combine.join (drop 0 (pick (pick f.values p) (trail f.tree s a)))) known.as_slice-place.ensures.value)
+      (λ s way. known.walk.ensures.value s way ∙ ap (λ p. joined g.T-Combine.join (drop 1 (pick (pick f.values p) (trail f.tree s b)))) known.as_slice-place.ensures.value)
+      known.link.ensures.value)
+
+-- ---- Walking
+
+pub tree_paths-walk-in_bounds-head {𝓁} : needs.tree_paths-walk-in_bounds-head-goal {𝓁}
+tree_paths-walk-in_bounds-head g known =
+  let r = known.requires in let b = starts known.args.tree.now r.above.0 known.args.node known.args.top r.above.1 in
+  omega only (b, r.plan.heads)
+
+pub tree_paths-walk-loop-start-init {𝓁} : needs.tree_paths-walk-loop-start-init-goal {𝓁}
+tree_paths-walk-loop-start-init g known =
+  let r = known.requires in let b = starts known.args.tree.now r.above.0 known.args.node known.args.top r.above.1 in
+  (b, known.element-head.is, λ steps way. (steps, way, sym (both_none _)))
+
+pub tree_paths-walk-in_bounds-place {𝓁} : needs.tree_paths-walk-in_bounds-place-goal {𝓁}
+tree_paths-walk-in_bounds-place g known =
+  let plan = known.requires.plan in let up = known.args.tree.now in let old = known.loop-start.invariant in let v = known.loop-start.node in
+  let p = has_some known.args.place.now v (let a = old.0 in let b = plan.places in omega only (a, b)) in
+  let k = to_top up known.args.head.now known.args.place.now plan known.args.values.now known.requires.full (suc v) v known.loop-start.start p.0 omega old.1 p.1 in
+  let s = strict up plan.lower k.0 v known.loop-start.start k.1 in let a = old.0 in let b = plan.places in omega only (s, a, b)
+
+pub tree_paths-walk-returns-in-None {𝓁} : needs.tree_paths-walk-returns-in-None-goal {𝓁}
+tree_paths-walk-returns-in-None g known steps way =
+  let plan = known.requires.plan in let up = known.args.tree.now in let old = known.loop-start.invariant in let v = known.loop-start.node in
+  let k = to_top up known.args.head.now known.args.place.now plan known.args.values.now known.requires.full (suc v) v known.loop-start.start known.element-place-2.value omega old.1 known.element-place-2.is in
+  let w = old.2 steps way in
+  let z = past up plan.lower k.0 w.0 v known.loop-start.start known.args.top k.1 w.1 known.loop-start-test.is in
+  absurd (let e = sym known.in-None.is ∙ known.parent.ensures.value ∙ z.is in grind_qf only (e))
+
+pub tree_paths-walk-in_bounds-head-2 {𝓁} : needs.tree_paths-walk-in_bounds-head-2-goal {𝓁}
+tree_paths-walk-in_bounds-head-2 g known =
+  let plan = known.requires.plan in let up = known.args.tree.now in
+  let z = starts_with up plan.lower 0 known.loop-start.start known.in-Some.field-0 (sym known.parent.ensures.value ∙ known.in-Some.is) in
+  let e = stays up plan.lower z.0 known.in-Some.field-0 z.2 in let l = plan.lower known.loop-start.start z.0 z.1 in let b = at_bound up known.loop-start.start z.1 in
+  let h = plan.heads in omega only (e, l, b, h)
+
+pub tree_paths-walk-loop-start-preserved {𝓁} : needs.tree_paths-walk-loop-start-preserved-goal {𝓁}
+tree_paths-walk-loop-start-preserved g known =
+  let join = g.T-Combine.join in let law = g.T-Combine.regroup in let skip = known.args.skip in let total = known.loop-start.total in
+  let plan = known.requires.plan in let up = known.args.tree.now in let head = known.args.head.now in let place = known.args.place.now in
+  let laid = known.args.values.now in let full = known.requires.full in
+  let old = known.loop-start.invariant in let v = known.loop-start.node in let high = known.loop-start.start in
+  let p = known.element-place-2.value in let at = known.element-place.value in let parent = known.in-Some.field-0 in
+  let within = plan.within v p known.element-place-2.is in
+  (let b = at_bound head parent known.element-head-2.is in let h = plan.heads in omega only (b, h), known.element-head-2.is,
+   λ steps way. (let w = old.2 steps way in
+     let s = step up head place plan laid full law skip known.requires.skip w.0 v high known.args.top p at parent old.1 known.element-place-2.is w.1 known.loop-start-test.is
+       known.element-place.is (sym known.parent.ensures.value ∙ known.in-Some.is) in
+     let q = known.query.ensures.inside s.fits (omega only (within, full)) in
+     (s.left, s.way,
+       w.2 ∙ ap (λ a. both join a total) s.is ∙ both_regroup law (Along_way up head place plan laid full law skip known.requires.skip s.left parent) (joined join (part laid at (p + 1))) total
+         ∙ ap (both join (Along_way up head place plan laid full law skip known.requires.skip s.left parent)) (sym (known.link-total.ensures.value ∙ ap (λ a. both join a total) q)))))
+
+pub tree_paths-walk-loop-start-smaller {𝓁} : needs.tree_paths-walk-loop-start-smaller-goal {𝓁}
+tree_paths-walk-loop-start-smaller g known =
+  let plan = known.requires.plan in let up = known.args.tree.now in let old = known.loop-start.invariant in let v = known.loop-start.node in let high = known.loop-start.start in
+  let k = to_top up known.args.head.now known.args.place.now plan known.args.values.now known.requires.full (suc v) v high known.element-place-2.value omega old.1 known.element-place-2.is in
+  let a = strict up plan.lower k.0 v high k.1 in
+  let b = strict up plan.lower 1 high known.in-Some.field-0 (sym known.parent.ensures.value ∙ known.in-Some.is) in omega only (a, b)
+
+pub tree_paths-walk-in_bounds-place-3 {𝓁} : needs.tree_paths-walk-in_bounds-place-3-goal {𝓁}
+tree_paths-walk-in_bounds-place-3 g known =
+  let r = known.requires in let b = starts known.args.tree.now r.above.0 known.args.node known.args.top r.above.1 in
+  let a = strict known.args.tree.now r.plan.lower r.above.0 known.args.node known.args.top r.above.1 in omega only (a, b, r.plan.places)
+
+pub tree_paths-walk-returns {𝓁} : needs.tree_paths-walk-returns-goal {𝓁}
+tree_paths-walk-returns g known steps way =
+  let join = g.T-Combine.join in let law = g.T-Combine.regroup in let skip = known.args.skip in let total = known.loop-start.total in
+  let plan = known.requires.plan in let old = known.loop-start.invariant in let v = known.loop-start.node in
+  let p = known.element-place-2.value in let within = plan.within v p known.element-place-2.is in let full = known.requires.full in
+  let w = old.2 steps way in
+  let l = last_part known.args.tree.now known.args.head.now known.args.place.now plan known.args.values.now full law skip known.requires.skip w.0 v known.loop-start.start p known.args.top
+    known.element-place.value old.1 known.element-place-2.is w.1 known.loop-start-test.is known.element-place.is in
+  let q = known.query-2.ensures.inside l.0 (omega only (within, full)) in
+  known.link.ensures.value ∙ ap (λ a. both join a total) (q ∙ sym l.1) ∙ sym w.2

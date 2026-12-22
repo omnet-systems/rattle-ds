@@ -2830,8 +2830,9 @@ A forest without nodes.
     ensures { result ≡ [] }
 
 Ancestry: pub fn len(&self) -> usize
-How many nodes there are.
+How many nodes there are. A parent always has a smaller number than its children.
     ensures { result ≡ length self.now }
+    ensures order { (node parent : ℕ) → get_elem? self.now node ≡ Some (Some parent) → parent < node }
 
 Ancestry: pub fn is_empty(&self) -> bool
 Whether there are no nodes.
@@ -2868,6 +2869,75 @@ Whether `top` is `node` or one of its ancestors. It is false if either doesn't e
 Ancestry: pub fn lowest_common(&self, first: usize, second: usize) -> Option<usize>
 The lowest node that is above both, where a node counts as above itself. Proved: it is above both, and every other node above both is above it. It is `None` just if no node is above both, as when they are in different trees or one doesn't exist.
     ensures { Lowest self.now first second result }
+
+## rattle_ds::tree_paths
+
+Asks about the way between two nodes of a tree whose nodes have values: the sum along it, the least, or whatever
+you define with `Combine`. Values can change in between.
+
+Use it for distances in a tree of roads or cables, the weakest link between two places, or the total of a
+chain of command. Changing a value takes O(log n) steps, and a question O(log² n), often far fewer. Building takes
+O(n). If you only need which nodes are above others, `ancestry` is enough.
+
+The forest comes from `ancestry`, and stays as it is. A value on a link goes on the node below it.
+
+```
+let mut cables = Ancestry::new();
+let hub = cables.add_root();                      // 0
+let left = cables.add_child(hub).unwrap();        // 1
+let right = cables.add_child(hub).unwrap();       // 2
+let far = cables.add_child(left).unwrap();        // 3
+let mut delays = TreePaths::new(cables, vec![Sum(1), Sum(10), Sum(20), Sum(5)]).unwrap();
+delays.path(far, right);                          // Some(Sum(36)): 5 + 10 + 1 + 20
+delays.down(hub, far);                            // Some(Sum(16)): 1 + 10 + 5
+delays.set(left, Sum(2));
+delays.path(far, right);                          // Some(Sum(28))
+delays.down(right, far);                          // None, since `right` isn't above `far`
+```
+
+That the answers are right is proved. How few steps they take isn't.
+
+pub struct TreePaths<T: Combine>
+Contracts see the forest, as the list of each node's parent, and the list of the nodes' values.
+
+TreePaths: pub fn new(tree: Ancestry, values: Vec<T>) -> Option<TreePaths<T>>
+The nodes of `tree` with these values, in the order of the nodes' numbers. It is `None` if there aren't as many values as nodes.
+    ensures made {
+        length values ≡ length tree
+        → (made : Tree T) × (result ≡ Some made) × (made.tree ≡ tree) × (made.values ≡ values)
+    }
+    ensures refused { length values ≢ length tree → result ≡ None }
+
+TreePaths: pub fn len(&self) -> usize
+How many nodes there are.
+    ensures { result ≡ length self.now.values }
+    ensures tree { result ≡ length self.now.tree }
+
+TreePaths: pub fn is_empty(&self) -> bool
+Whether there are no nodes.
+    ensures { result ≡ eqb (length self.now.values) 0 }
+
+TreePaths: pub fn tree(&self) -> &Ancestry
+The forest.
+    ensures { result.now ≡ self.now.tree }
+
+TreePaths: pub fn get(&self, node: usize) -> Option<&T>
+The value of `node`, or `None` if there is no such node.
+    ensures { Reads self.now.values node result }
+
+TreePaths: pub fn set(&mut self, node: usize, value: T) -> bool
+Gives `node` this value. If there is no such node, it returns false and changes nothing.
+    ensures value { result ≡ ltb node (length self.old.values) }
+    ensures changes { self.new.values ≡ set self.old.values node value }
+    ensures tree { self.new.tree ≡ self.old.tree }
+
+TreePaths: pub fn down(&self, top: usize, node: usize) -> Option<T>
+Combines the values on the way from `top` down to `node`, in that order and with both. It is `None` if `top` is neither `node` nor above it, or if one doesn't exist.
+    ensures { Down T-Combine.join self.now top node result }
+
+TreePaths: pub fn path(&self, first: usize, second: usize) -> Option<T>
+Combines the values on the way between two nodes: first from the lowest node above both down to `first`, and then from just below that one down to `second`. So each node on the way counts once. Where the order of values makes no difference, as with `Sum` and `Min`, this is just the total of the way. It is `None` if no node is above both, or if one doesn't exist.
+    ensures { Way T-Combine.join self.now first second result }
 
 # Graphs
 

@@ -1,0 +1,305 @@
+//! Asks about the way between two nodes of a tree whose nodes have values: the sum along it, the least, or whatever
+//! you define with `Combine`. Values can change in between.
+//!
+//! Use it for distances in a tree of roads or cables, the weakest link between two places, or the total of a
+//! chain of command. Changing a value takes O(log n) steps, and a question O(log² n), often far fewer. Building takes
+//! O(n). If you only need which nodes are above others, `ancestry` is enough.
+//!
+//! The forest comes from `ancestry`, and stays as it is. A value on a link goes on the node below it.
+//!
+//! ```
+//! let mut cables = Ancestry::new();
+//! let hub = cables.add_root();                      // 0
+//! let left = cables.add_child(hub).unwrap();        // 1
+//! let right = cables.add_child(hub).unwrap();       // 2
+//! let far = cables.add_child(left).unwrap();        // 3
+//! let mut delays = TreePaths::new(cables, vec![Sum(1), Sum(10), Sum(20), Sum(5)]).unwrap();
+//! delays.path(far, right);                          // Some(Sum(36)): 5 + 10 + 1 + 20
+//! delays.down(hub, far);                            // Some(Sum(16)): 1 + 10 + 5
+//! delays.set(left, Sum(2));
+//! delays.path(far, right);                          // Some(Sum(28))
+//! delays.down(right, far);                          // None, since `right` isn't above `far`
+//! ```
+//!
+//! That the answers are right is proved. How few steps they take isn't.
+
+use core::marker::Model;
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+
+use crate::ancestry::Ancestry;
+use crate::combine::Combine;
+use crate::segment_tree::SegmentTree;
+
+ghost { from native.List use drop, get_elem?, set };
+ghost { from Rattle.rattle_ds.specs.Ancestry use Above, climb };
+ghost { from Rattle.rattle_ds.specs.Combine use both, joined };
+ghost { from Rattle.rattle_ds.specs.PersistentVector use pick };
+ghost { from Rattle.rattle_ds.specs.Reads use Reads };
+ghost { from Rattle.rattle_ds.specs.TreePaths use Comes, Down, Plan, Tree, Way, trail };
+
+/// Contracts see the forest, as the list of each node's parent, and the list of the nodes' values.
+#[derive(Drop)]
+#[keyed_by(Combine)]
+pub struct TreePaths<T: Combine> {
+    tree: Ancestry,
+    // The nodes are in chains that go down. For each node: the top of its chain, and where its value is. The
+    // values of a chain are side by side.
+    head: Vec<usize>,
+    place: Vec<usize>,
+    values: SegmentTree<T>,
+    ghost plan: { Plan tree head place },
+    ghost full: { length values ≡ length tree },
+}
+
+impl<T: Combine> Model for TreePaths<T> {
+    ghost Value = { Tree T };
+    ghost TreePaths = { λ tree head place values. record { tree = tree; values = pick values place } };
+}
+
+impl<T: Combine> TreePaths<T> {
+    /// The nodes of `tree` with these values, in the order of the nodes' numbers. It is `None` if there aren't as many
+    /// values as nodes.
+    pub fn new(tree: Ancestry, values: Vec<T>) -> Option<TreePaths<T>>
+        ensures made {
+            length values ≡ length tree
+            → (made : Tree T) × (result ≡ Some made) × (made.tree ≡ tree) × (made.values ≡ values)
+        }
+        ensures refused { length values ≢ length tree → result ≡ None }
+    {
+        let n = tree.len();
+        if values.len() != n {
+            return None;
+        }
+        let (head, place, order) = plan(&tree);
+        let mut laid = Vec::with_capacity(n);
+        for j in 0..n {
+            laid.push(values[order[j]]);
+        }
+        Some(TreePaths { tree, head, place, values: SegmentTree::new(laid) })
+    }
+
+    /// How many nodes there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.values }
+        ensures tree { result ≡ length self.now.tree }
+    {
+        self.place.len()
+    }
+
+    /// Whether there are no nodes.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.values) 0 }
+    {
+        self.place.len() == 0
+    }
+
+    /// The forest.
+    pub fn tree(&self) -> &Ancestry
+        ensures { result.now ≡ self.now.tree }
+    {
+        &self.tree
+    }
+
+    /// The value of `node`, or `None` if there is no such node.
+    pub fn get(&self, node: usize) -> Option<&T>
+        ensures { Reads self.now.values node result }
+    {
+        if node >= self.place.len() {
+            return None;
+        }
+        self.values.get(self.place[node])
+    }
+
+    /// Gives `node` this value. If there is no such node, it returns false and changes nothing.
+    pub fn set(&mut self, node: usize, value: T) -> bool
+        ensures value { result ≡ ltb node (length self.old.values) }
+        ensures changes { self.new.values ≡ set self.old.values node value }
+        ensures tree { self.new.tree ≡ self.old.tree }
+    {
+        if node >= self.place.len() {
+            return false;
+        }
+        self.values.set(self.place[node], value)
+    }
+
+    /// Combines the values on the way from `top` down to `node`, in that order and with both. It is `None` if
+    /// `top` is neither `node` nor above it, or if one doesn't exist.
+    pub fn down(&self, top: usize, node: usize) -> Option<T>
+        ensures { Down T-Combine.join self.now top node result }
+    {
+        if !self.tree.is_above(top, node) {
+            return None;
+        }
+        walk(&self.tree, self.head.as_slice(), self.place.as_slice(), &self.values, top, node, 0)
+    }
+
+    /// Combines the values on the way between two nodes: first from the lowest node above both down to `first`, and
+    /// then from just below that one down to `second`. So each node on the way counts once. Where the order of values
+    /// makes no difference, as with `Sum` and `Min`, this is just the total of the way. It is `None` if no node is above
+    /// both, or if one doesn't exist.
+    pub fn path(&self, first: usize, second: usize) -> Option<T>
+        ensures { Way T-Combine.join self.now first second result }
+    {
+        let low = match self.tree.lowest_common(first, second) {
+            Some(low) => low,
+            None => return None,
+        };
+        let head = self.head.as_slice();
+        let place = self.place.as_slice();
+        let left = walk(&self.tree, head, place, &self.values, low, first, 0);
+        link(left, walk(&self.tree, head, place, &self.values, low, second, 1))
+    }
+}
+
+/// Both together, if there are both.
+#[inline]
+fn link<T: Combine>(first: Option<T>, second: Option<T>) -> Option<T>
+    ensures { result ≡ both T-Combine.join first second }
+{
+    match first {
+        Some(a) => match second {
+            Some(b) => return Some(a.combine(&b)),
+            None => return first,
+        },
+        None => return second,
+    }
+}
+
+/// Combines the values from `top` down to `node`, leaving out the first `skip` of them.
+fn walk<T: Combine>(tree: &Ancestry, head: &[usize], place: &[usize], values: &SegmentTree<T>, top: usize, node: usize, skip: usize)
+    -> Option<T>
+    requires plan { Plan tree.now head.now place.now }
+    requires full { length values.now ≡ length tree.now }
+    requires above { Above tree.now top node }
+    requires skip { skip ≤ 1 }
+    ensures {
+        (steps : ℕ) → climb tree.now steps node ≡ Some top
+        → result ≡ joined T-Combine.join (drop skip (pick (pick values.now place.now) (trail tree.now steps node)))
+    }
+{
+    let mut total = None;
+    let mut node = node;
+    let mut start = head[node];
+    while start > top {
+        total = link(values.query(place[start], place[node] + 1), total);
+        node = match tree.parent(start) {
+            Some(parent) => parent,
+            None => return total,
+        };
+        start = head[node];
+    }
+    link(values.query(place[top] + skip, place[node] + 1), total)
+}
+
+/// Puts the nodes in chains: for each its chain's top and its place, and for each place its node. Of the nodes right
+/// below one, the chain goes on to the one with the most nodes below it, so any way meets O(log n) chains.
+fn plan(tree: &Ancestry) -> (Vec<usize>, Vec<usize>, Vec<usize>)
+    ensures plan { Plan tree.now result.0 result.1 }
+    ensures order { Comes result.1 result.2 }
+{
+    // Whether this guess is right is only checked, and not proved.
+    let (head, place, order) = guess(tree);
+    if check(tree, head.as_slice(), place.as_slice(), order.as_slice()) {
+        return (head, place, order);
+    }
+    // Each node is a chain. This is always right, but slow for a deep tree. No tree is known to come here.
+    let n = tree.len();
+    let mut each = Vec::with_capacity(n);
+    for v in 0..n {
+        each.push(v);
+    }
+    (each.clone(), each.clone(), each)
+}
+
+/// Whether these are chains with places of their own.
+fn check(tree: &Ancestry, head: &[usize], place: &[usize], order: &[usize]) -> bool
+    ensures { result ≡ true → Plan tree.now head.now place.now × Comes place.now order.now }
+{
+    let n = tree.len();
+    if head.len() != n || place.len() != n || order.len() != n {
+        return false;
+    }
+    for v in 0..n {
+        if order[v] >= n || place[v] >= n || order[place[v]] != v {
+            return false;
+        }
+        match tree.parent(v) {
+            Some(parent) => {
+                if parent >= n || head[v] != v && (head[parent] != head[v] || place[parent] >= place[v] || place[parent] + 1 != place[v]) {
+                    return false;
+                }
+            }
+            None => {
+                if head[v] != v {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn read(list: &[usize], at: usize) -> usize {
+    match list.get(at) {
+        Some(value) => *value,
+        None => 0,
+    }
+}
+
+fn write(list: &mut [usize], at: usize, value: usize) {
+    if at < list.len() {
+        list[at] = value;
+    }
+}
+
+/// Chains that follow the larger side.
+fn guess(tree: &Ancestry) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+    let n = tree.len();
+    // Each node's parent, with `n` for none, and how many nodes there are from it down.
+    let mut up = Vec::with_capacity(n);
+    let mut size = Vec::with_capacity(n);
+    for v in 0..n {
+        up.push(match tree.parent(v) {
+            Some(parent) => parent,
+            None => n,
+        });
+        size.push(1usize);
+    }
+    for i in 0..n {
+        let v = n - 1 - i;
+        let parent = read(up.as_slice(), v);
+        let sum = read(size.as_slice(), parent).wrapping_add(read(size.as_slice(), v));
+        write(size.as_mut_slice(), parent, sum);
+    }
+    // The node that a chain goes on to, or `n`.
+    let mut next = Vec::with_capacity(n);
+    for v in 0..n {
+        next.push(n);
+    }
+    for v in 0..n {
+        let parent = read(up.as_slice(), v);
+        if read(size.as_slice(), v) > read(size.as_slice(), read(next.as_slice(), parent)) {
+            write(next.as_mut_slice(), parent, v);
+        }
+    }
+    let mut head = up.clone();
+    let mut place = up.clone();
+    let mut order = up.clone();
+    let mut free = 0;
+    for v in 0..n {
+        let parent = read(up.as_slice(), v);
+        if parent < n && read(next.as_slice(), parent) == v {
+            continue;
+        }
+        let mut node = v;
+        while node < n && free < n {
+            write(head.as_mut_slice(), node, v);
+            write(place.as_mut_slice(), node, free);
+            write(order.as_mut_slice(), free, node);
+            free += 1;
+            node = read(next.as_slice(), node);
+        }
+    }
+    (head, place, order)
+}

@@ -117,6 +117,7 @@ mod top_k;
 mod topological_sort;
 mod tree_list;
 mod tree_map;
+mod tree_paths;
 mod trie;
 mod union_find;
 mod url;
@@ -242,6 +243,7 @@ fn main() {
     support::run("topological_sort", &only, topological_sort::test);
     support::run("tree_list", &only, tree_list::test);
     support::run("tree_map", &only, tree_map::test);
+    support::run("tree_paths", &only, tree_paths::test);
     support::run("trie", &only, trie::test);
     support::run("union_find", &only, union_find::test);
     support::run("url", &only, url::test);

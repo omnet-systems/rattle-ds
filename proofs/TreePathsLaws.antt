@@ -1,0 +1,402 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, at_take, has_some
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_dropped, same_or, same_some
+from Rattle.rattle_ds.crate.proofs.PersistentVectorLaws use Under, pick_at, pick_both, pick_drop, pick_one, pick_size, under_both
+from Rattle.rattle_ds.crate.proofs.SegmentTreeLaws use both_regroup
+from Rattle.rattle_ds.specs.Ancestry use Above, Lowest, climb, flat, over, present
+from Rattle.rattle_ds.specs.Combine use both, joined
+from Rattle.rattle_ds.specs.PersistentVector use pick
+from Rattle.rattle_ds.specs.Sums use part
+from Rattle.rattle_ds.specs.TreePaths use Comes, Down, Linked, Plan, Tree, Way, trail
+from Rattle.rattle_ds.specs.Reads use Reads
+from Rattle.rattle_ds.crate.proofs.AncestryLaws use starts
+from RattleOwnership.References use RefValue
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, length, refl, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use drop, drop-append_of_le, drop-drop, drop-take, get_elem?, length-append, length-set, length-take, set, take
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Lists
+
+mod _ {A : Type 0} where
+  pub same_lists : (l m : List A) → length l ≡ length m → ((i : ℕ) (x : A) → get_elem? l i ≡ Some x → get_elem? m i ≡ Some x) → l ≡ m
+  same_lists [] [] size same = refl
+  same_lists [] (y ∷ m) size same = absurd (omega only (size))
+  same_lists (x ∷ l) [] size same = absurd (omega only (size))
+  same_lists (x ∷ l) (y ∷ m) size same = let e : y ≡ x = same_some y x (same 0 x refl) in
+    ap (λ x. x ∷ l) (sym e) ∙ ap (λ l. y ∷ l) (same_lists l m (omega only (size)) (λ i. same (suc i)))
+
+  pub take_next : (l : List A) (i : ℕ) (x : A) → get_elem? l i ≡ Some x → take (suc i) l ≡ take i l ++ [ x ]
+  take_next [] i x at = absurd (let b = at_bound [] i at in omega only (b))
+  take_next (y ∷ l) zero x at = ap (λ y. [ y ]) (same_some y x at)
+  take_next (y ∷ l) (suc i) x at = ap (λ l. y ∷ l) (take_next l i x at)
+
+  pub part_more : (l : List A) (from p : ℕ) (x : A) → from ≤ p → get_elem? l p ≡ Some x → part l from (p + 1) ≡ part l from p ++ [ x ]
+  part_more l from p x le at =
+    ap (λ n. take n (drop from l)) (let e : p + 1 - from ≡ suc (p - from) = omega only (le) in e)
+      ∙ take_next (drop from l) (p - from) x (at_dropped l from (p - from) ∙ ap (get_elem? l) (let e : from + (p - from) ≡ p = omega only (le) in e) ∙ at)
+
+  part_none : (l : List A) (p : ℕ) → part l p p ≡ []
+  part_none l p = ap (λ n. take n (drop p l)) (let e : p - p ≡ 0 = omega in e)
+
+  pub part_less : (l : List A) (from to skip : ℕ) → drop skip (part l from to) ≡ part l (from + skip) to
+  part_less l from to skip = drop-take skip (to - from) (drop from l)
+    ∙ ap (take (to - from - skip)) (drop-drop skip from l) ∙ ap (λ n. take n (drop (from + skip) l)) (let e : to - from - skip ≡ to - (from + skip) = omega in e)
+
+  mod _ {join : A → A → A} (law : (a b c : A) → join (join a b) c ≡ join a (join b c)) where
+    pub joined_both : (a b : List A) → joined join (a ++ b) ≡ both join (joined join a) (joined join b)
+    joined_both [] b = refl
+    joined_both (x ∷ a) b = ap (both join (Some x)) (joined_both a b) ∙ sym (both_regroup law (Some x) (joined join a) (joined join b))
+
+  pub joined_some : (join : A → A → A) (l : List A) → 0 < length l → (x : A) × (joined join l ≡ Some x)
+  joined_some join [] some = absurd (omega only (some))
+  joined_some join (x ∷ l) some = of (joined join l)
+    where
+      of : (o : Option A) → (y : A) × (both join (Some x) o ≡ Some y)
+      of None = (x, refl)
+      of (Some y) = (join x y, refl)
+
+pub under_from : (n : ℕ) (l : List ℕ) → ((i k : ℕ) → get_elem? l i ≡ Some k → k < n) → Under n l
+under_from n [] small = tt
+under_from n (k ∷ l) small = (small 0 k refl, under_from n l (λ i. small (suc i)))
+
+none_some : {A : Type 0} {x : A} → None ≡ Some x → ⊥
+none_some e = grind_qf only (e)
+
+-- ---- Ways up
+
+mod _ (up : List (Option ℕ)) (lower : (node parent : ℕ) → get_elem? up node ≡ Some (Some parent) → parent < node) where
+  -- A node has a parent, or no way leads further up from it.
+  pub parent_or : (v : ℕ) → ((a : ℕ) × (get_elem? up v ≡ Some (Some a))) ⊎ (flat (get_elem? up v) ≡ None)
+  parent_or v = of (get_elem? up v) refl
+    where
+      of : (o : Option (Option ℕ)) → get_elem? up v ≡ o → ((a : ℕ) × (get_elem? up v ≡ Some (Some a))) ⊎ (flat (get_elem? up v) ≡ None)
+      of None is = inr (ap flat is)
+      of (Some None) is = inr (ap flat is)
+      of (Some (Some a)) is = inl (a, is)
+
+  pub here : (v : ℕ) (x : Option ℕ) → get_elem? up v ≡ Some x → climb up 0 v ≡ Some v
+  here v x at = ap (λ o. present o v) at
+
+  first : (v : ℕ) → climb up 1 v ≡ flat (get_elem? up v)
+  first v = of (get_elem? up v) refl
+    where
+      of : (o : Option (Option ℕ)) → get_elem? up v ≡ o → over up (present o v) ≡ flat o
+      of None is = refl
+      of (Some x) is = ap flat is
+
+  one_up : (v a : ℕ) → get_elem? up v ≡ Some (Some a) → climb up 1 v ≡ Some a
+  one_up v a at = ap (λ o. over up (present o v)) at ∙ ap flat at
+
+  pub from_parent : (s v a : ℕ) → get_elem? up v ≡ Some (Some a) → climb up (suc s) v ≡ climb up s a
+  from_parent zero v a at =
+    let x = has_some up a (let l = lower v a at in let b = at_bound up v at in omega only (l, b)) in one_up v a at ∙ sym (here a x.0 x.1)
+  from_parent (suc s) v a at = ap (over up) (from_parent s v a at)
+
+  stuck : (s v : ℕ) → flat (get_elem? up v) ≡ None → climb up (suc s) v ≡ None
+  stuck zero v none = of (get_elem? up v) none refl
+    where
+      of : (o : Option (Option ℕ)) → flat (get_elem? up v) ≡ None → get_elem? up v ≡ o → over up (present o v) ≡ None
+      of None none is = refl
+      of (Some x) none is = none
+  stuck (suc s) v none = ap (over up) (stuck s v none)
+
+  -- What a way of at least one step starts with.
+  pub starts_with : (s v w : ℕ) → climb up (suc s) v ≡ Some w → (a : ℕ) × (get_elem? up v ≡ Some (Some a)) × (climb up s a ≡ Some w)
+  starts_with s v w way = elim (parent_or v) [
+      inl z ↦ (z.0, z.1, sym (from_parent s v z.0 z.1) ∙ way)
+    | inr none ↦ absurd (none_some (sym (stuck s v none) ∙ way)) ]
+
+  pub stays : (v w : ℕ) → climb up 0 v ≡ Some w → v ≡ w
+  stays v w way = of (get_elem? up v) way
+    where
+      of : (o : Option (Option ℕ)) → present o v ≡ Some w → v ≡ w
+      of None e = absurd (none_some e)
+      of (Some x) e = same_some v w e
+
+  pub strict : (s v w : ℕ) → climb up s v ≡ Some w → s + w ≤ v
+  strict zero v w way = let e = stays v w way in omega only (e)
+  strict (suc s) v w way = let z = starts_with s v w way in let l = lower v z.0 z.1 in let m = strict s z.0 w z.2 in omega only (l, m)
+
+  pub same_steps : (s t v w : ℕ) → climb up s v ≡ Some w → climb up t v ≡ Some w → s ≡ t
+  same_steps zero zero v w one two = refl
+  same_steps zero (suc t) v w one two = absurd (let e = stays v w one in let m = strict (suc t) v w two in omega only (e, m))
+  same_steps (suc s) zero v w one two = absurd (let e = stays v w two in let m = strict (suc s) v w one in omega only (e, m))
+  same_steps (suc s) (suc t) v w one two = let a = starts_with s v w one in let b = starts_with t v w two in
+    let e : b.0 ≡ a.0 = grind_qf only (a.1, b.1) in
+    ap suc (same_steps s t a.0 w a.2 (ap (climb up t) (sym e) ∙ b.2))
+
+  pub trail_up : (s v a : ℕ) → get_elem? up v ≡ Some (Some a) → trail up (suc s) v ≡ trail up s a ++ [ v ]
+  trail_up s v a at = ap (λ (o : Option (Option ℕ)). elim (flat o) [ None ↦ [ v ] | Some parent ↦ trail up s parent ++ [ v ] ]) at
+
+  pub trail_some : (s v : ℕ) → 0 < length (trail up s v)
+  trail_some zero v = omega
+  trail_some (suc s) v = elim (parent_or v) [
+      inl z ↦ (let e = ap length (trail_up s v z.0 z.1) in let m = length-append (trail up s z.0) [ v ] in omega only (e, m))
+    | inr none ↦ (let e = ap (λ (o : Option ℕ). length (elim o [ None ↦ [ v ] | Some parent ↦ trail up s parent ++ [ v ] ])) none in omega only (e)) ]
+
+  pub trail_under : (s v : ℕ) → v < length up → Under (length up) (trail up s v)
+  trail_under zero v small = (small, tt)
+  trail_under (suc s) v small = elim (parent_or v) [
+      inl z ↦ subst (Under (length up)) (sym (trail_up s v z.0 z.1))
+        (under_both (length up) (trail up s z.0) [ v ] (trail_under s z.0 (let l = lower v z.0 z.1 in omega only (l, small))) (small, tt))
+    | inr none ↦ subst (Under (length up)) (sym (ap (λ (o : Option ℕ). elim o [ None ↦ [ v ] | Some parent ↦ trail up s parent ++ [ v ] ]) none)) (small, tt) ]
+
+  -- A way past `high`, which is `k` steps up, goes through its parent.
+  pub record Past (r k v high top : ℕ) : Type 0 where
+    pub parent : ℕ
+    pub left : ℕ
+    pub is : climb up 1 high ≡ Some parent
+    pub way : climb up left parent ≡ Some top
+    pub trails : trail up r v ≡ trail up left parent ++ trail up k v
+
+  pub past : (k r v high top : ℕ) → climb up k v ≡ Some high → climb up r v ≡ Some top → top < high → Past r k v high top
+  past zero zero v high top one two less = absurd (let a = stays v high one in let b = stays v top two in omega only (a, b, less))
+  past (suc k) zero v high top one two less = absurd (let a = strict (suc k) v high one in let b = stays v top two in omega only (a, b, less))
+  past zero (suc r) v high top one two less = let z = starts_with r v top two in record {
+      parent = z.0; left = r; is = ap (climb up 1) (sym (stays v high one)) ∙ one_up v z.0 z.1; way = z.2; trails = trail_up r v z.0 z.1; }
+  past (suc k) (suc r) v high top one two less =
+    let z = starts_with r v top two in let y = starts_with k v high one in
+    let e : y.0 ≡ z.0 = grind_qf only (y.1, z.1) in
+    let p = past k r z.0 high top (ap (climb up k) (sym e) ∙ y.2) z.2 less in
+    record { parent = p.parent; left = p.left; is = p.is; way = p.way;
+      trails = trail_up r v z.0 z.1 ∙ ap (λ l. l ++ [ v ]) p.trails ∙ append_assoc (trail up p.left p.parent) (trail up k z.0) [ v ]
+        ∙ ap (λ l. trail up p.left p.parent ++ l) (sym (trail_up k v z.0 z.1)); }
+
+-- ---- Chains
+
+mod _ {T : Type 0} (up : List (Option ℕ)) (head place : List ℕ) (plan : Plan up head place) (laid : List T) (full : length laid ≡ length up) where
+  abbrev values : List T
+  values = pick laid place
+
+  pub places_under : Under (length laid) place
+  places_under = under_from (length laid) place (λ i k at. let w = plan.within i k at in omega only (w, full))
+
+  pub values_size : length values ≡ length up
+  values_size = pick_size laid place places_under ∙ plan.places
+
+  pub value_at : (v p : ℕ) (x : T) → get_elem? place v ≡ Some p → get_elem? laid p ≡ Some x → get_elem? values v ≡ Some x
+  value_at v p x at there = pick_at laid place v p x places_under at there
+
+  -- The way up to the top of the chain.
+  pub to_top : (fuel v top p : ℕ) → v < fuel → get_elem? head v ≡ Some top → get_elem? place v ≡ Some p → (k : ℕ) × (climb up k v ≡ Some top)
+  to_top zero v top p less a b = absurd (omega only (less))
+  to_top (suc fuel) v top p less a b = elim (plan.linked v top p a b) [
+      inl same ↦ (0, (let x = has_some up v (let n = at_bound place v b in let m = plan.places in omega only (n, m)) in here up plan.lower v x.0 x.1 ∙ ap Some (sym same)))
+    | inr z ↦ (let l = plan.lower v z.0 z.2 in let k = to_top fuel z.0 top z.1 (omega only (l, less)) z.3 z.4 in
+        (suc k.0, from_parent up plan.lower k.0 v z.0 z.2 ∙ k.1)) ]
+
+  -- Within a chain, the values on a way are side by side.
+  pub record Along (s v p w : ℕ) : Type 0 where
+    pub few : s ≤ p
+    pub at : get_elem? place w ≡ Some (p - s)
+    pub is : pick values (trail up s v) ≡ part laid (p - s) (p + 1)
+
+  pick_last : (v p : ℕ) (l : List ℕ) → get_elem? place v ≡ Some p → Under (length up) l → (from : ℕ) → from ≤ p
+      → pick values l ≡ part laid from p → pick values (l ++ [ v ]) ≡ part laid from (p + 1)
+  pick_last v p l at small from le is =
+    let x = has_some laid p (let w = plan.within v p at in omega only (w, full)) in
+    pick_both values l [ v ] (subst (λ n. Under n l) (sym values_size) small)
+      ∙ ap (λ m. m ++ pick values [ v ]) is ∙ ap (λ m. part laid from p ++ m) (pick_one values v x.0 [] (value_at v p x.0 at x.1))
+      ∙ sym (part_more laid from p x.0 le x.1)
+
+  pub along : (s v top p w : ℕ) → get_elem? head v ≡ Some top → get_elem? place v ≡ Some p → climb up s v ≡ Some w → top ≤ w → Along s v p w
+  along zero v top p w a b way le = record {
+      few = omega; at = ap (get_elem? place) (sym (stays up plan.lower v w way)) ∙ b ∙ ap Some (let e : p ≡ p - 0 = omega in e);
+      is = pick_last v p [] b tt p omega (sym (part_none laid p)) ∙ ap (λ n. part laid n (p + 1)) (let e : p ≡ p - 0 = omega in e); }
+  along (suc s) v top p w a b way le =
+    let z = starts_with up plan.lower s v w way in let l = plan.lower v z.0 z.1 in let m = strict up plan.lower s z.0 w z.2 in
+    elim (plan.linked v top p a b) [
+        inl same ↦ absurd (omega only (same, l, m, le))
+      | inr y ↦ (let e : y.0 ≡ z.0 = grind_qf only (y.2, z.1) in let q = y.1 in let up_one = y.5 in
+          let r = along s z.0 top q w (ap (get_elem? head) (sym e) ∙ y.3) (ap (get_elem? place) (sym e) ∙ y.4) z.2 le in
+          let f = r.few in let same_from : q - s ≡ p - suc s = omega only (up_one) in
+          let small = trail_under up plan.lower s z.0 (let n = at_bound place v b in let m = plan.places in omega only (n, m, l)) in
+          record { few = omega only (f, up_one); at = r.at ∙ ap Some same_from;
+            is = ap (pick values) (trail_up up plan.lower s v z.0 z.1)
+              ∙ pick_last v p (trail up s z.0) b small (p - suc s) omega (r.is ∙ ap (λ n. part laid n (q + 1)) same_from ∙ ap (part laid (p - suc s)) (sym up_one)); }) ]
+
+  -- ---- What a walk does
+
+  mod _ {join : T → T → T} (law : (a b c : T) → join (join a b) c ≡ join a (join b c)) (skip : ℕ) (few : skip ≤ 1) where
+    abbrev pub Along_way : ℕ → ℕ → Option T
+    Along_way s v = joined join (drop skip (pick values (trail up s v)))
+
+    pub last_part : (r v top p w at : ℕ) → get_elem? head v ≡ Some top → get_elem? place v ≡ Some p → climb up r v ≡ Some w → top ≤ w
+        → get_elem? place w ≡ Some at → (at + skip ≤ p + 1) × (Along_way r v ≡ joined join (part laid (at + skip) (p + 1)))
+    last_part r v top p w at a b way le there =
+      let t = along r v top p w a b way le in let f = t.few in
+      let e : p - r ≡ at = same_some (p - r) at (sym t.at ∙ there) in
+      (omega only (e, f, few), ap (λ l. joined join (drop skip l)) (t.is ∙ ap (λ n. part laid n (p + 1)) e) ∙ ap (joined join) (part_less laid at (p + 1) skip))
+
+    pub record Step (r v high top p at parent : ℕ) : Type 0 where
+      pub left : ℕ
+      pub way : climb up left parent ≡ Some top
+      pub fits : at ≤ p + 1
+      pub is : Along_way r v ≡ both join (Along_way left parent) (joined join (part laid at (p + 1)))
+
+    pub step : (r v high top p at parent : ℕ) → get_elem? head v ≡ Some high → get_elem? place v ≡ Some p → climb up r v ≡ Some top → top < high
+        → get_elem? place high ≡ Some at → climb up 1 high ≡ Some parent → Step r v high top p at parent
+    step r v high top p at parent a b way less there above =
+      let k = to_top (suc v) v high p omega a b in
+      let t = along k.0 v high p high a b k.1 omega in let f = t.few in
+      let e : p - k.0 ≡ at = same_some (p - k.0) at (sym t.at ∙ there) in
+      let z = past up plan.lower k.0 r v high top k.1 way less in
+      let same : z.parent ≡ parent = same_some z.parent parent (sym z.is ∙ above) in
+      let small = let n = at_bound place v b in let m = plan.places in (let g : v < length up = omega only (n, m) in g) in
+      let low : z.parent < length up = let l = strict up plan.lower 1 high z.parent z.is in let m = strict up plan.lower k.0 v high k.1 in omega only (l, m, small) in
+      let under = subst (λ n. Under n (trail up z.left z.parent)) (sym values_size) (trail_under up plan.lower z.left z.parent low) in
+      let long = pick_size values (trail up z.left z.parent) under in let some = trail_some up plan.lower z.left z.parent in
+      record {
+        left = z.left; way = ap (climb up z.left) (sym same) ∙ z.way; fits = omega only (e, f);
+        is = ap (λ l. joined join (drop skip l)) (ap (pick values) z.trails ∙ pick_both values (trail up z.left z.parent) (trail up k.0 v) under)
+          ∙ ap (joined join) (drop-append_of_le skip (pick values (trail up z.left z.parent)) (pick values (trail up k.0 v)) (omega only (long, some, few)))
+          ∙ joined_both law (drop skip (pick values (trail up z.left z.parent))) (pick values (trail up k.0 v))
+          ∙ ap (both join (Along_way z.left z.parent)) (ap (joined join) (t.is ∙ ap (λ n. part laid n (p + 1)) e))
+          ∙ ap (λ q. both join (Along_way z.left q) (joined join (part laid at (p + 1)))) same;
+      }
+
+  -- ---- Values that change
+
+  pub value_set : (v p : ℕ) (x : T) → get_elem? place v ≡ Some p → pick (set laid p x) place ≡ set values v x
+  value_set v p x at =
+    let size = length-set laid p x in
+    let under : Under (length (set laid p x)) place = subst (λ n. Under n place) (sym size) places_under in
+    let one = pick_size (set laid p x) place under in let two = length-set values v x in let three = pick_size laid place places_under in
+    same_lists (pick (set laid p x) place) (set values v x) (omega only (one, two, three)) (λ i y there.
+      let small : i < length place = let b = at_bound (pick (set laid p x) place) i there in omega only (b, one) in
+      let q = has_some place i small in let fits : q.0 < length laid = let w = plan.within i q.0 q.1 in omega only (w, full) in
+      elim (same_or i v) [
+          inl same ↦ (let e : q.0 ≡ p = grind_qf only (q.1, at, same) in
+            let new : get_elem? (set laid p x) q.0 ≡ Some x = ap (get_elem? (set laid p x)) e ∙ at_set_same laid p x (subst (λ n. n < length laid) e fits) in
+            let y_is : x ≡ y = same_some x y (sym (pick_at (set laid p x) place i q.0 x under q.1 new) ∙ there) in
+            ap (get_elem? (set values v x)) same ∙ at_set_same values v x (let s = sym same in omega only (s, small, three)) ∙ ap Some y_is)
+        | inr other ↦ (let z = has_some laid q.0 fits in
+            let apart : q.0 ≢ p = λ e. other (plan.apart i v p (q.1 ∙ ap Some e) at) in
+            let old : get_elem? (set laid p x) q.0 ≡ Some z.0 = at_set_other laid p q.0 x apart ∙ z.1 in
+            let y_is : z.0 ≡ y = same_some z.0 y (sym (pick_at (set laid p x) place i q.0 z.0 under q.1 old) ∙ there) in
+            at_set_other values v i x other ∙ value_at i q.0 z.0 q.1 z.1 ∙ ap Some y_is) ])
+
+-- Values that were laid out by an order come back.
+pub laid_back : {T : Type 0} (values : List T) (place order : List ℕ) → length place ≡ length values → Comes place order
+    → pick (pick values order) place ≡ values
+laid_back values place order size comes =
+  let under : Under (length values) order = under_from (length values) order (λ j v at. let w = comes.within j v at in omega only (w, size)) in
+  let long = pick_size values order under in let whole = comes.size in
+  let small : Under (length (pick values order)) place = under_from (length (pick values order)) place (λ v p at. let b = at_bound order p (comes.back v p at) in omega only (b, long)) in
+  let again = pick_size (pick values order) place small in
+  same_lists (pick (pick values order) place) values (omega only (again, size)) (λ v y there.
+    let less : v < length values = let b = at_bound (pick (pick values order) place) v there in omega only (b, again, size) in
+    let p = has_some place v (omega only (less, size)) in let x = has_some values v less in
+    x.1 ∙ ap Some (same_some x.0 y (sym (pick_at (pick values order) place v p.0 x.0 small p.1 (pick_at values order p.0 v x.0 under (comes.back v p.0 p.1) x.1)) ∙ there)))
+
+-- ---- What a check found
+
+pub record Fine (up : List (Option ℕ)) (head place order : List ℕ) (v : ℕ) : Type 0 where
+  pub top : ℕ
+  pub at : ℕ
+  pub node : ℕ
+  pub in_head : get_elem? head v ≡ Some top
+  pub in_place : get_elem? place v ≡ Some at
+  pub in_order : get_elem? order v ≡ Some node
+  pub back : get_elem? order at ≡ Some v
+  pub at_less : at < length up
+  pub node_less : node < length up
+  pub linked : Linked up head place v top at
+
+mod _ (up : List (Option ℕ)) (head place order : List ℕ) (heads : length head ≡ length up) (places : length place ≡ length up) (orders : length order ≡ length up)
+    (lower : (node parent : ℕ) → get_elem? up node ≡ Some (Some parent) → parent < node) (fine : (v : ℕ) → v < length up → Fine up head place order v) where
+  in_order : (v p : ℕ) → get_elem? place v ≡ Some p → get_elem? order p ≡ Some v
+  in_order v p at = let f = fine v (let b = at_bound place v at in omega only (b, places)) in
+    ap (get_elem? order) (same_some p f.at (sym at ∙ f.in_place)) ∙ f.back
+
+  pub plan_of : Plan up head place
+  plan_of = record {
+    heads = heads; places = places; lower = lower;
+    linked = λ v top at a b. (let f = fine v (let b = at_bound place v b in omega only (b, places)) in
+      subst (λ t. Linked up head place v t at) (same_some f.top top (sym f.in_head ∙ a)) (subst (Linked up head place v f.top) (same_some f.at at (sym f.in_place ∙ b)) f.linked));
+    within = λ v at b. (let f = fine v (let b = at_bound place v b in omega only (b, places)) in subst (λ n. n < length up) (same_some f.at at (sym f.in_place ∙ b)) f.at_less);
+    apart = λ v w at a b. same_some v w (sym (in_order v at a) ∙ in_order w at b);
+  }
+
+  pub comes_of : Comes place order
+  comes_of = record {
+    size = omega only (places, orders);
+    back = in_order;
+    within = λ at v there. (let f = fine at (let b = at_bound order at there in omega only (b, orders)) in
+      let e = same_some f.node v (sym f.in_order ∙ there) in let l = f.node_less in omega only (e, l, places));
+  }
+
+-- ---- Each node by itself
+
+abbrev pub Each : List ℕ → ℕ → Type 0
+Each l n = (length l ≡ n) × ((i x : ℕ) → get_elem? l i ≡ Some x → x ≡ i)
+
+mod _ (up : List (Option ℕ)) (l : List ℕ) (each : Each l (length up)) (lower : (node parent : ℕ) → get_elem? up node ≡ Some (Some parent) → parent < node) where
+  itself : (v : ℕ) → v < length up → get_elem? l v ≡ Some v
+  itself v less = let size = each.0 in let x = has_some l v (omega only (less, size)) in x.1 ∙ ap Some (each.1 v x.0 x.1)
+
+  fine_each : (v : ℕ) → v < length up → Fine up l l l v
+  fine_each v less = let i = itself v less in record {
+    top = v; at = v; node = v; in_head = i; in_place = i; in_order = i; back = i; at_less = less; node_less = less; linked = inl refl; }
+
+  pub plan_each : Plan up l l
+  plan_each = plan_of up l l l each.0 each.0 each.0 lower fine_each
+
+  pub comes_each : Comes l l
+  comes_each = comes_of up l l l each.0 each.0 each.0 lower fine_each
+
+pub order_under : {T : Type 0} (values : List T) (place order : List ℕ) → length place ≡ length values → Comes place order → Under (length values) order
+order_under values place order size comes = under_from (length values) order (λ j v at. let w = comes.within j v at in omega only (w, size))
+
+pub taken_under : {T : Type 0} (values : List T) (place order : List ℕ) → length place ≡ length values → Comes place order → (j : ℕ) → Under (length values) (take j order)
+taken_under values place order size comes j = under_from (length values) (take j order) (λ k v at.
+  let b = at_bound (take j order) k at in let l = length-take j order in
+  let w = comes.within k v (sym (at_take order j k (omega only (b, l))) ∙ at) in omega only (w, size))
+
+-- ---- What the functions answer
+
+mod _ {T : Type 0} (up : List (Option ℕ)) (head place : List ℕ) (plan : Plan up head place) (laid : List T) (full : length laid ≡ length up) where
+  abbrev pub Seen : Tree T
+  Seen = record { tree = up; values = pick laid place; }
+
+  pub reads_through : (v p : ℕ) → get_elem? place v ≡ Some p → (o : Option (RefValue T)) → Reads laid p o → Reads (pick laid place) v o
+  reads_through v p at None reads = absurd (let x = has_some laid p (let w = plan.within v p at in omega only (w, full)) in grind_qf only (reads, x.1))
+  reads_through v p at (Some it) reads = value_at up head place plan laid full v p it.now at reads
+
+  trail_long : (s v : ℕ) → v < length up → 0 < length (pick (pick laid place) (trail up s v))
+  trail_long s v small =
+    let e = pick_size (pick laid place) (trail up s v) (subst (λ n. Under n (trail up s v)) (sym (values_size up head place plan laid full)) (trail_under up plan.lower s v small)) in
+    let m = trail_some up plan.lower s v in omega only (e, m)
+
+  mod _ {join : T → T → T} (law : (a b c : T) → join (join a b) c ≡ join a (join b c)) where
+    pub down_is : (top v : ℕ) → Above up top v → (r : Option T)
+        → ((s : ℕ) → climb up s v ≡ Some top → r ≡ joined join (drop 0 (pick (pick laid place) (trail up s v)))) → Down join Seen top v r
+    down_is top v above None is = absurd (
+      let x = joined_some join (pick (pick laid place) (trail up above.0 v)) (trail_long above.0 v (starts up above.0 v top above.1)) in none_some (is above.0 above.1 ∙ x.1))
+    down_is top v above (Some r) is = (above.0, above.1, is above.0 above.1)
+
+    pub way_is : (first second low : ℕ) → Lowest up first second (Some low) → (r left right : Option T)
+        → ((s : ℕ) → climb up s first ≡ Some low → left ≡ joined join (drop 0 (pick (pick laid place) (trail up s first))))
+        → ((s : ℕ) → climb up s second ≡ Some low → right ≡ joined join (drop 1 (pick (pick laid place) (trail up s second))))
+        → r ≡ both join left right → Way join Seen first second r
+    way_is first second low lowest r left right one two is = of r all
+      where
+        a : List ℕ
+        a = trail up lowest.0.0 first
+        b : List ℕ
+        b = trail up lowest.1.0 second
+        fits : (s v : ℕ) → climb up s v ≡ Some low → Under (length (pick laid place)) (trail up s v)
+        fits s v way = subst (λ n. Under n (trail up s v)) (sym (values_size up head place plan laid full)) (trail_under up plan.lower s v (starts up s v low way))
+        split : pick (pick laid place) (a ++ drop 1 b) ≡ pick (pick laid place) a ++ drop 1 (pick (pick laid place) b)
+        split = pick_both (pick laid place) a (drop 1 b) (fits lowest.0.0 first lowest.0.1)
+          ∙ ap (λ l. pick (pick laid place) a ++ l) (pick_drop (pick laid place) b 1 (fits lowest.1.0 second lowest.1.1))
+        all : r ≡ joined join (pick (pick laid place) (a ++ drop 1 b))
+        all = is ∙ ap (λ l. both join l right) (one lowest.0.0 lowest.0.1) ∙ ap (both join (joined join (pick (pick laid place) a))) (two lowest.1.0 lowest.1.1)
+          ∙ sym (joined_both law (pick (pick laid place) a) (drop 1 (pick (pick laid place) b))) ∙ ap (joined join) (sym split)
+        long : 0 < length (pick (pick laid place) (a ++ drop 1 b))
+        long = let e = ap length split in let m = length-append (pick (pick laid place) a) (drop 1 (pick (pick laid place) b)) in
+          let n = trail_long lowest.0.0 first (starts up lowest.0.0 first low lowest.0.1) in omega only (e, m, n)
+        of : (r : Option T) → r ≡ joined join (pick (pick laid place) (a ++ drop 1 b)) → Way join Seen first second r
+        of None e = absurd (none_some (e ∙ (joined_some join (pick (pick laid place) (a ++ drop 1 b)) long).1))
+        of (Some r) e = (low, lowest.0.0, lowest.1.0, lowest, lowest.0.1, lowest.1.1, e)

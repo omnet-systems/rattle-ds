@@ -8,7 +8,8 @@ from Rattle.rattle_ds.crate.proofs.PersistentVectorLaws use same_list
 from Rattle.rattle_ds.crate.proofs.SequenceLaws use at_after, at_middle
 from Rattle.rattle_ds.specs.FlatMap use Located, Reached
 from Rattle.rattle_ds.specs.PersistentMap use AllAscend, placed
-from Rattle.rattle_ds.specs.PersistentVector use Adds, Fetches, Seeks, value_of
+from Rattle.rattle_ds.specs.LruCache use value_of
+from Rattle.rattle_ds.specs.PersistentVector use Adds, Fetches, Seeks, entry_of
 from Rattle.std.specs.Collections.BTree use Ascends, Each, has, is_some, lookup
 from RattleGenerated.Prelude use false, Err, List, None, Ok, Option, Result, Some, [], drop, inl, inr, length, refl, take, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from native.List use get_elem?, get_elem?-eq-none, length-append, set
@@ -193,27 +194,34 @@ mod _ {K V : Type 0} where
   -- ---- What a key has, from the side of a tree that may have it
 
   mod _ (query : K → Ordering) where
-    pub lookup_left : (a : List (K × V)) (x : K × V) (b : List (K × V)) → query x.0 ≡ Less → lookup query (a ++ (x ∷ b)) ≡ lookup query a
-    lookup_left [] x b less = grind_qf only (less)
-    lookup_left (e ∷ a) x b less = let more = lookup_left a x b less in elim (by_order (query e.0)) [
+    pub entry_left : (a : List (K × V)) (x : K × V) (b : List (K × V)) → query x.0 ≡ Less → entry_of query (a ++ (x ∷ b)) ≡ entry_of query a
+    entry_left [] x b less = grind_qf only (less)
+    entry_left (e ∷ a) x b less = let more = entry_left a x b less in elim (by_order (query e.0)) [
         inl q ↦ grind_qf only (q)
       | inr (inl q) ↦ grind_qf only (q)
       | inr (inr q) ↦ grind_qf only (q, more) ]
 
-    pub lookup_right : (a b : List (K × V)) → ((i : ℕ) (it : K × V) → get_elem? a i ≡ Some it → query it.0 ≡ Greater) → lookup query (a ++ b) ≡ lookup query b
-    lookup_right [] b more = refl
-    lookup_right (e ∷ a) b more = let q = more 0 e refl in let next = lookup_right a b (λ i. more (suc i)) in grind_qf only (q, next)
+    pub entry_right : (a b : List (K × V)) → ((i : ℕ) (it : K × V) → get_elem? a i ≡ Some it → query it.0 ≡ Greater) → entry_of query (a ++ b) ≡ entry_of query b
+    entry_right [] b more = refl
+    entry_right (e ∷ a) b more = let q = more 0 e refl in let next = entry_right a b (λ i. more (suc i)) in grind_qf only (q, next)
 
   mod _ {cmp : K → K → Ordering} (order : IsTotalOrder cmp) (key : K) (a : List (K × V)) (x : K × V) (b : List (K × V)) (up : Ascends cmp (a ++ (x ∷ b))) (not_less : cmp key x.0 ≢ Less) where
     front : (i : ℕ) (it : K × V) → get_elem? a i ≡ Some it → cmp key it.0 ≡ Greater
     front i it at = let small = at_bound a i at in
       all_more order key (a ++ (x ∷ b)) up (length a) x (at_middle a b x (length a) refl) not_less i it small (at_front a (x ∷ b) i small ∙ at)
 
-    pub lookup_here : cmp key x.0 ≡ Equal → lookup (cmp key) (a ++ (x ∷ b)) ≡ Some x.1
-    lookup_here same = lookup_right (cmp key) a (x ∷ b) front ∙ (let e : lookup (cmp key) (x ∷ b) ≡ Some x.1 = grind_qf only (same) in e)
+    pub entry_here : cmp key x.0 ≡ Equal → entry_of (cmp key) (a ++ (x ∷ b)) ≡ Some x
+    entry_here same = entry_right (cmp key) a (x ∷ b) front ∙ (let e : entry_of (cmp key) (x ∷ b) ≡ Some x = grind_qf only (same) in e)
 
-    pub lookup_after : cmp key x.0 ≡ Greater → lookup (cmp key) (a ++ (x ∷ b)) ≡ lookup (cmp key) b
-    lookup_after more = lookup_right (cmp key) a (x ∷ b) front ∙ (let e : lookup (cmp key) (x ∷ b) ≡ lookup (cmp key) b = grind_qf only (more) in e)
+    pub entry_after : cmp key x.0 ≡ Greater → entry_of (cmp key) (a ++ (x ∷ b)) ≡ entry_of (cmp key) b
+    entry_after more = entry_right (cmp key) a (x ∷ b) front ∙ (let e : entry_of (cmp key) (x ∷ b) ≡ entry_of (cmp key) b = grind_qf only (more) in e)
+
+  has_value : (query : K → Ordering) (list : List (K × V)) → lookup query list ≡ value_of (entry_of query list)
+  has_value query [] = refl
+  has_value query (e ∷ list) = let more = has_value query list in elim (by_order (query e.0)) [
+      inl less ↦ grind_qf only (less)
+    | inr (inl same) ↦ grind_qf only (same)
+    | inr (inr after) ↦ grind_qf only (after, more) ]
 
   -- What `key` has in a version, or nothing if there is no such version.
   pub looks_up : {cmp : K → K → Ordering} (query : K → Ordering) (all : List (List (K × V))) (version : ℕ) (entry : Option (K × V))
@@ -223,7 +231,7 @@ mod _ {K V : Type 0} where
     where
       by_case : (o : Option (List (K × V))) → get_elem? all version ≡ o → elim o [ None ↦ None | Some map ↦ lookup query map ] ≡ value_of entry
       by_case None is = sym (ap value_of (f.0 is))
-      by_case (Some map) is = f.1 map is (ups version map is)
+      by_case (Some map) is = has_value query map ∙ ap value_of (f.1 map is (ups version map is))
 
   pub looks_for : {cmp : K → K → Ordering} (query : K → Ordering) (all : List (List (K × V))) (version : ℕ) (entry : Option (K × V))
       → AllAscend cmp all → Fetches cmp query all version entry
@@ -235,4 +243,4 @@ mod _ {K V : Type 0} where
       either (Some _) = refl
       by_case : (o : Option (List (K × V))) → get_elem? all version ≡ o → elim o [ None ↦ false | Some map ↦ has query map ] ≡ is_some entry
       by_case None is = sym (ap is_some (f.0 is))
-      by_case (Some map) is = ap is_some (f.1 map is (ups version map is)) ∙ either entry
+      by_case (Some map) is = ap is_some (has_value query map ∙ ap value_of (f.1 map is (ups version map is))) ∙ either entry

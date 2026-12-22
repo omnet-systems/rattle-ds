@@ -1,6 +1,6 @@
 # Catalog
 
-124 modules with 618 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+125 modules with 626 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 The basic structures are in `std`, proved: `Vec`, `VecDeque`, `LinkedList`, `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet` and `BinaryHeap`.
 
@@ -72,6 +72,7 @@ The basic structures are in `std`, proved: `Vec`, `VecDeque`, `LinkedList`, `Has
 | [`tree_list`](src/tree_list.rt) | A list in which items can be put in and taken out anywhere, all fast: for a text being edited, a playlist, or a queue in which some may jump ahead. | `new`, `len`, `is_empty`, `get`, `get_mut`, `insert`, `push`, `remove`, `slice`, `clear` |
 | [`trie`](src/trie.rt) | A map whose keys are strings of bytes, for finding the longest key that a text begins with: for the routes of a server, the words of a tokenizer, or the prefixes of phone numbers. | `new`, `get`, `get_mut`, `contains_key`, `insert`, `remove`, `longest_prefix`, `with_prefix` |
 | [`ancestry`](src/ancestry.rt) | A forest that grows, and answers which nodes are above which: ancestors, and the lowest common one. | `new`, `len`, `is_empty`, `add_root`, `add_child`, `parent`, `depth`, `ancestor`, `is_above`, `lowest_common` |
+| [`tree_paths`](src/tree_paths.rt) | Asks about the way between two nodes of a tree whose nodes have values: the sum along it, the least, or whatever you define with `Combine`. | `new`, `len`, `is_empty`, `tree`, `get`, `set`, `down`, `path` |
 
 ## Graphs
 

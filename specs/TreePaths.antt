@@ -1,0 +1,52 @@
+-- Ways through forests whose nodes have values, and how these are laid out in chains.
+from Prim.Native.Nat use suc, zero
+from Rattle.rattle_ds.specs.Ancestry use Above, Lowest, climb, flat
+from Rattle.rattle_ds.specs.Combine use joined
+from Rattle.rattle_ds.specs.PersistentVector use pick
+from RattleGenerated.Prelude use List, None, Option, Some, [], length, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from native.List use drop, get_elem?
+
+-- A forest, as each node's parent, and each node's value.
+pub record Tree (T : Type 0) : Type 0 where
+  pub tree : List (Option ℕ)
+  pub values : List T
+
+-- The nodes from the one that is `steps` above `node` down to `node`.
+abbrev pub trail : List (Option ℕ) → (steps node : ℕ) → List ℕ
+trail up zero node = [ node ]
+trail up (suc steps) node = elim (flat (get_elem? up node)) [ None ↦ [ node ] | Some parent ↦ trail up steps parent ++ [ node ] ]
+
+mod _ {T : Type 0} (join : T → T → T) (self : Tree T) where
+  -- What the values from `top` down to `node` make together, or that `top` isn't above it.
+  abbrev pub Down : (top node : ℕ) → Option T → Type 0
+  Down top node None = ¬ (Above self.tree top node)
+  Down top node (Some total) = (steps : ℕ) × (climb self.tree steps node ≡ Some top)
+    × (Some total ≡ joined join (pick self.values (trail self.tree steps node)))
+
+  -- What the values between two nodes make together: from the lowest node above both down to the first, and then from
+  -- below that one down to the second. Or that no node is above both.
+  abbrev pub Way : (first second : ℕ) → Option T → Type 0
+  Way first second None = Lowest self.tree first second None
+  Way first second (Some total) = (low one two : ℕ) × Lowest self.tree first second (Some low)
+    × (climb self.tree one first ≡ Some low) × (climb self.tree two second ≡ Some low)
+    × (Some total ≡ joined join (pick self.values (trail self.tree one first ++ drop 1 (trail self.tree two second))))
+
+-- That a node is the top of its chain, or its parent is just before it in the same chain.
+abbrev pub Linked : List (Option ℕ) → (head place : List ℕ) → (node top at : ℕ) → Type 0
+Linked up head place node top at = (top ≡ node)
+  ⊎ ((parent before : ℕ) × (get_elem? up node ≡ Some (Some parent)) × (get_elem? head parent ≡ Some top) × (get_elem? place parent ≡ Some before) × (at ≡ before + 1))
+
+-- That the nodes are in chains, each of which has places side by side, and that no two nodes share a place.
+pub record Plan (up : List (Option ℕ)) (head place : List ℕ) : Type 0 where
+  pub heads : length head ≡ length up
+  pub places : length place ≡ length up
+  pub lower : (node parent : ℕ) → get_elem? up node ≡ Some (Some parent) → parent < node
+  pub linked : (node top at : ℕ) → get_elem? head node ≡ Some top → get_elem? place node ≡ Some at → Linked up head place node top at
+  pub within : (node at : ℕ) → get_elem? place node ≡ Some at → at < length up
+  pub apart : (node other at : ℕ) → get_elem? place node ≡ Some at → get_elem? place other ≡ Some at → node ≡ other
+
+-- That `order` has the node at each place.
+pub record Comes (place order : List ℕ) : Type 0 where
+  pub size : length order ≡ length place
+  pub back : (node at : ℕ) → get_elem? place node ≡ Some at → get_elem? order at ≡ Some node
+  pub within : (at node : ℕ) → get_elem? order at ≡ Some node → node < length place
