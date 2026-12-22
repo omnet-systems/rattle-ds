@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Compares the library's speed with Rust's and C++'s standard libraries, or with plain code where they have nothing.
+
+    scripts/bench [--rounds N] [--unproved] [TASK]...
+
+It proves the library and bench/suite.rs and builds them, builds bench/suite_rust.rs and bench/suite_cpp.cpp,
+and runs each task with all three in turn, for 9 rounds, which takes about a minute. All three get the same data,
+and must give the same answers. Each run answers the question once first, to warm up, and then once for the clock.
+
+It prints a table, and writes every time that it measured to build/bench/results.json. `--unproved` skips the
+proofs, for a quick look: such a build may keep some checks at run time.
+"""
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import platform
+import statistics
+import subprocess
+import sys
+
+root = pathlib.Path(__file__).resolve().parent.parent
+out = root / "build/bench"
+CPU = "x86-64-v3"
+BUILDS = {
+    "rattle-ds": "rattle verdict -O3 --whole-program (Rattle's code is always for x86-64-v3)",
+    "rust": f"rustc -O -C target-cpu={CPU}",
+    "c++": f"g++ -std=c++23 -O3 -march={CPU}",
+}
+ABOUT = {
+    "sort": "500,000 random u64: quick_sort | sort_unstable | std::sort",
+    "sort_short": "5,000 slices of 100 random u64: the same",
+    "stable_sort": "500,000 random u64: merge_sort | sort | std::stable_sort",
+    "radix_sort": "500,000 random numbers below 2^32: radix_sort | plain | plain",
+    "binary_search": "300,000 searches in 100,000 numbers: lower_bound | partition_point | std::lower_bound",
+    "heap": "200,000 pushes, then pops: MinHeap | BinaryHeap | std::priority_queue",
+    "union_find": "400,000 unions and 400,000 questions, 300,000 nodes: UnionFind | plain | plain",
+    "prefix_sums": "200,000 numbers, 200,000 sums: PrefixSum | plain | plain",
+    "fenwick": "200,000 numbers, 200,000 changes and sums: Fenwick | plain | plain",
+    "segment_tree": "200,000 numbers, 200,000 changes and minima: SegmentTree | plain | plain",
+    "bit_set": "500,000 inserts of 4,000,000, count, visit, 500,000 questions: BitSet | plain | plain",
+    "ordered_map": "100,000 inserts, 200,000 gets, 100,000 removes: TreeMap | BTreeMap | std::map",
+    "small_map": "3,300 keys, 400,000 gets: FlatMap | BTreeMap | std::map",
+    "lru_cache": "400,000 gets, 5,000 places: LruCache | HashMap and a list | std::unordered_map and std::list",
+    "bfs": "50,000 nodes, 400,000 arcs: steps_from | plain | plain",
+    "dijkstra": "the same graph: distances | plain with BinaryHeap | plain with std::priority_queue",
+    "spanning_tree": "50,000 nodes, 400,000 edges: spanning_tree | plain | plain",
+    "text_search": "24 letters in 4,000,000 random ones of 2 kinds: kmp | plain | std::search",
+    "text_search_worst": "200 letters in 200,000 equal ones: the same",
+    "edit_distance": "two words of 3,000 letters: edit_distance | plain | plain",
+    "knapsack": "500 items, capacity 20,000: best_value | plain | plain",
+    "sieve": "the primes below 5,000,000: primes_below | plain | plain",
+    "mod_pow": "5,000 powers of 64-bit numbers: mod_pow | plain with u128 | plain with __int128",
+}
+
+
+def say(words):
+    print(f"bench: {words}", file=sys.stderr)
+
+
+def build(proved):
+    """The three programs. Ours is built again only if something in it has changed."""
+    out.mkdir(parents=True, exist_ok=True)
+    ours = out / ("proved" if proved else "unproved")
+    parts = [root / "bench/suite.rs", root / "bench/suite_data.rs"]
+    for folder in ("src", "specs", "proofs") if proved else ("src",):
+        parts += sorted(path for path in (root / folder).rglob("*") if path.is_file())
+    key = hashlib.sha256(b"".join(path.read_bytes() for path in parts)).hexdigest()
+    note = out / f"{ours.name}.key"
+    if not (ours.exists() and note.exists() and note.read_text() == key):
+        say("proving and building ours" if proved else "building ours without proofs")
+        if proved:
+            subprocess.run([root / "scripts/prove", root / "bench/suite.rs", ours], check=True)
+        else:
+            subprocess.run([root / "scripts/run", root / "bench/suite.rs", "none"], check=True)
+            name = hashlib.sha256(f"{root / 'bench/suite.rs'}\n".encode()).hexdigest()[:12]
+            ours.write_bytes((root / f"build/run/{name}-0").read_bytes())
+            ours.chmod(0o755)
+        note.write_text(key)
+    say("building Rust's and C++'s")
+    rust, cpp = out / "rust", out / "cpp"
+    subprocess.run(["rustc", "-O", "-C", f"target-cpu={CPU}", root / "bench/suite_rust.rs", "-o", rust], check=True)
+    subprocess.run(["g++", "-std=c++23", "-O3", f"-march={CPU}", root / "bench/suite_cpp.cpp", "-o", cpp], check=True)
+    return {"rattle-ds": ours, "rust": rust, "c++": cpp}
+
+
+def ask(command):
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+
+def first_line(command):
+    return ask(command).split("\n")[0]
+
+
+def processor():
+    for line in open("/proc/cpuinfo"):
+        if line.startswith("model name"):
+            return line.split(":")[1].strip()
+    return platform.machine()
+
+
+def fastest_core():
+    """One processor of the fastest kind. A laptop may have two kinds, so without this the times would jump."""
+    speeds = {}
+    for cpu in sorted(os.sched_getaffinity(0)):
+        path = pathlib.Path(f"/sys/devices/system/cpu/cpu{cpu}/cpufreq/cpuinfo_max_freq")
+        speeds[cpu] = int(path.read_text()) if path.exists() else 0
+    # Not the first of them, which often serves the devices.
+    return [cpu for cpu in speeds if speeds[cpu] == max(speeds.values())][-1]
+
+
+def spread(times):
+    """How far the middle half of the times reaches, as a part of the median."""
+    low, _, high = statistics.quantiles(times, n=4) if len(times) > 1 else (times[0],) * 3
+    return (high - low) / statistics.median(times)
+
+
+def main():
+    words = sys.argv[1:]
+    rounds, proved, wanted = 9, True, []
+    while words:
+        word = words.pop(0)
+        if word == "--rounds":
+            rounds = int(words.pop(0))
+        elif word == "--unproved":
+            proved = False
+        elif word in ABOUT:
+            wanted.append(word)
+        else:
+            sys.exit(f"bench: no task {word}; the tasks are {', '.join(ABOUT)}")
+    programs = build(proved)
+    for name, program in programs.items():
+        if ask([program]).split() != list(ABOUT):
+            sys.exit(f"bench: the tasks of {name} aren't those of scripts/bench")
+    tasks = wanted or list(ABOUT)
+    load = os.getloadavg()[0]
+    if load > 1:
+        say(f"other programs are running (load {load:.1f}), so take the times as rough")
+    core = fastest_core()
+    os.sched_setaffinity(0, {core})
+    # The programs take turns, and each is first equally often.
+    times = {task: {name: [] for name in programs} for task in tasks}
+    answers = {task: {} for task in tasks}
+    names = list(programs)
+    for turn in range(rounds):
+        for task in tasks:
+            for k in range(len(names)):
+                name = names[(turn + k) % len(names)]
+                time, answer = ask([programs[name], task]).split()
+                times[task][name].append(int(time))
+                answers[task].setdefault(answer, set()).add(name)
+    wrong = {task: found for task, found in answers.items() if len(found) != 1}
+    if wrong:
+        sys.exit(f"bench: the answers differ: {wrong}")
+
+    print(f"{'milliseconds':18}{'rattle-ds':>15}{'rust':>15}{'c++':>15}   rattle-ds against the faster of the two")
+    counts = [0, 0, 0]
+    for task in tasks:
+        middle = {name: statistics.median(times[task][name]) for name in names}
+        cells = "".join(f"{middle[name] / 1e6:9.2f} ±{100 * spread(times[task][name]) / 2:3.0f}%" for name in names)
+        other = min(names[1:], key=middle.get)
+        ratio = middle["rattle-ds"] / middle[other]
+        if ratio > 1.1:
+            counts[2] += 1
+            verdict = f"{ratio:.2f} times as long as {other}"
+        elif ratio < 1 / 1.1:
+            counts[0] += 1
+            verdict = f"{1 / ratio:.2f} times as fast as {other}"
+        else:
+            counts[1] += 1
+            verdict = f"about the same as {other}"
+        print(f"{task:18}{cells}   {verdict}")
+    print(f"\nFaster in {counts[0]}, about the same (within 10%) in {counts[1]}, slower in {counts[2]}.")
+    print(f"The median of {rounds} rounds, and ± half the width of the middle half. The answers agree in all three.")
+    print(f"On processor {core} of {processor()}. Built with:")
+    for name, how in BUILDS.items():
+        print(f"  {name}: {how if name != 'rattle-ds' or proved else 'rattle build --unproved -O3 --whole-program, for x86-64-v3'}")
+    result = {
+        "when": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "processor": processor(),
+        "core": core,
+        "kernel": platform.release(),
+        "load_at_start": load,
+        "rounds": rounds,
+        "proved": proved,
+        "builds": BUILDS,
+        "versions": {"rust": first_line(["rustc", "--version"]), "c++": first_line(["g++", "--version"])},
+        "tasks": {
+            task: {
+                "about": ABOUT[task],
+                "answer": next(iter(answers[task])),
+                "nanoseconds": times[task],
+                "median": {name: statistics.median(times[task][name]) for name in names},
+            }
+            for task in tasks
+        },
+    }
+    (out / "results.json").write_text(json.dumps(result, indent=1) + "\n")
+    say(f"every time is in {(out / 'results.json').relative_to(root)}")
+
+
+main()
