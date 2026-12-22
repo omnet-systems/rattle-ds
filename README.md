@@ -81,7 +81,7 @@ In 24 tasks, this library was faster than Rust or within 10% of it in 18, and sl
 | breadth-first search | 1.0 | 1.0 | 0.8 |
 | an LRU cache | 18.6 | 6.5 | 10.7 |
 
-It is one laptop, and part of what it is compared with is code that we wrote. [All the results, with the losses and the method](BENCHMARKS.md).
+It is one laptop. In more than half of the tasks the standard libraries have nothing to compare with, so there it is plain code that we wrote. [All the results, with the losses and the method](BENCHMARKS.md).
 
 ## With an AI assistant
 
