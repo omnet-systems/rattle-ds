@@ -1,0 +1,115 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ConsistentHash ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.rattle_ds.crate.proofs.ConsistentHashLaws use chosen_best, last_one, look_found, look_on, moves_from_old, moves_to_new, one_back, same_choice
+from Rattle.rattle_ds.crate.proofs.LinkedOrderLaws use distinct_without, gone, without_out
+from Rattle.rattle_ds.crate.proofs.LruCacheLaws use distinct_push
+from Rattle.rattle_ds.specs.ConsistentHash use IsBest, beats, chosen, score
+from Rattle.rattle_ds.specs.LinkedOrder use Distinct, holds, without
+from RattleGenerated.Prelude use List, Some, [], ◌∷◌, inl, inr, ◌≤◌, cond, drop, eqb, false, length, ltb, take, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from native.List use drop_of_length-le, get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub consistent_hash-find-returns-then-ids-id-clause-there {𝓁} : needs.consistent_hash-find-returns-then-ids-id-clause-there-goal {𝓁}
+consistent_hash-find-returns-then-ids-id-clause-there known =
+  let ids = known.args.ids.now in let i = known.loop-i.i in let inv = known.loop-i.invariant in
+  let at = known.element-ids.is ∙ ap Some known.if-ids-id.is in
+  let found = look_found known.args.id i ids at inv.1 inv.2 in
+  let inside : ltb i (length ids) ≡ true = (let b = at_bound ids i at in grind only (b)) in found.0 ∙ sym inside
+
+pub consistent_hash-find-returns-then-ids-id-clause-splits {𝓁} : needs.consistent_hash-find-returns-then-ids-id-clause-splits-goal {𝓁}
+consistent_hash-find-returns-then-ids-id-clause-splits known =
+  let ids = known.args.ids.now in let i = known.loop-i.i in let inv = known.loop-i.invariant in
+  let at = known.element-ids.is ∙ ap Some known.if-ids-id.is in (look_found known.args.id i ids at inv.1 inv.2).1
+
+pub consistent_hash-find-loop-i-preserved {𝓁} : needs.consistent_hash-find-loop-i-preserved-goal {𝓁}
+consistent_hash-find-loop-i-preserved known =
+  let ids = known.args.ids.now in let i = known.loop-i.i in let inv = known.loop-i.invariant in let id = known.args.id in
+  let on = look_on id i ids known.element-ids.value known.element-ids.is known.if-ids-id.is inv.1 inv.2 in
+  let b = at_bound ids i known.element-ids.is in let next = sym known.i.is in
+  ((let n = known.i.is in omega),
+   subst (λ n. holds id ids ≡ holds id (drop n ids)) next on.0,
+   subst (λ n. without id ids ≡ take n ids ++ without id (drop n ids)) next on.1)
+
+pub consistent_hash-best-loop-i-init {𝓁} : needs.consistent_hash-best-loop-i-init-goal {𝓁}
+consistent_hash-best-loop-i-init known =
+  let ids = known.args.ids.now in let n = known.i.is in let l = known.len-i.ensures.value in
+  (at_bound ids known.i.result known.element-ids.is,
+   last_one known.args.key known.i.result ids known.element-ids.value known.element-ids.is omega,
+   known.hash_number-top.ensures.value)
+
+pub consistent_hash-best-loop-i-preserved {𝓁} : needs.consistent_hash-best-loop-i-preserved-goal {𝓁}
+consistent_hash-best-loop-i-preserved known =
+  let ids = known.args.ids.now in let i = known.i-2.result in let key = known.args.key in let x = known.element-ids-2.value in
+  let inv = known.loop-i.invariant in let best = known.loop-i.best in let points = known.hash_number-points.ensures.value in let top = inv.2 in
+  let one : known.loop-i.i ≡ i + 1 = (let a = known.i-2.is in let b = known.loop-i-test.is in omega) in
+  let was = subst (λ n. chosen key (drop n ids) ≡ Some best) one inv.1 in
+  let back = one_back key i best ids x known.element-ids-2.is was in
+  let inside = at_bound ids i known.element-ids-2.is in
+  elim known.after-if-points-top.branch [
+    inl way ↦
+      (let wins : beats key x best ≡ true = elim way.after-if-points-top-2.branch [
+          inl more ↦ (let m = more.if-points-top.is in grind only (m, points, top))
+        | inr tie ↦ (let m = tie.if-points-top-else-points-top.is in let g = tie.if-id-best.is in grind only (m, g, points, top))
+        ] in
+       (inside, back ∙ ap (λ b. Some (cond b x best)) wins ∙ ap Some (sym way.best-is),
+        way.top-is ∙ points ∙ ap (score key) (sym way.best-is)))
+  | inr way ↦
+      (let loses : beats key x best ≡ false = (let m = way.if-points-top.is in elim way.not-then-points-top.branch [
+          inl less ↦ (let n = less.if-points-top-else-points-top.is in grind only (m, n, points, top))
+        | inr tie ↦ (let n = tie.if-points-top-else-points-top.is in let g = tie.if-id-best.is in grind only (n, g, points, top))
+        ]) in
+       (inside, back ∙ ap (λ b. Some (cond b x best)) loses ∙ ap Some (sym way.best-is),
+        way.top-is ∙ top ∙ ap (score key) (sym way.best-is)))
+  ]
+
+pub consistent_hash-impl-Servers-add-invariant_of-self {𝓁} : needs.consistent_hash-impl-Servers-add-invariant_of-self-goal {𝓁}
+consistent_hash-impl-Servers-add-invariant_of-self known =
+  let out = ap (holds known.args.id) (sym known.fields_of-self.is) ∙ sym known.contains.ensures.value ∙ known.if-contains.is in
+  record { distinct = subst Distinct (sym known.push.ensures.value) (distinct_push known.args.id known.fields_of-self.ids known.invariant_of-self.distinct out) }
+
+pub consistent_hash-impl-Servers-add-returns-clause-moves {𝓁} : needs.consistent_hash-impl-Servers-add-returns-clause-moves-goal {𝓁}
+consistent_hash-impl-Servers-add-returns-clause-moves known key =
+  let id = known.args.id in let new = known.end-self ∙ known.push.ensures.value ∙ ap (λ l. l ++ [ id ]) (sym known.fields_of-self.is) in
+  subst (λ l. (chosen key l ≡ chosen key known.args.self.old) ⊎ (chosen key l ≡ Some id)) (sym new) (moves_to_new key id known.args.self.old)
+
+pub consistent_hash-impl-Servers-remove-returns-then-at-len-clause-servers {𝓁} : needs.consistent_hash-impl-Servers-remove-returns-then-at-len-clause-servers-goal {𝓁}
+consistent_hash-impl-Servers-remove-returns-then-at-len-clause-servers known =
+  let id = known.args.id in let ids = known.as_slice.result.now in
+  let past : ltb known.find-at.result (length ids) ≡ false =
+    (let a = known.if-at-len.is in let b = known.len.ensures.value in let c = ap length known.as_slice.ensures.value in let d : length ids ≤ known.find-at.result = omega in grind only (d)) in
+  let out = ap (holds id) (known.fields_of-self.is ∙ sym known.as_slice.ensures.value) ∙ known.find-at.ensures.there ∙ past in
+  known.end-self ∙ sym (without_out id known.args.self.old out)
+
+-- What is left once `id` is taken out.
+left_of : {ids slice old new : List ℕ} {id at : ℕ} → old ≡ ids → slice ≡ ids → new ≡ take at ids ++ drop (at + 1) ids → take at slice ++ drop (at + 1) slice ≡ without id slice → new ≡ without id ids
+left_of {id = id} {at = at} _ same new splits = new ∙ ap (λ l. take at l ++ drop (at + 1) l) (sym same) ∙ splits ∙ ap (without id) same
+
+pub consistent_hash-impl-Servers-remove-invariant_of-self {𝓁} : needs.consistent_hash-impl-Servers-remove-invariant_of-self-goal {𝓁}
+consistent_hash-impl-Servers-remove-invariant_of-self known =
+  let left = left_of {at = known.find-at.result} known.fields_of-self.is known.as_slice.ensures.value known.remove.ensures.rest known.find-at.ensures.splits in
+  record { distinct = subst Distinct (sym left) (distinct_without known.args.id known.fields_of-self.ids known.invariant_of-self.distinct) }
+
+pub consistent_hash-impl-Servers-remove-returns-clause-gone {𝓁} : needs.consistent_hash-impl-Servers-remove-returns-clause-gone-goal {𝓁}
+consistent_hash-impl-Servers-remove-returns-clause-gone known =
+  let left = left_of {at = known.find-at.result} known.fields_of-self.is known.as_slice.ensures.value known.remove.ensures.rest known.find-at.ensures.splits in
+  ap (holds known.args.id) (known.end-self ∙ left) ∙ gone known.args.id known.fields_of-self.ids known.invariant_of-self.distinct
+
+pub consistent_hash-impl-Servers-remove-returns-clause-moves {𝓁} : needs.consistent_hash-impl-Servers-remove-returns-clause-moves-goal {𝓁}
+consistent_hash-impl-Servers-remove-returns-clause-moves known key away =
+  let left = left_of {at = known.find-at.result} known.fields_of-self.is known.as_slice.ensures.value known.remove.ensures.rest known.find-at.ensures.splits in
+  let id = known.args.id in let ids = known.fields_of-self.ids in let was = ap (chosen key) known.fields_of-self.is in
+  ap (chosen key) (known.end-self ∙ left) ∙ moves_from_old key id ids (gone id ids known.invariant_of-self.distinct) (λ e. away (was ∙ e)) ∙ sym was
+
+pub consistent_hash-impl-Servers-pick-returns-clause-best {𝓁} : needs.consistent_hash-impl-Servers-pick-returns-clause-best-goal {𝓁}
+consistent_hash-impl-Servers-pick-returns-clause-best known =
+  let now = known.args.self.now in let key = known.args.key in
+  let is = known.best.ensures.value ∙ ap (chosen key) (known.as_slice.ensures.value ∙ sym known.fields_of-self.is) in
+  subst (IsBest key now) (sym is) (chosen_best key now)
+
+pub consistent_hash-impl-Servers-pick-returns-clause-same {𝓁} : needs.consistent_hash-impl-Servers-pick-returns-clause-same-goal {𝓁}
+consistent_hash-impl-Servers-pick-returns-clause-same known others same =
+  let key = known.args.key in
+  same_choice key known.args.self.now others same ∙ sym (known.best.ensures.value ∙ ap (chosen key) (known.as_slice.ensures.value ∙ sym known.fields_of-self.is))

@@ -15,6 +15,7 @@ mod bloom_filter;
 mod bridges;
 mod coin_change;
 mod components;
+mod consistent_hash;
 mod count_min;
 mod counting_sort;
 mod crc32;
@@ -104,6 +105,7 @@ fn main() {
     support::run("bridges", &only, bridges::test);
     support::run("coin_change", &only, coin_change::test);
     support::run("components", &only, components::test);
+    support::run("consistent_hash", &only, consistent_hash::test);
     support::run("count_min", &only, count_min::test);
     support::run("counting_sort", &only, counting_sort::test);
     support::run("crc32", &only, crc32::test);

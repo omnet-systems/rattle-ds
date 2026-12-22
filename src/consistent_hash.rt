@@ -1,0 +1,160 @@
+//! Shares out keys among servers so that few of them move when a server comes or goes: for caches, shards or
+//! sessions that live on many machines.
+//!
+//! Each key goes to the server that has the highest score for it, where a score is a hash of both. (This is
+//! called rendezvous hashing.) `pick` looks at every server, which is one short hash for each, so it suits up to
+//! some hundreds of them. There is no table to build or to keep in step: machines that know the same servers
+//! agree on every key.
+//!
+//! ```
+//! let mut servers = Servers::new();
+//! servers.add(1);                            // true
+//! servers.add(2);                            // true
+//! servers.add(3);                            // true
+//! let home = servers.pick(hash_bytes(b"user:42"));   // Some(one of them)
+//! servers.remove(2);                         // only the keys of 2 move
+//! ```
+//!
+//! It is proved that adding a server moves keys only to it, that removing one moves only its own keys, and that
+//! the answer doesn't depend on the order in which servers came. That each gets about the same number of keys
+//! is what a good hash gives, and is not proved.
+
+use core::marker::Model;
+use std::vec::Vec;
+
+use crate::hashing::hash_number;
+
+ghost { from Rattle.rattle_ds.specs.ConsistentHash use IsBest, chosen, score };
+ghost { from Rattle.rattle_ds.specs.LinkedOrder use Distinct, holds, without };
+
+/// The numbers of the servers, each of them once.
+#[derive(Drop)]
+pub struct Servers {
+    ids: Vec<u64>,
+    ghost distinct: { Distinct ids },
+}
+
+impl Model for Servers {
+    ghost Value = { List ℕ };
+    ghost Servers = { λ ids. ids };
+}
+
+impl Servers {
+    /// No servers.
+    pub fn new() -> Servers
+        ensures { result ≡ [] }
+    {
+        Servers { ids: Vec::new() }
+    }
+
+    /// How many servers there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.ids.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.ids.len() == 0
+    }
+
+    /// Whether there is a server with this number.
+    pub fn contains(&self, id: u64) -> bool
+        ensures { result ≡ holds id self.now }
+    {
+        find(self.ids.as_slice(), id) < self.ids.len()
+    }
+
+    /// Adds a server, under a number of its own, such as a hash of its name. It is false, and nothing changes,
+    /// if that number is there. `moves` says that each key stays where it was, or moves to the new server.
+    pub fn add(&mut self, id: u64) -> bool
+        ensures new { result ≡ not (holds id self.old) }
+        ensures servers { self.new ≡ cond result (self.old ++ [ id ]) self.old }
+        ensures moves {
+            (key : ℕ) → (chosen key self.new ≡ chosen key self.old) ⊎ (chosen key self.new ≡ Some id)
+        }
+    {
+        if self.contains(id) {
+            return false;
+        }
+        self.ids.push(id);
+        true
+    }
+
+    /// Takes a server out. It is false, and nothing changes, if there is none with this number. `moves` says
+    /// that a key stays where it was, unless it was on this server.
+    pub fn remove(&mut self, id: u64) -> bool
+        ensures there { result ≡ holds id self.old }
+        ensures servers { self.new ≡ without id self.old }
+        ensures gone { holds id self.new ≡ false }
+        ensures moves { (key : ℕ) → chosen key self.old ≢ Some id → chosen key self.new ≡ chosen key self.old }
+    {
+        let at = find(self.ids.as_slice(), id);
+        if at >= self.ids.len() {
+            return false;
+        }
+        self.ids.remove(at);
+        true
+    }
+
+    /// The server of the key with this hash. It is `None` only if there are no servers. `same` says that the
+    /// same servers in another order give the same answer.
+    pub fn pick(&self, key: u64) -> Option<u64>
+        ensures { result ≡ chosen key self.now }
+        ensures best { IsBest key self.now result }
+        ensures same {
+            (others : List ℕ) → ((id : ℕ) → holds id others ≡ holds id self.now) → chosen key others ≡ result
+        }
+    {
+        best(self.ids.as_slice(), key)
+    }
+
+    /// The numbers of all the servers, in the order that they came.
+    pub fn as_slice(&self) -> &[u64]
+        ensures servers { result.now ≡ self.now }
+        ensures distinct { Distinct self.now }
+    {
+        self.ids.as_slice()
+    }
+}
+
+/// Where `id` is in `ids`, or their number if it isn't there.
+fn find(ids: &[u64], id: u64) -> usize
+    ensures there { holds id ids.now ≡ ltb result (length ids.now) }
+    ensures splits { take result ids.now ++ drop (result + 1) ids.now ≡ without id ids.now }
+{
+    let mut i = 0;
+    while i < ids.len() {
+        if ids[i] == id {
+            return i;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// The server that has the highest score, from the last one back.
+fn best(ids: &[u64], key: u64) -> Option<u64>
+    ensures { result ≡ chosen key ids.now }
+{
+    let mut i = ids.len();
+    if i == 0 {
+        return None;
+    }
+    i -= 1;
+    let mut best = ids[i];
+    let mut top = hash_number(key ^ best);
+    while i > 0 {
+        i -= 1;
+        let id = ids[i];
+        let points = hash_number(key ^ id);
+        if points > top || (points == top && id > best) {
+            best = id;
+            top = points;
+        }
+    }
+    Some(best)
+}

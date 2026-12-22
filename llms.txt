@@ -3299,6 +3299,76 @@ TimerQueue: pub fn clear(&mut self) where T: Drop,
 Takes every timer out. Timers that are made later are still different from these.
     ensures { self.new ≡ record { waiting = []; made = self.old.made } }
 
+## rattle_ds::consistent_hash
+
+Shares out keys among servers so that few of them move when a server comes or goes: for caches, shards or
+sessions that live on many machines.
+
+Each key goes to the server that has the highest score for it, where a score is a hash of both. (This is
+called rendezvous hashing.) `pick` looks at every server, which is one short hash for each, so it suits up to
+some hundreds of them. There is no table to build or to keep in step: machines that know the same servers
+agree on every key.
+
+```
+let mut servers = Servers::new();
+servers.add(1);                            // true
+servers.add(2);                            // true
+servers.add(3);                            // true
+let home = servers.pick(hash_bytes(b"user:42"));   // Some(one of them)
+servers.remove(2);                         // only the keys of 2 move
+```
+
+It is proved that adding a server moves keys only to it, that removing one moves only its own keys, and that
+the answer doesn't depend on the order in which servers came. That each gets about the same number of keys
+is what a good hash gives, and is not proved.
+
+pub struct Servers
+The numbers of the servers, each of them once.
+
+Servers: pub fn new() -> Servers
+No servers.
+    ensures { result ≡ [] }
+
+Servers: pub fn len(&self) -> usize
+How many servers there are.
+    ensures { result ≡ length self.now }
+
+Servers: pub fn is_empty(&self) -> bool
+Whether there are none.
+    ensures { result ≡ eqb (length self.now) 0 }
+
+Servers: pub fn contains(&self, id: u64) -> bool
+Whether there is a server with this number.
+    ensures { result ≡ holds id self.now }
+
+Servers: pub fn add(&mut self, id: u64) -> bool
+Adds a server, under a number of its own, such as a hash of its name. It is false, and nothing changes, if that number is there. `moves` says that each key stays where it was, or moves to the new server.
+    ensures new { result ≡ not (holds id self.old) }
+    ensures servers { self.new ≡ cond result (self.old ++ [ id ]) self.old }
+    ensures moves {
+        (key : ℕ) → (chosen key self.new ≡ chosen key self.old) ⊎ (chosen key self.new ≡ Some id)
+    }
+
+Servers: pub fn remove(&mut self, id: u64) -> bool
+Takes a server out. It is false, and nothing changes, if there is none with this number. `moves` says that a key stays where it was, unless it was on this server.
+    ensures there { result ≡ holds id self.old }
+    ensures servers { self.new ≡ without id self.old }
+    ensures gone { holds id self.new ≡ false }
+    ensures moves { (key : ℕ) → chosen key self.old ≢ Some id → chosen key self.new ≡ chosen key self.old }
+
+Servers: pub fn pick(&self, key: u64) -> Option<u64>
+The server of the key with this hash. It is `None` only if there are no servers. `same` says that the same servers in another order give the same answer.
+    ensures { result ≡ chosen key self.now }
+    ensures best { IsBest key self.now result }
+    ensures same {
+        (others : List ℕ) → ((id : ℕ) → holds id others ≡ holds id self.now) → chosen key others ≡ result
+    }
+
+Servers: pub fn as_slice(&self) -> &[u64]
+The numbers of all the servers, in the order that they came.
+    ensures servers { result.now ≡ self.now }
+    ensures distinct { Distinct self.now }
+
 # Encode and compress
 
 ## rattle_ds::hex

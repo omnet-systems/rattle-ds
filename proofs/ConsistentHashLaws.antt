@@ -1,0 +1,153 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.rattle_ds.crate.proofs.CountingSortLaws use take_more
+from Rattle.rattle_ds.crate.proofs.HashingLaws use drop_next
+from Rattle.rattle_ds.crate.proofs.LruCacheLaws use holds_push
+from Rattle.rattle_ds.crate.proofs.LinkedOrderLaws use by_bool, holds_without, is_it, not_it
+from Rattle.rattle_ds.specs.ConsistentHash use IsBest, beats, better, chosen, score
+from Rattle.rattle_ds.specs.LinkedOrder use holds, without
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, refl, take, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use drop_of_length-le, get_elem?, lengths
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- One server beats another in an order
+
+one_beats : (key a b : ℕ) → a ≢ b → beats key a b ≡ false → beats key b a ≡ true
+one_beats key a b ne no_ = one_way (score key a) (score key b) no_
+  where
+    one_way : (x y : ℕ) → (ltb y x || (eqb x y && ltb b a)) ≡ false → (ltb x y || (eqb y x && ltb a b)) ≡ true
+    one_way x y no_ = grind only (no_, ne)
+
+pub not_both : (key a b : ℕ) → beats key a b ≡ true → beats key b a ≡ true → ⊥
+not_both key a b one other = way (score key a) (score key b) one other
+  where
+    way : (x y : ℕ) → (ltb y x || (eqb x y && ltb b a)) ≡ true → (ltb x y || (eqb y x && ltb a b)) ≡ true → ⊥
+    way x y p q = absurd (grind only (p, q))
+
+beats_on : (key a b c : ℕ) → beats key a b ≡ true → beats key b c ≡ true → beats key a c ≡ true
+beats_on key a b c one other = way (score key a) (score key b) (score key c) one other
+  where
+    way : (x y z : ℕ) → (ltb y x || (eqb x y && ltb b a)) ≡ true → (ltb z y || (eqb y z && ltb c b)) ≡ true → (ltb z x || (eqb x z && ltb c a)) ≡ true
+    way x y z p q = grind only (p, q)
+
+-- ---- The chosen one is the best, and there is only one
+
+none_there : (x : ℕ) → holds x [] ≡ true → ⊥
+none_there x is = absurd (grind_qf only (is))
+
+in_front : (x y : ℕ) (rest : List ℕ) → holds x (y ∷ rest) ≡ true → (x ≡ y) ⊎ (holds x rest ≡ true)
+in_front x y rest is = elim (by_bool (eqb x y)) [
+    inl same ↦ inl (is_it x y same)
+  | inr not_ ↦ inr (grind_qf only (is, not_))
+  ]
+
+itself : (x y : ℕ) (rest : List ℕ) → x ≡ y → holds x (y ∷ rest) ≡ true
+itself x y rest is = let e : eqb x y ≡ true = grind only (is) in grind_qf only (e)
+
+later_too : (x y : ℕ) (rest : List ℕ) → holds x rest ≡ true → holds x (y ∷ rest) ≡ true
+later_too x y rest is = grind_qf only (is)
+
+same_or : (x y : ℕ) → (x ≡ y) ⊎ (x ≢ y)
+same_or x y = grind
+
+step_best : (key server : ℕ) (rest : List ℕ) (was : Option ℕ) → IsBest key rest was → IsBest key (server ∷ rest) (better key server was)
+step_best key server rest None empty = (itself server server rest refl, λ other there ne. elim (in_front other server rest there) [
+    inl is ↦ absurd (ne is)
+  | inr more ↦ absurd (none_there other (subst (λ l. holds other l ≡ true) empty more))
+  ])
+step_best key server rest (Some old) is = elim (by_bool (beats key server old)) [
+    inl wins ↦ subst (λ b. IsBest key (server ∷ rest) (Some (cond b server old))) (sym wins)
+      (itself server server rest refl, λ other there ne. elim (in_front other server rest there) [
+        inl it ↦ absurd (ne it)
+      | inr more ↦ elim (same_or other old) [
+          inl it ↦ subst (λ o. beats key server o ≡ true) (sym it) wins
+        | inr isnt ↦ beats_on key server old other wins (is.1 other more isnt)
+        ]
+      ])
+  | inr loses ↦ subst (λ b. IsBest key (server ∷ rest) (Some (cond b server old))) (sym loses)
+      (later_too old server rest is.0, λ other there ne. elim (in_front other server rest there) [
+        inl it ↦ subst (λ o. beats key old o ≡ true) (sym it) (one_beats key server old (λ e. ne (it ∙ e)) loses)
+      | inr more ↦ is.1 other more ne
+      ])
+  ]
+
+pub chosen_best : (key : ℕ) (servers : List ℕ) → IsBest key servers (chosen key servers)
+chosen_best key [] = refl
+chosen_best key (server ∷ rest) = step_best key server rest (chosen key rest) (chosen_best key rest)
+
+only_best : (key best : ℕ) (servers : List ℕ) (found : Option ℕ) → IsBest key servers found → IsBest key servers (Some best) → found ≡ Some best
+only_best key best servers None empty is = absurd (none_there best (subst (λ l. holds best l ≡ true) empty is.0))
+only_best key best servers (Some other) found is = elim (same_or other best) [
+    inl same ↦ ap Some same
+  | inr ne ↦ absurd (not_both key other best (found.1 best is.0 (λ e. ne (sym e))) (is.1 other found.0 ne))
+  ]
+
+pub is_chosen : (key best : ℕ) (servers : List ℕ) → IsBest key servers (Some best) → chosen key servers ≡ Some best
+is_chosen key best servers is = only_best key best servers (chosen key servers) (chosen_best key servers) is
+
+nobody : (list : List ℕ) → ((id : ℕ) → holds id list ≡ false) → list ≡ []
+nobody [] none = refl
+nobody (x ∷ rest) none = let a = none x in let b = itself x x rest refl in absurd (grind_qf only (a, b))
+
+pub same_choice : (key : ℕ) (servers others : List ℕ) → ((id : ℕ) → holds id others ≡ holds id servers) → chosen key others ≡ chosen key servers
+same_choice key servers others same = way (chosen key servers) (chosen_best key servers)
+  where
+    way : (found : Option ℕ) → IsBest key servers found → chosen key others ≡ found
+    way None empty = ap (chosen key) (nobody others (λ id. same id ∙ ap (holds id) empty))
+    way (Some best) is = is_chosen key best others (same best ∙ is.0, λ other there ne. is.1 other (sym (same other) ∙ there) ne)
+
+-- ---- Who moves
+
+pub moves_to_new : (key id : ℕ) (servers : List ℕ) → (chosen key (servers ++ [ id ]) ≡ chosen key servers) ⊎ (chosen key (servers ++ [ id ]) ≡ Some id)
+moves_to_new key id servers = way (chosen key (servers ++ [ id ])) (chosen_best key (servers ++ [ id ]))
+  where
+    way : (found : Option ℕ) → IsBest key (servers ++ [ id ]) found → (found ≡ chosen key servers) ⊎ (found ≡ Some id)
+    way None empty = absurd (let e = ap length empty in let n : length (servers ++ [ id ]) ≡ length servers + 1 = grind only (lengths) in omega)
+    way (Some best) is = elim (same_or best id) [
+        inl it ↦ inr (ap Some it)
+      | inr isnt ↦ inl (sym (is_chosen key best servers
+          ((let h = holds_push best id servers ∙ ap (λ b. holds best servers || b) (not_it best id isnt) in let i = is.0 in grind_qf only (h, i)),
+           λ other there ne. is.1 other (let h = holds_push other id servers in grind_qf only (h, there)) ne)))
+      ]
+
+pub moves_from_old : (key id : ℕ) (servers : List ℕ) → holds id (without id servers) ≡ false → chosen key servers ≢ Some id → chosen key (without id servers) ≡ chosen key servers
+moves_from_old key id servers gone away = way (chosen key servers) (chosen_best key servers) away
+  where
+    way : (found : Option ℕ) → IsBest key servers found → found ≢ Some id → chosen key (without id servers) ≡ found
+    way None empty away = ap (λ l. chosen key (without id l)) empty
+    way (Some best) is away = is_chosen key best (without id servers)
+      (holds_without id best servers (λ e. away (ap Some e)) ∙ is.0,
+       λ other there ne. elim (same_or other id) [
+         inl it ↦ absurd (let h = subst (λ o. holds o (without id servers) ≡ true) it there in grind_qf only (h, gone))
+       | inr isnt ↦ is.1 other (sym (holds_without id other servers isnt) ∙ there) ne
+       ])
+
+-- ---- Looking for one
+
+pub look_on : (id i : ℕ) (servers : List ℕ) (x : ℕ) → get_elem? servers i ≡ Some x → x ≢ id
+    → holds id servers ≡ holds id (drop i servers) → without id servers ≡ take i servers ++ without id (drop i servers)
+    → (holds id servers ≡ holds id (drop (i + 1) servers)) × (without id servers ≡ take (i + 1) servers ++ without id (drop (i + 1) servers))
+look_on id i servers x at ne has left =
+    let split = drop_next servers i x at in let rest = drop (i + 1) servers in
+    let isnt : eqb id x ≡ false = not_it id x (λ e. ne (sym e)) in
+    (has ∙ ap (holds id) split ∙ ap (λ b. b || holds id rest) isnt,
+     left ∙ ap (λ l. take i servers ++ without id l) split ∙ ap (λ b. take i servers ++ cond b rest (x ∷ without id rest)) isnt
+       ∙ sym (joined (take i servers) x (without id rest)) ∙ ap (λ l. l ++ without id rest) (sym (take_more servers i x at)))
+  where
+    joined : (one : List ℕ) (x : ℕ) (other : List ℕ) → (one ++ [ x ]) ++ other ≡ one ++ (x ∷ other)
+    joined [] x other = refl
+    joined (y ∷ one) x other = ap (λ l. y ∷ l) (joined one x other)
+
+pub look_found : (id i : ℕ) (servers : List ℕ) → get_elem? servers i ≡ Some id
+    → holds id servers ≡ holds id (drop i servers) → without id servers ≡ take i servers ++ without id (drop i servers)
+    → (holds id servers ≡ true) × (take i servers ++ drop (i + 1) servers ≡ without id servers)
+look_found id i servers at has left =
+    let split = drop_next servers i id at in let rest = drop (i + 1) servers in let same : eqb id id ≡ true = grind in
+    (has ∙ ap (holds id) split ∙ ap (λ b. b || holds id rest) same,
+     sym (left ∙ ap (λ l. take i servers ++ without id l) split ∙ ap (λ b. take i servers ++ cond b rest (id ∷ without id rest)) same))
+
+pub one_back : (key i best : ℕ) (servers : List ℕ) (x : ℕ) → get_elem? servers i ≡ Some x → chosen key (drop (i + 1) servers) ≡ Some best
+    → chosen key (drop i servers) ≡ Some (cond (beats key x best) x best)
+one_back key i best servers x at was = ap (chosen key) (drop_next servers i x at) ∙ ap (better key x) was
+
+pub last_one : (key i : ℕ) (servers : List ℕ) (x : ℕ) → get_elem? servers i ≡ Some x → length servers ≤ i + 1 → chosen key (drop i servers) ≡ Some x
+last_one key i servers x at le = ap (chosen key) (drop_next servers i x at) ∙ ap (λ l. chosen key (x ∷ l)) (drop_of_length-le servers le)
