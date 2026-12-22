@@ -704,6 +704,81 @@ Takes out the entry that was not used for longest.
     ensures entries { self.new.entries ≡ take (length self.old.entries - 1) self.old.entries }
     ensures capacity { self.new.capacity ≡ self.old.capacity }
 
+## rattle_ds::linked_order
+
+An order of numbers below a size, where one can be taken out of the middle or moved to the front in
+constant time: what an `lru_cache` keeps its slots in, or the turns of the tasks of a scheduler.
+
+It is a doubly linked list with no allocation for each item: the numbers are the places of things that
+you keep in a list of your own. Every function takes constant time, but `new`.
+
+```
+let mut turns = LinkedOrder::new(4).unwrap();      // for the numbers 0 to 3
+turns.push_front(2);                               // 2
+turns.push_front(0);                               // 0 2
+turns.push_front(3);                               // 3 0 2
+turns.move_to_front(0);                            // true: 0 3 2
+turns.remove(3);                                   // true: 0 2
+turns.back();                                      // Some(2)
+turns.after(0);                                    // Some(2)
+```
+
+pub struct LinkedOrder
+The number after and the number before each one. One that isn't in the order is after itself.
+
+LinkedOrder: pub fn new(size: usize) -> Option<LinkedOrder>
+An order that has room for the numbers below `size`, and none of them yet. It is `None` only if `size` is `usize::MAX`.
+    ensures made { (it : Order) → result ≡ Some it → (it.items ≡ []) × (it.size ≡ size) }
+    ensures refused { result ≡ None → size + 1 ≡ 2 ^ usize_bits }
+
+LinkedOrder: pub fn len(&self) -> usize
+How many numbers are in the order.
+    ensures { result ≡ length self.now.items }
+
+LinkedOrder: pub fn is_empty(&self) -> bool
+Whether there are none.
+    ensures { result ≡ eqb (length self.now.items) 0 }
+
+LinkedOrder: pub fn size(&self) -> usize
+Only numbers below this can be put in.
+    ensures { result ≡ self.now.size }
+
+LinkedOrder: pub fn contains(&self, i: usize) -> bool
+Whether `i` is in the order.
+    ensures { result ≡ holds i self.now.items }
+
+LinkedOrder: pub fn front(&self) -> Option<usize>
+The first number.
+    ensures { result ≡ item_at self.now.items 0 }
+
+LinkedOrder: pub fn back(&self) -> Option<usize>
+The last number.
+    ensures { result ≡ item_at self.now.items (length self.now.items - 1) }
+
+LinkedOrder: pub fn after(&self, i: usize) -> Option<usize>
+The number right after `i`. It is `None` if `i` is the last, or isn't in the order.
+    ensures { result ≡ after_of i self.now.items }
+
+LinkedOrder: pub fn push_front(&mut self, i: usize) -> bool
+Puts `i` before all the others. It is false, and nothing changes, if `i` is in the order already or isn't below the size.
+    ensures fits { result ≡ (ltb i self.old.size && not (holds i self.old.items)) }
+    ensures items { self.new.items ≡ cond result (i ∷ self.old.items) self.old.items }
+    ensures size { self.new.size ≡ self.old.size }
+
+LinkedOrder: pub fn remove(&mut self, i: usize) -> bool
+Takes `i` out. It is true if it was in the order.
+    ensures there { result ≡ holds i self.old.items }
+    ensures items { self.new.items ≡ without i self.old.items }
+    ensures gone { holds i self.new.items ≡ false }
+    ensures below { result ≡ true → i < self.old.size }
+    ensures size { self.new.size ≡ self.old.size }
+
+LinkedOrder: pub fn move_to_front(&mut self, i: usize) -> bool
+Moves `i` before all the others. It is false, and nothing changes, if it isn't in the order.
+    ensures there { result ≡ holds i self.old.items }
+    ensures items { self.new.items ≡ cond result (i ∷ without i self.old.items) self.old.items }
+    ensures size { self.new.size ≡ self.old.size }
+
 ## rattle_ds::gap_buffer
 
 A sequence with a cursor, where changes at the cursor are fast: the text of an editor or of an input
@@ -2292,6 +2367,77 @@ Trie: pub fn longest_prefix(&self, text: &[u8]) -> Option<(usize, &V)>
 The longest key that `text` begins with: how many bytes it has, and its value.
     ensures { Longest self.now text.now result }
 
+## rattle_ds::ancestry
+
+A forest that grows, and answers which nodes are above which: ancestors, and the lowest common one.
+
+Use it for family trees, version histories, class hierarchies, or distances in a tree. A node costs
+three numbers of memory and constant time to add. `ancestor`, `is_above` and `lowest_common` take
+O(log n) steps, since each node also keeps a jump to an ancestor far above it.
+
+Nodes are numbered in the order that they are added, so a parent comes before its children.
+
+```text
+use rattle_ds::ancestry::Ancestry;
+
+let mut family = Ancestry::new();
+let root = family.add_root();                  // 0
+let left = family.add_child(root).unwrap();    // 1
+let right = family.add_child(root).unwrap();   // 2
+let below = family.add_child(right).unwrap();  // 3
+
+family.lowest_common(left, below) // Some(0)
+family.lowest_common(right, below) // Some(2), since a node counts as above itself
+family.ancestor(below, 2) // Some(0)
+```
+
+pub struct Ancestry
+Contracts see it as the list of each node's parent, which is `None` for a root.
+
+Ancestry: pub fn new() -> Ancestry
+A forest without nodes.
+    ensures { result ≡ [] }
+
+Ancestry: pub fn len(&self) -> usize
+How many nodes there are.
+    ensures { result ≡ length self.now }
+
+Ancestry: pub fn is_empty(&self) -> bool
+Whether there are no nodes.
+    ensures { result ≡ eqb (length self.now) 0 }
+
+Ancestry: pub fn add_root(&mut self) -> usize
+Adds a node without a parent, and gives its number.
+    ensures number { result ≡ length self.old }
+    ensures value { self.new ≡ self.old ++ [ None ] }
+
+Ancestry: pub fn add_child(&mut self, parent: usize) -> Option<usize>
+Adds a node below `parent`, and gives its number. If there is no node `parent`, it is `None`, and nothing changes.
+    ensures added { parent < length self.old → (result ≡ Some (length self.old)) × (self.new ≡ self.old ++ [ Some parent ]) }
+    ensures refused { length self.old ≤ parent → (result ≡ None) × (self.new ≡ self.old) }
+
+Ancestry: pub fn parent(&self, node: usize) -> Option<usize>
+The parent of `node`. It is `None` for a root, and if there is no such node.
+    ensures { result ≡ climb self.now 1 node }
+
+Ancestry: pub fn depth(&self, node: usize) -> Option<usize>
+How many nodes are above `node`, not counting itself: proved to be the number of steps from it to a root. It is `None` if there is no such node.
+    ensures some { (steps : ℕ) → result ≡ Some steps → root_after self.now steps node }
+    ensures none { result ≡ None → length self.now ≤ node }
+
+Ancestry: pub fn ancestor(&self, node: usize, steps: usize) -> Option<usize>
+The node that is `steps` above `node`, or `None` if there is none. With no steps it is `node`.
+    ensures { result ≡ climb self.now steps node }
+
+Ancestry: pub fn is_above(&self, top: usize, node: usize) -> bool
+Whether `top` is `node` or one of its ancestors. It is false if either doesn't exist.
+    ensures yes { result ≡ true → Above self.now top node }
+    ensures no { result ≡ false → ¬ (Above self.now top node) }
+
+Ancestry: pub fn lowest_common(&self, first: usize, second: usize) -> Option<usize>
+The lowest node that is above both, where a node counts as above itself. Proved: it is above both, and every other node above both is above it. It is `None` just if no node is above both, as when they are in different trees or one doesn't exist.
+    ensures { Lowest self.now first second result }
+
 # Graphs
 
 ## rattle_ds::graph
@@ -3256,77 +3402,6 @@ Adds to each item.
 pub struct Assign<T>
 Replaces each item.
 
-## rattle_ds::ancestry
-
-A forest that grows, and answers which nodes are above which: ancestors, and the lowest common one.
-
-Use it for family trees, version histories, class hierarchies, or distances in a tree. A node costs
-three numbers of memory and constant time to add. `ancestor`, `is_above` and `lowest_common` take
-O(log n) steps, since each node also keeps a jump to an ancestor far above it.
-
-Nodes are numbered in the order that they are added, so a parent comes before its children.
-
-```text
-use rattle_ds::ancestry::Ancestry;
-
-let mut family = Ancestry::new();
-let root = family.add_root();                  // 0
-let left = family.add_child(root).unwrap();    // 1
-let right = family.add_child(root).unwrap();   // 2
-let below = family.add_child(right).unwrap();  // 3
-
-family.lowest_common(left, below) // Some(0)
-family.lowest_common(right, below) // Some(2), since a node counts as above itself
-family.ancestor(below, 2) // Some(0)
-```
-
-pub struct Ancestry
-Contracts see it as the list of each node's parent, which is `None` for a root.
-
-Ancestry: pub fn new() -> Ancestry
-A forest without nodes.
-    ensures { result ≡ [] }
-
-Ancestry: pub fn len(&self) -> usize
-How many nodes there are.
-    ensures { result ≡ length self.now }
-
-Ancestry: pub fn is_empty(&self) -> bool
-Whether there are no nodes.
-    ensures { result ≡ eqb (length self.now) 0 }
-
-Ancestry: pub fn add_root(&mut self) -> usize
-Adds a node without a parent, and gives its number.
-    ensures number { result ≡ length self.old }
-    ensures value { self.new ≡ self.old ++ [ None ] }
-
-Ancestry: pub fn add_child(&mut self, parent: usize) -> Option<usize>
-Adds a node below `parent`, and gives its number. If there is no node `parent`, it is `None`, and nothing changes.
-    ensures added { parent < length self.old → (result ≡ Some (length self.old)) × (self.new ≡ self.old ++ [ Some parent ]) }
-    ensures refused { length self.old ≤ parent → (result ≡ None) × (self.new ≡ self.old) }
-
-Ancestry: pub fn parent(&self, node: usize) -> Option<usize>
-The parent of `node`. It is `None` for a root, and if there is no such node.
-    ensures { result ≡ climb self.now 1 node }
-
-Ancestry: pub fn depth(&self, node: usize) -> Option<usize>
-How many nodes are above `node`, not counting itself: proved to be the number of steps from it to a root. It is `None` if there is no such node.
-    ensures some { (steps : ℕ) → result ≡ Some steps → root_after self.now steps node }
-    ensures none { result ≡ None → length self.now ≤ node }
-
-Ancestry: pub fn ancestor(&self, node: usize, steps: usize) -> Option<usize>
-The node that is `steps` above `node`, or `None` if there is none. With no steps it is `node`.
-    ensures { result ≡ climb self.now steps node }
-
-Ancestry: pub fn is_above(&self, top: usize, node: usize) -> bool
-Whether `top` is `node` or one of its ancestors. It is false if either doesn't exist.
-    ensures yes { result ≡ true → Above self.now top node }
-    ensures no { result ≡ false → ¬ (Above self.now top node) }
-
-Ancestry: pub fn lowest_common(&self, first: usize, second: usize) -> Option<usize>
-The lowest node that is above both, where a node counts as above itself. Proved: it is above both, and every other node above both is above it. It is `None` just if no node is above both, as when they are in different trees or one doesn't exist.
-    ensures { Lowest self.now first second result }
-
 ## rattle_ds::combine
 
 Ways to combine two values into one, for the structures that answer questions about ranges.
@@ -3373,78 +3448,3 @@ Total: pub fn one(value: u64) -> Total
 The total of a single item.
     ensures sum { result.sum ≡ value }
     ensures count { result.count ≡ 1 }
-
-## rattle_ds::linked_order
-
-An order of numbers below a size, where one can be taken out of the middle or moved to the front in
-constant time: what an `lru_cache` keeps its slots in, or the turns of the tasks of a scheduler.
-
-It is a doubly linked list with no allocation for each item: the numbers are the places of things that
-you keep in a list of your own. Every function takes constant time, but `new`.
-
-```
-let mut turns = LinkedOrder::new(4).unwrap();      // for the numbers 0 to 3
-turns.push_front(2);                               // 2
-turns.push_front(0);                               // 0 2
-turns.push_front(3);                               // 3 0 2
-turns.move_to_front(0);                            // true: 0 3 2
-turns.remove(3);                                   // true: 0 2
-turns.back();                                      // Some(2)
-turns.after(0);                                    // Some(2)
-```
-
-pub struct LinkedOrder
-The number after and the number before each one. One that isn't in the order is after itself.
-
-LinkedOrder: pub fn new(size: usize) -> Option<LinkedOrder>
-An order that has room for the numbers below `size`, and none of them yet. It is `None` only if `size` is `usize::MAX`.
-    ensures made { (it : Order) → result ≡ Some it → (it.items ≡ []) × (it.size ≡ size) }
-    ensures refused { result ≡ None → size + 1 ≡ 2 ^ usize_bits }
-
-LinkedOrder: pub fn len(&self) -> usize
-How many numbers are in the order.
-    ensures { result ≡ length self.now.items }
-
-LinkedOrder: pub fn is_empty(&self) -> bool
-Whether there are none.
-    ensures { result ≡ eqb (length self.now.items) 0 }
-
-LinkedOrder: pub fn size(&self) -> usize
-Only numbers below this can be put in.
-    ensures { result ≡ self.now.size }
-
-LinkedOrder: pub fn contains(&self, i: usize) -> bool
-Whether `i` is in the order.
-    ensures { result ≡ holds i self.now.items }
-
-LinkedOrder: pub fn front(&self) -> Option<usize>
-The first number.
-    ensures { result ≡ item_at self.now.items 0 }
-
-LinkedOrder: pub fn back(&self) -> Option<usize>
-The last number.
-    ensures { result ≡ item_at self.now.items (length self.now.items - 1) }
-
-LinkedOrder: pub fn after(&self, i: usize) -> Option<usize>
-The number right after `i`. It is `None` if `i` is the last, or isn't in the order.
-    ensures { result ≡ after_of i self.now.items }
-
-LinkedOrder: pub fn push_front(&mut self, i: usize) -> bool
-Puts `i` before all the others. It is false, and nothing changes, if `i` is in the order already or isn't below the size.
-    ensures fits { result ≡ (ltb i self.old.size && not (holds i self.old.items)) }
-    ensures items { self.new.items ≡ cond result (i ∷ self.old.items) self.old.items }
-    ensures size { self.new.size ≡ self.old.size }
-
-LinkedOrder: pub fn remove(&mut self, i: usize) -> bool
-Takes `i` out. It is true if it was in the order.
-    ensures there { result ≡ holds i self.old.items }
-    ensures items { self.new.items ≡ without i self.old.items }
-    ensures gone { holds i self.new.items ≡ false }
-    ensures below { result ≡ true → i < self.old.size }
-    ensures size { self.new.size ≡ self.old.size }
-
-LinkedOrder: pub fn move_to_front(&mut self, i: usize) -> bool
-Moves `i` before all the others. It is false, and nothing changes, if it isn't in the order.
-    ensures there { result ≡ holds i self.old.items }
-    ensures items { self.new.items ≡ cond result (i ∷ without i self.old.items) self.old.items }
-    ensures size { self.new.size ≡ self.old.size }

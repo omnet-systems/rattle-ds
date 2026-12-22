@@ -46,7 +46,7 @@ Rattle's standard library already has a proved hash map, B-tree map, double-ende
 | Module | What it is |
 |---|---|
 | `trie` | Words by their prefixes |
-| `avl_map`, `treap` | Balanced search trees with ranks |
+| `tree_map`, `tree_list` | Balanced trees: a sorted map with ranks, and a list that is fast to change anywhere |
 | `persistent_stack`, `persistent_vector` | Old versions stay usable |
 | `kmp`, `z_function`, `rolling_hash`, `aho_corasick` | Finding text |
 | `palindrome`, `suffix_array` | The structure of a text |
@@ -63,6 +63,17 @@ Rattle's standard library already has a proved hash map, B-tree map, double-ende
 | `union_find`, `spanning_tree` | Joining things cheaply |
 | `max_flow`, `matching`, `ancestors` | Flows, pairs, trees |
 
+## Run a service
+
+| Module | What it is |
+|---|---|
+| `rate_limiter` | How many requests each caller may make |
+| `timer_queue` | What is due next, with cancelling |
+| `consistent_hash` | Which server has which key, with few moves when servers change |
+| `moving_window` | The sum, mean and least of the last readings |
+| `top_k` | The greatest of a stream |
+| `cache_ttl` | A cache whose entries expire |
+
 ## Encode and compress
 
 | Module | What it is |
@@ -72,6 +83,14 @@ Rattle's standard library already has a proved hash map, B-tree map, double-ende
 | `crc32` | A checksum |
 | `run_length`, `huffman`, `lz77` | Making data shorter, and getting it back |
 | `json` | Reading and writing JSON |
+
+## Geometry
+
+| Module | What it is |
+|---|---|
+| `orientation` | Which way three points turn, and whether segments cross |
+| `convex_hull`, `closest_pair` | The outline of many points, and the nearest two |
+| `polygon`, `rectangles` | Areas, and what is inside |
 
 ## Numbers and choices
 
