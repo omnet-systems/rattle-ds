@@ -68,6 +68,21 @@ These examples solve a whole problem in steps, each step with another module:
 - [`gateway`](examples/gateway/src/main.rs): a web gateway with rate limits, cached answers and a choice of servers
 - [`finder`](examples/finder/src/main.rs): a search over notes that forgives typing errors
 
+## Speed
+
+In 24 tasks, this library was faster than Rust or within 10% of it in 18, and slower in 6. Against C++ those were 19 and 5. Some examples, in milliseconds:
+
+| | rattle-ds | Rust | C++ |
+|---|---:|---:|---:|
+| sorting 250,000 numbers | 4.5 | 3.6 | 14.0 |
+| a large sorted map | 16.4 | 16.6 | 26.1 |
+| a priority queue | 4.6 | 5.2 | 6.2 |
+| shortest paths | 4.6 | 5.1 | 5.7 |
+| breadth-first search | 1.0 | 1.0 | 0.8 |
+| an LRU cache | 18.6 | 6.5 | 10.7 |
+
+It is one laptop, and part of what it is compared with is code that we wrote. [All the results, with the losses and the method](BENCHMARKS.md).
+
 ## With an AI assistant
 
 Give it [`llms.txt`](llms.txt). That one file has the whole public interface: what each module is for, every signature, and every contract. Then describe your problem:
