@@ -1,6 +1,6 @@
 # Catalog
 
-118 modules with 546 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+113 modules with 546 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -54,6 +54,7 @@
 | [`lazy_segment_tree`](src/lazy_segment_tree.rt) | Changes whole ranges of a list, and combines any range of it: add to a range, then ask for its least. | `new`, `len`, `is_empty`, `get`, `set`, `apply`, `query`, `query_all` |
 | [`sparse_table`](src/sparse_table.rt) | The least or the greatest of any range of a list that doesn't change, in constant time. | `new`, `len`, `is_empty`, `get`, `query` |
 | [`interval_set`](src/interval_set.rt) | A set of numbers kept as ranges: bookings, free memory, or lines that were covered. | `new`, `ranges`, `is_empty`, `contains`, `find`, `first_free`, `covers`, `overlaps`, `insert`, `remove` |
+| [`coverage`](src/coverage.rt) | How much of a line is covered by ranges that are switched on and off, where what lies under several counts once. | `new`, `len`, `get`, `switch`, `covered` |
 | [`combine`](src/combine.rt) | Ways to combine two values into one, for the structures that answer questions about ranges. | `one` |
 | [`act`](src/act.rt) | Changes that apply to a whole range at once, for `lazy_segment_tree`. |  |
 
@@ -129,8 +130,6 @@
 | [`bits`](src/bits.rt) | Bits packed into bytes, eight to each, to store or send what a [`crate::huffman`] code gives. | `pack`, `unpack` |
 | [`lz77`](src/lz77.rt) | Compression by pointing back at what came before (LZ77), the idea behind gzip, LZ4 and Zstandard. | `compress`, `decompress` |
 | [`json`](src/json.rt) | JSON: a parser, a printer and the values between them, after RFC 8259. | `new`, `as_bytes`, `as_u64`, `as_i64`, `from_u64`, `from_i64`, `parse`, `is_null`, `as_bool`, `as_number`, `as_str`, `as_array`, `as_object`, `at`, `get`, `print` |
-| [`json_string`](src/json_string.rt) | The strings of JSON texts, for `json`. |  |
-| [`json_number`](src/json_number.rt) | The numbers of JSON texts, for `json`. |  |
 | [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter`, `count_min` and `hyper_log_log`. | `hash_number`, `hash_bytes`, `place` |
 
 ## Geometry
@@ -160,10 +159,11 @@
 | [`big_uint`](src/big_uint.rt) | Whole numbers of any size: they never overflow, and use only as much memory as they need. | `zero`, `from_u64`, `from_words`, `as_words`, `to_u64`, `is_zero`, `add`, `checked_sub`, `mul`, `mul_word`, `div_rem`, `div_rem_word`, `shl`, `shr`, `is_even`, `pow`, `mod_pow`, `gcd`, `parse`, `to_text` |
 | [`big_int`](src/big_int.rt) | Whole numbers of any size that may be negative. | `new`, `zero`, `from_i64`, `to_i64`, `is_zero`, `is_negative`, `size`, `add`, `sub`, `neg`, `mul`, `div_rem`, `div_rem_euclid`, `pow`, `parse`, `to_text` |
 | [`rational`](src/rational.rt) | Exact fractions, which never round: a third times three is one. | `new`, `from_int`, `top`, `bottom`, `add`, `sub`, `mul`, `neg`, `div`, `floor` |
-| [`words`](src/words.rt) | Arithmetic on numbers of any size, as slices of words of 64 bits with the lowest first. |  |
 | [`extended_gcd`](src/extended_gcd.rt) | Bézout's identity, inverses modulo a number, and the Chinese remainder theorem. | `extended_gcd`, `mod_inverse`, `chinese_remainder` |
+| [`recurrence`](src/recurrence.rt) | Far terms of sequences like Fibonacci's, in which each term is a sum of the terms before it, each times a constant. | `nth_term`, `fibonacci` |
 | [`matrix_power`](src/matrix_power.rt) | Products and powers of square matrices of whole numbers, modulo a number. | `multiply`, `power` |
 | [`convolution`](src/convolution.rt) | The product of two polynomials, or in other words every sum of products `a[0] b[l] + a[1] b[l - 1] + …`, in O(n log n) by a number-theoretic transform. | `multiply` |
+| [`prime_certificate`](src/prime_certificate.rt) | Checks proofs that large numbers are prime, without trial division. | `all_prime` |
 
 ## Best choices
 
@@ -174,13 +174,3 @@
 | [`knapsack`](src/knapsack.rt) | The 0/1 knapsack: which items, each a weight and a value, are worth the most within a total weight. | `best_value`, `best_items` |
 | [`coin_change`](src/coin_change.rt) | Pays an amount in the fewest coins, when there are as many of each coin as needed. | `fewest_coins` |
 | [`scheduling`](src/scheduling.rt) | Interval scheduling: the most intervals that don't overlap, such as the most talks that one can hear. | `most_intervals` |
-
-## More
-
-| Module | What it does | Functions |
-|---|---|---|
-| [`coverage`](src/coverage.rt) | How much of a line is covered by ranges that are switched on and off, where what lies under several counts once. | `new`, `len`, `get`, `switch`, `covered` |
-| [`field`](src/field.rt) | Numbers modulo the prime 2^64 - 2^32 + 1, where the remainder of a product takes only a few additions. |  |
-| [`linear`](src/linear.rt) | Sums of rows of numbers modulo a number. |  |
-| [`prime_certificate`](src/prime_certificate.rt) | Checks proofs that large numbers are prime, without trial division. | `all_prime` |
-| [`recurrence`](src/recurrence.rt) | Far terms of sequences like Fibonacci's, in which each term is a sum of the terms before it, each times a constant. | `nth_term`, `fibonacci` |

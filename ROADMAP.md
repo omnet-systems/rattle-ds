@@ -99,8 +99,9 @@ Rattle's standard library already has a proved hash map, B-tree map, double-ende
 | Module | What it is |
 |---|---|
 | `big_uint`, `big_int`, `rational` | Numbers and fractions of any size |
-| `extended_gcd`, `chinese_remainder` | Inverses, and numbers from their remainders |
-| `matrix_power`, `convolution` | Recurrences, and fast products of polynomials |
+| `extended_gcd` | Inverses, and numbers from their remainders |
+| `recurrence`, `matrix_power`, `convolution` | Far terms of sequences, and fast products of polynomials |
+| `prime_certificate` | Proof that a large number is prime |
 
 ## Numbers and choices
 
