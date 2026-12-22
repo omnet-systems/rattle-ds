@@ -1,0 +1,142 @@
+-- The steps of CRC-32 are linear, so a byte's part can be worked out on its own.
+from Prim.Native.Nat use bit_xor, suc, zero
+from RattleGenerated.Prelude use List, Some, [], cond, eqb, inl, inr, length, refl, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Crc32 use crc_of, eaten_all, step, steps
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from native.Bits use bit_xor-div-two-pow, bit_xor-two-pow-sub-one, bit_xor-zero, bit_xor_assoc, bit_xor_comm, bit_xor_left_comm, bit_xor_self, bit_xor_step, mul-two-pow-bit_xor, zero-bit_xor
+from native.List use drop, get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+swap : (a b c d : ℕ) → bit_xor (bit_xor a b) (bit_xor c d) ≡ bit_xor (bit_xor a c) (bit_xor b d)
+swap a b c d = bit_xor_assoc a b (bit_xor c d) ∙ ap (bit_xor a) (bit_xor_left_comm b c d) ∙ sym (bit_xor_assoc a c (bit_xor b d))
+
+bits : (n : ℕ) → (n % 2 ≡ 0) ⊎ (n % 2 ≡ 1)
+bits n = omega
+
+even : (n : ℕ) → n % 2 ≡ 0 → step n ≡ n / 2
+even n is = grind only (is)
+
+odd : (n : ℕ) → n % 2 ≡ 1 → step n ≡ bit_xor (n / 2) 0xedb88320
+odd n is = grind only (is)
+
+pub step_xor : (a b : ℕ) → step (bit_xor a b) ≡ bit_xor (step a) (step b)
+step_xor a b =
+  let p : ℕ = 0xedb88320 in
+  let half : bit_xor a b / 2 ≡ bit_xor (a / 2) (b / 2) = bit_xor-div-two-pow 1 a b in
+  let parity : bit_xor a b % 2 ≡ (a % 2 + b % 2) % 2 = omega only (bit_xor_step a b) in
+  elim (bits a) [
+    inl a0 ↦ elim (bits b) [
+        inl b0 ↦ even (bit_xor a b) (omega only (parity, a0, b0)) ∙ half ∙ sym (ap (λ x. bit_xor x (step b)) (even a a0) ∙ ap (bit_xor (a / 2)) (even b b0))
+      | inr b1 ↦ odd (bit_xor a b) (omega only (parity, a0, b1)) ∙ ap (λ x. bit_xor x p) half ∙ bit_xor_assoc (a / 2) (b / 2) p
+          ∙ sym (ap (λ x. bit_xor x (step b)) (even a a0) ∙ ap (bit_xor (a / 2)) (odd b b1)) ]
+  | inr a1 ↦ elim (bits b) [
+        inl b0 ↦ odd (bit_xor a b) (omega only (parity, a1, b0)) ∙ ap (λ x. bit_xor x p) half ∙ bit_xor_assoc (a / 2) (b / 2) p
+          ∙ ap (bit_xor (a / 2)) (bit_xor_comm (b / 2) p) ∙ sym (bit_xor_assoc (a / 2) p (b / 2))
+          ∙ sym (ap (λ x. bit_xor x (step b)) (odd a a1) ∙ ap (bit_xor (bit_xor (a / 2) p)) (even b b0))
+      | inr b1 ↦ even (bit_xor a b) (omega only (parity, a1, b1)) ∙ half ∙ sym (bit_xor-zero (bit_xor (a / 2) (b / 2)))
+          ∙ ap (bit_xor (bit_xor (a / 2) (b / 2))) (sym (bit_xor_self p)) ∙ swap (a / 2) (b / 2) p p
+          ∙ sym (ap (λ x. bit_xor x (step b)) (odd a a1) ∙ ap (bit_xor (bit_xor (a / 2) p)) (odd b b1)) ]
+  ]
+
+pub steps_xor : (n a b : ℕ) → steps n (bit_xor a b) ≡ bit_xor (steps n a) (steps n b)
+steps_xor zero a b = refl
+steps_xor (suc n) a b = ap (steps n) (step_xor a b) ∙ steps_xor n (step a) (step b)
+
+pub steps_more : (m n a : ℕ) → steps (m + n) a ≡ steps n (steps m a)
+steps_more zero n a = ap (λ k. steps k a) (let e : 0 + n ≡ n = omega in e)
+steps_more (suc m) n a = ap (λ k. steps k a) (let e : suc m + n ≡ suc (m + n) = omega in e) ∙ steps_more m n (step a)
+
+double : (a : ℕ) → step (2 * a) ≡ a
+double a = even (2 * a) omega ∙ (let e : 2 * a / 2 ≡ a = omega in e)
+
+-- Eight zeros below a number are shifted out and leave it as it is.
+pub shifted_out : (a : ℕ) → steps 8 (256 * a) ≡ a
+shifted_out a =
+  let s : 256 * a ≡ 2 * (2 * (2 * (2 * (2 * (2 * (2 * (2 * a))))))) = omega in
+  ap (steps 8) s ∙ ap (steps 7) (double _) ∙ ap (steps 6) (double _) ∙ ap (steps 5) (double _) ∙ ap (steps 4) (double _)
+    ∙ ap (steps 3) (double _) ∙ ap (steps 2) (double _) ∙ ap (steps 1) (double _) ∙ double a
+
+pub low_apart : (n c : ℕ) → steps (8 + n) c ≡ bit_xor (steps (8 + n) (c % 256)) (steps n (c / 256))
+low_apart n c =
+  let sum : c ≡ bit_xor (c % 256) (256 * (c / 256)) =
+    (let e : c ≡ c / 256 * 2 ^ 8 + c % 256 = omega in e) ∙ sym (mul-two-pow-bit_xor 8 (c / 256) (c % 256) omega)
+      ∙ bit_xor_comm (c / 256 * 2 ^ 8) (c % 256) ∙ ap (bit_xor (c % 256)) (let e : c / 256 * 2 ^ 8 ≡ 256 * (c / 256) = omega in e) in
+  ap (steps (8 + n)) sum ∙ steps_xor (8 + n) (c % 256) (256 * (c / 256))
+    ∙ ap (bit_xor (steps (8 + n) (c % 256))) (steps_more 8 n (256 * (c / 256)) ∙ ap (steps n) (shifted_out (c / 256)))
+
+-- One byte by the table for 8 steps.
+pub one_byte : (c b : ℕ) → bit_xor (steps 8 (bit_xor (c % 256) b)) (c / 256) ≡ steps 8 (bit_xor c b)
+one_byte c b =
+  ap (λ x. bit_xor x (c / 256)) (steps_xor 8 (c % 256) b) ∙ bit_xor_assoc (steps 8 (c % 256)) (steps 8 b) (c / 256)
+    ∙ ap (bit_xor (steps 8 (c % 256))) (bit_xor_comm (steps 8 b) (c / 256)) ∙ sym (bit_xor_assoc (steps 8 (c % 256)) (c / 256) (steps 8 b))
+    ∙ ap (λ x. bit_xor x (steps 8 b)) (sym (low_apart 0 c)) ∙ sym (steps_xor 8 c b)
+
+-- A state's part in eight bytes' end is apart from the bytes' own.
+eaten_xor : (x y : ℕ) (bytes : List ℕ) → eaten_all (bit_xor x y) bytes ≡ bit_xor (steps (8 * length bytes) x) (eaten_all y bytes)
+eaten_xor x y [] = refl
+eaten_xor x y (b ∷ rest) =
+  ap (λ s. eaten_all s rest) (ap (steps 8) (bit_xor_assoc x y b) ∙ steps_xor 8 x (bit_xor y b))
+    ∙ eaten_xor (steps 8 x) (steps 8 (bit_xor y b)) rest
+    ∙ ap (λ s. bit_xor s (eaten_all (steps 8 (bit_xor y b)) rest))
+        (sym (steps_more 8 (8 * length rest) x) ∙ ap (λ n. steps n x) (let e : 8 + 8 * length rest ≡ 8 * suc (length rest) = omega in e))
+
+from_zero : (b : ℕ) (rest : List ℕ) → eaten_all 0 (b ∷ rest) ≡ bit_xor (steps (8 * suc (length rest)) b) (eaten_all 0 rest)
+from_zero b rest =
+  ap (λ s. eaten_all s rest) (ap (steps 8) (zero-bit_xor b) ∙ sym (bit_xor-zero (steps 8 b)))
+    ∙ eaten_xor (steps 8 b) 0 rest
+    ∙ ap (λ s. bit_xor s (eaten_all 0 rest))
+        (sym (steps_more 8 (8 * length rest) b) ∙ ap (λ n. steps n b) (let e : 8 + 8 * length rest ≡ 8 * suc (length rest) = omega in e))
+
+pair : (n x y p q : ℕ) → bit_xor (bit_xor (steps n x) p) (bit_xor (steps n y) q) ≡ bit_xor (steps n (bit_xor x y)) (bit_xor p q)
+pair n x y p q = swap (steps n x) p (steps n y) q ∙ ap (λ s. bit_xor s (bit_xor p q)) (sym (steps_xor n x y))
+
+-- Eight bytes, each on its own.
+pub eight_bytes : (s a b c d e f g h : ℕ)
+    → bit_xor (steps 64 (bit_xor (s % 256) a)) (bit_xor (steps 56 (bit_xor (s / 256 % 256) b))
+        (bit_xor (steps 48 (bit_xor (s / 65536 % 256) c)) (bit_xor (steps 40 (bit_xor (s / 16777216) d))
+        (bit_xor (steps 32 e) (bit_xor (steps 24 f) (bit_xor (steps 16 g) (steps 8 h)))))))
+      ≡ eaten_all s (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ [])
+eight_bytes s a b c d e f g h =
+  let r4 = bit_xor (steps 32 e) (bit_xor (steps 24 f) (bit_xor (steps 16 g) (steps 8 h))) in
+  let l4 = e ∷ f ∷ g ∷ h ∷ [] in
+  let own4 : eaten_all 0 l4 ≡ r4 =
+    from_zero e (f ∷ g ∷ h ∷ []) ∙ ap (bit_xor (steps 32 e)) (from_zero f (g ∷ h ∷ []) ∙ ap (bit_xor (steps 24 f))
+      (from_zero g (h ∷ []) ∙ ap (bit_xor (steps 16 g)) (from_zero h [] ∙ bit_xor-zero (steps 8 h)))) in
+  let r3 = bit_xor (steps 40 d) r4 in let r2 = bit_xor (steps 48 c) r3 in let r1 = bit_xor (steps 56 b) r2 in
+  let own : eaten_all 0 (a ∷ b ∷ c ∷ d ∷ l4) ≡ bit_xor (steps 64 a) r1 =
+    from_zero a (b ∷ c ∷ d ∷ l4) ∙ ap (bit_xor (steps 64 a)) (from_zero b (c ∷ d ∷ l4) ∙ ap (bit_xor (steps 56 b))
+      (from_zero c (d ∷ l4) ∙ ap (bit_xor (steps 48 c)) (from_zero d l4 ∙ ap (bit_xor (steps 40 d)) own4))) in
+  let x = s % 256 in let y = s / 256 % 256 in let z = s / 65536 % 256 in let w = s / 16777216 in
+  let state : steps 64 s ≡ bit_xor (steps 64 x) (bit_xor (steps 56 y) (bit_xor (steps 48 z) (steps 40 w))) =
+    low_apart 56 s ∙ ap (bit_xor (steps 64 x)) (low_apart 48 (s / 256) ∙ ap (bit_xor (steps 56 y))
+      (low_apart 40 (s / 256 / 256) ∙ ap (λ k. bit_xor (steps 48 k) (steps 40 (s / 256 / 256 / 256))) (let e : s / 256 / 256 % 256 ≡ z = omega in e)
+        ∙ ap (λ k. bit_xor (steps 48 z) (steps 40 k)) (let e : s / 256 / 256 / 256 ≡ w = omega in e))) in
+  let last : bit_xor (steps 40 w) r3 ≡ bit_xor (steps 40 (bit_xor w d)) r4 =
+    sym (bit_xor_assoc (steps 40 w) (steps 40 d) r4) ∙ ap (λ t. bit_xor t r4) (sym (steps_xor 40 w d)) in
+  sym (ap (λ s. eaten_all s (a ∷ b ∷ c ∷ d ∷ l4)) (sym (bit_xor-zero s)) ∙ eaten_xor s 0 (a ∷ b ∷ c ∷ d ∷ l4)
+    ∙ ap (λ t. bit_xor t (eaten_all 0 (a ∷ b ∷ c ∷ d ∷ l4))) state ∙ ap (bit_xor _) own
+    ∙ pair 64 x a (bit_xor (steps 56 y) (bit_xor (steps 48 z) (steps 40 w))) r1
+    ∙ ap (bit_xor (steps 64 (bit_xor x a))) (pair 56 y b (bit_xor (steps 48 z) (steps 40 w)) r2
+      ∙ ap (bit_xor (steps 56 (bit_xor y b))) (pair 48 z c (steps 40 w) r3 ∙ ap (bit_xor (steps 48 (bit_xor z c))) last)))
+
+pub eaten_append : (s : ℕ) (one two : List ℕ) → eaten_all s (one ++ two) ≡ eaten_all (eaten_all s one) two
+eaten_append s [] two = refl
+eaten_append s (b ∷ one) two = eaten_append (steps 8 (bit_xor s b)) one two
+
+pub not_is : (x : ℕ) → x < 2 ^ 32 → 2 ^ 32 - 1 - x ≡ bit_xor x 0xffffffff
+not_is x small =
+  sym (ap (λ y. bit_xor y 0xffffffff) (let e : x ≡ x % 2 ^ 32 = omega only (small) in e) ∙ bit_xor-two-pow-sub-one 32 x
+    ∙ (let e : 2 ^ 32 - 1 - x % 2 ^ 32 ≡ 2 ^ 32 - 1 - x = omega only (small) in e))
+
+then : (list : List ℕ) (i k v : ℕ) → get_elem? list (i + k) ≡ Some v → drop (i + k) list ≡ v ∷ drop (i + suc k) list
+then list i k v is = drop_next list (i + k) is ∙ ap (λ n. v ∷ drop n list) (let e : i + k + 1 ≡ i + suc k = omega in e)
+
+pub next_eight : (list : List ℕ) (i a b c d e f g h : ℕ) → get_elem? list (8 * i) ≡ Some a → get_elem? list (8 * i + 1) ≡ Some b
+    → get_elem? list (8 * i + 2) ≡ Some c → get_elem? list (8 * i + 3) ≡ Some d → get_elem? list (8 * i + 4) ≡ Some e
+    → get_elem? list (8 * i + 5) ≡ Some f → get_elem? list (8 * i + 6) ≡ Some g → get_elem? list (8 * i + 7) ≡ Some h
+    → drop (8 * i) list ≡ (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ []) ++ drop (8 * (i + 1)) list
+next_eight list i a b c d e f g h a' b' c' d' e' f' g' h' =
+  let n = 8 * i in
+  drop_next list n a' ∙ ap (λ l. a ∷ l) (then list n 1 b b' ∙ ap (λ l. b ∷ l) (then list n 2 c c' ∙ ap (λ l. c ∷ l)
+    (then list n 3 d d' ∙ ap (λ l. d ∷ l) (then list n 4 e e' ∙ ap (λ l. e ∷ l) (then list n 5 f f' ∙ ap (λ l. f ∷ l)
+      (then list n 6 g g' ∙ ap (λ l. g ∷ l) (then list n 7 h h' ∙ ap (λ n. h ∷ drop n list) (let q : 8 * i + 8 ≡ 8 * (i + 1) = omega in q))))))))

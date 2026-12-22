@@ -1,0 +1,93 @@
+//! The CRC-32 checksum of zlib, gzip, PNG and Ethernet, to notice bytes that were damaged by accident.
+//!
+//! It takes one pass, eight bytes at a time, by looking each of them up in a table. A checksum can go on
+//! where another one ended, so data can be read in pieces. Anyone can make data with a given checksum, so
+//! it is no protection from someone who wants to deceive you.
+//!
+//! ```text
+//! use rattle_ds::crc32::{crc32, extend};
+//!
+//! crc32(b"123456789")                 // 0xcbf43926
+//! extend(crc32(b"12345"), b"6789")    // the same
+//! ```
+
+ghost { from Rattle.rattle_ds.specs.Crc32 use crc_of, eaten_all, steps };
+ghost { from Prim.Native.Nat use bit_xor };
+
+/// `T0[i]` is what 8 steps of the division make of `i`, and each table has 8 steps more than the last.
+static T0: [u32; 256] = table(8);
+static T1: [u32; 256] = table(16);
+static T2: [u32; 256] = table(24);
+static T3: [u32; 256] = table(32);
+static T4: [u32; 256] = table(40);
+static T5: [u32; 256] = table(48);
+static T6: [u32; 256] = table(56);
+static T7: [u32; 256] = table(64);
+
+const fn table(steps: usize) -> [u32; 256] {
+    let mut table = [0; 256];
+    for i in 0..256usize {
+        let mut state = i as u32;
+        for _ in 0..steps {
+            state = if state % 2 == 1 { state / 2 ^ 0xedb8_8320 } else { state / 2 };
+        }
+        table[i] = state;
+    }
+    table
+}
+
+/// The checksum of the bytes.
+///
+/// Proved: it is the one that the definition gives, which takes the bytes bit by bit.
+pub fn crc32(bytes: &[u8]) -> u32
+    ensures { result ≡ crc_of bytes.now }
+{
+    extend(0, bytes)
+}
+
+/// The checksum of some bytes and then these, given the checksum of the first ones.
+///
+/// Proved: that is what it is, whatever bytes the first checksum is of. The first clause says what it is
+/// for any number.
+pub fn extend(crc: u32, bytes: &[u8]) -> u32
+    ensures is { result ≡ bit_xor (eaten_all (bit_xor crc 0xffffffff) bytes.now) 0xffffffff }
+    ensures joined { (before : List ℕ) → crc ≡ crc_of before → result ≡ crc_of (before ++ bytes.now) }
+{
+    !run(!crc, bytes)
+}
+
+fn run(start: u32, bytes: &[u8]) -> u32
+    ensures { result ≡ eaten_all start bytes.now }
+{
+    let n = bytes.len();
+    let mut state = start;
+    for i in 0..n / 8 {
+        state = eight(
+            state,
+            bytes[8 * i],
+            bytes[8 * i + 1],
+            bytes[8 * i + 2],
+            bytes[8 * i + 3],
+            bytes[8 * i + 4],
+            bytes[8 * i + 5],
+            bytes[8 * i + 6],
+            bytes[8 * i + 7],
+        );
+    }
+    for k in n / 8 * 8..n {
+        state = T0[((state % 256) as u8 ^ bytes[k]) as usize] ^ state / 256;
+    }
+    state
+}
+
+/// Eight bytes at once: each is looked up in the table for as many steps as are left when it is reached.
+#[inline(always)]
+fn eight(state: u32, a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8) -> u32
+    ensures { result ≡ eaten_all state [ a, b, c, d, e, f, g, h ] }
+{
+    T7[((state % 256) as u8 ^ a) as usize]
+        ^ (T6[((state / 256 % 256) as u8 ^ b) as usize]
+            ^ (T5[((state / 65536 % 256) as u8 ^ c) as usize]
+                ^ (T4[((state / 16777216) as u8 ^ d) as usize]
+                    ^ (T3[e as usize] ^ (T2[f as usize] ^ (T1[g as usize] ^ T0[h as usize]))))))
+}

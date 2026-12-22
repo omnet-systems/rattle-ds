@@ -1,6 +1,6 @@
 # Catalog
 
-80 modules with 383 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+81 modules with 385 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -103,6 +103,7 @@
 | [`base64`](src/base64.rt) | Base64 text for bytes, four characters for every three, as in RFC 4648. | `encode`, `encode_url`, `decode`, `decode_url` |
 | [`percent`](src/percent.rt) | Percent-encoding of bytes for URLs, as in RFC 3986. | `encode`, `decode` |
 | [`varint`](src/varint.rt) | Numbers in as few bytes as they need, seven bits in each, as in LEB128 and Protocol Buffers. | `write`, `read`, `size`, `zigzag`, `unzigzag` |
+| [`crc32`](src/crc32.rt) | The CRC-32 checksum of zlib, gzip, PNG and Ethernet, to notice bytes that were damaged by accident. | `crc32`, `extend` |
 | [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter` and `count_min`. | `hash_number`, `hash_bytes`, `place` |
 
 ## Numbers

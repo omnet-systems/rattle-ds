@@ -14,6 +14,7 @@ mod coin_change;
 mod components;
 mod count_min;
 mod counting_sort;
+mod crc32;
 mod dfs;
 mod difference;
 mod dijkstra;
@@ -95,6 +96,7 @@ fn main() {
     support::run("components", &only, components::test);
     support::run("count_min", &only, count_min::test);
     support::run("counting_sort", &only, counting_sort::test);
+    support::run("crc32", &only, crc32::test);
     support::run("dfs", &only, dfs::test);
     support::run("difference", &only, difference::test);
     support::run("dijkstra", &only, dijkstra::test);
