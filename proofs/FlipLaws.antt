@@ -1,0 +1,94 @@
+-- Turning every arc of a graph round.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, same_or_not
+from Rattle.rattle_ds.crate.proofs.GraphLaws use leaves_ends, leaves_mine, tested
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed
+from Rattle.rattle_ds.specs.Graph use Closed, Flipped, Flipping, Joins, Net, leaves, leaving
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Every arc that leaves `u` comes from an edge of the list,
+pub leaving_from : (len u : ℕ) (edges : List (ℕ × ℕ × ℕ)) (k : ℕ) (arc : ℕ × ℕ) → get_elem? (leaving len u edges) k ≡ Some arc
+    → (j : ℕ) × (get_elem? edges j ≡ Some (u, arc.0, arc.1))
+leaving_from len u [] k arc at = absurd (grind_qf only (at))
+leaving_from len u (e ∷ rest) k arc at = go (λ j. leaving_from len u rest j arc) (leaves len u e) refl k at
+  where
+    go : ((k : ℕ) → get_elem? (leaving len u rest) k ≡ Some arc → (j : ℕ) × (get_elem? rest j ≡ Some (u, arc.0, arc.1)))
+        → (b : Bool) → leaves len u e ≡ b → (k : ℕ)
+        → get_elem? (cond b ((e.1, e.2) ∷ leaving len u rest) (leaving len u rest)) k ≡ Some arc
+        → (j : ℕ) × (get_elem? (e ∷ rest) j ≡ Some (u, arc.0, arc.1))
+    go deeper false _ k at = let (j, found) = deeper k at in (suc j, found)
+    go _ true so zero at = let a = (leaves_ends len u e so).0 in (0, grind_qf only (at, a))
+    go deeper true so (suc k) at = let (j, found) = deeper k at in (suc j, found)
+
+-- ... and every edge between nodes gives one.
+pub leaving_to : (len : ℕ) (edges : List (ℕ × ℕ × ℕ)) (j : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? edges j ≡ Some e → e.0 < len → e.1 < len
+    → (k : ℕ) × (get_elem? (leaving len e.0 edges) k ≡ Some (e.1, e.2))
+leaving_to len [] j e at _ _ = absurd (grind_qf only (at))
+leaving_to len (x ∷ rest) zero e at one two =
+  let is : x ≡ e = grind_qf only (at) in
+  let so = ap (λ x. leaves len e.0 x) is ∙ leaves_mine len e one two in
+  (0, ap (λ b. get_elem? (cond b ((x.1, x.2) ∷ leaving len e.0 rest) (leaving len e.0 rest)) 0) so ∙ ap (λ x. Some (x.1, x.2)) is)
+leaving_to len (x ∷ rest) (suc j) e at one two = go (leaves len e.0 x) (leaving_to len rest j e at one two)
+  where
+    go : (b : Bool) → ((k : ℕ) × (get_elem? (leaving len e.0 rest) k ≡ Some (e.1, e.2)))
+        → (k : ℕ) × (get_elem? (cond b ((x.1, x.2) ∷ leaving len e.0 rest) (leaving len e.0 rest)) k ≡ Some (e.1, e.2))
+    go false (k, found) = (k, found)
+    go true (k, found) = (suc k, found)
+
+mod _ (net : Net) where
+  pub flipping_starts : Flipping net [] 0 0
+  flipping_starts = record {
+    real = λ k e at. absurd (grind_qf only (at));
+    done = λ v i arc lt. absurd (omega only (lt)); part = λ i arc lt. absurd (omega only (lt));
+  }
+
+  pub flipping_next : (edges : List (ℕ × ℕ × ℕ)) (u upto to weight : ℕ) → Flipping net edges u upto → get_elem? (net.row u) upto ≡ Some (to, weight)
+      → Flipping net (edges ++ [ (to, u, weight) ]) u (upto + 1)
+  flipping_next edges u upto to weight it at = record {
+    real = λ k e there. elim (at_pushed edges (to, u, weight) k e there) [
+        inl old ↦ it.real k e old.1
+      | inr new ↦ subst (λ e. Joins net e.1 e.0 e.2) (sym new.1) (upto, at)
+      ];
+    done = λ v i arc lt there. let (k, found) = it.done v i arc lt there in (k, kept k (arc.0, v, arc.1) found);
+    part = λ i arc lt there. elim (same_or_not i upto) [
+        inr differs ↦ let (k, found) = it.part i arc (omega only (lt, differs)) there in (k, kept k (arc.0, u, arc.1) found)
+      | inl same ↦ let e : arc ≡ (to, weight) = (let a = ap (get_elem? (net.row u)) same in grind_qf only (a, there, at)) in
+          (length edges, at_end edges (to, u, weight) ∙ ap (λ a. Some (a.0, u, a.1)) (sym e))
+      ];
+  }
+    where
+      kept : (k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? edges k ≡ Some e → get_elem? (edges ++ [ (to, u, weight) ]) k ≡ Some e
+      kept k e at = at_front edges [ (to, u, weight) ] k (at_bound edges k at) ∙ at
+
+  pub flipping_turn : (edges : List (ℕ × ℕ × ℕ)) (u upto : ℕ) → Flipping net edges u upto → length (net.row u) ≤ upto → Flipping net edges (u + 1) 0
+  flipping_turn edges u upto it all = record {
+    real = it.real;
+    done = λ v i arc lt at. elim (same_or_not v u) [
+        inr other ↦ it.done v i arc (omega only (lt, other)) at
+      | inl is ↦ let at' = subst (λ v. get_elem? (net.row v) i ≡ Some arc) is at in
+          let (k, found) = it.part i arc (omega only (at_bound (net.row u) i at', all)) at' in
+          (k, found ∙ ap (λ v. Some (arc.0, v, arc.1)) (sym is))
+      ];
+    part = λ i arc lt. absurd (omega only (lt));
+  }
+
+  pub flipped : (edges : List (ℕ × ℕ × ℕ)) (back : Net) → Flipping net edges net.size 0 → Closed net → back.size ≡ net.size
+      → ((u : ℕ) → back.row u ≡ leaving net.size u edges) → Flipped net back
+  flipped edges back it closed size rows = record {
+    size = size;
+    there = λ u v w joins.
+      let (i, at) = joins in let small = node u i (v, w) at in
+      let (j, found) = it.done u i (v, w) small at in
+      let (k, there) = leaving_to net.size edges j (v, u, w) found (closed.inside u i (v, w) at) small in
+      (k, ap (λ r. get_elem? r k) (rows v) ∙ there);
+    here = λ u v w joins.
+      let (k, at) = joins in
+      let (j, found) = leaving_from net.size v edges k (u, w) (ap (λ r. get_elem? r k) (sym (rows v)) ∙ at) in
+      it.real j (v, u, w) found;
+  }
+    where
+      node : (u i : ℕ) (arc : ℕ × ℕ) → get_elem? (net.row u) i ≡ Some arc → u < net.size
+      node u i arc at = let cases : (u < net.size) ⊎ (net.size ≤ u) = omega in elim cases [
+          inl lt ↦ lt | inr far ↦ absurd (let e = ap (λ r. get_elem? r i) (closed.outside u far) in grind_qf only (e, at)) ]

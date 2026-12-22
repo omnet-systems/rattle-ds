@@ -9,7 +9,8 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
 from Rattle.rattle_ds.crate.proofs.GraphLaws use
     filled_rows, filled_stored, filling_next, filling_start, leaves_ends, leaves_mine, leaves_other, leaving_no, leaving_none,
     leaving_yes, points_end, points_here, points_past, row_at, rows_total, stored_closed, tested
-from Rattle.rattle_ds.specs.Graph use Closed, Filling, Net, Points, Stored, leaves, leaving, net, row_of, sum_to
+from Rattle.rattle_ds.crate.proofs.FlipLaws use flipped, flipping_next, flipping_starts, flipping_turn
+from Rattle.rattle_ds.specs.Graph use Closed, Filling, Flipping, Net, Points, Stored, leaves, leaving, net, row_of, sum_to
 from native.List use
     drop, drop-take, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, get_or-replicate,
     get_or-set-ne, get_or-set_same, length-replicate, length-set, set, take
@@ -191,3 +192,31 @@ graph-impl-Graph-arc_count-returns known =
   (row_ends known.fields_of-self.start known.fields_of-self.arcs known.invariant_of-self.stored known.deref.result.now known.deref-2.result.now known.len.result
     known.element-value.value known.element-value-2.value known.deref.ensures.value known.deref-2.ensures.value known.len.ensures.value known.element-value.is known.element-value-2.is).1
     ∙ ap (λ n. sum_to (λ u. length (n.row u)) n.size) (sym known.fields_of-self.is)
+
+-- ---- reversed
+
+pub graph-turn_row-loop-upto-preserved {𝓁} : needs.graph-turn_row-loop-upto-preserved-goal {𝓁}
+graph-turn_row-loop-upto-preserved known =
+  let u = known.args.u in let upto = known.loop-upto.upto in let arc = known.element-arcs.value in
+  let at = ap (λ r. get_elem? r upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let next : upto + 1 ≡ known.upto.result = omega in
+  subst (λ e. Flipping known.args.graph.now e u known.upto.result) (sym known.push.ensures.value)
+    (subst (Flipping known.args.graph.now (known.loop-upto.edges ++ [ (arc.0, u, arc.1) ]) u) next
+      (flipping_next known.args.graph.now known.loop-upto.edges u upto arc.0 arc.1 known.loop-upto.invariant at))
+
+pub graph-turn_row-returns {𝓁} : needs.graph-turn_row-returns-goal {𝓁}
+graph-turn_row-returns known = subst (λ e. Flipping known.args.graph.now e (known.args.u + 1) 0) (sym known.end-edges)
+  (flipping_turn known.args.graph.now known.loop-upto.edges known.args.u known.loop-upto.upto known.loop-upto.invariant
+    (omega (known.loop-upto-test.is, ap length known.arcs-arcs.ensures.value, known.len.ensures.value)))
+
+pub graph-impl-Graph-reversed-loop-u-init {𝓁} : needs.graph-impl-Graph-reversed-loop-u-init-goal {𝓁}
+graph-impl-Graph-reversed-loop-u-init known = subst (λ e. Flipping known.args.self.now e 0 0) (sym known.with_capacity-edges.ensures.value)
+  (flipping_starts known.args.self.now)
+
+pub graph-impl-Graph-reversed-returns {𝓁} : needs.graph-impl-Graph-reversed-returns-goal {𝓁}
+graph-impl-Graph-reversed-returns known =
+  let net = known.args.self.now in let size = known.len-len.ensures.value in
+  let done : known.loop-u.u ≡ net.size = omega (known.loop-u.is-between, known.loop-u-test.is, size) in
+  flipped net known.loop-u.edges known.from_edges.result (subst (λ n. Flipping net known.loop-u.edges n 0) done known.loop-u.invariant)
+    known.len-len.ensures.closed (known.from_edges.ensures.size ∙ size)
+    (λ u. known.from_edges.ensures.rows u ∙ ap (λ n. leaving n u known.as_slice.result.now) size ∙ ap (leaving net.size u) known.as_slice.ensures.value)

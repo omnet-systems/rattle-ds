@@ -1,0 +1,144 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Dfs ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_set_same, is_nil, with_last
+from Rattle.rattle_ds.crate.proofs.DijkstraLaws use none_done, undone_set
+from Rattle.rattle_ds.crate.proofs.DfsLaws use
+    done_more, reaches_arc, reaches_self, rooted_less, rooted_next, rooted_one, since_more, since_same, walk_along, walk_below, walk_covers, walk_enter, walk_leads, walk_leave, walk_left,
+    walk_order, walk_starts
+from Rattle.rattle_ds.specs.Dfs use IsPostorder, Rooted, Since, Walk
+from Rattle.rattle_ds.specs.Dijkstra use Done
+from Rattle.rattle_ds.specs.Graph use Joins, Net, Reaches
+from native.List use get_elem?, length-append, replicate, set, take
+from std.Path use ap, subst, sym, ◌∙◌
+
+unseen_at : (l : List Bool) (v : ℕ) (b : Bool) → get_elem? l v ≡ Some b → b ≢ true → get_elem? l v ≡ Some false
+unseen_at l v false at _ = at
+unseen_at l v true at un = absurd (un refl)
+
+-- ---- first_unseen
+
+pub dfs-first_unseen-returns-clause-here {𝓁} : needs.dfs-first_unseen-returns-clause-here-goal {𝓁}
+dfs-first_unseen-returns-clause-here known arc at = absurd (omega (at_bound known.args.arcs.now known.loop-at.at at, known.loop-at-test.is, known.len.ensures.value))
+
+-- ---- explore
+
+passed : (seen : List Bool) (arc a : ℕ × ℕ) (i place : ℕ) → arc.0 < length seen → i ≤ place → (i < place → Done seen a.0) → (i ≡ place → a ≡ arc)
+    → Done (set seen arc.0 true) a.0
+passed seen arc a i place small le low same = let cases : (i < place) ⊎ (i ≡ place) = omega in elim cases [
+    inl less ↦ done_more seen arc.0 a.0 small (low less)
+  | inr is ↦ ap (λ b. get_elem? (set seen arc.0 true) b.0) (same is) ∙ at_set_same seen arc.0 true small
+  ]
+
+pub dfs-explore-loop-stack-init {𝓁} : needs.dfs-explore-loop-stack-init-goal {𝓁}
+dfs-explore-loop-stack-init known =
+  let net = known.args.graph.now in let root = known.args.root in let seen = known.args.seen.old in
+  let small = at_bound seen root known.element-seen.is in
+  let blank = unseen_at seen root known.element-seen.value known.element-seen.is (λ e. grind_qf only (e, known.if-seen.is)) in
+  (subst (λ s. Walk net (set seen root true) known.args.order.old (s ++ [ (root, 0) ])) (sym known.new-stack.ensures.value)
+      (walk_enter net seen known.args.order.old [] root known.requires.walk blank (λ k a u at. absurd (grind_qf only (at)))),
+    since_more net root seen seen root (since_same net root seen) small (reaches_self net root),
+    at_set_same seen root true small,
+    subst (λ s. Rooted net root (s ++ [ (root, 0) ])) (sym known.new-stack.ensures.value) (rooted_one net root 0))
+
+pub dfs-explore-loop-stack-preserved {𝓁} : needs.dfs-explore-loop-stack-preserved-goal {𝓁}
+dfs-explore-loop-stack-preserved known =
+  let net = known.args.graph.now in let seen = known.loop-stack.seen in let order = known.loop-stack.order in
+  let node = known.loop-stack.node in let upto = known.loop-stack.upto in let stack = known.loop-stack.stack in
+  let (walk, since, seen_root, rooted) = known.loop-stack.invariant in
+  let place = known.first_unseen-at.result in let arc = known.element-arcs.value in let row = known.arcs-arcs.ensures.value in
+  let at = ap (λ r. get_elem? r place) (sym row) ∙ known.element-arcs.is in
+  let blank = known.first_unseen-at.ensures.here arc known.element-arcs.is in
+  let small = at_bound seen arc.0 blank in
+  let to_node = walk_leads net seen order stack node upto walk in
+  let entered = walk_enter net seen order (stack ++ [ (node, upto) ]) arc.0 walk blank
+    (λ k a u here. reaches_arc net a node arc.0 arc.1 (to_node k a u here) (place, at)) in
+  let moved = walk_below net (set seen arc.0 true) order stack node arc.0 upto (place + 1) entered (λ i a ge lt there.
+    passed seen arc a i place small (omega only (lt)) (λ less. known.first_unseen-at.ensures.passed i a ge less (ap (λ r. get_elem? r i) row ∙ there))
+      (λ same. let c = ap (get_elem? (net.row node)) same in grind_qf only (c, there, at))) in
+  (subst (λ s. Walk net (set seen arc.0 true) order (s ++ [ (arc.0, 0) ])) (sym known.push.ensures.value) moved,
+    since_more net known.args.root known.args.seen.old seen arc.0 since small
+      (reaches_arc net known.args.root node arc.0 arc.1 (rooted (length stack) node upto (at_end stack (node, upto))) (place, at)),
+    done_more seen arc.0 known.args.root small seen_root,
+    subst (λ s. Rooted net known.args.root (s ++ [ (arc.0, 0) ])) (sym known.push.ensures.value)
+      (rooted_next net known.args.root stack node upto (place + 1) arc.0 arc.1 rooted (place, at)))
+
+pub dfs-explore-loop-stack-smaller {𝓁} : needs.dfs-explore-loop-stack-smaller-goal {𝓁}
+dfs-explore-loop-stack-smaller known =
+  let blank = known.first_unseen-at.ensures.here known.element-arcs.value known.element-arcs.is in
+  omega (undone_set known.loop-stack.seen known.element-arcs.value.0 blank, ap length known.push.ensures.value,
+    length-append known.loop-stack.stack [ (known.loop-stack.node, known.first_unseen-at.result + 1) ])
+
+-- What `pop` gives and leaves.
+popped : (stack rest : List (ℕ × ℕ)) (x : ℕ × ℕ) → rest ≡ take (length stack - 1) stack → get_elem? stack (length stack - 1) ≡ Some x
+    → stack ≡ rest ++ [ x ]
+popped stack rest x is last = with_last stack (length stack - 1) omega last ∙ ap (λ l. l ++ [ x ]) (sym is)
+
+-- The last node is left, once its arcs have been followed.
+left_last : (net : Net) (seen : List Bool) (order : List ℕ) (stack : List (ℕ × ℕ)) (node upto place : ℕ)
+    → Walk net seen order (stack ++ [ (node, upto) ]) → length (net.row node) ≤ place
+    → ((k : ℕ) (arc : ℕ × ℕ) → upto ≤ k → k < place → get_elem? (net.row node) k ≡ Some arc → Done seen arc.0)
+    → Walk net seen (order ++ [ node ]) stack
+left_last net seen order stack node upto place it all passed =
+  walk_leave net seen order stack node place (walk_along net seen order stack node upto place it passed) all
+
+pub dfs-explore-returns-in-None-clause-walk {𝓁} : needs.dfs-explore-returns-in-None-clause-walk-goal {𝓁}
+dfs-explore-returns-in-None-clause-walk known =
+  let net = known.args.graph.now in let seen = known.loop-stack.seen in let row = known.arcs-arcs.ensures.value in
+  let walk = known.loop-stack.invariant.0 in let node = known.loop-stack.node in
+  let done = left_last net seen known.loop-stack.order known.loop-stack.stack node known.loop-stack.upto known.first_unseen-at.result walk
+    (omega (known.if-at-len.is, known.len-2.ensures.value, ap length row))
+    (λ k arc ge lt at. known.first_unseen-at.ensures.passed k arc ge lt (ap (λ r. get_elem? r k) row ∙ at)) in
+  let empty = is_nil known.loop-stack.stack (known.pop.ensures.some known.in-None.is) in
+  subst (λ s. Walk net s known.args.order.new []) (sym known.end-seen)
+    (subst (λ o. Walk net seen o []) (sym (known.end-order ∙ known.push-2.ensures.value))
+      (subst (Walk net seen (known.loop-stack.order ++ [ node ])) empty done))
+
+pub dfs-explore-loop-stack-preserved-2 {𝓁} : needs.dfs-explore-loop-stack-preserved-2-goal {𝓁}
+dfs-explore-loop-stack-preserved-2 known =
+  let net = known.args.graph.now in let seen = known.loop-stack.seen in let row = known.arcs-arcs.ensures.value in
+  let (walk, since, seen_root, rooted) = known.loop-stack.invariant in let node = known.loop-stack.node in let stack = known.loop-stack.stack in
+  let done = left_last net seen known.loop-stack.order stack node known.loop-stack.upto known.first_unseen-at.result walk
+    (omega (known.if-at-len.is, known.len-2.ensures.value, ap length row))
+    (λ k arc ge lt at. known.first_unseen-at.ensures.passed k arc ge lt (ap (λ r. get_elem? r k) row ∙ at)) in
+  let whole = popped stack known.borrow-pop.new known.in-Some.field-0 known.pop.ensures.rest (sym known.pop.ensures.last ∙ known.in-Some.is) in
+  (subst (Walk net seen known.borrow-push-2.new) whole (subst (λ o. Walk net seen o stack) (sym known.push-2.ensures.value) done),
+    since, seen_root, subst (Rooted net known.args.root) whole (rooted_less net known.args.root stack (node, known.loop-stack.upto) rooted))
+
+-- ---- postorder
+
+begun : (net : Net) (size : ℕ) (seen : List Bool) (order : List ℕ) → size ≡ net.size → seen ≡ replicate size false → order ≡ []
+    → Walk net seen order []
+begun net size seen order n is empty = subst (λ s. Walk net s order []) (sym (is ∙ ap (λ n. replicate n false) n))
+  (subst (λ o. Walk net (replicate net.size false) o []) (sym empty) (walk_starts net))
+
+pub dfs-postorder-loop-root-init {𝓁} : needs.dfs-postorder-loop-root-init-goal {𝓁}
+dfs-postorder-loop-root-init known = (begun known.args.graph.now known.len-size.result known.unseen-seen.result known.with_capacity-order.result
+  known.len-size.ensures.value known.unseen-seen.ensures.value known.with_capacity-order.ensures.value, (λ v lt. absurd (omega only (lt))))
+
+pub dfs-postorder-returns-clause-order {𝓁} : needs.dfs-postorder-returns-clause-order-goal {𝓁}
+dfs-postorder-returns-clause-order known = walk_order known.args.graph.now known.loop-root.seen known.loop-root.order known.loop-root.invariant.0
+
+-- ---- postorder_from
+
+pub dfs-postorder_from-explore-requires-clause-walk {𝓁} : needs.dfs-postorder_from-explore-requires-clause-walk-goal {𝓁}
+dfs-postorder_from-explore-requires-clause-walk known = begun known.args.graph.now known.len-size.result known.as_mut_slice.result.old known.new-order.result
+  known.len-size.ensures.value (known.as_mut_slice.ensures.before ∙ known.unseen-seen.ensures.value) known.new-order.ensures.value
+
+pub dfs-postorder_from-returns-clause-order {𝓁} : needs.dfs-postorder_from-returns-clause-order-goal {𝓁}
+dfs-postorder_from-returns-clause-order known = walk_order known.args.graph.now known.borrow.new known.borrow-explore.new known.explore.ensures.walk
+
+pub dfs-postorder_from-returns-clause-sound {𝓁} : needs.dfs-postorder_from-returns-clause-sound-goal {𝓁}
+dfs-postorder_from-returns-clause-sound known k v at =
+  elim (known.explore.ensures.since.fresh v (known.explore.ensures.walk.left k v at)) [
+      inl old ↦ absurd (none_done known.len-size.result v (subst (λ s. Done s v) (known.as_mut_slice.ensures.before ∙ known.unseen-seen.ensures.value) old))
+    | inr there ↦ there
+    ]
+
+pub dfs-postorder_from-returns-clause-every {𝓁} : needs.dfs-postorder_from-returns-clause-every-goal {𝓁}
+dfs-postorder_from-returns-clause-every known v small there =
+  let (path, leads) = there in let net = known.args.graph.now in
+  walk_left net known.borrow.new known.borrow-explore.new known.explore.ensures.walk v
+    (walk_covers net known.borrow.new known.borrow-explore.new known.explore.ensures.walk known.args.source path v known.explore.ensures.root leads)

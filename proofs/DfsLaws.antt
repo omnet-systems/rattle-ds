@@ -1,0 +1,280 @@
+-- The steps of a depth-first search.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, same_or_not
+from Rattle.rattle_ds.crate.proofs.DijkstraLaws use none_done
+from Rattle.rattle_ds.crate.proofs.GraphPaths use extended, joined
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed
+from Rattle.rattle_ds.specs.Dfs use Backs, IsPostorder, Rooted, Since, Walk
+from Rattle.rattle_ds.specs.Dijkstra use Done
+from Rattle.rattle_ds.specs.Graph use Joins, Leads, Net, Reaches
+from native.List use get_elem?, length-append, length-replicate, length-set, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub done_more : (l : List Bool) (t v : ℕ) → t < length l → Done l v → Done (set l t true) v
+done_more l t v lt at = elim (same_or_not v t) [
+    inl is ↦ ap (get_elem? (set l t true)) is ∙ at_set_same l t true lt
+  | inr other ↦ at_set_other l t v true other ∙ at
+  ]
+
+pub done_new : (l : List Bool) (t v : ℕ) → Done (set l t true) v → Done l v ⊎ (v ≡ t)
+done_new l t v at = elim (same_or_not v t) [ inl is ↦ inr is | inr other ↦ inl (sym (at_set_other l t v true other) ∙ at) ]
+
+mod _ (net : Net) where
+  pub walk_starts : Walk net (replicate net.size false) [] []
+  walk_starts = record {
+    long = length-replicate net.size false;
+    known = λ v at. absurd (none_done net.size v at);
+    left = λ k v at. absurd (grind_qf only (at)); entered = λ k v u at. absurd (grind_qf only (at));
+    apart = λ j k v u at. absurd (grind_qf only (at)); once = λ j k v at. absurd (grind_qf only (at));
+    single = λ j k v a b at. absurd (grind_qf only (at)); path = λ j k a b x y le at. absurd (grind_qf only (at));
+    followed = λ k v u i arc at. absurd (grind_qf only (at)); closed = λ k v i arc at. absurd (grind_qf only (at));
+    back = λ k v i arc at. absurd (grind_qf only (at));
+  }
+
+  pub reaches_self : (v : ℕ) → Reaches net v v
+  reaches_self v = ([], refl)
+
+  pub reaches_on : (a b c : ℕ) → Reaches net a b → Reaches net b c → Reaches net a c
+  reaches_on a b c (p, one) (q, other) = (p ++ q, joined net a p b q c one other)
+
+  pub reaches_arc : (a b c w : ℕ) → Reaches net a b → Joins net b c w → Reaches net a c
+  reaches_arc a b c w (p, one) arc = (p ++ [ (c, w) ], extended net a p b c w one arc)
+
+  mod _ (seen : List Bool) (order : List ℕ) where
+    -- The search enters a node.
+    pub walk_enter : (trail : List (ℕ × ℕ)) (next : ℕ) → Walk net seen order trail → get_elem? seen next ≡ Some false
+        → ((k a u : ℕ) → get_elem? trail k ≡ Some (a, u) → Reaches net a next) → Walk net (set seen next true) order (trail ++ [ (next, 0) ])
+    walk_enter trail next it blank leads = record {
+      long = length-set seen next true ∙ it.long;
+      known = λ v at. elim (done_new seen next v at) [
+          inl old ↦ elim (it.known v old) [
+              inl left ↦ inl left
+            | inr there ↦ let (k, u, found) = there in inr (k, u, at_front trail [ (next, 0) ] k (at_bound trail k found) ∙ found)
+            ]
+        | inr is ↦ inr (length trail, 0, at_end trail (next, 0) ∙ ap (λ n. Some (n, 0)) (sym is))
+        ];
+      left = λ k v at. more v (it.left k v at);
+      entered = λ k v u at. elim (at_pushed trail (next, 0) k (v, u) at) [
+          inl old ↦ more v (it.entered k v u old.1)
+        | inr new ↦ ap (get_elem? (set seen next true)) (ap (λ a. a.0) new.1) ∙ at_set_same seen next true small
+        ];
+      apart = λ j k v u at there. elim (at_pushed trail (next, 0) k (v, u) there) [
+          inl old ↦ it.apart j k v u at old.1
+        | inr new ↦ fresh (subst (Done seen) (ap (λ a. a.0) new.1) (it.left j v at))
+        ];
+      once = it.once;
+      single = λ j k v a b at_j at_k. elim (at_pushed trail (next, 0) j (v, a) at_j) [
+          inl one ↦ elim (at_pushed trail (next, 0) k (v, b) at_k) [
+              inl two ↦ it.single j k v a b one.1 two.1
+            | inr two ↦ absurd (fresh (subst (Done seen) (ap (λ a. a.0) two.1) (it.entered j v a one.1)))
+            ]
+        | inr one ↦ elim (at_pushed trail (next, 0) k (v, b) at_k) [
+              inl two ↦ absurd (fresh (subst (Done seen) (ap (λ a. a.0) one.1) (it.entered k v b two.1)))
+            | inr two ↦ one.0 ∙ sym two.0
+            ]
+        ];
+      path = λ j k a b x y le at_j at_k. elim (at_pushed trail (next, 0) k (b, y) at_k) [
+          inl two ↦ it.path j k a b x y le (sym (at_front trail [ (next, 0) ] j (omega only (le, two.0))) ∙ at_j) two.1
+        | inr two ↦ let b_is : b ≡ next = ap (λ a. a.0) two.1 in elim (at_pushed trail (next, 0) j (a, x) at_j) [
+              inl one ↦ subst (Reaches net a) (sym b_is) (leads j a x one.1)
+            | inr one ↦ subst (Reaches net a) (ap (λ a. a.0) one.1 ∙ sym b_is) (reaches_self a)
+            ]
+        ];
+      followed = λ k v u i arc at lt there. elim (at_pushed trail (next, 0) k (v, u) at) [
+          inl old ↦ more arc.0 (it.followed k v u i arc old.1 lt there)
+        | inr new ↦ absurd (let z : u ≡ 0 = ap (λ a. a.1) new.1 in omega only (z, lt))
+        ];
+      closed = λ k v i arc at there. more arc.0 (it.closed k v i arc at there);
+      back = it.back;
+    }
+      where
+        small : next < length seen
+        small = at_bound seen next blank
+        more : (v : ℕ) → Done seen v → Done (set seen next true) v
+        more v = done_more seen next v small
+        fresh : Done seen next → ⊥
+        fresh at = grind_qf only (at, blank)
+
+    -- It has followed other numbers of arcs.
+    pub walk_again : (trail trail' : List (ℕ × ℕ)) → Walk net seen order trail
+        → ((k v u : ℕ) → get_elem? trail' k ≡ Some (v, u) → (x : ℕ) × (get_elem? trail k ≡ Some (v, x)))
+        → ((k v u : ℕ) → get_elem? trail k ≡ Some (v, u) → (x : ℕ) × (get_elem? trail' k ≡ Some (v, x)))
+        → ((k v u i : ℕ) (arc : ℕ × ℕ) → get_elem? trail' k ≡ Some (v, u) → i < u → get_elem? (net.row v) i ≡ Some arc → Done seen arc.0)
+        → Walk net seen order trail'
+    walk_again trail trail' it before after followed = record {
+      long = it.long; left = it.left; once = it.once; closed = it.closed; back = it.back; followed = followed;
+      known = λ v at. elim (it.known v at) [
+          inl left ↦ inl left
+        | inr there ↦ let (k, u, found) = there in let (x, new) = after k v u found in inr (k, x, new)
+        ];
+      entered = λ k v u at. let (x, was) = before k v u at in it.entered k v x was;
+      apart = λ j k v u at there. let (x, was) = before k v u there in it.apart j k v x at was;
+      single = λ j k v a b at_j at_k. let (x, one) = before j v a at_j in let (y, two) = before k v b at_k in it.single j k v x y one two;
+      path = λ j k a b x y le at_j at_k. let (p, one) = before j a x at_j in let (q, two) = before k b y at_k in it.path j k a b p q le one two;
+    }
+
+    mod _ (stack : List (ℕ × ℕ)) (node : ℕ) where
+      other_last : (upto more k v u : ℕ) → get_elem? (stack ++ [ (node, more) ]) k ≡ Some (v, u) → (x : ℕ) × (get_elem? (stack ++ [ (node, upto) ]) k ≡ Some (v, x))
+      other_last upto more k v u at = elim (at_pushed stack (node, more) k (v, u) at) [
+          inl old ↦ (u, at_front stack [ (node, upto) ] k old.0 ∙ old.1)
+        | inr new ↦ (upto, ap (get_elem? (stack ++ [ (node, upto) ])) new.0 ∙ at_end stack (node, upto) ∙ ap (λ n. Some (n, upto)) (sym (ap (λ a. a.0) new.1)))
+        ]
+
+      other_next : (next upto more k v u : ℕ) → get_elem? ((stack ++ [ (node, more) ]) ++ [ (next, 0) ]) k ≡ Some (v, u)
+          → (x : ℕ) × (get_elem? ((stack ++ [ (node, upto) ]) ++ [ (next, 0) ]) k ≡ Some (v, x))
+      other_next next upto more k v u at = elim (at_pushed (stack ++ [ (node, more) ]) (next, 0) k (v, u) at) [
+          inl old ↦ let (x, found) = other_last upto more k v u old.1 in
+            (x, at_front (stack ++ [ (node, upto) ]) [ (next, 0) ] k (at_bound (stack ++ [ (node, upto) ]) k found) ∙ found)
+        | inr new ↦ let same : length (stack ++ [ (node, more) ]) ≡ length (stack ++ [ (node, upto) ]) =
+              length-append stack [ (node, more) ] ∙ sym (length-append stack [ (node, upto) ]) in
+            (0, ap (get_elem? ((stack ++ [ (node, upto) ]) ++ [ (next, 0) ])) (new.0 ∙ same) ∙ at_end (stack ++ [ (node, upto) ]) (next, 0)
+              ∙ ap (λ n. Some (n, 0)) (sym (ap (λ a. a.0) new.1)))
+        ]
+
+      pub walk_along : (upto more : ℕ) → Walk net seen order (stack ++ [ (node, upto) ])
+          → ((i : ℕ) (arc : ℕ × ℕ) → upto ≤ i → i < more → get_elem? (net.row node) i ≡ Some arc → Done seen arc.0)
+          → Walk net seen order (stack ++ [ (node, more) ])
+      walk_along upto more it along = walk_again (stack ++ [ (node, upto) ]) (stack ++ [ (node, more) ]) it (other_last upto more) (other_last more upto)
+        (λ k v u i arc at lt there. elim (at_pushed stack (node, more) k (v, u) at) [
+            inl old ↦ it.followed k v u i arc (at_front stack [ (node, upto) ] k old.0 ∙ old.1) lt there
+          | inr new ↦ let v_is : v ≡ node = ap (λ a. a.0) new.1 in let u_is : u ≡ more = ap (λ a. a.1) new.1 in
+              let there' = subst (λ v. get_elem? (net.row v) i ≡ Some arc) v_is there in
+              let cases : (i < upto) ⊎ (upto ≤ i) = omega in elim cases [
+                inl low ↦ it.followed (length stack) node upto i arc (at_end stack (node, upto)) low there'
+              | inr high ↦ along i arc high (omega only (lt, u_is)) there'
+              ]
+          ])
+
+      -- The same below a node that was just entered.
+      pub walk_below : (next upto more : ℕ) → Walk net seen order ((stack ++ [ (node, upto) ]) ++ [ (next, 0) ])
+          → ((i : ℕ) (arc : ℕ × ℕ) → upto ≤ i → i < more → get_elem? (net.row node) i ≡ Some arc → Done seen arc.0)
+          → Walk net seen order ((stack ++ [ (node, more) ]) ++ [ (next, 0) ])
+      walk_below next upto more it along = walk_again _ _ it (other_next next upto more) (other_next next more upto)
+        (λ k v u i arc at lt there. elim (at_pushed (stack ++ [ (node, more) ]) (next, 0) k (v, u) at) [
+            inr new ↦ absurd (let z : u ≡ 0 = ap (λ a. a.1) new.1 in omega only (z, lt))
+          | inl one ↦ elim (at_pushed stack (node, more) k (v, u) one.1) [
+              inl old ↦ it.followed k v u i arc (in_front k (v, u) (at_front stack [ (node, upto) ] k old.0 ∙ old.1)) lt there
+            | inr new ↦ let v_is : v ≡ node = ap (λ a. a.0) new.1 in let u_is : u ≡ more = ap (λ a. a.1) new.1 in
+                let there' = subst (λ v. get_elem? (net.row v) i ≡ Some arc) v_is there in
+                let cases : (i < upto) ⊎ (upto ≤ i) = omega in elim cases [
+                  inl low ↦ it.followed (length stack) node upto i arc (in_front (length stack) (node, upto) (at_end stack (node, upto))) low there'
+                | inr high ↦ along i arc high (omega only (lt, u_is)) there'
+                ]
+            ]
+          ])
+        where
+          in_front : (k : ℕ) (x : ℕ × ℕ) → get_elem? (stack ++ [ (node, upto) ]) k ≡ Some x → get_elem? ((stack ++ [ (node, upto) ]) ++ [ (next, 0) ]) k ≡ Some x
+          in_front k x at = at_front (stack ++ [ (node, upto) ]) [ (next, 0) ] k (at_bound (stack ++ [ (node, upto) ]) k at) ∙ at
+
+    mod _ (stack : List (ℕ × ℕ)) (node upto : ℕ) (it : Walk net seen order (stack ++ [ (node, upto) ])) where
+      last : get_elem? (stack ++ [ (node, upto) ]) (length stack) ≡ Some (node, upto)
+      last = at_end stack (node, upto)
+
+      -- Each node of the trail leads to the last one.
+      pub walk_leads : (k a u : ℕ) → get_elem? (stack ++ [ (node, upto) ]) k ≡ Some (a, u) → Reaches net a node
+      walk_leads k a u at = it.path k (length stack) a node u upto (elim (at_pushed stack (node, upto) k (a, u) at) [
+          inl old ↦ omega only (old.0) | inr new ↦ omega only (new.0) ]) at last
+
+      -- It leaves the last node.
+      pub walk_leave : length (net.row node) ≤ upto → Walk net seen (order ++ [ node ]) stack
+      walk_leave all = record {
+        long = it.long;
+        known = λ v at. elim (it.known v at) [
+            inl left ↦ let (k, found) = left in inl (k, at_front order [ node ] k (at_bound order k found) ∙ found)
+          | inr there ↦ let (k, u, found) = there in elim (at_pushed stack (node, upto) k (v, u) found) [
+                inl old ↦ inr (k, u, old.1)
+              | inr new ↦ inl (length order, at_end order node ∙ ap Some (sym (ap (λ a. a.0) new.1)))
+              ]
+          ];
+        left = λ k v at. elim (at_pushed order node k v at) [
+            inl old ↦ it.left k v old.1
+          | inr new ↦ subst (Done seen) (sym new.1) (it.entered (length stack) node upto last)
+          ];
+        entered = λ k v u at. it.entered k v u (still k v u at);
+        apart = λ j k v u at there. elim (at_pushed order node j v at) [
+            inl old ↦ it.apart j k v u old.1 (still k v u there)
+          | inr new ↦ let same = it.single k (length stack) node u upto (still k node u (there ∙ ap (λ n. Some (n, u)) new.1)) last in
+              omega only (same, at_bound stack k there)
+          ];
+        once = λ j k v at_j at_k. elim (at_pushed order node j v at_j) [
+            inl one ↦ elim (at_pushed order node k v at_k) [
+                inl two ↦ it.once j k v one.1 two.1
+              | inr two ↦ absurd (it.apart j (length stack) v upto one.1 (last ∙ ap (λ n. Some (n, upto)) (sym two.1)))
+              ]
+          | inr one ↦ elim (at_pushed order node k v at_k) [
+                inl two ↦ absurd (it.apart k (length stack) v upto two.1 (last ∙ ap (λ n. Some (n, upto)) (sym one.1)))
+              | inr two ↦ one.0 ∙ sym two.0
+              ]
+          ];
+        single = λ j k v a b at_j at_k. it.single j k v a b (still j v a at_j) (still k v b at_k);
+        path = λ j k a b x y le at_j at_k. it.path j k a b x y le (still j a x at_j) (still k b y at_k);
+        followed = λ k v u i arc at. it.followed k v u i arc (still k v u at);
+        closed = closes;
+        back = λ k v i arc at there j z le at_j never. elim (at_pushed order node j z at_j) [
+            inl old ↦ elim (at_pushed order node k v at) [
+                inl was ↦ it.back k v i arc was.1 there j z le old.1 (λ m lt found.
+                  never m lt (at_front order [ node ] m (at_bound order m found) ∙ found))
+              | inr new ↦ absurd (omega only (le, old.0, new.0))
+              ]
+          | inr new ↦ subst (Reaches net arc.0) (sym new.1) (elim (it.known arc.0 (closes k v i arc at there)) [
+                inl left ↦ let (m, found) = left in let lt = at_bound order m found in
+                  absurd (never m (omega only (lt, new.0)) (at_front order [ node ] m lt ∙ found))
+              | inr there ↦ let (m, u, found) = there in walk_leads m arc.0 u found
+              ])
+          ];
+      }
+        where
+          still : (k v u : ℕ) → get_elem? stack k ≡ Some (v, u) → get_elem? (stack ++ [ (node, upto) ]) k ≡ Some (v, u)
+          still k v u at = at_front stack [ (node, upto) ] k (at_bound stack k at) ∙ at
+          closes : (k v i : ℕ) (arc : ℕ × ℕ) → get_elem? (order ++ [ node ]) k ≡ Some v → get_elem? (net.row v) i ≡ Some arc → Done seen arc.0
+          closes k v i arc at there = elim (at_pushed order node k v at) [
+              inl old ↦ it.closed k v i arc old.1 there
+            | inr new ↦ let there' = subst (λ v. get_elem? (net.row v) i ≡ Some arc) new.1 there in
+                it.followed (length stack) node upto i arc last (omega only (at_bound (net.row node) i there', all)) there'
+            ]
+
+    mod _ (it : Walk net seen order []) where
+      -- What has been seen has been left.
+      pub walk_left : (v : ℕ) → Done seen v → (k : ℕ) × (get_elem? order k ≡ Some v)
+      walk_left v at = elim (it.known v at) [ inl left ↦ left | inr there ↦ absurd (let (k, u, found) = there in grind_qf only (found)) ]
+
+      pub walk_order : IsPostorder net order
+      walk_order = record {
+        nodes = λ k v at. omega (at_bound seen v (it.left k v at), it.long);
+        once = it.once;
+        closed = λ k u v w at joins. let (i, there) = joins in walk_left v (it.closed k u i (v, w) at there);
+        back = λ i j k u v w z at_u joins at_v le le' at_z. let (n, there) = joins in
+          it.back i u n (v, w) at_u there j z le at_z (λ m lt found. omega only (it.once m k v found at_v, lt, le'));
+      }
+
+      -- Paths from what has been seen lead to nothing else.
+      pub walk_covers : (a : ℕ) (path : List (ℕ × ℕ)) (b : ℕ) → Done seen a → Leads net a path b → Done seen b
+      walk_covers a [] b at is = subst (Done seen) is at
+      walk_covers a (arc ∷ rest) b at (one, more) =
+        let (i, there) = one in let (k, found) = walk_left a at in walk_covers arc.0 rest b (it.closed k a i arc found there) more
+
+  pub since_same : (root : ℕ) (seen : List Bool) → Since net root seen seen
+  since_same root seen = record { kept = λ v at. at; fresh = λ v at. inl at; }
+
+  pub since_more : (root : ℕ) (old new : List Bool) (next : ℕ) → Since net root old new → next < length new → Reaches net root next
+      → Since net root old (set new next true)
+  since_more root old new next it small there = record {
+    kept = λ v at. done_more new next v small (it.kept v at);
+    fresh = λ v at. elim (done_new new next v at) [ inl was ↦ it.fresh v was | inr is ↦ inr (subst (Reaches net root) (sym is) there) ];
+  }
+
+  pub rooted_one : (root upto : ℕ) → Rooted net root [ (root, upto) ]
+  rooted_one root upto k v u at = subst (Reaches net root) (elim (at_pushed [] (root, upto) k (v, u) at) [
+      inl old ↦ absurd (grind_qf only (old.1)) | inr new ↦ sym (ap (λ a. a.0) new.1) ]) (reaches_self root)
+
+  pub rooted_next : (root : ℕ) (stack : List (ℕ × ℕ)) (node upto more next w : ℕ) → Rooted net root (stack ++ [ (node, upto) ])
+      → Joins net node next w → Rooted net root ((stack ++ [ (node, more) ]) ++ [ (next, 0) ])
+  rooted_next root stack node upto more next w it arc k v u at = elim (at_pushed (stack ++ [ (node, more) ]) (next, 0) k (v, u) at) [
+      inl old ↦ let (x, found) = other_last [] [] stack node upto more k v u old.1 in it k v x found
+    | inr new ↦ subst (Reaches net root) (sym (ap (λ a. a.0) new.1))
+        (reaches_arc root node next w (it (length stack) node upto (at_end stack (node, upto))) arc)
+    ]
+
+  pub rooted_less : (root : ℕ) (stack : List (ℕ × ℕ)) (last : ℕ × ℕ) → Rooted net root (stack ++ [ last ]) → Rooted net root stack
+  rooted_less root stack last it k v u at = it k v u (at_front stack [ last ] k (at_bound stack k at) ∙ at)

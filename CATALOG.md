@@ -1,6 +1,6 @@
 # Catalog
 
-58 modules with 274 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+59 modules with 277 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -53,8 +53,9 @@
 
 | Module | What it does | Functions |
 |---|---|---|
-| [`graph`](src/graph.rt) | Compact directed graphs with weights, for the graph algorithms in this library. | `from_edges`, `len`, `arc_count`, `arcs` |
+| [`graph`](src/graph.rt) | Compact directed graphs with weights, for the graph algorithms in this library. | `from_edges`, `len`, `arc_count`, `arcs`, `reversed` |
 | [`bfs`](src/bfs.rt) | Breadth-first search: what can be reached in a graph, and the fewest steps to get there. | `steps_from`, `shortest_path`, `reaches` |
+| [`dfs`](src/dfs.rt) | Depth-first search: a graph's nodes in the order in which the search leaves them. | `postorder`, `postorder_from` |
 | [`components`](src/components.rt) | The connected parts of a graph, whatever way its arcs point. | `components` |
 | [`bipartite`](src/bipartite.rt) | Splits a graph's nodes into two sides, so that every arc leads from one side to the other. | `two_sides` |
 | [`topological_sort`](src/topological_sort.rt) | An order of a graph's nodes in which every arc leads forward, by taking away nodes that no arc leads to. | `topological_sort`, `has_cycle` |

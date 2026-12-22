@@ -1,0 +1,42 @@
+-- Orders in which a depth-first search leaves nodes, and what holds while it runs.
+from RattleGenerated.Prelude use Bool, List, Some, length, ℕ, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Dijkstra use Done
+from Rattle.rattle_ds.specs.Graph use Joins, Net, Reaches
+from native.List use get_elem?
+
+-- Paths lead from `w` to each node of `order` from place `k` on, up to the place of `w` itself.
+abbrev pub Backs : Net → List ℕ → (k w : ℕ) → Type 0
+Backs net order k w = (j z : ℕ) → k ≤ j → get_elem? order j ≡ Some z
+    → ((m : ℕ) → m < j → get_elem? order m ≢ Some w) → Reaches net w z
+
+pub record IsPostorder (net : Net) (order : List ℕ) : Type 0 where
+  pub nodes : (k v : ℕ) → get_elem? order k ≡ Some v → v < net.size
+  pub once : (j k v : ℕ) → get_elem? order j ≡ Some v → get_elem? order k ≡ Some v → j ≡ k
+  -- Arcs lead to nodes in the order. If one leads to a later node, that one has a path to each node between.
+  pub closed : (k u v w : ℕ) → get_elem? order k ≡ Some u → Joins net u v w → (j : ℕ) × (get_elem? order j ≡ Some v)
+  pub back : (i j k u v w z : ℕ) → get_elem? order i ≡ Some u → Joins net u v w → get_elem? order k ≡ Some v
+      → i ≤ j → j ≤ k → get_elem? order j ≡ Some z → Reaches net v z
+
+-- The search has left the nodes of `order`, and is at those of `trail`, a path: for each, how many of its arcs it has
+-- followed.
+pub record Walk (net : Net) (seen : List Bool) (order : List ℕ) (trail : List (ℕ × ℕ)) : Type 0 where
+  pub long : length seen ≡ net.size
+  pub known : (v : ℕ) → Done seen v → ((k : ℕ) × (get_elem? order k ≡ Some v)) ⊎ ((k u : ℕ) × (get_elem? trail k ≡ Some (v, u)))
+  pub left : (k v : ℕ) → get_elem? order k ≡ Some v → Done seen v
+  pub entered : (k v u : ℕ) → get_elem? trail k ≡ Some (v, u) → Done seen v
+  pub apart : (j k v u : ℕ) → get_elem? order j ≡ Some v → get_elem? trail k ≢ Some (v, u)
+  pub once : (j k v : ℕ) → get_elem? order j ≡ Some v → get_elem? order k ≡ Some v → j ≡ k
+  pub single : (j k v a b : ℕ) → get_elem? trail j ≡ Some (v, a) → get_elem? trail k ≡ Some (v, b) → j ≡ k
+  pub path : (j k a b x y : ℕ) → j ≤ k → get_elem? trail j ≡ Some (a, x) → get_elem? trail k ≡ Some (b, y) → Reaches net a b
+  pub followed : (k v u i : ℕ) (arc : ℕ × ℕ) → get_elem? trail k ≡ Some (v, u) → i < u → get_elem? (net.row v) i ≡ Some arc → Done seen arc.0
+  pub closed : (k v i : ℕ) (arc : ℕ × ℕ) → get_elem? order k ≡ Some v → get_elem? (net.row v) i ≡ Some arc → Done seen arc.0
+  pub back : (k v i : ℕ) (arc : ℕ × ℕ) → get_elem? order k ≡ Some v → get_elem? (net.row v) i ≡ Some arc → Backs net order k arc.0
+
+-- What is newly seen can be reached from `root`.
+pub record Since (net : Net) (root : ℕ) (old new : List Bool) : Type 0 where
+  pub kept : (v : ℕ) → Done old v → Done new v
+  pub fresh : (v : ℕ) → Done new v → Done old v ⊎ Reaches net root v
+
+-- ... and so can each node of the trail.
+abbrev pub Rooted : Net → (root : ℕ) → (trail : List (ℕ × ℕ)) → Type 0
+Rooted net root trail = (k v u : ℕ) → get_elem? trail k ≡ Some (v, u) → Reaches net root v

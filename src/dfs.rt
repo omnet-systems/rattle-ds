@@ -1,0 +1,112 @@
+//! Depth-first search: a graph's nodes in the order in which the search leaves them.
+//!
+//! ```text
+//! let graph = Graph::from_edges(4, &[(0, 1, 1), (1, 2, 1), (0, 3, 1)]);
+//! postorder(&graph)              // [2, 1, 3, 0]
+//! postorder_from(&graph, 1)      // [2, 1]
+//! ```
+//!
+//! Both take time proportional to the graph's nodes and arcs, and keep their own stack, so that a long path
+//! can't overflow the program's. Weights play no part.
+
+use crate::graph::Graph;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Dfs use IsPostorder, Since, Walk };
+ghost { from Rattle.rattle_ds.specs.Dijkstra use Done };
+ghost { from Rattle.rattle_ds.specs.Graph use Reaches };
+ghost { from native.List use get_elem? as item_at, replicate };
+
+/// Every node once, each after the nodes that the search found from it. Proved: if an arc leads from `u` to a
+/// `v` that comes later in the order, then paths lead from `v` to `u` and to every node between them. So in a
+/// graph without cycles each arc leads to an earlier node.
+pub fn postorder(graph: &Graph) -> Vec<usize>
+    ensures order { IsPostorder graph.now result }
+    ensures every { (v : ℕ) → v < graph.now.size → (k : ℕ) × (item_at result k ≡ Some v) }
+{
+    let size = graph.len();
+    let mut seen = unseen(size);
+    let mut order = Vec::with_capacity(size);
+    for root in 0..size {
+        explore(graph, root, seen.as_mut_slice(), &mut order);
+    }
+    order
+}
+
+/// The nodes that a path from `source` leads to, each once, in the same kind of order; `source` is the last. There are
+/// none if `source` isn't a node.
+pub fn postorder_from(graph: &Graph, source: usize) -> Vec<usize>
+    ensures order { IsPostorder graph.now result }
+    ensures sound { (k v : ℕ) → item_at result k ≡ Some v → Reaches graph.now source v }
+    ensures every { (v : ℕ) → source < graph.now.size → Reaches graph.now source v → (k : ℕ) × (item_at result k ≡ Some v) }
+{
+    let size = graph.len();
+    let mut order = Vec::new();
+    if source >= size {
+        return order;
+    }
+    let mut seen = unseen(size);
+    explore(graph, source, seen.as_mut_slice(), &mut order);
+    order
+}
+
+/// `count` times false.
+fn unseen(count: usize) -> Vec<bool>
+    ensures { result ≡ replicate count false }
+{
+    vec![false; count]
+}
+
+/// Appends the nodes that can be reached from `root` through nodes that weren't seen.
+fn explore(graph: &Graph, root: usize, seen: &mut [bool], order: &mut Vec<usize>)
+    requires root { root < graph.now.size }
+    requires walk { Walk graph.now seen.old order.old [] }
+    ensures walk { Walk graph.now seen.new order.new [] }
+    ensures root { Done seen.new root }
+    ensures since { Since graph.now root seen.old seen.new }
+{
+    if seen[root] {
+        return;
+    }
+    seen[root] = true;
+    let _ = graph.len();
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    let mut node = root;
+    let mut upto = 0;
+    loop {
+        let arcs = graph.arcs(node);
+        let at = first_unseen(arcs, upto, seen);
+        if at < arcs.len() {
+            let next = arcs[at].0;
+            seen[next] = true;
+            stack.push((node, at + 1));
+            node = next;
+            upto = 0;
+            continue;
+        }
+        order.push(node);
+        match stack.pop() {
+            None => return,
+            Some((before, from)) => {
+                node = before;
+                upto = from;
+            }
+        }
+    }
+}
+
+/// The place of the first arc from `from` on that leads to a node not yet seen, or the number of arcs or more.
+fn first_unseen(arcs: &[(usize, u64)], from: usize, seen: &[bool]) -> usize
+    requires { (k : ℕ) (arc : ℕ × ℕ) → item_at arcs.now k ≡ Some arc → arc.0 < length seen.now }
+    ensures passed { (k : ℕ) (arc : ℕ × ℕ) → from ≤ k → k < result → item_at arcs.now k ≡ Some arc → Done seen.now arc.0 }
+    ensures here { (arc : ℕ × ℕ) → item_at arcs.now result ≡ Some arc → item_at seen.now arc.0 ≡ Some false }
+{
+    let mut at = from;
+    while at < arcs.len() {
+        if !seen[arcs[at].0] {
+            return at;
+        }
+        at += 1;
+    }
+    at
+}
