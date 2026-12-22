@@ -1,0 +1,144 @@
+-- Why the shifts, the powers and the texts of `big_uint` are right.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use ℕ, List, [], ◌∷◌, ◌++◌, Some, inl, inr, ◌⊎◌, length, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌, ◌≡◌, ◌≢◌, refl
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front, at_reverse
+from Rattle.rattle_ds.crate.proofs.ModPowLaws use pow_twice
+from Rattle.rattle_ds.crate.proofs.WordsLaws use cut, cut_small, divided, front, low_small, worth_le, worth_pow
+from Rattle.rattle_ds.specs.BigUint use Digits, OnlyDigits, backwards, decimal, read_on
+from Rattle.rattle_ds.specs.Words use low, whole, worth
+from native.List use drop, drop-eq-get_or-cons, drop_of_length-le, get_elem?, get_elem?-eq-none, get_or, length-append, length-reverse, take, take-append-drop, take_of_length-le, length-take_of_le, take-suc
+from native.Nat use div-div-eq-div-mul, div-eq_of_lt, mod-lt, mod-eq_of_lt, mul-le-mul_left, mul_assoc, mul_comm, mul-one, one-mul, pow-add, pow-le-pow_right, pow-suc, pow-zero
+from std.List use reverse, reverse-append
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Shifts
+
+pub split_power : (bits : ℕ) → worth (bits / 64) * 2 ^ (bits % 64) ≡ 2 ^ bits
+split_power bits = ap (λ t. t * 2 ^ (bits % 64)) (worth_pow (bits / 64)) ∙ sym (pow-add 2 (64 * (bits / 64)) (bits % 64)) ∙ ap (λ n. 2 ^ n) omega
+
+pub small_power : (bits : ℕ) → 1 * 2 ^ (bits % 64) % 2 ^ 64 ≡ 2 ^ (bits % 64)
+small_power bits =
+  let e = one-mul (2 ^ (bits % 64)) in
+  let most : 2 ^ (bits % 64) ≤ 2 ^ 63 = pow-le-pow_right {n = 2} omega {i = bits % 64} {j = 63} omega in
+  mod-eq_of_lt (omega only (e, most)) ∙ e
+
+pub moved_up : (x bits : ℕ) → worth (bits / 64) * (1 * 2 ^ (bits % 64) % 2 ^ 64 * x) ≡ x * 2 ^ bits
+moved_up x bits =
+  ap (λ t. worth (bits / 64) * (t * x)) (small_power bits) ∙ sym (mul_assoc (worth (bits / 64)) (2 ^ (bits % 64)) x)
+  ∙ ap (λ t. t * x) (split_power bits) ∙ mul_comm (2 ^ bits) x
+
+mod _ (l : List ℕ) (small : (i : ℕ) → get_or l i 0 < 2 ^ 64) (bits : ℕ) where
+  pub moved_down : bits / 64 < length l → whole (drop (bits / 64) l) / 2 ^ (bits % 64) ≡ whole l / 2 ^ bits
+  moved_down inside =
+    let k = bits / 64 in let le : k ≤ length l = omega only (inside) in
+    let split = cut k l le in let c = mul_comm (worth k) (whole (drop k l)) in let less = (cut_small k l small le).0 in
+    let q = divided (whole l) (worth k) (whole (drop k l)) (whole (take k l)) (omega only (split, c)) less in
+    ap (λ t. t / 2 ^ (bits % 64)) q.0 ∙ div-div-eq-div-mul (whole l) (worth k) (2 ^ (bits % 64)) ∙ ap (λ t. whole l / t) (split_power bits)
+
+  pub moved_out : length l ≤ bits / 64 → 0 ≡ whole l / 2 ^ bits
+  moved_out past =
+    let a = low_small l small (length l) in let b = worth_le (length l) (bits / 64) past in
+    let c = mul-le-mul_left (worth (bits / 64)) (pow-le-pow_right {n = 2} omega {i = 0} {j = bits % 64} omega) in let d = split_power bits in
+    sym (div-eq_of_lt (omega only (a, b, c, d)))
+
+  pub lowest : (x : ℕ) → 0 < length l → x ≡ get_or l 0 0 → whole l % 2 ≡ x % 2
+  lowest x some is =
+    let split = cut 1 l some in let f : whole (take 1 l) ≡ get_or l 0 0 = front 1 l some ∙ (let e : 0 + 1 * get_or l 0 0 ≡ get_or l 0 0 = omega in e) in
+    let w : worth 1 ≡ 2 ^ 64 = refl in let e : worth 1 * whole (drop 1 l) ≡ 2 ^ 64 * whole (drop 1 l) = refl in
+    omega only (split, f, is, e)
+
+-- ---- Powers
+
+pub pow_turn : (r s n total r1 : ℕ) → r * s ^ n ≡ total → ((n % 2 ≡ 1) × (r1 ≡ r * s)) ⊎ (¬ (n % 2 ≡ 1) × (r1 ≡ r)) → r1 * (s * s) ^ (n / 2) ≡ total
+pow_turn r s n total r1 sum (inl (odd, is)) =
+  ap (λ t. t * (s * s) ^ (n / 2)) is ∙ ap (λ t. r * s * t) (pow_twice s (n / 2)) ∙ mul_assoc r s (s ^ (n / 2 + n / 2))
+  ∙ ap (λ t. r * t) (mul_comm s (s ^ (n / 2 + n / 2)) ∙ sym (pow-suc s (n / 2 + n / 2)) ∙ ap (λ k. s ^ k) (let e : suc (n / 2 + n / 2) ≡ n = omega only (odd) in e)) ∙ sum
+pow_turn r s n total r1 sum (inr (even, is)) =
+  ap (λ t. t * (s * s) ^ (n / 2)) is ∙ ap (λ t. r * t) (pow_twice s (n / 2) ∙ ap (λ k. s ^ k) (let e : n / 2 + n / 2 ≡ n = omega only (even) in e)) ∙ sum
+
+pub power_none : (r s n : ℕ) → n ≡ 0 → r * s ^ n ≡ r
+power_none r s n none = ap (λ k. r * s ^ k) none ∙ ap (λ t. r * t) (pow-zero s) ∙ mul-one r
+
+-- ---- Texts
+
+pub read_joined : (n : ℕ) (a b : List ℕ) → read_on n (a ++ b) ≡ read_on (read_on n a) b
+read_joined n [] b = refl
+read_joined n (x ∷ a) b = read_joined (n * 10 + (x - 48)) a b
+
+pub turned : (l : List ℕ) → decimal (reverse l) ≡ backwards l
+turned [] = refl
+turned (x ∷ l) = ap decimal (reverse-append [ x ] l) ∙ read_joined 0 (reverse l) [ x ] ∙ (let rest = turned l in let e : decimal (reverse l) * 10 + (x - 48) ≡ (x - 48) + 10 * backwards l = omega only (rest) in e)
+
+pub backwards_push : (l : List ℕ) (x : ℕ) → backwards (l ++ [ x ]) ≡ backwards l + 10 ^ length l * (x - 48)
+backwards_push [] x = omega
+backwards_push (y ∷ l) x =
+  let rest = backwards_push l x in let p = ap (λ t. t * (x - 48)) (pow-suc 10 (length l) ∙ mul_comm (10 ^ length l) 10) in let q = mul_assoc 10 (10 ^ length l) (x - 48) in
+  omega only (rest, p, q)
+
+-- One digit more, of what is left.
+pub spelled_next : (l : List ℕ) (left start : ℕ) → backwards l + 10 ^ length l * left ≡ start
+    → backwards (l ++ [ 48 + left % 10 ]) + 10 ^ length (l ++ [ 48 + left % 10 ]) * (left / 10) ≡ start
+spelled_next l left start sum =
+  let p = 10 ^ length l in let a = backwards_push l (48 + left % 10) in
+  let b : 10 ^ length (l ++ [ 48 + left % 10 ]) ≡ p * 10 = ap (λ n. 10 ^ n) (length-append l [ 48 + left % 10 ] ∙ (let e : length l + 1 ≡ suc (length l) = omega in e)) ∙ pow-suc 10 (length l) in
+  let c = ap (λ t. t * (left / 10)) b ∙ mul_assoc p 10 (left / 10) in
+  let d = ap (λ t. p * t) (let e : left ≡ 10 * (left / 10) + left % 10 = omega in e) in
+  let e = ap (λ t. p * t) (let e : 48 + left % 10 - 48 ≡ left % 10 = omega in e) in
+  omega only (a, c, d, e, sum)
+
+pub digits_push : (l : List ℕ) (x : ℕ) → OnlyDigits l → 48 ≤ x → x ≤ 57 → OnlyDigits (l ++ [ x ])
+digits_push l x before least most i byte at = elim (let c : (i < length l) ⊎ ((i ≡ length l + 0) ⊎ (length l + 1 ≤ i)) = omega in c) [
+    inl old ↦ before i byte (sym (at_front l [ x ] i old) ∙ at)
+  | inr (inl new) ↦ let same : Some x ≡ Some byte = sym (at_back l [ x ] i 0 new) ∙ at in
+      let e : x ≡ byte = grind only (same) in (omega only (e, least), omega only (e, most))
+  | inr (inr past) ↦ absurd (grind only (at, get_elem?-eq-none (l ++ [ x ]) (let e : length (l ++ [ x ]) ≤ i = omega (length-append l [ x ], past) in e)))
+  ]
+
+pub digits_reverse : (l : List ℕ) → OnlyDigits l → OnlyDigits (reverse l)
+digits_reverse l before i byte at = elim (let c : (i < length l) ⊎ (length l ≤ i) = omega in c) [
+    inl inside ↦ before (length l - i - 1) byte (sym (at_reverse l i (length l - i - 1) (omega only (inside))) ∙ at)
+  | inr past ↦ absurd (grind only (at, get_elem?-eq-none (reverse l) (let e : length (reverse l) ≤ i = omega (length-reverse l, past) in e)))
+  ]
+
+-- The last digit counts for nothing if it is a zero.
+pub without_last : (l : List ℕ) (n m x : ℕ) → m ≡ n + 1 → m ≤ length l → x ≡ get_or l n 0 → backwards (take m l) ≡ backwards (take n l) + 10 ^ length (take n l) * (x - 48)
+without_last l n m x next inside is =
+  ap (λ k. backwards (take k l)) (let e : m ≡ suc n = omega only (next) in e) ∙ ap backwards (take-suc l n 0 (omega only (next, inside)))
+  ∙ backwards_push (take n l) (get_or l n 0) ∙ ap (λ t. backwards (take n l) + 10 ^ length (take n l) * (t - 48)) (sym is)
+
+pub digits_take : (l : List ℕ) (n : ℕ) → OnlyDigits l → OnlyDigits (take n l)
+digits_take l n before i byte at = elim (let c : (i < length (take n l)) ⊎ (length (take n l) ≤ i) = omega in c) [
+    inl inside ↦ before i byte (ap (λ l. get_elem? l i) (sym (take-append-drop n l)) ∙ at_front (take n l) (drop n l) i inside ∙ at)
+  | inr past ↦ absurd (grind only (at, get_elem?-eq-none (take n l) past))
+  ]
+
+-- The first digit of the text, turned round.
+pub first_is : (l : List ℕ) (n : ℕ) → 0 < n → n ≤ length l → get_elem? (reverse (take n l)) 0 ≡ get_elem? l (n - 1)
+first_is l n some inside =
+  let size = length-take_of_le n l inside in
+  at_reverse (take n l) 0 (n - 1) (omega only (some, size)) ∙ sym (at_front (take n l) (drop n l) (n - 1) (omega only (some, size))) ∙ ap (λ l. get_elem? l (n - 1)) (take-append-drop n l)
+
+-- Reading one digit of what is still to come.
+pub read_next : (text : List ℕ) (n i j x : ℕ) → i < length text → j ≡ i + 1 → x ≡ get_or text i 0 → read_on n (drop i text) ≡ read_on (n * 10 + (x - 48)) (drop j text)
+read_next text n i j x inside next is =
+  ap (read_on n) (drop-eq-get_or-cons text i 0 inside) ∙ ap (λ x. read_on (n * 10 + (x - 48)) (drop (suc i) text)) (sym is)
+  ∙ ap (λ j. read_on (n * 10 + (x - 48)) (drop j text)) (let e : suc i ≡ j = omega only (next) in e)
+
+pub unit_small : (unit k : ℕ) → k < 19 → unit ≡ 10 ^ k → unit ≤ 10 ^ 18
+unit_small unit k less is = let e = pow-le-pow_right {n = 10} omega {i = k} {j = 18} (omega only (less)) in omega only (e, is)
+
+pub unit_next : (unit k : ℕ) → k < 19 → unit * 10 ≢ 10 ^ 19 → unit ≡ 10 ^ k → (k + 1 < 19) × (unit * 10 ≡ 10 ^ (k + 1))
+unit_next unit k less not is =
+  let e : unit * 10 ≡ 10 ^ (k + 1) = ap (λ t. t * 10) is ∙ sym (pow-suc 10 k) ∙ ap (λ n. 10 ^ n) (let e : suc k ≡ k + 1 = omega in e) in
+  (elim (let c : (k + 1 < 19) ⊎ (k + 1 ≡ 19) = omega only (less) in c) [ inl small ↦ small | inr full ↦ absurd (not (e ∙ ap (λ n. 10 ^ n) full)) ], e)
+
+-- The words and the digits that wait, with one digit more.
+pub waiting : (w unit some x : ℕ) → w * (unit * 10) + (some * 10 + x) ≡ (w * unit + some) * 10 + x
+waiting w unit some x = let e = mul_assoc w unit 10 in omega only (e)
+
+-- One more part of 19 digits.
+pub spelled_more : (l new : List ℕ) (left q r total : ℕ) → backwards l + 10 ^ length l * left ≡ total → left ≡ q * 10 ^ 19 + r → length new ≡ length l + 19
+    → backwards new ≡ backwards l + 10 ^ length l * r → backwards new + 10 ^ length new * q ≡ total
+spelled_more l new left q r total before split size is =
+  let p = 10 ^ length l in let a = ap (λ n. 10 ^ n * q) size ∙ ap (λ t. t * q) (pow-add 10 (length l) 19) ∙ mul_assoc p (10 ^ 19) q in
+  let b = ap (λ t. p * t) split in omega only (before, is, a, b)

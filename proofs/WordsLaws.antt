@@ -1,0 +1,570 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, ◌+◌, ◌-◌, ◌*◌, ◌^◌, ◌%◌, ◌/◌, refl, cond, Bool, true, false, leb, ltb, ◌||◌
+from Rattle.rattle_ds.specs.Words use low, one_if, whole, worth, Trimmed
+from native.List use get_or, get_or-set-ne, get_or-set_same, length-set, set, replicate, get_or-replicate, length-replicate, get_or-eq_default, take, drop, get_or-append, get_or-append_right, length-append, take-append-drop, length-take_of_le, get_or-take
+from native.Nat use mul-div-mul_left, add-mul-div_right, add-mul-mod_self_right, div-eq_of_lt, mod-eq_of_lt, mul_assoc, mul-le-mul, mul-le-mul_left, mul-le-mul_right, mul-lt-mul_of_pos_left, mul-lt-mul_of_pos_right, div-mul-le_self, le-div_iff_mul-le, pow-add, pow-suc, le_of_mul-le-mul_left, lt_of_mul-lt-mul_right, lt_of_mul-lt-mul_left, div-eq_of_eq-mul_left
+from native.Bits use two-pow-pos, log2_self-le, lt-log2_self
+from Prim.Native.Nat use log2
+from Rattle.core.specs.Traits.Cmp use nat_cmp
+from Rattle.core.specs.Derive.Paths {0} use nat-greater, nat-less
+from std.Path use ap, sym, ◌∙◌
+
+-- Whether a number needs more than a word.
+pub over : (x : ℕ) → ((2 ^ 64 ≤ x) × (leb (2 ^ 64) x ≡ true)) ⊎ ((x < 2 ^ 64) × (leb (2 ^ 64) x ≡ false))
+over x = elim (let c : (2 ^ 64 ≤ x) ⊎ (x < 2 ^ 64) = omega in c) [
+    inl a ↦ inl (a, grind only (a))
+  | inr b ↦ inr (b, grind only (b))
+  ]
+
+-- Changing a word past the first `k` doesn't change what they make.
+low_past : (l : List ℕ) (i v k : ℕ) → k ≤ i → low (set l i v) k ≡ low l k
+low_past l i v zero _ = refl
+low_past l i v (suc k) far = let rest = low_past l i v k omega in
+  let word = ap (λ w. worth k * w) (get_or-set-ne l i k v 0 (λ e. omega only (e, far))) in omega only (rest, word)
+
+-- Changing one of them changes it by what that word is worth.
+low_put : (l : List ℕ) (i v k : ℕ) → i < length l → i < k → low (set l i v) k + worth i * get_or l i 0 ≡ low l k + worth i * v
+low_put l i v zero _ less = absurd omega
+low_put l i v (suc k) inside less = elim (let c : (i ≡ k) ⊎ (i < k) = omega in c) [
+    inl e ↦
+      let rest = low_past l i v k (omega only (e)) in
+      let word = ap (λ w. worth i * w) (get_or-set_same l i v 0 inside) in
+      let a = ap (λ k. worth k * get_or (set l i v) k 0) e in let b = ap (λ k. worth k * get_or l k 0) e in
+      omega only (rest, word, a, b)
+  | inr before ↦
+      let rest = low_put l i v k inside before in
+      let word = ap (λ w. worth k * w) (get_or-set-ne l i k v 0 (λ e. omega only (e, before))) in omega only (rest, word)
+  ]
+
+pub whole_put : (l : List ℕ) (i v : ℕ) → i < length l → whole (set l i v) + worth i * get_or l i 0 ≡ whole l + worth i * v
+whole_put l i v inside = ap (λ n. low (set l i v) n + worth i * get_or l i 0) (length-set l i v) ∙ low_put l i v (length l) inside inside
+
+pub flag_small : (b : Bool) → one_if b ≤ 1
+flag_small true = omega
+flag_small false = omega
+
+-- A sum and whether it needed more than a word.
+pub adds_one : (x y v : ℕ) (f : Bool) → x + y < 2 ^ 65 → v ≡ (x + y) % 2 ^ 64 → f ≡ leb (2 ^ 64) (x + y) → v + 2 ^ 64 * one_if f ≡ x + y
+adds_one x y v f small is flag = elim (over (x + y)) [
+    inl p ↦ let e = ap one_if (flag ∙ p.1) in omega only (p.0, small, is, e)
+  | inr p ↦ let e = ap one_if (flag ∙ p.1) in omega only (p.0, small, is, e)
+  ]
+
+either : (f g : Bool) → one_if f + one_if g ≤ 1 → one_if (f || g) ≡ one_if f + one_if g
+either true true both = absurd omega
+either true false _ = refl
+either false g _ = omega
+
+-- A sum of two words and a carry, in two steps.
+pub adds : (x y c p v : ℕ) (f g h : Bool) → x < 2 ^ 64 → y < 2 ^ 64 → c ≤ 1
+    → p ≡ (x + y) % 2 ^ 64 → f ≡ leb (2 ^ 64) (x + y) → v ≡ (p + c) % 2 ^ 64 → g ≡ leb (2 ^ 64) (p + c) → h ≡ (f || g)
+    → v + 2 ^ 64 * one_if h ≡ x + y + c
+adds x y c p v f g h a b d is1 flag1 is2 flag2 flag =
+  let one = adds_one x y p f (omega only (a, b)) is1 flag1 in
+  let two = adds_one p c v g (omega only (is1, d)) is2 flag2 in
+  let both = either f g (omega only (one, two, a, b, d)) in
+  omega only (one, two, both, ap one_if flag)
+
+-- One step of adding: a word becomes its sum with `by` and the carry `c`, which leaves the carry `d`.
+pub step_add : (l : List ℕ) (i j v x by c d start : ℕ) → i < length l → j ≡ i + 1 → x ≡ get_or l i 0
+    → v + 2 ^ 64 * d ≡ x + by + c → whole l + worth i * c ≡ start
+    → whole (set l i v) + worth j * d ≡ start + worth i * by
+step_add l i j v x by c d start inside next is sum before =
+  let put = whole_put l i v inside in
+  let scaled = ap (λ t. worth i * t) sum in let old = ap (λ t. worth i * t) is in
+  let up = ap (λ j. worth j * d) (let e : j ≡ suc i = omega only (next) in e) in
+  omega only (put, scaled, old, up, before)
+
+-- One step of subtracting: it becomes what is left without `by` and the borrow `c`, and borrows `d`.
+pub step_sub : (l : List ℕ) (i j v x by c d start gone : ℕ) → i < length l → j ≡ i + 1 → x ≡ get_or l i 0
+    → v + by + c ≡ x + 2 ^ 64 * d → whole l + gone ≡ start + worth i * c
+    → whole (set l i v) + (gone + worth i * by) ≡ start + worth j * d
+step_sub l i j v x by c d start gone inside next is sum before =
+  let put = whole_put l i v inside in
+  let scaled = ap (λ t. worth i * t) sum in let old = ap (λ t. worth i * t) is in
+  let up = ap (λ j. worth j * d) (let e : j ≡ suc i = omega only (next) in e) in
+  omega only (put, scaled, old, up, before)
+
+pub low_next : (l : List ℕ) (i j x : ℕ) → j ≡ i + 1 → x ≡ get_or l i 0 → low l j ≡ low l i + worth i * x
+low_next l i j x next is = ap (low l) (let e : j ≡ suc i = omega only (next) in e) ∙ sym (ap (λ x. low l i + worth i * x) is)
+
+-- ---- Subtracting
+
+pub order : (x y : ℕ) → ((x < y) × (ltb x y ≡ true)) ⊎ ((y ≤ x) × (ltb x y ≡ false))
+order x y = elim (let c : (x < y) ⊎ (y ≤ x) = omega in c) [
+    inl a ↦ inl (a, grind only (a))
+  | inr b ↦ inr (b, grind only (b))
+  ]
+
+pub subs_one : (x y v : ℕ) (f : Bool) → x < 2 ^ 64 → y < 2 ^ 64 → v ≡ (x + 2 ^ 64 - y) % 2 ^ 64 → f ≡ ltb x y → v + y ≡ x + 2 ^ 64 * one_if f
+subs_one x y v f a b is flag = elim (order x y) [
+    inl p ↦ let e = ap one_if (flag ∙ p.1) in omega only (p.0, a, b, is, e)
+  | inr p ↦ let e = ap one_if (flag ∙ p.1) in omega only (p.0, a, b, is, e)
+  ]
+
+pub subs : (x y c p v : ℕ) (f g h : Bool) → x < 2 ^ 64 → y < 2 ^ 64 → c ≤ 1
+    → p ≡ (x + 2 ^ 64 - y) % 2 ^ 64 → f ≡ ltb x y → v ≡ (p + 2 ^ 64 - c) % 2 ^ 64 → g ≡ ltb p c → h ≡ (f || g)
+    → v + y + c ≡ x + 2 ^ 64 * one_if h
+subs x y c p v f g h a b d is1 flag1 is2 flag2 flag =
+  let one = subs_one x y p f a b is1 flag1 in
+  let two = subs_one p c v g (omega only (is1)) (omega only (d)) is2 flag2 in
+  let both = either f g (omega only (one, two, a, b, d, is1, is2)) in
+  omega only (one, two, both, ap one_if flag)
+
+-- ---- Multiplying by a word
+
+pub worth_add : (a b : ℕ) → worth (a + b) ≡ worth a * worth b
+worth_add zero b = let same = ap worth (let e : 0 + b ≡ b = omega in e) in omega only (same)
+worth_add (suc a) b = ap worth (let e : suc a + b ≡ suc (a + b) = omega in e) ∙ ap (λ t. 2 ^ 64 * t) (worth_add a b) ∙ sym (mul_assoc (2 ^ 64) (worth a) (worth b))
+
+pub worth_pos : (k : ℕ) → 0 < worth k
+worth_pos zero = omega
+worth_pos (suc k) = let rest = worth_pos k in omega only (rest)
+
+-- One step of adding `by` times the words `l` from the word `at` on.
+pub mul_next : (l : List ℕ) (at by i j y : ℕ) → j ≡ i + 1 → y ≡ get_or l i 0
+    → worth at * (by * low l i) + worth (at + i) * (by * y) ≡ worth at * (by * low l j)
+mul_next l at by i j y next is =
+  let more = ap (λ t. worth at * (by * t)) (low_next l i j y next is) in
+  let place = ap (λ t. t * (by * y)) (worth_add at i) in omega only (more, place)
+
+product_small : (a b : ℕ) → a < 2 ^ 64 → b < 2 ^ 64 → a * b ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1)
+product_small a b x y = let p : a ≤ 2 ^ 64 - 1 = omega only (x) in let q : b ≤ 2 ^ 64 - 1 = omega only (y) in mul-le-mul p q
+
+-- A borrow never passes a word, even with the one below it.
+pub borrow_fits : (a b c x gone : ℕ) (f : Bool) → a < 2 ^ 64 → b < 2 ^ 64 → c < 2 ^ 64 → gone ≡ a * b + c → f ≡ ltb x (gone % 2 ^ 64)
+    → gone / 2 ^ 64 + one_if f < 2 ^ 64
+borrow_fits a b c x gone f p q r is flag =
+  let most = product_small a b p q in elim (order x (gone % 2 ^ 64)) [
+    inl w ↦ omega only (w.0, ap one_if (flag ∙ w.1), most, is, r)
+  | inr w ↦ omega only (ap one_if (flag ∙ w.1), most, is, r)
+  ]
+
+-- ---- Comparing
+
+pub low_small : (l : List ℕ) → ((k : ℕ) → get_or l k 0 < 2 ^ 64) → (k : ℕ) → low l k < worth k
+low_small l small zero = omega
+low_small l small (suc k) =
+  let rest = low_small l small k in let word : get_or l k 0 ≤ 2 ^ 64 - 1 = omega (small k) in
+  let most = mul-le-mul_left (worth k) word in omega only (rest, most)
+
+-- If one is less at the word `i`, and the words above are as many, it is less.
+less_below : (a b : List ℕ) → ((k : ℕ) → get_or a k 0 < 2 ^ 64) → (i j x y : ℕ) → j ≡ i + 1 → x ≡ get_or a i 0 → y ≡ get_or b i 0
+    → whole a + low b j ≡ whole b + low a j → x < y → whole a < whole b
+less_below a b small i j x y next is_a is_b same less =
+  let more : x + 1 ≤ y = omega only (less) in let most = mul-le-mul_left (worth i) more in
+  omega only (low_small a small i, low_next a i j x next is_a, low_next b i j y next is_b, same, most)
+
+pub low_zero : (l : List ℕ) (k : ℕ) → ((i : ℕ) → i < k → get_or l i 0 ≡ 0) → low l k ≡ 0
+low_zero l zero none = refl
+low_zero l (suc k) none = let rest = low_zero l k (λ i less. none i (omega only (less))) in
+  let word = ap (λ w. worth k * w) (none k omega) in omega only (rest, word)
+
+-- One step of multiplying: `add_mul` left `carry` for the word `j`, which is 0.
+pub row_done : (out : List ℕ) (j carry start : ℕ) → j < length out → get_or out j 0 ≡ 0
+    → whole out + worth j * carry ≡ start → whole (set out j carry) ≡ start
+row_done out j carry start inside none value =
+  let put = whole_put out j carry inside in let zero_ = ap (λ t. worth j * t) none in omega only (put, zero_, value)
+
+-- ---- Dividing
+
+pub inverse_fits : (by : ℕ) → 0 < by → by < 2 ^ 64 → (2 ^ 64 + ((2 ^ 128 - 1) / by - 2 ^ 64)) * by < 2 ^ 128
+inverse_fits by some small =
+  let q = (2 ^ 128 - 1) / by in let most = div-mul-le_self (2 ^ 128 - 1) by in
+  let large : 2 ^ 64 ≤ q = (le-div_iff_mul-le {x = 2 ^ 64} some).1 (omega only (small)) in
+  let e : 2 ^ 64 + (q - 2 ^ 64) ≡ q = omega only (large) in
+  let f = ap (λ t. t * by) e in omega only (f, most)
+
+pub guess_fits : (value by inverse : ℕ) → (2 ^ 64 + inverse) * by < 2 ^ 128 → by < 2 ^ 64
+    → (value / 2 ^ 64 * inverse + value) / 2 ^ 64 * by ≤ value
+guess_fits value by inverse near small =
+  let h = value / 2 ^ 64 in let l = value % 2 ^ 64 in let g = (h * inverse + value) / 2 ^ 64 in
+  let a : g * 2 ^ 64 ≤ h * inverse + value = omega in
+  let b = mul-le-mul_right by a in
+  let c = mul-le-mul_left h (let e : (2 ^ 64 + inverse) * by ≤ 2 ^ 128 = omega only (near) in e) in
+  let d = mul-le-mul_left l (let e : by ≤ 2 ^ 64 = omega only (small) in e) in
+  let v : value ≡ h * 2 ^ 64 + l = omega in
+  let w = ap (λ t. t * by) v in
+  omega only (b, c, d, v, w)
+
+pub scale_facts : (top zeros : ℕ) → 0 < top → top < 2 ^ 64 → log2 top + 1 + zeros ≡ 64
+    → (2 ^ 63 ≤ top * 2 ^ zeros) × ((top + 1) * 2 ^ zeros ≤ 2 ^ 64) × (0 < 2 ^ zeros) × (2 ^ zeros < 2 ^ 64)
+scale_facts top zeros some small is =
+  let place = log2 top in let low_ = log2_self-le top some in let above = lt-log2_self top in let twice = pow-suc 2 place in
+  let split : 2 ^ 63 ≡ 2 ^ place * 2 ^ zeros = ap (λ n. 2 ^ n) (let e : 63 ≡ place + zeros = omega only (is) in e) ∙ pow-add 2 place zeros in
+  let a = mul-le-mul_right (2 ^ zeros) low_ in
+  let b = mul-le-mul_right (2 ^ zeros) (let e : top + 1 ≤ 2 ^ place * 2 = omega only (above, twice) in e) in
+  let c = two-pow-pos zeros in
+  let d = mul-le-mul_right (2 ^ zeros) (let e : 1 ≤ top = omega only (some) in e) in
+  let two : 2 * 2 ^ 63 ≡ 2 ^ 64 = refl in
+  let big = mul-le-mul_right (2 ^ zeros) (let e : 1 + 1 ≤ top + 1 = omega only (some) in e) in
+  (omega only (a, split), omega only (b, split), c, omega only (b, big, split, c))
+
+-- One step of dividing by a word.
+pub step_divide : (l : List ℕ) (i j q w r next by start : ℕ) → j < length l → i ≡ j + 1 → w ≡ get_or l j 0
+    → r * 2 ^ 64 + w ≡ q * by + next → start + low l i * by ≡ whole l * by + low l i + worth i * r
+    → start + low (set l j q) j * by ≡ whole (set l j q) * by + low (set l j q) j + worth j * next
+step_divide l i j q w r next by start inside is word value before =
+  let put = ap (λ t. t * by) (whole_put l j q inside) in let same = low_past l j q j (let e : j ≤ j = omega in e) in
+  let was = ap (λ t. worth j * t * by) word in
+  let part = low_next l j i w is word in let parts = ap (λ t. t * by) part in
+  let up = ap (λ i. worth i * r) (let e : i ≡ suc j = omega only (is) in e) in
+  let scaled = ap (λ t. worth j * t) value in let sames = ap (λ t. t * by) same in
+  omega only (put, was, up, scaled, part, parts, same, sames, before)
+
+-- What is left is a multiple of `scale`.
+pub unscale : (start whole_ by scale rest : ℕ) → 0 < scale → scale * start ≡ scale * (whole_ * by) + rest → rest < by * scale
+    → (start ≡ whole_ * by + rest / scale) × (rest / scale < by) × (rest ≡ rest / scale * scale)
+unscale start all by scale rest some is small =
+  let le : all * by ≤ start = le_of_mul-le-mul_left {k = scale} (omega only (is)) some in
+  let left = start - all * by in let e : start ≡ all * by + left = omega only (le) in
+  let f = ap (λ t. scale * t) e in
+  let g : rest ≡ left * scale = omega only (f, is) in
+  let h : rest / scale ≡ left = div-eq_of_eq-mul_left some g in
+  (omega only (e, h), omega only (h, lt_of_mul-lt-mul_right scale {m = left} {n = by} (omega only (g, small))),
+   g ∙ sym (ap (λ t. t * scale) h))
+
+-- ---- The words at the top
+
+pub worth_more : (i more : ℕ) → worth i ≤ worth (i + more)
+worth_more i more = let a = mul-le-mul_left (worth i) (let e : 1 ≤ worth more = omega (worth_pos more) in e) in omega only (a, worth_add i more)
+
+pub worth_le : (i j : ℕ) → i ≤ j → worth i ≤ worth j
+worth_le i j le = let a = worth_more i (j - i) in let e = ap worth (let e : i + (j - i) ≡ j = omega in e) in omega only (a, e)
+
+low_more : (l : List ℕ) (i more : ℕ) → low l i ≤ low l (i + more)
+low_more l i zero = let e = ap (low l) (let e : i + 0 ≡ i = omega in e) in omega only (e)
+low_more l i (suc more) = let rest = low_more l i more in let e = ap (low l) (let e : i + suc more ≡ suc (i + more) = omega in e) in
+  let next : low l (suc (i + more)) ≡ low l (i + more) + worth (i + more) * get_or l (i + more) 0 = refl in omega only (rest, e, next)
+
+pub low_le : (l : List ℕ) (i j : ℕ) → i ≤ j → low l i ≤ low l j
+low_le l i j le = let a = low_more l i (j - i) in let e = ap (low l) (let e : i + (j - i) ≡ j = omega in e) in omega only (a, e)
+
+pub low_flat : (l : List ℕ) (k more : ℕ) → ((m : ℕ) → k ≤ m → get_or l m 0 ≡ 0) → low l (k + more) ≡ low l k
+low_flat l k zero none = ap (low l) (let e : k + 0 ≡ k = omega in e)
+low_flat l k (suc more) none = let rest = low_flat l k more none in let e = ap (low l) (let e : k + suc more ≡ suc (k + more) = omega in e) in
+  let next : low l (suc (k + more)) ≡ low l (k + more) + worth (k + more) * get_or l (k + more) 0 = refl in
+  let zero_ = ap (λ t. worth (k + more) * t) (none (k + more) omega) in omega only (rest, e, next, zero_)
+
+-- Words past the end add nothing.
+pub low_all : (l : List ℕ) (k : ℕ) → length l ≤ k → low l k ≡ whole l
+low_all l k past = ap (low l) (let e : k ≡ length l + (k - length l) = omega in e) ∙ low_flat l (length l) (k - length l) (λ m past. get_or-eq_default l 0 past)
+
+-- If only the first `k` words aren't 0, they make the number.
+pub whole_flat : (l : List ℕ) (k : ℕ) → ((m : ℕ) → k ≤ m → get_or l m 0 ≡ 0) → whole l ≡ low l k
+whole_flat l k none = elim (let c : (length l ≤ k) ⊎ (k < length l) = omega in c) [
+    inl past ↦ sym (low_all l k past)
+  | inr more ↦ ap (low l) (let e : length l ≡ k + (length l - k) = omega in e) ∙ low_flat l k (length l - k) none
+  ]
+
+pub under : (l : List ℕ) (k : ℕ) → ((k : ℕ) → get_or l k 0 < 2 ^ 64) → ((m : ℕ) → k ≤ m → get_or l m 0 ≡ 0) → whole l < worth k
+under l k small none = let e = whole_flat l k none in let b = low_small l small k in omega only (e, b)
+
+-- A number below what a word is worth has 0 in it and above.
+pub none_above : (l : List ℕ) (k m : ℕ) → whole l < worth k → k ≤ m → get_or l m 0 ≡ 0
+none_above l k m small le = elim (let c : (length l ≤ m) ⊎ (m < length l) = omega in c) [
+    inl past ↦ get_or-eq_default l 0 past
+  | inr inside ↦
+      let a = low_le l (suc m) (length l) (omega only (inside)) in let b = worth_le k m le in
+      let next : low l (suc m) ≡ low l m + worth m * get_or l m 0 = refl in
+      elim (let c : (get_or l m 0 ≡ 0) ⊎ (1 ≤ get_or l m 0) = omega in c) [
+          inl z ↦ z
+        | inr some ↦ let more = mul-le-mul_left (worth m) some in absurd (omega only (small, a, b, next, more))
+        ]
+  ]
+
+-- Three words in a row, and four.
+pub three : (l : List ℕ) (m c b a : ℕ) → c ≡ get_or l m 0 → b ≡ get_or l (m + 1) 0 → a ≡ get_or l (m + 2) 0
+    → low l (m + 3) ≡ low l m + worth m * ((a * 2 ^ 64 + b) * 2 ^ 64 + c)
+three l m c b a is_c is_b is_a =
+  let n1 = low_next l m (m + 1) c refl is_c in let n2 = low_next l (m + 1) (m + 2) b omega is_b in let n3 = low_next l (m + 2) (m + 3) a omega is_a in
+  let w1 = ap (λ t. t * b) (worth_add m 1) in let w2 = ap (λ t. t * a) (worth_add m 2) in
+  let one : worth 1 ≡ 2 ^ 64 = refl in let two : worth 2 ≡ 2 ^ 128 = refl in
+  let v1 = ap (λ t. worth m * t * b) one in let v2 = ap (λ t. worth m * t * a) two in
+  omega only (n1, n2, n3, w1, w2, v1, v2)
+
+pub four : (l : List ℕ) (m d c b a : ℕ) → d ≡ get_or l m 0 → c ≡ get_or l (m + 1) 0 → b ≡ get_or l (m + 2) 0 → a ≡ get_or l (m + 3) 0
+    → low l (m + 4) ≡ low l m + worth m * (((a * 2 ^ 64 + b) * 2 ^ 64 + c) * 2 ^ 64 + d)
+four l m d c b a is_d is_c is_b is_a =
+  let n = three l m d c b is_d is_c is_b in let n3 = low_next l (m + 3) (m + 4) a omega is_a in
+  let w = ap (λ t. t * a) (worth_add m 3) in let one : worth 3 ≡ 2 ^ 192 = refl in let v = ap (λ t. worth m * t * a) one in
+  omega only (n, n3, w, v)
+
+-- ---- A digit
+
+pub scaled_fits : (a b c d scale below : ℕ) → (a + 1) * scale ≤ 2 ^ 64 → b < 2 ^ 64 → c < 2 ^ 64 → d < 2 ^ 64
+    → below ≡ c * scale + d * scale / 2 ^ 64 → (a * 2 ^ 64 + b) * scale + below / 2 ^ 64 < 2 ^ 128
+scaled_fits a b c d scale below top small_b small_c small_d is =
+  let x = mul-le-mul_right scale (let e : b + 1 ≤ 2 ^ 64 = omega only (small_b) in e) in
+  let y = mul-le-mul_right scale (let e : c + 1 ≤ 2 ^ 64 = omega only (small_c) in e) in
+  let z = mul-le-mul_right scale (let e : d + 1 ≤ 2 ^ 64 = omega only (small_d) in e) in
+  let t = mul-le-mul_left (2 ^ 64) top in
+  elim (let c : (scale ≡ 0) ⊎ (0 < scale) = omega in c) [
+      inl none ↦
+        let p = ap (λ s. (a * 2 ^ 64 + b) * s) none in let q = ap (λ s. c * s) none in let r = ap (λ s. d * s / 2 ^ 64) none in
+        omega only (is, p, q, r)
+    | inr some ↦ omega only (x, y, z, t, is, some) ]
+
+-- If a digit is enough for the first words, it is enough for all.
+pub enough : (small large scale digit part whole_ rest m : ℕ) → 0 < scale
+    → worth m * small ≤ whole_ → rest < worth m * (part * (large + 1))
+    → large * scale / 2 ^ 64 < (digit + 1) * (small * scale / 2 ^ 64)
+    → rest < part * whole_ * (digit + 1)
+enough small large scale digit part all rest m some below above near =
+  let u = large * scale / 2 ^ 64 in let v = small * scale / 2 ^ 64 in
+  let a : large * scale < (u + 1) * 2 ^ 64 = omega in
+  let b = mul-le-mul_right (2 ^ 64) (let e : u + 1 ≤ (digit + 1) * v = omega only (near) in e) in
+  let c = mul-le-mul_left (digit + 1) (let e : v * 2 ^ 64 ≤ small * scale = omega in e) in
+  let d : large * scale < (digit + 1) * small * scale = omega only (a, b, c) in
+  let e : large < (digit + 1) * small = lt_of_mul-lt-mul_right scale d in
+  let f = mul-le-mul_left (worth m * part) (let g : large + 1 ≤ (digit + 1) * small = omega only (e) in g) in
+  let g = mul-le-mul_left (part * (digit + 1)) below in
+  omega only (above, f, g)
+
+-- What the divisor makes, moved up to the word `at`, stays below the word past its end.
+pub moved_small : (l : List ℕ) (at k : ℕ) → whole l < worth k → worth at * whole l < worth (at + k)
+moved_small l at k small = let a = mul-le-mul_left (worth at) (let e : whole l + 1 ≤ worth k = omega only (small) in e) in
+  omega only (a, worth_add at k, worth_pos at)
+
+-- Adding the divisor back carries at most once, and the digit isn't 0 yet.
+pub added_back : (after rest start end gone digit carry owed : ℕ) → rest < end → gone < end → 0 < owed
+    → rest + digit * gone ≡ start + end * owed → after + end * carry ≡ rest + gone
+    → (carry ≤ 1) × (1 ≤ digit) × (after + (digit - 1) * gone ≡ start + end * (owed - carry)) × (owed - carry ≡ 0 → after < gone)
+added_back after rest start end gone digit carry owed small few some was now =
+  let one : carry ≤ 1 = elim (let c : (carry ≤ 1) ⊎ (2 ≤ carry) = omega in c) [
+      inl a ↦ a
+    | inr b ↦ let m = mul-le-mul_left end b in absurd (omega only (m, now, small, few)) ] in
+  let more = mul-le-mul_left end some in
+  let digits : 1 ≤ digit = elim (let c : (digit ≡ 0) ⊎ (1 ≤ digit) = omega in c) [
+      inl z ↦ let e = ap (λ d. d * gone) z in absurd (omega only (e, was, more, small))
+    | inr a ↦ a ] in
+  let split = ap (λ d. d * gone) (let e : digit ≡ (digit - 1) + 1 = omega only (digits) in e) in
+  let paid = ap (λ d. end * d) (let e : owed ≡ (owed - carry) + carry = omega only (one, some) in e) in
+  (one, digits, omega only (split, paid, was, now),
+   λ done. let e = ap (λ d. end * d) (let e : carry ≡ 1 = omega only (done, one, some) in e) in omega only (e, now, small))
+
+pub top_fits : (v t scale : ℕ) → t ≤ v → (v + 1) * scale ≤ 2 ^ 64 → (t + 1) * scale ≤ 2 ^ 64
+top_fits v t scale le fits = let a = mul-le-mul_right scale (let e : t + 1 ≤ v + 1 = omega only (le) in e) in omega only (a, fits)
+
+-- The word `end` of a number below `by * worth (j + 1)`, where `by` has `n` words, is at most the last word of `by`.
+pub top_le : (rest by : List ℕ) (j n v t : ℕ) → ((k : ℕ) → get_or by k 0 < 2 ^ 64) → length by ≡ n + 1 → v ≡ get_or by n 0
+    → t ≡ get_or rest (j + (n + 1)) 0 → whole rest < whole by * worth (j + 1) → t ≤ v
+top_le rest by j n v t small size is_v is_t fits =
+  elim (let c : (t ≤ v) ⊎ (v + 1 ≤ t) = omega in c) [
+      inl a ↦ a
+    | inr more ↦
+        let k = j + (n + 1) in
+        let all = ap (low by) size in let last = low_next by n (n + 1) v refl is_v in let below = low_small by small n in
+        let most : whole by < worth n * (v + 1) = omega only (all, last, below) in
+        let up = mul-lt-mul_of_pos_right {k = worth (j + 1)} most (worth_pos (j + 1)) in
+        let place : worth n * worth (j + 1) ≡ worth k = sym (worth_add n (j + 1)) ∙ ap worth (let e : n + (j + 1) ≡ k = omega in e) in
+        let place2 = ap (λ w. (v + 1) * w) place in
+        let big = mul-le-mul_left (worth k) more in
+        let part : worth k * t ≤ whole rest = elim (let c : (k < length rest) ⊎ (length rest ≤ k) = omega in c) [
+            inl inside ↦ let a = low_le rest (k + 1) (length rest) omega in let b = low_next rest k (k + 1) t refl is_t in omega only (a, b)
+          | inr past ↦ let z = ap (λ t. worth k * t) (is_t ∙ get_or-eq_default rest 0 past) in omega only (z) ] in
+        absurd (omega only (up, place2, big, part, fits)) ]
+
+pub digit_enough : (rest by : List ℕ) (j m r1 r2 r3 r4 b1 b2 b3 scale digit : ℕ)
+    → ((k : ℕ) → get_or by k 0 < 2 ^ 64) → ((k : ℕ) → get_or rest k 0 < 2 ^ 64) → length by ≡ m + 3 → 0 < scale
+    → b3 ≡ get_or by m 0 → b2 ≡ get_or by (m + 1) 0 → b1 ≡ get_or by (m + 2) 0
+    → r4 ≡ get_or rest (j + m) 0 → r3 ≡ get_or rest (j + m + 1) 0 → r2 ≡ get_or rest (j + m + 2) 0 → r1 ≡ get_or rest (j + m + 3) 0
+    → ((k : ℕ) → j + m + 4 ≤ k → get_or rest k 0 ≡ 0)
+    → (((r1 * 2 ^ 64 + r2) * 2 ^ 64 + r3) * 2 ^ 64 + r4) * scale / 2 ^ 64 < (digit + 1) * (((b1 * 2 ^ 64 + b2) * 2 ^ 64 + b3) * scale / 2 ^ 64)
+    → whole rest < worth j * whole by * (digit + 1)
+digit_enough rest by j m r1 r2 r3 r4 b1 b2 b3 scale digit small_b small_r size some e3 e2 e1 f4 f3 f2 f1 above near =
+  let by_is = ap (low by) size ∙ three by m b3 b2 b1 e3 e2 e1 in
+  let rest_is = whole_flat rest (j + m + 4) above ∙ four rest (j + m) r4 r3 r2 r1 f4 f3 f2 f1 in
+  let low_ = low_small rest small_r (j + m) in
+  let large = ((r1 * 2 ^ 64 + r2) * 2 ^ 64 + r3) * 2 ^ 64 + r4 in
+  let place = ap (λ w. w * (large + 1)) (worth_add j m) in
+  enough ((b1 * 2 ^ 64 + b2) * 2 ^ 64 + b3) large scale digit (worth j) (whole by) (whole rest) m some
+    (omega only (by_is)) (omega only (rest_is, low_, place)) near
+
+-- ---- A number cut in two
+
+pub low_same : (a b : List ℕ) (k : ℕ) → ((i : ℕ) → i < k → get_or a i 0 ≡ get_or b i 0) → low a k ≡ low b k
+low_same a b zero same = refl
+low_same a b (suc k) same = let rest = low_same a b k (λ i less. same i (omega only (less))) in
+  let word = ap (λ w. worth k * w) (same k omega) in omega only (rest, word)
+
+low_joined : (a b : List ℕ) (k : ℕ) → low (a ++ b) (length a + k) ≡ whole a + worth (length a) * low b k
+low_joined a b zero = ap (low (a ++ b)) (let e : length a + 0 ≡ length a = omega in e)
+  ∙ low_same (a ++ b) a (length a) (λ i less. get_or-append a b 0 i less) ∙ omega
+low_joined a b (suc k) =
+  let rest = low_joined a b k in let n = length a + k in
+  let e = ap (low (a ++ b)) (let e : length a + suc k ≡ suc n = omega in e) in
+  let next : low (a ++ b) (suc n) ≡ low (a ++ b) n + worth n * get_or (a ++ b) n 0 = refl in
+  let word = ap (λ w. worth n * w) (get_or-append_right a b 0 n omega ∙ ap (λ i. get_or b i 0) (let e : n - length a ≡ k = omega in e)) in
+  let place = ap (λ w. w * get_or b k 0) (worth_add (length a) k) in
+  omega only (rest, e, next, word, place)
+
+pub joined : (a b : List ℕ) → whole (a ++ b) ≡ whole a + worth (length a) * whole b
+joined a b = ap (low (a ++ b)) (length-append a b) ∙ low_joined a b (length b)
+
+pub cut : (k : ℕ) (l : List ℕ) → k ≤ length l → whole l ≡ whole (take k l) + worth k * whole (drop k l)
+cut k l inside = sym (ap whole (take-append-drop k l)) ∙ joined (take k l) (drop k l)
+  ∙ ap (λ n. whole (take k l) + worth n * whole (drop k l)) (length-take_of_le k l inside)
+
+pub cut_small : (k : ℕ) (l : List ℕ) → ((i : ℕ) → get_or l i 0 < 2 ^ 64) → k ≤ length l
+    → (whole (take k l) < worth k) × (whole (drop k l) < worth (length l - k))
+cut_small k l small inside =
+  let front : whole (take k l) ≡ low l k = ap (low (take k l)) (length-take_of_le k l inside) ∙ low_same (take k l) l k (λ i less. get_or-take k l i 0 less) in
+  let all = low_small l small (length l) in let e = cut k l inside in
+  let place = worth_add k (length l - k) in let size = ap worth (let e : k + (length l - k) ≡ length l = omega only (inside) in e) in
+  (omega only (front, low_small l small k),
+   lt_of_mul-lt-mul_left (worth k) (omega only (all, e, place, size)))
+
+-- ---- Three products for four
+
+-- `a` and `b` are cut at a word that is worth `w`, and `far` is what the sums and their product have room for.
+pub karatsuba : (a0 a1 b0 b1 w w2 near far first second product less1 less2 out end : ℕ) (f1 f2 g1 g2 h : Bool)
+    → a0 < w → a1 ≤ w → b0 < w → b1 ≤ w → w * 2 ≤ near
+    → first + near * one_if f1 ≡ a0 + a1 → second + near * one_if f2 ≡ b0 + b1
+    → product ≡ first * second
+    → less1 + a0 * b0 ≡ product + far * one_if g1 → less1 < far
+    → less2 + a1 * b1 ≡ less1 + far * one_if g2 → less2 < far
+    → w2 ≡ w * w → out + w * (end * one_if h) ≡ a0 * b0 + w2 * (a1 * b1) + w * less2
+    → (a0 + w * a1) * (b0 + w * b1) < w * end
+    → out ≡ (a0 + w * a1) * (b0 + w * b1)
+karatsuba a0 a1 b0 b1 w w2 near far first second product less1 less2 out end f1 f2 g1 g2 h s0 s1 t0 t1 room e1 e2 e3 e4 l1 e5 l2 e6 e7 fits =
+  let x : first ≡ a0 + a1 = off f1 e1 (omega only (s0, s1, room)) in let y : second ≡ b0 + b1 = off f2 e2 (omega only (t0, t1, room)) in
+  let p : product ≡ (a0 + a1) * (b0 + b1) = e3 ∙ ap (λ t. t * second) x ∙ ap (λ t. (a0 + a1) * t) y in
+  let q : less1 + a0 * b0 ≡ product = down g1 e4 (omega only (p)) l1 in
+  let r : less2 + a1 * b1 ≡ less1 = down g2 e5 (omega only (p, q)) l2 in
+  let s = ap (λ t. w * t) (let e : less2 ≡ a0 * b1 + a1 * b0 = omega only (p, q, r) in e) in
+  let t = ap (λ t. t * (a1 * b1)) e6 in
+  off h (let e : out + w * end * one_if h ≡ (a0 + w * a1) * (b0 + w * b1) = omega only (e7, s, t) in e) fits
+ where
+  -- A carry that would be too much for the sum isn't there.
+  off : {x n s : ℕ} (f : Bool) → x + n * one_if f ≡ s → s < n → x ≡ s
+  off true is small = absurd (omega only (is, small))
+  off false is small = omega only (is)
+  -- Nor a borrow, when there is enough.
+  down : {x y n s : ℕ} (f : Bool) → x + y ≡ s + n * one_if f → y ≤ s → x < n → x + y ≡ s
+  down true is le small = absurd (omega only (is, le, small))
+  down false is le small = omega only (is)
+
+pub take_here : (k : ℕ) (a b : List ℕ) → length a ≡ k → take k (a ++ b) ≡ a
+take_here k a b is = ap (λ k. take k (a ++ b)) (sym is) ∙ here a b
+ where
+  here : (a b : List ℕ) → take (length a) (a ++ b) ≡ a
+  here [] b = refl
+  here (x ∷ a) b = ap (λ l. x ∷ l) (here a b)
+
+pub drop_here : (k : ℕ) (a b : List ℕ) → length a ≡ k → drop k (a ++ b) ≡ b
+drop_here k a b is = ap (λ k. drop k (a ++ b)) (sym is) ∙ here a b
+ where
+  here : (a b : List ℕ) → drop (length a) (a ++ b) ≡ b
+  here [] b = refl
+  here (x ∷ a) b = here a b
+
+-- Adding to all but the first `k` words.
+pub tail_added : (k : ℕ) (l t : List ℕ) (gone more : ℕ) → k ≤ length l → whole t + gone ≡ whole (drop k l) + more → whole (take k l ++ t) + worth k * gone ≡ whole l + worth k * more
+tail_added k l t gone more inside is =
+  let a = joined (take k l) t in let b = ap (λ n. worth n * whole t) (length-take_of_le k l inside) in let c = cut k l inside in
+  let d = ap (λ s. worth k * s) is in omega only (a, b, c, d)
+
+pub front : (k : ℕ) (l : List ℕ) → k ≤ length l → whole (take k l) ≡ low l k
+front k l inside = ap (low (take k l)) (length-take_of_le k l inside) ∙ low_same (take k l) l k (λ i less. get_or-take k l i 0 less)
+
+pub between_is : (i m : ℕ) (l : List ℕ) → i + m ≤ length l → low l (i + m) ≡ low l i + worth i * whole (drop i (take (i + m) l))
+between_is i m l inside =
+  let t = take (i + m) l in let size = length-take_of_le (i + m) l inside in
+  let short : i ≤ length t = omega only (size) in
+  let a = front (i + m) l inside in let b = cut i t short in
+  let c = front i t short ∙ low_same t l i (λ k less. get_or-take (i + m) l k 0 (omega only (less))) in omega only (a, b, c)
+
+pub product_fits : (l s : List ℕ) (k : ℕ) → ((i : ℕ) → get_or l i 0 < 2 ^ 64) → ((i : ℕ) → get_or s i 0 < 2 ^ 64) → k ≤ length l
+    → low l k * whole s < worth (length l + length s)
+product_fits l s k small_l small_s inside =
+  let a = low_le l k (length l) inside in let b = low_small l small_l (length l) in
+  let c = mul-le-mul_right (whole s) (let e : low l k ≤ worth (length l) = omega only (a, b) in e) in
+  let d = mul-lt-mul_of_pos_left {k = worth (length l)} (low_small s small_s (length s)) (worth_pos (length l)) in
+  omega only (c, d, worth_add (length l) (length s))
+
+pub divided : (a b q r : ℕ) → a ≡ q * b + r → r < b → (q ≡ a / b) × (r ≡ a % b)
+divided a b q r is small =
+  let some : 0 < b = omega only (small) in
+  let e : a ≡ r + q * b = omega only (is) in
+  (sym (ap (λ a. a / b) e ∙ add-mul-div_right r q some ∙ ap (λ t. t + q) (div-eq_of_lt small) ∙ omega),
+   sym (ap (λ a. a % b) e ∙ add-mul-mod_self_right r q b ∙ mod-eq_of_lt small))
+
+-- A power of two that is a word's worth.
+pub worth_pow : (k : ℕ) → worth k ≡ 2 ^ (64 * k)
+worth_pow zero = refl
+worth_pow (suc k) = ap (λ t. 2 ^ 64 * t) (worth_pow k) ∙ sym (pow-add 2 64 (64 * k)) ∙ ap (λ n. 2 ^ n) (let e : 64 + 64 * k ≡ 64 * suc k = omega in e)
+
+pub step_mul : (l start : List ℕ) (i j x v d c by more : ℕ) → i < length l → j ≡ i + 1 → x ≡ get_or start i 0 → v + 2 ^ 64 * d ≡ x * by + c
+    → low l i + worth i * c ≡ low start i * by + more → low (set l i v) j + worth j * d ≡ low start j * by + more
+step_mul l start i j x v d c by more inside next is sum before =
+  let same = low_past l i v i (let e : i ≤ i = omega in e) in
+  let last = low_next (set l i v) i j v next (sym (get_or-set_same l i v 0 inside)) in
+  let old = ap (λ t. t * by) (low_next start i j x next is) in
+  let up = ap (λ j. worth j * d) (let e : j ≡ suc i = omega only (next) in e) in
+  let scaled = ap (λ t. worth i * t) sum in omega only (same, last, old, up, scaled, before)
+
+-- Shifting up by `up` and dropping a word shifts down by the rest.
+pub down_up : (y first r up bits : ℕ) → up + bits ≡ 64 → 2 ^ up * y ≡ first + 2 ^ 64 * r → first < 2 ^ 64 → r ≡ y / 2 ^ bits
+down_up y first r up bits is split small =
+  let both : 2 ^ 64 ≡ 2 ^ up * 2 ^ bits = ap (λ n. 2 ^ n) (sym is) ∙ pow-add 2 up bits in
+  let d = divided (2 ^ up * y) (2 ^ 64) r first (omega only (split)) small in
+  d.0 ∙ ap (λ t. 2 ^ up * y / t) both ∙ mul-div-mul_left y (2 ^ bits) (two-pow-pos up)
+
+-- ---- New memory, and lists with no 0 at the end
+
+pub zeros : (n k : ℕ) → get_or (replicate n zero) k 0 ≡ 0
+zeros n k = elim (let c : (k < n) ⊎ (n ≤ k) = omega in c) [
+    inl a ↦ get_or-replicate 0 0 n a
+  | inr b ↦ get_or-eq_default (replicate n zero) 0 (omega (length-replicate n (zero)))
+  ]
+
+pub whole_zeros : (n : ℕ) → whole (replicate n zero) ≡ 0
+whole_zeros n = low_zero (replicate n zero) (length (replicate n zero)) (λ i _. zeros n i)
+
+pub at_least : (l : List ℕ) (n : ℕ) → length l ≡ n + 1 → 0 < get_or l n 0 → worth n ≤ whole l
+at_least l n size some =
+  let a = ap (low l) size in let b = low_next l n (n + 1) (get_or l n 0) refl refl in let c = mul-le-mul_left (worth n) some in
+  omega only (a, b, c)
+
+pub shorter_less : (a b : List ℕ) → ((i : ℕ) → get_or a i 0 < 2 ^ 64) → length a < length b → 0 < get_or b (length b - 1) 0 → whole a < whole b
+shorter_less a b small less some =
+  let x = low_small a small (length a) in let y = worth_le (length a) (length b - 1) (omega only (less)) in
+  let z = at_least b (length b - 1) (omega only (less)) some in omega only (x, y, z)
+
+pub top_of : (l : List ℕ) → Trimmed l → 0 < length l → 0 < get_or l (length l - 1) 0
+top_of l (inl none) some = absurd (omega only (none, some))
+top_of l (inr top) some = top
+
+-- The last word of a number that needs it.
+pub top_some : (l : List ℕ) (n : ℕ) → ((i : ℕ) → get_or l i 0 < 2 ^ 64) → length l ≡ n + 1 → worth n ≤ whole l → 0 < get_or l n 0
+top_some l n small size least = elim (let c : (get_or l n 0 ≡ 0) ⊎ (0 < get_or l n 0) = omega in c) [
+    inl none ↦
+      let a = ap (low l) size in let b = low_next l n (n + 1) 0 refl (sym none) in let c = low_small l small n in absurd (omega only (a, b, c, least))
+  | inr some ↦ some
+  ]
+
+pub trimmed_zero : (l : List ℕ) → Trimmed l → (whole l ≡ 0 → length l ≡ 0) × (length l ≡ 0 → whole l ≡ 0)
+trimmed_zero l t =
+  (λ none. elim (let c : (length l ≡ 0) ⊎ (0 < length l) = omega in c) [
+      inl z ↦ z
+    | inr some ↦ let a = at_least l (length l - 1) (omega only (some)) (top_of l t some) in let b = worth_pos (length l - 1) in absurd (omega only (none, a, b)) ],
+   λ z. ap (low l) z)
+
+
+
+-- ---- Comparing
+
+pub order_shorter : (a b : List ℕ) → ((i : ℕ) → get_or a i 0 < 2 ^ 64) → ((i : ℕ) → get_or b i 0 < 2 ^ 64) → Trimmed a → Trimmed b
+    → length a ≢ length b → nat_cmp (length a) (length b) ≡ nat_cmp (whole a) (whole b)
+order_shorter a b small_a small_b ta tb ne = elim (let c : (length a < length b) ⊎ (length b < length a) = omega in c) [
+    inl p ↦ nat-less p ∙ sym (nat-less (shorter_less a b small_a p (top_of b tb (omega only (p)))))
+  | inr p ↦ nat-greater p ∙ sym (nat-greater (shorter_less b a small_b p (top_of a ta (omega only (p)))))
+  ]
+
+pub order_at : (a b : List ℕ) → ((k : ℕ) → get_or a k 0 < 2 ^ 64) → ((k : ℕ) → get_or b k 0 < 2 ^ 64) → (i j x y : ℕ) → j ≡ i + 1
+    → x ≡ get_or a i 0 → y ≡ get_or b i 0 → whole a + low b j ≡ whole b + low a j → x ≢ y → nat_cmp x y ≡ nat_cmp (whole a) (whole b)
+order_at a b small_a small_b i j x y next is_a is_b same ne = elim (let c : (x < y) ⊎ (y < x) = omega in c) [
+    inl p ↦ nat-less p ∙ sym (nat-less (less_below a b small_a i j x y next is_a is_b same p))
+  | inr p ↦ nat-greater p ∙ sym (nat-greater (less_below b a small_b i j y x next is_b is_a (sym same) p))
+  ]

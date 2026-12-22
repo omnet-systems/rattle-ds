@@ -1,0 +1,439 @@
+//! Whole numbers of any size: they never overflow, and use only as much memory as they need.
+//!
+//! Adding, subtracting and comparing take time in proportion to the number of digits. Multiplying takes
+//! O(n^1.6) for long numbers (Karatsuba), and dividing, reading a text and writing one O(n²).
+//!
+//! ```
+//! let mut factorial = BigUint::from_u64(1);
+//! for i in 1..=30 {
+//!     factorial = factorial.mul_word(i);
+//! }
+//! factorial.to_text();                              // b"265252859812191058636308480000000"
+//! let (half, rest) = factorial.div_rem(&BigUint::from_u64(2)).unwrap();
+//! rest.is_zero();                                   // true
+//! factorial.checked_sub(&half.add(&half));          // Some(0)
+//! ```
+//!
+//! For numbers that may be negative, use `big_int`. For fractions, use `rational`.
+
+use core::cmp::Ordering;
+use core::marker::Model;
+use core::ops::{Add, Mul};
+use std::vec::Vec;
+
+use crate::words::{compare, copied, mul_add_word, product, quotient, quotient_by_word, raised, scaled, shifted_down, sub_from, sum};
+
+ghost { use Rattle.core.specs.Lemmas.Traits.Cmp as orders };
+ghost { use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial_orders };
+ghost { use Rattle.core.specs.Traits.Clone as clones };
+ghost { from Rattle.core.specs.Traits.Cmp use is_eq, nat_cmp };
+ghost { from Rattle.rattle_ds.specs.BigUint use Digits, OnlyDigits, backwards, decimal };
+ghost { from Rattle.rattle_ds.specs.Gcd use Divides };
+ghost { from Rattle.rattle_ds.specs.Words use Trimmed, whole };
+ghost { from native.List use get_elem? };
+
+/// Contracts see it as the number itself.
+#[derive(Drop)]
+pub struct BigUint {
+    /// The lowest first.
+    words: Vec<u64>,
+    ghost trimmed: { Trimmed words },
+}
+
+impl Model for BigUint {
+    ghost Value = { ℕ };
+    ghost BigUint = { λ words. whole words };
+}
+
+/// The number that the words make, with zeros at the end taken off.
+fn trim(words: Vec<u64>) -> BigUint
+    ensures { result ≡ whole words }
+{
+    let mut words = words;
+    let mut n = words.len();
+    while n > 0 && words[n - 1] == 0 {
+        n -= 1;
+    }
+    words.truncate(n);
+    BigUint { words }
+}
+
+impl BigUint {
+    /// The number 0.
+    pub fn zero() -> BigUint
+        ensures { result ≡ 0 }
+    {
+        BigUint { words: Vec::new() }
+    }
+
+    /// The number that a word holds.
+    pub fn from_u64(value: u64) -> BigUint
+        ensures { result ≡ value }
+    {
+        trim(vec![value; 1])
+    }
+
+    /// The number of these words of 64 bits, of which the first is the lowest.
+    pub fn from_words(words: Vec<u64>) -> BigUint
+        ensures { result ≡ whole words }
+    {
+        trim(words)
+    }
+
+    /// The words that make the number, the lowest first. The last isn't 0, and for 0 there are none.
+    pub fn as_words(&self) -> &[u64]
+        ensures value { whole result.now ≡ self.now }
+        ensures trimmed { Trimmed result.now }
+    {
+        self.words.as_slice()
+    }
+
+    /// The number as a `u64`, or `None` if it doesn't fit.
+    pub fn to_u64(&self) -> Option<u64>
+        ensures { elim result [ Some value ↦ value ≡ self.now | None ↦ 2 ^ 64 ≤ self.now ] }
+    {
+        let n = self.words.len();
+        if n == 0 {
+            return Some(0);
+        }
+        if n > 1 {
+            return None;
+        }
+        Some(self.words[0])
+    }
+
+    /// Whether it is 0.
+    pub fn is_zero(&self) -> bool
+        ensures { result ≡ eqb self.now 0 }
+    {
+        self.words.len() == 0
+    }
+
+    /// The sum, as `&a + &b` also gives.
+    pub fn add(&self, other: &BigUint) -> BigUint
+        ensures { result ≡ self.now + other.now }
+    {
+        if self.words.len() < other.words.len() {
+            return trim(sum(other.words.as_slice(), self.words.as_slice()));
+        }
+        trim(sum(self.words.as_slice(), other.words.as_slice()))
+    }
+
+    /// `self - other`, or `None` if `other` is more.
+    pub fn checked_sub(&self, other: &BigUint) -> Option<BigUint>
+        ensures { elim result [ Some rest ↦ rest + other.now ≡ self.now | None ↦ self.now < other.now ] }
+    {
+        if self.words.len() < other.words.len() {
+            return None;
+        }
+        let mut rest = self.words.clone();
+        if sub_from(rest.as_mut_slice(), other.words.as_slice()) {
+            return None;
+        }
+        Some(trim(rest))
+    }
+
+    /// The product, as `&a * &b` also gives.
+    pub fn mul(&self, other: &BigUint) -> BigUint
+        ensures { result ≡ self.now * other.now }
+    {
+        if self.words.len() < other.words.len() {
+            return trim(product(other.words.as_slice(), self.words.as_slice()));
+        }
+        trim(product(self.words.as_slice(), other.words.as_slice()))
+    }
+
+    /// The product with one word, which is faster than making it a `BigUint` first.
+    pub fn mul_word(&self, by: u64) -> BigUint
+        ensures { result ≡ self.now * by }
+    {
+        trim(scaled(self.words.as_slice(), 0, by))
+    }
+
+    /// The quotient, rounded down, and the remainder. It is `None` if `by` is 0.
+    pub fn div_rem(&self, by: &BigUint) -> Option<(BigUint, BigUint)>
+        ensures value { (it : ℕ × ℕ) → result ≡ Some it → (it.0 ≡ self.now / by.now) × (it.1 ≡ self.now % by.now) }
+        ensures zero { (result ≡ None) ↔ (by.now ≡ 0) }
+    {
+        let n = by.words.len();
+        if n == 0 {
+            return None;
+        }
+        if n == 1 {
+            let (quotient, rest) = quotient_by_word(self.words.as_slice(), by.words[0]);
+            return Some((trim(quotient), BigUint::from_u64(rest)));
+        }
+        if n == 2 {
+            // The division needs three words, so both numbers get a 0 as their lowest.
+            let long = raised(self.words.as_slice());
+            let divisor = raised(by.words.as_slice());
+            let (quotient, rest) = quotient(long.as_slice(), divisor.as_slice());
+            return Some((trim(quotient), trim(copied(&rest.as_slice()[1..]))));
+        }
+        let (quotient, rest) = quotient(self.words.as_slice(), by.words.as_slice());
+        Some((trim(quotient), trim(rest)))
+    }
+
+    /// The quotient by one word, rounded down, and the remainder. It is `None` if `by` is 0.
+    pub fn div_rem_word(&self, by: u64) -> Option<(BigUint, u64)>
+        ensures value { (it : ℕ × ℕ) → result ≡ Some it → (it.0 ≡ self.now / by) × (it.1 ≡ self.now % by) }
+        ensures zero { (result ≡ None) ↔ (by ≡ 0) }
+    {
+        if by == 0 {
+            return None;
+        }
+        let (quotient, rest) = quotient_by_word(self.words.as_slice(), by);
+        Some((trim(quotient), rest))
+    }
+
+    /// The number times 2 to the power `bits`.
+    pub fn shl(&self, bits: usize) -> BigUint
+        ensures { result ≡ self.now * 2 ^ bits }
+    {
+        trim(scaled(self.words.as_slice(), bits / 64, 1 << (bits % 64)))
+    }
+
+    /// The number divided by 2 to the power `bits`, rounded down.
+    pub fn shr(&self, bits: usize) -> BigUint
+        ensures { result ≡ self.now / 2 ^ bits }
+    {
+        let gone = bits / 64;
+        if gone >= self.words.len() {
+            return BigUint::zero();
+        }
+        trim(shifted_down(&self.words.as_slice()[gone..], (bits % 64) as u32))
+    }
+
+    /// Whether 2 divides the number.
+    pub fn is_even(&self) -> bool
+        ensures { result ≡ eqb (self.now % 2) 0 }
+    {
+        self.words.len() == 0 || self.words[0] % 2 == 0
+    }
+
+    /// The number to the power `exponent`. Anything to the power 0 is 1.
+    pub fn pow(&self, exponent: u32) -> BigUint
+        ensures { result ≡ self.now ^ exponent }
+    {
+        let mut result = BigUint::from_u64(1);
+        let mut square = self.clone();
+        let mut left = exponent;
+        while left > 0 {
+            if left % 2 == 1 {
+                result = result.mul(&square);
+            }
+            left /= 2;
+            if left > 0 {
+                square = square.mul(&square);
+            }
+        }
+        result
+    }
+
+    /// The remainder of the number to the power `exponent` by `modulus`, without ever making the power
+    /// itself. It is `None` if `modulus` is 0.
+    pub fn mod_pow(&self, exponent: &BigUint, modulus: &BigUint) -> Option<BigUint>
+        ensures value { (it : ℕ) → result ≡ Some it → it ≡ self.now ^ exponent.now % modulus.now }
+        ensures zero { (result ≡ None) ↔ (modulus.now ≡ 0) }
+    {
+        if modulus.is_zero() {
+            return None;
+        }
+        let mut result = BigUint::from_u64(1).rest_by(modulus);
+        let mut square = self.rest_by(modulus);
+        let mut left = exponent.clone();
+        while !left.is_zero() {
+            if !left.is_even() {
+                result = result.mul(&square).rest_by(modulus);
+            }
+            square = square.mul(&square).rest_by(modulus);
+            left = left.shr(1);
+        }
+        Some(result)
+    }
+
+    fn rest_by(&self, by: &BigUint) -> BigUint
+        requires { 0 < by.now }
+        ensures { result ≡ self.now % by.now }
+    {
+        match self.div_rem(by) {
+            Some((_, rest)) => rest,
+            None => BigUint::zero(),
+        }
+    }
+
+    /// The greatest number that divides both. For 0 and 0 it is 0.
+    pub fn gcd(&self, other: &BigUint) -> BigUint
+        ensures left { Divides result self.now }
+        ensures right { Divides result other.now }
+        ensures greatest { (d : ℕ) → Divides d self.now → Divides d other.now → Divides d result }
+    {
+        let mut x = self.clone();
+        let mut y = other.clone();
+        while !y.is_zero() {
+            let rest = x.rest_by(&y);
+            x = y;
+            y = rest;
+        }
+        x
+    }
+
+    /// The number that a text of decimal digits stands for, or `None` if it is empty or has anything else in
+    /// it, even a sign or a space. Zeros at the start do no harm.
+    pub fn parse(text: &[u8]) -> Option<BigUint>
+        ensures { elim result [ Some value ↦ Digits text.now × (value ≡ decimal text.now) | None ↦ ¬ (Digits text.now) ] }
+    {
+        if text.len() == 0 {
+            return None;
+        }
+        let mut words: Vec<u64> = Vec::new();
+        // The digits that aren't in `words` yet, and 10 to the power of how many they are.
+        let mut some = 0;
+        let mut unit = 1;
+        let mut i = 0;
+        while i < text.len() {
+            let byte = text[i];
+            if byte < 48 || byte > 57 {
+                return None;
+            }
+            some = some * 10 + (byte - 48) as u64;
+            unit *= 10;
+            i += 1;
+            if unit == CHUNK {
+                append(&mut words, unit, some);
+                some = 0;
+                unit = 1;
+            }
+        }
+        append(&mut words, unit, some);
+        Some(trim(words))
+    }
+
+    /// The number in decimal digits, with no zeros at the start: `b"0"` for 0.
+    pub fn to_text(&self) -> Vec<u8>
+        ensures digits { Digits result }
+        ensures value { decimal result ≡ self.now }
+        ensures shortest { get_elem? result 0 ≡ Some 48 → self.now ≡ 0 }
+        ensures zero { self.now ≡ 0 → result ≡ [ 48 ] }
+    {
+        // The last digit first.
+        let mut text = Vec::new();
+        if self.is_zero() {
+            text.push(48);
+            return text;
+        }
+        let mut left = self.clone();
+        while !left.is_zero() {
+            let (quotient, rest) = quotient_by_word(left.words.as_slice(), CHUNK);
+            left = trim(quotient);
+            spell(&mut text, rest);
+        }
+        // Without the zeros that belong at the start.
+        let mut n = text.len();
+        while n > 0 && text[n - 1] == 48 {
+            n -= 1;
+        }
+        text.truncate(n);
+        text.as_mut_slice().reverse();
+        text
+    }
+}
+
+/// Adds the 19 digits of `value` to `text`, the last first.
+fn spell(text: &mut Vec<u8>, value: u64)
+    requires { value < 10 ^ 19 }
+    ensures size { length text.new ≡ length text.old + 19 }
+    ensures value { backwards text.new ≡ backwards text.old + 10 ^ length text.old * value }
+    ensures digits { OnlyDigits text.old → OnlyDigits text.new }
+{
+    let mut left = value;
+    let mut count = 0usize;
+    while count < 19 {
+        text.push(48 + (left % 10) as u8);
+        left /= 10;
+        count += 1;
+    }
+}
+
+/// The greatest power of 10 that fits in a word, which is 10^19.
+const CHUNK: u64 = 10_000_000_000_000_000_000;
+
+/// Multiplies by `unit` and adds `some`.
+fn append(words: &mut Vec<u64>, unit: u64, some: u64)
+    ensures { whole words.new ≡ whole words.old * unit + some }
+{
+    let carry = mul_add_word(words.as_mut_slice(), unit, some);
+    if carry > 0 {
+        words.push(carry);
+    }
+}
+
+impl Clone for BigUint {
+    ghost is_clone = { clones.Equal };
+    ghost exact = { clones.always };
+
+    fn clone(&self) -> BigUint {
+        BigUint { words: self.words.clone() }
+    }
+}
+
+impl PartialEq for BigUint {
+    ghost eq = { λ x y. is_eq (nat_cmp x y) };
+    ghost laws = { partial_orders.of_ties orders.nat_total };
+
+    fn eq(&self, other: &BigUint) -> bool {
+        compare(self.words.as_slice(), other.words.as_slice()) == Ordering::Equal
+    }
+}
+
+impl Eq for BigUint {
+    ghost laws = { orders.ties orders.nat_total };
+}
+
+impl PartialOrd for BigUint {
+    ghost partial_cmp = { λ x y. Some (nat_cmp x y) };
+    ghost laws = { partial_orders.of_total orders.nat_total };
+
+    fn partial_cmp(&self, other: &BigUint) -> Option<Ordering> {
+        Some(compare(self.words.as_slice(), other.words.as_slice()))
+    }
+}
+
+impl Ord for BigUint {
+    ghost cmp = { nat_cmp };
+    ghost total = { orders.nat_total };
+    ghost matches_partial_cmp = { λ _ _. refl };
+    ghost matches_eq = { λ _ _. refl };
+
+    fn cmp(&self, other: &BigUint) -> Ordering {
+        compare(self.words.as_slice(), other.words.as_slice())
+    }
+}
+
+impl<'a, 'b> Add<&'b BigUint> for &'a BigUint {
+    type Output = BigUint;
+
+    ghost gives = { λ a b result. result ≡ a.now + b.now };
+
+    fn add(self, other: &'b BigUint) -> BigUint {
+        BigUint::add(self, other)
+    }
+}
+
+impl<'a, 'b> Mul<&'b BigUint> for &'a BigUint {
+    type Output = BigUint;
+
+    ghost gives = { λ a b result. result ≡ a.now * b.now };
+
+    fn mul(self, other: &'b BigUint) -> BigUint {
+        BigUint::mul(self, other)
+    }
+}
+
+impl Default for BigUint {
+    ghost is_default = { λ value. value ≡ 0 };
+
+    fn default() -> BigUint {
+        BigUint::zero()
+    }
+}

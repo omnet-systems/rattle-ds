@@ -3960,6 +3960,118 @@ Adds to each item.
 pub struct Assign<T>
 Replaces each item.
 
+## rattle_ds::big_uint
+
+Whole numbers of any size: they never overflow, and use only as much memory as they need.
+
+Adding, subtracting and comparing take time in proportion to the number of digits. Multiplying takes
+O(n^1.6) for long numbers (Karatsuba), and dividing, reading a text and writing one O(n²).
+
+```
+let mut factorial = BigUint::from_u64(1);
+for i in 1..=30 {
+    factorial = factorial.mul_word(i);
+}
+factorial.to_text();                              // b"265252859812191058636308480000000"
+let (half, rest) = factorial.div_rem(&BigUint::from_u64(2)).unwrap();
+rest.is_zero();                                   // true
+factorial.checked_sub(&half.add(&half));          // Some(0)
+```
+
+For numbers that may be negative, use `big_int`. For fractions, use `rational`.
+
+pub struct BigUint
+Contracts see it as the number itself.
+
+BigUint: pub fn zero() -> BigUint
+The number 0.
+    ensures { result ≡ 0 }
+
+BigUint: pub fn from_u64(value: u64) -> BigUint
+The number that a word holds.
+    ensures { result ≡ value }
+
+BigUint: pub fn from_words(words: Vec<u64>) -> BigUint
+The number of these words of 64 bits, of which the first is the lowest.
+    ensures { result ≡ whole words }
+
+BigUint: pub fn as_words(&self) -> &[u64]
+The words that make the number, the lowest first. The last isn't 0, and for 0 there are none.
+    ensures value { whole result.now ≡ self.now }
+    ensures trimmed { Trimmed result.now }
+
+BigUint: pub fn to_u64(&self) -> Option<u64>
+The number as a `u64`, or `None` if it doesn't fit.
+    ensures { elim result [ Some value ↦ value ≡ self.now | None ↦ 2 ^ 64 ≤ self.now ] }
+
+BigUint: pub fn is_zero(&self) -> bool
+Whether it is 0.
+    ensures { result ≡ eqb self.now 0 }
+
+BigUint: pub fn add(&self, other: &BigUint) -> BigUint
+The sum, as `&a + &b` also gives.
+    ensures { result ≡ self.now + other.now }
+
+BigUint: pub fn checked_sub(&self, other: &BigUint) -> Option<BigUint>
+`self - other`, or `None` if `other` is more.
+    ensures { elim result [ Some rest ↦ rest + other.now ≡ self.now | None ↦ self.now < other.now ] }
+
+BigUint: pub fn mul(&self, other: &BigUint) -> BigUint
+The product, as `&a * &b` also gives.
+    ensures { result ≡ self.now * other.now }
+
+BigUint: pub fn mul_word(&self, by: u64) -> BigUint
+The product with one word, which is faster than making it a `BigUint` first.
+    ensures { result ≡ self.now * by }
+
+BigUint: pub fn div_rem(&self, by: &BigUint) -> Option<(BigUint, BigUint)>
+The quotient, rounded down, and the remainder. It is `None` if `by` is 0.
+    ensures value { (it : ℕ × ℕ) → result ≡ Some it → (it.0 ≡ self.now / by.now) × (it.1 ≡ self.now % by.now) }
+    ensures zero { (result ≡ None) ↔ (by.now ≡ 0) }
+
+BigUint: pub fn div_rem_word(&self, by: u64) -> Option<(BigUint, u64)>
+The quotient by one word, rounded down, and the remainder. It is `None` if `by` is 0.
+    ensures value { (it : ℕ × ℕ) → result ≡ Some it → (it.0 ≡ self.now / by) × (it.1 ≡ self.now % by) }
+    ensures zero { (result ≡ None) ↔ (by ≡ 0) }
+
+BigUint: pub fn shl(&self, bits: usize) -> BigUint
+The number times 2 to the power `bits`.
+    ensures { result ≡ self.now * 2 ^ bits }
+
+BigUint: pub fn shr(&self, bits: usize) -> BigUint
+The number divided by 2 to the power `bits`, rounded down.
+    ensures { result ≡ self.now / 2 ^ bits }
+
+BigUint: pub fn is_even(&self) -> bool
+Whether 2 divides the number.
+    ensures { result ≡ eqb (self.now % 2) 0 }
+
+BigUint: pub fn pow(&self, exponent: u32) -> BigUint
+The number to the power `exponent`. Anything to the power 0 is 1.
+    ensures { result ≡ self.now ^ exponent }
+
+BigUint: pub fn mod_pow(&self, exponent: &BigUint, modulus: &BigUint) -> Option<BigUint>
+The remainder of the number to the power `exponent` by `modulus`, without ever making the power itself. It is `None` if `modulus` is 0.
+    ensures value { (it : ℕ) → result ≡ Some it → it ≡ self.now ^ exponent.now % modulus.now }
+    ensures zero { (result ≡ None) ↔ (modulus.now ≡ 0) }
+
+BigUint: pub fn gcd(&self, other: &BigUint) -> BigUint
+The greatest number that divides both. For 0 and 0 it is 0.
+    ensures left { Divides result self.now }
+    ensures right { Divides result other.now }
+    ensures greatest { (d : ℕ) → Divides d self.now → Divides d other.now → Divides d result }
+
+BigUint: pub fn parse(text: &[u8]) -> Option<BigUint>
+The number that a text of decimal digits stands for, or `None` if it is empty or has anything else in it, even a sign or a space. Zeros at the start do no harm.
+    ensures { elim result [ Some value ↦ Digits text.now × (value ≡ decimal text.now) | None ↦ ¬ (Digits text.now) ] }
+
+BigUint: pub fn to_text(&self) -> Vec<u8>
+The number in decimal digits, with no zeros at the start: `b"0"` for 0.
+    ensures digits { Digits result }
+    ensures value { decimal result ≡ self.now }
+    ensures shortest { get_elem? result 0 ≡ Some 48 → self.now ≡ 0 }
+    ensures zero { self.now ≡ 0 → result ≡ [ 48 ] }
+
 ## rattle_ds::bits
 
 Bits packed into bytes, eight to each, to store or send what a [`crate::huffman`] code gives.
@@ -4029,3 +4141,9 @@ Total: pub fn one(value: u64) -> Total
 The total of a single item.
     ensures sum { result.sum ≡ value }
     ensures count { result.count ≡ 1 }
+
+## rattle_ds::words
+
+Arithmetic on numbers of any size, as slices of words of 64 bits with the lowest first.
+
+It is what `big_uint` is made of, and only for use within the library.

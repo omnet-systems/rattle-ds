@@ -1,0 +1,354 @@
+from RattleGenerated.Prelude use ThisTarget
+mod BigUint ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use [], ◌∷◌, ◌++◌, inl, inr, ◌⊎◌, ℕ, List, length, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌+◌, ◌-◌, ◌*◌, ◌^◌, ◌%◌, ◌/◌, eqb, refl, Some, None, Bool, true, false
+from Rattle.rattle_ds.crate.proofs.WordsLaws use at_least, cut, cut_small, divided, front, joined, low_next, low_same, low_small, shorter_less, top_of, top_some, trimmed_zero, worth_le, worth_pos
+from Rattle.rattle_ds.crate.proofs.SumsLaws use all_small, read
+from Rattle.rattle_ds.specs.Words use low, one_if, Trimmed, whole, worth
+from Prim.Native.Nat use ◌∣◌
+from RattleGenerated.Prelude use ◌↔◌
+from Rattle.rattle_ds.crate.proofs.BigUintLaws use digits_push, digits_reverse, digits_take, first_is, read_next, spelled_more, unit_next, unit_small, waiting, lowest, moved_down, moved_out, moved_up, pow_turn, power_none, spelled_next, turned, without_last
+from Rattle.rattle_ds.crate.proofs.GcdLaws use turn
+from Rattle.rattle_ds.crate.proofs.ModPowLaws use even, odd, pow_of_mod
+from Rattle.rattle_ds.specs.BigUint use Digits, OnlyDigits, backwards, decimal, read_on
+from native.List use get_elem?, get_elem?-eq-none, length-append, length-reverse, take_of_length-le, drop_of_length-le, drop, get_or, get_or-take, length-take_of_le, take
+from native.Nat use mod-eq_of_lt, mod-lt, mod-mul-mod, one-mul, pow-suc, mul-lt-mul_of_pos_left, eq_of_mul-eq-mul_left, le_of_mul-le-mul_left
+from std.List use reverse
+from std.Path use ap, subst, sym, ◌∙◌
+
+some_modulus : (m : ℕ) → eqb m 0 ≡ false → 0 < m
+some_modulus m is = grind
+
+is_none : (m : ℕ) → eqb m 0 ≡ true → m ≡ 0
+is_none m is = grind
+
+is_even : (n : ℕ) → eqb (n % 2) 0 ≡ true → n % 2 ≡ 0
+is_even n is = grind only (is)
+
+not_even : (n : ℕ) → eqb (n % 2) 0 ≡ false → n % 2 ≡ 1
+not_even n is = let e : ¬ (n % 2 ≡ 0) = grind only (is) in omega only (e)
+
+pub big_uint-trim-invariant_of-result {𝓁} : needs.big_uint-trim-invariant_of-result-goal {𝓁}
+big_uint-trim-invariant_of-result known =
+  let l = known.args.words in let n = known.loop-n.n in let old = known.loop-n.invariant in
+  let keeps = known.truncate.ensures.keeps in let size = ap length keeps ∙ length-take_of_le n l old.0 in
+  elim known.not-then-n-gt0.branch [
+      inl way ↦ record { trimmed = inl (omega only (size, way.if-n-gt0.is)) }
+    | inr way ↦ record { trimmed = inr (
+        let last = length known.borrow-truncate.new - 1 in
+        let some : n ≢ 0 = λ z. omega only (z, way.if-n-gt0.is) in
+        let e : last ≡ n - 1 = omega only (size) in
+        let x = read way.deref.result.now (n - 1) way.element-value.is in
+        let y = ap (λ l. get_or l last 0) keeps ∙ get_or-take n l last 0 (omega only (e, way.if-n-gt0.is)) ∙ ap (λ i. get_or l i 0) e in
+        let z = ap (λ l. get_or l (n - 1) 0) way.deref.ensures.value in
+        let nonzero : get_or l (n - 1) 0 ≢ 0 = λ z0. way.if-deref-eq0.is (x ∙ z ∙ z0) in
+        omega (y, nonzero)) }
+    ]
+
+pub big_uint-trim-returns {𝓁} : needs.big_uint-trim-returns-goal {𝓁}
+big_uint-trim-returns known =
+  let old = known.loop-n.invariant in ap whole known.truncate.ensures.keeps ∙ front known.loop-n.n known.args.words old.0 ∙ sym old.1
+
+pub big_uint-impl-BigUint-to_u64-returns-then-n-gt1 {𝓁} : needs.big_uint-impl-BigUint-to_u64-returns-then-n-gt1-goal {𝓁}
+big_uint-impl-BigUint-to_u64-returns-then-n-gt1 known =
+  let l = known.fields_of-self.words in
+  let long : 1 < length l = omega only (known.if-n-gt1.is, known.len-n.ensures.value) in
+  let a = at_least l (length l - 1) (omega only (long)) (top_of l known.invariant_of-self.trimmed (omega only (long))) in
+  let b = worth_le 1 (length l - 1) (omega only (long)) in let c : worth 1 ≡ 2 ^ 64 = refl in omega only (a, b, c, known.fields_of-self.is)
+
+pub big_uint-impl-BigUint-is_zero-returns {𝓁} : needs.big_uint-impl-BigUint-is_zero-returns-goal {𝓁}
+big_uint-impl-BigUint-is_zero-returns known =
+  let l = known.fields_of-self.words in let z = trimmed_zero l known.invariant_of-self.trimmed in
+  ap (λ n. eqb n 0) known.len.ensures.value
+    ∙ elim (let c : (length l ≡ 0) ⊎ (0 < length l) = omega in c) [
+        inl none ↦ ap (λ n. eqb n 0) none ∙ sym (ap (λ n. eqb n 0) (known.fields_of-self.is ∙ z.1 none))
+      | inr some ↦
+          let x : 0 < whole l = elim (let c : (whole l ≡ 0) ⊎ (0 < whole l) = omega in c) [ inl e ↦ absurd (omega only (some, z.0 e)) | inr p ↦ p ] in
+          not_zero (length l) some ∙ sym (ap (λ n. eqb n 0) known.fields_of-self.is ∙ not_zero (whole l) x)
+      ]
+ where
+  not_zero : (n : ℕ) → 0 < n → eqb n 0 ≡ false
+  not_zero n some = grind
+
+pub big_uint-impl-BigUint-checked_sub-returns-then-len-len {𝓁} : needs.big_uint-impl-BigUint-checked_sub-returns-then-len-len-goal {𝓁}
+big_uint-impl-BigUint-checked_sub-returns-then-len-len known =
+  let a = known.fields_of-self.words in let b = known.fields_of-other.words in
+  let less = shorter_less a b (all_small a known.ranges-fields_of-self.self-words-facts.1) (omega only (known.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value)) (top_of b known.invariant_of-other.trimmed (omega only (known.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value))) in
+  omega only (less, known.fields_of-self.is, known.fields_of-other.is)
+
+-- Both numbers were made 2^64 times as large.
+pair : {q r a b : ℕ} (it : ℕ × ℕ) → Some (q , r) ≡ Some it → (q ≡ a / b) × (r ≡ a % b) → (it.0 ≡ a / b) × (it.1 ≡ a % b)
+pair (x, y) is both = grind only (is, both)
+
+lowered : (long divisor a b q rest first r : ℕ) → long ≡ 2 ^ 64 * a → divisor ≡ 2 ^ 64 * b → long ≡ q * divisor + rest → rest < divisor
+    → rest ≡ first + 2 ^ 64 * r → first < 2 ^ 64 → (a ≡ q * b + r) × (r < b)
+lowered long divisor a b q rest first r is_a is_b value small split low_ =
+  let e = ap (λ d. q * d) is_b in (omega only (is_a, value, split, low_, e), omega only (is_b, small, split))
+
+pub big_uint-impl-BigUint-div_rem-returns-then-n-eq2 {𝓁} : needs.big_uint-impl-BigUint-div_rem-returns-then-n-eq2-goal {𝓁}
+big_uint-impl-BigUint-div_rem-returns-then-n-eq2 known it is =
+  let a = known.args.self.now in let b = known.args.by.now in let q = known.trim-then-n-eq2.result in let r = known.trim-then-n-eq2-2.result in
+  let rest = known.quotient-quotient.result.1 in let ensures = known.quotient-quotient.ensures in
+  let inside : 1 ≤ length rest = omega only (ensures.size) in
+  let small = cut_small 1 rest (all_small rest known.quotient-quotient.range-field-1-facts.1) inside in
+  let one : worth 1 ≡ 2 ^ 64 = refl in
+  let r_is : r ≡ whole (drop 1 rest) = known.trim-then-n-eq2-2.ensures.value ∙ known.copied.ensures.value
+      ∙ ap whole (known.index.ensures.value ∙ ap (drop 1) known.as_slice-then-n-eq2-5.ensures.value) in
+  let split : whole rest ≡ whole (take 1 rest) + 2 ^ 64 * r = cut 1 rest inside ∙ ap (λ t. whole (take 1 rest) + 2 ^ 64 * t) (sym r_is) in
+  let done = lowered (whole known.raised-long.result) (whole known.raised-divisor.result) a b q (whole rest) (whole (take 1 rest)) r
+      (known.raised-long.ensures.value ∙ ap (λ t. 2 ^ 64 * t) (ap whole known.as_slice-then-n-eq2.ensures.value ∙ sym known.fields_of-self.is))
+      (known.raised-divisor.ensures.value ∙ ap (λ t. 2 ^ 64 * t) (ap whole known.as_slice-then-n-eq2-2.ensures.value ∙ sym known.fields_of-by.is))
+      (sym (ap whole known.as_slice-then-n-eq2-3.ensures.value) ∙ ensures.value
+        ∙ ap (λ t. t * whole known.as_slice-then-n-eq2-4.result.now + whole rest) (sym known.trim-then-n-eq2.ensures.value)
+        ∙ ap (λ l. q * whole l + whole rest) known.as_slice-then-n-eq2-4.ensures.value)
+      (omega only (ensures.rest, ap whole known.as_slice-then-n-eq2-4.ensures.value))
+      split small.0 in
+  pair it is (divided a b q r done.0 done.1)
+
+pub big_uint-impl-BigUint-shl-returns {𝓁} : needs.big_uint-impl-BigUint-shl-returns-goal {𝓁}
+big_uint-impl-BigUint-shl-returns known =
+  let bits = known.args.bits in
+  known.trim.ensures.value ∙ known.scaled.ensures.value ∙ ap (λ l. worth (bits / 64) * (1 * 2 ^ (bits % 64) % 2 ^ 64 * whole l)) known.as_slice.ensures.value
+    ∙ moved_up (whole known.fields_of-self.words) bits ∙ ap (λ t. t * 2 ^ bits) (sym known.fields_of-self.is)
+
+pub big_uint-impl-BigUint-shr-returns-then-gone-len {𝓁} : needs.big_uint-impl-BigUint-shr-returns-then-gone-len-goal {𝓁}
+big_uint-impl-BigUint-shr-returns-then-gone-len known =
+  let l = known.fields_of-self.words in
+  known.zero.ensures.value ∙ moved_out l (all_small l known.ranges-fields_of-self.self-words-facts.1) known.args.bits (omega only (known.if-gone-len.is, known.gone.is, known.len.ensures.value))
+    ∙ ap (λ t. t / 2 ^ known.args.bits) (sym known.fields_of-self.is)
+
+pub big_uint-impl-BigUint-shr-returns {𝓁} : needs.big_uint-impl-BigUint-shr-returns-goal {𝓁}
+big_uint-impl-BigUint-shr-returns known =
+  let l = known.fields_of-self.words in let bits = known.args.bits in
+  known.trim.ensures.value ∙ known.shifted_down.ensures.value
+    ∙ ap (λ l. whole l / 2 ^ (bits % 64)) (known.index.ensures.value ∙ ap (drop known.gone.result) known.as_slice.ensures.value ∙ ap (λ k. drop k l) known.gone.is)
+    ∙ moved_down l (all_small l known.ranges-fields_of-self.self-words-facts.1) bits (omega only (known.if-gone-len.is, known.gone.is, known.len.ensures.value))
+    ∙ ap (λ t. t / 2 ^ bits) (sym known.fields_of-self.is)
+
+pub big_uint-impl-BigUint-is_even-returns {𝓁} : needs.big_uint-impl-BigUint-is_even-returns-goal {𝓁}
+big_uint-impl-BigUint-is_even-returns known =
+  let l = known.fields_of-self.words in let is = known.fields_of-self.is in let small = all_small l known.ranges-fields_of-self.self-words-facts.1 in
+  let first : (d : List ℕ) (x : ℕ) → d ≡ l → get_elem? d 0 ≡ Some x → ¬ (known.len.result ≡ 0) → whole l % 2 ≡ x % 2 = λ d x same at some.
+      lowest l small 0 x (omega only (some, known.len.ensures.value)) (read d 0 at ∙ ap (λ l. get_or l 0 0) same) in
+  elim known.after-if-len-eq0.branch [
+      inl way ↦ way.value-is ∙ elim way.after-if-len-eq0-2.branch [
+          inl a ↦ even_yes (known.args.self.now) (ap (λ t. t % 2) (is ∙ ap (low l) (sym known.len.ensures.value ∙ a.if-len-eq0.is)))
+        | inr b ↦ even_yes (known.args.self.now) (ap (λ t. t % 2) is ∙ first b.deref.result.now b.element-value.value b.deref.ensures.value b.element-value.is b.if-len-eq0.is ∙ b.if-deref-eq0.is) ]
+    | inr way ↦ way.value-is ∙ even_no (known.args.self.now) (λ e. way.if-deref-eq0.is (sym (first way.deref.result.now way.element-value.value way.deref.ensures.value way.element-value.is way.if-len-eq0.is) ∙ sym (ap (λ t. t % 2) is) ∙ e)) ]
+ where
+  even_yes : (n : ℕ) → n % 2 ≡ 0 → true ≡ eqb (n % 2) 0
+  even_yes n e = grind only (e)
+  even_no : (n : ℕ) → ¬ (n % 2 ≡ 0) → false ≡ eqb (n % 2) 0
+  even_no n e = grind only (e)
+
+pub big_uint-append-returns {𝓁} : needs.big_uint-append-returns-goal {𝓁}
+big_uint-append-returns known =
+  let start = known.args.words.old in let out = known.borrow.new in let c = known.mul_add_word-carry.result in
+  let mid = known.borrow-as_mut_slice.new in
+  let same : mid ≡ out = known.as_mut_slice.ensures.after ∙ known.end-value in
+  let sum : whole out + worth (length out) * c ≡ whole start * known.args.unit + known.args.some =
+    ap (λ n. whole out + worth n * c) known.borrow.length ∙ known.mul_add_word-carry.ensures.value
+      ∙ ap (λ l. whole l * known.args.unit + known.args.some) known.as_mut_slice.ensures.before in
+  elim known.if-carry-gt0.branch [
+      inl way ↦
+        ap whole (way.push.ensures.value ∙ ap (λ l. l ++ [ c ]) same) ∙ joined out [ c ]
+          ∙ ap (λ t. whole out + worth (length out) * t) (let e : 0 + 1 * c ≡ c = omega in e) ∙ sum
+    | inr way ↦
+        let none : c ≡ 0 = omega only (way.if-carry-gt0.is) in
+        ap whole (way.end-words ∙ same) ∙ (let e : whole out ≡ whole out + worth (length out) * c = let z = ap (λ t. worth (length out) * t) none in omega only (z) in e) ∙ sum ]
+
+pub big_uint-impl-BigUint-pow-loop-left-init {𝓁} : needs.big_uint-impl-BigUint-pow-loop-left-init-goal {𝓁}
+big_uint-impl-BigUint-pow-loop-left-init known =
+  let n = known.args.exponent in let one = known.from_u64-result.ensures.value in let same = known.clone-square.ensures.value in
+  let all : known.from_u64-result.result * known.clone-square.result ^ n ≡ known.args.self.now ^ n =
+    ap (λ r. r * known.clone-square.result ^ n) one ∙ one-mul (known.clone-square.result ^ n) ∙ ap (λ s. s ^ n) same in
+  ((λ _. all), (λ none. sym (power_none known.from_u64-result.result known.clone-square.result n none) ∙ all))
+
+pub big_uint-impl-BigUint-pow-loop-left-preserved {𝓁} : needs.big_uint-impl-BigUint-pow-loop-left-preserved-goal {𝓁}
+big_uint-impl-BigUint-pow-loop-left-preserved known =
+  let r = known.loop-left.result in let s = known.loop-left.square in let n = known.loop-left.left in let total = known.args.self.now ^ known.args.exponent in
+  let turn : known.if-left-eq1.result * (s * s) ^ (n / 2) ≡ total =
+    pow_turn r s n total known.if-left-eq1.result (known.loop-left.invariant.0 known.loop-left-test.is)
+      (elim known.if-left-eq1.branch [
+          inl way ↦ inl (way.if-left-eq1.is, way.result-is ∙ way.mul-result.ensures.value)
+        | inr way ↦ inr (way.if-left-eq1.is, way.result-is) ]) in
+  elim known.if-left-gt0.branch [
+      inl way ↦ (
+        (λ _. ap (λ t. known.if-left-eq1.result * t ^ known.left.result) (way.square-is ∙ way.mul-square.ensures.value)
+          ∙ ap (λ k. known.if-left-eq1.result * (s * s) ^ k) known.left.is ∙ turn),
+        (λ none. absurd (omega only (none, way.if-left-gt0.is))))
+    | inr way ↦ (
+        (λ some. absurd (omega only (some, way.if-left-gt0.is))),
+        (λ none. sym (power_none known.if-left-eq1.result (s * s) (n / 2) (sym known.left.is ∙ none)) ∙ turn)) ]
+
+pub big_uint-impl-BigUint-gcd-loop-y-preserved {𝓁} : needs.big_uint-impl-BigUint-gcd-loop-y-preserved-goal {𝓁}
+big_uint-impl-BigUint-gcd-loop-y-preserved known d =
+  let old = known.loop-y.invariant d in
+  let next = subst (λ r. ((d ∣ known.loop-y.y) × (d ∣ r)) ↔ ((d ∣ known.loop-y.x) × (d ∣ known.loop-y.y)))
+      (sym known.rest_by-rest.ensures.value) (turn known.loop-y.x known.loop-y.y d) in
+  ((λ both. old.0 (next.0 both)), (λ both. next.1 (old.1 both)))
+
+pub big_uint-impl-BigUint-mod_pow-loop-left-init {𝓁} : needs.big_uint-impl-BigUint-mod_pow-loop-left-init-goal {𝓁}
+big_uint-impl-BigUint-mod_pow-loop-left-init known =
+  let m = known.args.modulus.now in let b = known.args.self.now in let e = known.args.exponent.now in
+  let positive : 0 < m = some_modulus m (sym known.is_zero.ensures.value ∙ known.if-is_zero.is) in
+  let r = known.rest_by-result.result in let s = known.rest_by-square.result in
+  let is : r ≡ 1 % m = known.rest_by-result.ensures.value ∙ ap (λ x. x % m) known.from_u64.ensures.value in
+  (omega (is, mod-lt 1 positive),
+   ap (λ k. r * s ^ k % m) known.clone-left.ensures.value ∙ ap (λ r. r * s ^ e % m) is ∙ mod-mul-mod 1 (s ^ e) m
+     ∙ ap (λ x. x % m) (one-mul (s ^ e)) ∙ ap (λ s. s ^ e % m) known.rest_by-square.ensures.value ∙ pow_of_mod b m e)
+
+pub big_uint-impl-BigUint-mod_pow-loop-left-preserved {𝓁} : needs.big_uint-impl-BigUint-mod_pow-loop-left-preserved-goal {𝓁}
+big_uint-impl-BigUint-mod_pow-loop-left-preserved known =
+  let m = known.args.modulus.now in let r = known.loop-left.result in let b = known.loop-left.square in let n = known.loop-left.left in
+  let positive : 0 < m = some_modulus m (sym known.is_zero.ensures.value ∙ known.if-is_zero.is) in
+  let old = known.loop-left.invariant in let s2 = known.rest_by-square-2.result in let half = known.shr-left.result in
+  let square : s2 ≡ b * b % m = known.rest_by-square-2.ensures.value ∙ ap (λ x. x % m) known.mul-2.ensures.value in
+  let halved : half ≡ n / 2 = known.shr-left.ensures.value in
+  elim known.if-not-is_even.branch [
+    inl way ↦
+      let next = way.result-is ∙ way.rest_by-result-then-not-is_even.ensures.value ∙ ap (λ x. x % m) way.mul.ensures.value in
+      (omega only (next, mod-lt (r * b) positive),
+       ap (λ x. x * s2 ^ half % m) next ∙ ap (λ x. (r * b % m) * x ^ half % m) square ∙ ap (λ k. (r * b % m) * (b * b % m) ^ k % m) halved
+         ∙ odd r b n m (not_even n (sym known.is_even.ensures.value ∙ way.if-not-is_even.is)) ∙ old.1)
+  | inr way ↦
+      let two = is_even n (sym known.is_even.ensures.value ∙ way.if-not-is_even.is) in
+      (omega only (way.result-is, old.0),
+       ap (λ x. x * s2 ^ half % m) way.result-is ∙ ap (λ x. r * x ^ half % m) square ∙ ap (λ k. r * (b * b % m) ^ k % m) halved
+         ∙ even r b n m ∙ ap (λ k. r * b ^ k % m) (let e : n / 2 + n / 2 ≡ n = omega only (two) in e) ∙ old.1)
+  ]
+
+pub big_uint-impl-BigUint-mod_pow-returns {𝓁} : needs.big_uint-impl-BigUint-mod_pow-returns-goal {𝓁}
+big_uint-impl-BigUint-mod_pow-returns known it is =
+  let old = known.loop-left.invariant in let m = known.args.modulus.now in let r = known.loop-left.result in
+  let done : known.loop-left.left ≡ 0 = is_none known.loop-left.left (sym known.is_zero-2.ensures.value ∙ known.loop-left-test.is) in
+  let same : r ≡ it = grind only (is) in
+  sym same ∙ sym (mod-eq_of_lt old.0) ∙ ap (λ x. x % m) (sym (power_none r known.loop-left.square known.loop-left.left done)) ∙ old.1
+
+pub big_uint-spell-loop-count-preserved {𝓁} : needs.big_uint-spell-loop-count-preserved-goal {𝓁}
+big_uint-spell-loop-count-preserved known =
+  let l = known.loop-count.text in let left = known.loop-count.left in let c = known.loop-count.count in let old = known.loop-count.invariant in
+  let new = known.push.ensures.value in let digit = 48 + left % 10 in
+  let less : left / 10 < 10 ^ (19 - (c + 1)) =
+    let e : left < 10 ^ (19 - (c + 1)) * 10 = let e = ap (λ n. 10 ^ n) (let e : 19 - c ≡ suc (19 - (c + 1)) = omega only (known.loop-count-test.is) in e) ∙ pow-suc 10 (19 - (c + 1)) in omega only (e, old.2) in omega only (e) in
+  let start = backwards known.args.text.old + 10 ^ length known.args.text.old * known.args.value in
+  (omega only (known.loop-count-test.is, known.count.is),
+   omega only (ap length new, length-append l [ digit ], (let e : length [ digit ] ≡ 1 = refl in e), old.1, known.count.is),
+   subst (λ t. t) (λ i. sym known.left.is i < 10 ^ (19 - sym known.count.is i)) less,
+   ap (λ t. backwards t + 10 ^ length t * known.left.result) new ∙ ap (λ q. backwards (l ++ [ digit ]) + 10 ^ length (l ++ [ digit ]) * q) known.left.is ∙ spelled_next l left start old.3,
+   (λ first. subst OnlyDigits (sym new) (digits_push l digit (old.4 first) omega omega)))
+
+pub big_uint-impl-BigUint-parse-overflow_mul-some {𝓁} : needs.big_uint-impl-BigUint-parse-overflow_mul-some-goal {𝓁}
+big_uint-impl-BigUint-parse-overflow_mul-some known =
+  let old = known.loop-i.invariant in let k = old.2 in let e = unit_small known.loop-i.unit k.0 k.1 k.2 in omega only (e, old.1)
+
+pub big_uint-impl-BigUint-parse-overflow_add-some {𝓁} : needs.big_uint-impl-BigUint-parse-overflow_add-some-goal {𝓁}
+big_uint-impl-BigUint-parse-overflow_add-some known =
+  let old = known.loop-i.invariant in let k = old.2 in let e = unit_small known.loop-i.unit k.0 k.1 k.2 in omega only (e, old.1, known.if-byte-gt57.is)
+
+pub big_uint-impl-BigUint-parse-overflow_mul-unit {𝓁} : needs.big_uint-impl-BigUint-parse-overflow_mul-unit-goal {𝓁}
+big_uint-impl-BigUint-parse-overflow_mul-unit known =
+  let old = known.loop-i.invariant in let k = old.2 in let e = unit_small known.loop-i.unit k.0 k.1 k.2 in omega only (e)
+
+pub big_uint-impl-BigUint-parse-loop-i-preserved {𝓁} : needs.big_uint-impl-BigUint-parse-loop-i-preserved-goal {𝓁}
+big_uint-impl-BigUint-parse-loop-i-preserved known =
+  let old = known.loop-i.invariant in let text = known.args.text.now in let i = known.loop-i.i in let x = known.element-text.value in let k = old.2 in
+  let unit = known.loop-i.unit in let some = known.loop-i.some in let w = whole known.loop-i.words in
+  let inside : i < length text = omega only (known.loop-i-test.is, known.len-2.ensures.value) in
+  let next = known.i.is in
+  let sum : w * known.unit.result + known.some.result ≡ (w * unit + some) * 10 + (x - 48) =
+    ap (λ u. w * u + known.some.result) known.unit.is ∙ ap (λ s. w * (unit * 10) + s) known.some.is ∙ waiting w unit some (x - 48) in
+  let there : (n : ℕ) → n ≡ w * known.unit.result + known.some.result → read_on n (drop known.i.result text) ≡ decimal text = λ n is.
+    ap (λ n. read_on n (drop known.i.result text)) (is ∙ sum) ∙ sym (read_next text (w * unit + some) i known.i.result x inside next (read text i known.element-text.is)) ∙ old.3 in
+  let digits : (j byte : ℕ) → j < known.i.result → get_elem? text j ≡ Some byte → (48 ≤ byte) × (byte ≤ 57) = λ j byte less at.
+    elim (let c : (j < i) ⊎ (j ≡ i) = omega only (less, next) in c) [
+        inl before ↦ old.4 j byte before at
+      | inr here ↦ let e : x ≡ byte = grind only (known.element-text.is, at, ap (get_elem? text) here) in (omega only (e, known.if-byte-lt48.is), omega only (e, known.if-byte-gt57.is)) ] in
+  let way_on : known.i.result ≤ length text = omega only (inside, next) in
+  elim known.if-unit-eq10000000000000000000.branch [
+      inl way ↦
+        (way_on, omega only (way.some-is, way.unit-is), (0, omega, way.unit-is),
+         there _ (ap (λ u. whole known.if-unit-eq10000000000000000000.words * u + known.if-unit-eq10000000000000000000.some) way.unit-is
+           ∙ (let e : whole known.if-unit-eq10000000000000000000.words * 1 + known.if-unit-eq10000000000000000000.some ≡ whole known.if-unit-eq10000000000000000000.words = omega only (way.some-is) in e)
+           ∙ ap whole way.words-is ∙ way.append.ensures.value),
+         digits)
+    | inr way ↦
+        let more = unit_next unit k.0 k.1 (λ e. way.if-unit-eq10000000000000000000.is (known.unit.is ∙ e)) k.2 in
+        (way_on, omega only (way.some-is, way.unit-is, known.some.is, known.unit.is, old.1, known.if-byte-gt57.is), (k.0 + 1, more.0, way.unit-is ∙ known.unit.is ∙ more.1),
+         there _ (ap (λ t. whole t * known.if-unit-eq10000000000000000000.unit + known.if-unit-eq10000000000000000000.some) way.words-is
+           ∙ ap (λ u. w * u + known.if-unit-eq10000000000000000000.some) way.unit-is ∙ ap (λ s. w * known.unit.result + s) way.some-is),
+         digits) ]
+
+pub big_uint-impl-BigUint-parse-returns {𝓁} : needs.big_uint-impl-BigUint-parse-returns-goal {𝓁}
+big_uint-impl-BigUint-parse-returns known =
+  let old = known.loop-i.invariant in let text = known.args.text.now in let i = known.loop-i.i in
+  let past : length text ≤ i = omega only (known.loop-i-test.is, known.len-2.ensures.value) in
+  ((omega only (known.if-len-eq0.is, known.len.ensures.value),
+    (λ j byte at. elim (let c : (j < i) ⊎ (length text ≤ j) = omega only (past) in c) [
+        inl before ↦ old.4 j byte before at
+      | inr out ↦ absurd (grind only (at, get_elem?-eq-none text out)) ])),
+   known.trim.ensures.value ∙ known.append-2.ensures.value ∙ ap (read_on (whole known.loop-i.words * known.loop-i.unit + known.loop-i.some)) (sym (drop_of_length-le text past)) ∙ old.3)
+
+pub big_uint-impl-BigUint-to_text-returns-then-is_zero {𝓁} : needs.big_uint-impl-BigUint-to_text-returns-then-is_zero-goal {𝓁}
+big_uint-impl-BigUint-to_text-returns-then-is_zero known =
+  ap decimal (known.push.ensures.value ∙ ap (λ l. l ++ [ 48 ]) known.new-text.ensures.value) ∙ sym (is_none known.args.self.now (sym known.is_zero.ensures.value ∙ known.if-is_zero.is))
+
+pub big_uint-impl-BigUint-to_text-loop-left-init {𝓁} : needs.big_uint-impl-BigUint-to_text-loop-left-init-goal {𝓁}
+big_uint-impl-BigUint-to_text-loop-left-init known =
+  (ap (λ l. backwards l + 10 ^ length l * known.clone-left.result) known.new-text.ensures.value ∙ (let e : 0 + 1 * known.clone-left.result ≡ known.clone-left.result = omega in e) ∙ known.clone-left.ensures.value,
+   (λ i byte at. absurd (grind only (at, known.new-text.ensures.value, get_elem?-eq-none {A = ℕ} [] {n = i} omega))))
+
+pub big_uint-impl-BigUint-to_text-loop-left-preserved {𝓁} : needs.big_uint-impl-BigUint-to_text-loop-left-preserved-goal {𝓁}
+big_uint-impl-BigUint-to_text-loop-left-preserved known =
+  let old = known.loop-left.invariant in let spell = known.spell.ensures in let parts = known.quotient_by_word-quotient in
+  (spelled_more known.loop-left.text known.borrow-spell.new known.loop-left.left known.trim-left.result parts.result.1 known.args.self.now old.0
+     (known.fields_of-left.is ∙ ap whole (sym known.as_slice.ensures.value) ∙ parts.ensures.value ∙ ap (λ q. q * 10 ^ 19 + parts.result.1) (sym known.trim-left.ensures.value))
+     spell.size spell.value,
+   spell.digits old.1)
+
+pub big_uint-impl-BigUint-to_text-loop-n-init {𝓁} : needs.big_uint-impl-BigUint-to_text-loop-n-init-goal {𝓁}
+big_uint-impl-BigUint-to_text-loop-n-init known =
+  let l = known.loop-left.text in let size = known.len-n.ensures.value in
+  let none : known.loop-left.left ≡ 0 = is_none known.loop-left.left (sym known.is_zero-2.ensures.value ∙ known.loop-left-test.is) in
+  let e = ap (λ t. 10 ^ length l * t) none in
+  (omega only (size), ap backwards (take_of_length-le l (omega only (size))) ∙ (let e : backwards l ≡ backwards l + 10 ^ length l * known.loop-left.left = omega only (e) in e) ∙ known.loop-left.invariant.0)
+
+pub big_uint-impl-BigUint-to_text-loop-n-preserved {𝓁} : needs.big_uint-impl-BigUint-to_text-loop-n-preserved-goal {𝓁}
+big_uint-impl-BigUint-to_text-loop-n-preserved known =
+  let l = known.loop-left.text in let old = known.loop-n.invariant in let n = known.n.result in let m = known.loop-n.n in let x = known.element-value.value in
+  let e = without_last l n m x (omega only (known.n.is, known.if-n-gt0.is)) old.0
+     (read known.deref.result.now (m - 1) known.element-value.is ∙ ap (λ l. get_or l (m - 1) 0) known.deref.ensures.value ∙ ap (λ i. get_or l i 0) (sym known.n.is)) in
+  let z = ap (λ x. 10 ^ length (take n l) * (x - 48)) known.if-deref-eq48.is in
+  (omega only (known.n.is, old.0), omega only (e, z, old.1))
+
+pub big_uint-impl-BigUint-to_text-returns {𝓁} : needs.big_uint-impl-BigUint-to_text-returns-goal {𝓁}
+big_uint-impl-BigUint-to_text-returns known =
+  let l = known.loop-left.text in let n = known.loop-n.n in
+  let out : known.borrow-as_mut_slice.new ≡ reverse (take n l) =
+    known.as_mut_slice.ensures.after ∙ known.end-value ∙ known.reverse.ensures.value ∙ ap reverse (known.as_mut_slice.ensures.before ∙ known.truncate.ensures.keeps) in
+  ap decimal out ∙ turned (take n l) ∙ known.loop-n.invariant.1
+
+pub big_uint-impl-BigUint-to_text-returns-clause-digits {𝓁} : needs.big_uint-impl-BigUint-to_text-returns-clause-digits-goal {𝓁}
+big_uint-impl-BigUint-to_text-returns-clause-digits known =
+  let l = known.loop-left.text in let n = known.loop-n.n in let old = known.loop-n.invariant in
+  let out : known.borrow-as_mut_slice.new ≡ reverse (take n l) =
+    known.as_mut_slice.ensures.after ∙ known.end-value ∙ known.reverse.ensures.value ∙ ap reverse (known.as_mut_slice.ensures.before ∙ known.truncate.ensures.keeps) in
+  let some : 0 < known.args.self.now = some_modulus known.args.self.now (sym known.is_zero.ensures.value ∙ known.if-is_zero.is) in
+  let more : n ≢ 0 = λ none. omega only (some, old.1, ap (λ k. backwards (take k l)) none, (let e : backwards [] ≡ 0 = refl in e)) in
+  subst Digits (sym out) (
+    omega only (length-reverse (take n l), length-take_of_le n l old.0, more),
+    digits_reverse (take n l) (digits_take l n known.loop-left.invariant.1))
+
+pub big_uint-impl-BigUint-to_text-returns-clause-shortest {𝓁} : needs.big_uint-impl-BigUint-to_text-returns-clause-shortest-goal {𝓁}
+big_uint-impl-BigUint-to_text-returns-clause-shortest known zero_first =
+  let l = known.loop-left.text in let n = known.loop-n.n in let old = known.loop-n.invariant in
+  let out : known.borrow-as_mut_slice.new ≡ reverse (take n l) =
+    known.as_mut_slice.ensures.after ∙ known.end-value ∙ known.reverse.ensures.value ∙ ap reverse (known.as_mut_slice.ensures.before ∙ known.truncate.ensures.keeps) in
+  elim known.not-then-n-gt0.branch [
+      inl way ↦ sym old.1 ∙ ap (λ k. backwards (take k l)) (let e : n ≡ 0 = omega only (way.if-n-gt0.is) in e)
+    | inr way ↦
+        let last = sym (ap (λ d. get_elem? d (n - 1)) way.deref.ensures.value) ∙ way.element-value.is in
+        let first = sym (first_is l n way.if-n-gt0.is old.0) ∙ ap (λ d. get_elem? d 0) (sym out) ∙ zero_first in
+        absurd (way.if-deref-eq48.is (let same = sym last ∙ first in grind only (same))) ]

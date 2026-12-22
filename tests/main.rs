@@ -7,6 +7,7 @@ mod base64;
 mod bellman_ford;
 mod bfs;
 mod bi_map;
+mod big_uint;
 mod binomial;
 mod bipartite;
 mod bit_set;
@@ -98,6 +99,7 @@ fn main() {
     support::run("bellman_ford", &only, bellman_ford::test);
     support::run("bfs", &only, bfs::test);
     support::run("bi_map", &only, bi_map::test);
+    support::run("big_uint", &only, big_uint::test);
     support::run("binomial", &only, binomial::test);
     support::run("bipartite", &only, bipartite::test);
     support::run("bit_set", &only, bit_set::test);
