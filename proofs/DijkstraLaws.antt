@@ -1,0 +1,351 @@
+-- The steps of Dijkstra's search keep what `Search` says, and its end gives `Explored`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, drop_next, has_some, same_or_not
+from Rattle.core.specs.Traits.Clone use AreClones, Relation
+from Rattle.core.specs.Traits.Cmp use Perm
+from Rattle.rattle_ds.crate.proofs.BfsLaws use before_it, blanks_none, itself, kept, none_at, none_labelled, not_it, same_label, was
+from Rattle.rattle_ds.crate.proofs.GraphPaths use extended
+from Rattle.rattle_ds.specs.Bfs use Labelled, Within
+from Rattle.rattle_ds.specs.Dijkstra use Cheap, Comes, Done, Explored, Linked, Search, budget, undone
+from Rattle.rattle_ds.specs.Graph use Cheapest, Joins, Leads, Net, cost
+from native.List use drop, get_elem?, length-append, length-replicate, length-set, replicate, set
+from std.List use Mem, not-mem-nil, mem-cons_of_mem, mem-cons_self, mem_of_ne_of_mem
+from std.Path use ap, subst, sym, ◌∙◌
+use std.List.Perm
+
+pub undone_set : (l : List Bool) (v : ℕ) → get_elem? l v ≡ Some false → suc (undone (set l v true)) ≡ undone l
+undone_set [] v at = grind_qf only (at)
+undone_set (false ∷ rest) zero at = refl
+undone_set (true ∷ rest) zero at = absurd (grind_qf only (at))
+undone_set (false ∷ rest) (suc v) at = ap suc (undone_set rest v at)
+undone_set (true ∷ rest) (suc v) at = undone_set rest v at
+
+pub budget_set : (row : ℕ → List (ℕ × ℕ)) (base : ℕ) (l : List Bool) (v : ℕ) → get_elem? l v ≡ Some false
+    → length (row (base + v)) + budget row base (set l v true) ≡ budget row base l
+budget_set row base [] v at = grind_qf only (at)
+budget_set row base (false ∷ rest) zero at = let e : base + 0 ≡ base = omega in
+  ap (λ n. length (row n) + budget row (suc base) rest) e
+budget_set row base (true ∷ rest) zero at = absurd (grind_qf only (at))
+budget_set row base (false ∷ rest) (suc v) at = let e : base + suc v ≡ suc base + v = omega in
+  omega (budget_set row (suc base) rest v at, ap (λ n. length (row n)) e)
+budget_set row base (true ∷ rest) (suc v) at = let e : base + suc v ≡ suc base + v = omega in
+  omega (budget_set row (suc base) rest v at, ap (λ n. length (row n)) e)
+
+pub undone_all : (n : ℕ) → undone (replicate n false) ≡ n
+unfolding replicate
+undone_all zero = refl
+undone_all (suc n) = ap suc (undone_all n)
+
+pub none_done : (n v : ℕ) → Done (replicate n false) v → ⊥
+unfolding replicate
+none_done zero v at = grind_qf only (at)
+none_done (suc n) zero at = grind_qf only (at)
+none_done (suc n) (suc v) at = none_done n v at
+
+pub done_or : (l : List Bool) (v : ℕ) → v < length l → Done l v ⊎ (get_elem? l v ≡ Some false)
+done_or l v lt = let (b, at) = has_some l v lt in elim b as (λ b. get_elem? l v ≡ Some b → Done l v ⊎ (get_elem? l v ≡ Some false))
+  [ true ↦ λ at. inl at | false ↦ λ at. inr at ] at
+
+pub same_link : (l : List (ℕ × ℕ)) (v h p k q : ℕ) → Linked l v h p → Linked l v k q → (h ≡ k) × (p ≡ q)
+same_link l v h p k q one other = (grind_qf only (one, other), grind_qf only (one, other))
+
+-- Costs that are settled bound every path.
+pub bounded_cost : (limit : ℕ) (net : Net) (costs : List (Option ℕ))
+    → ((v d : ℕ) → Labelled costs v d → (i : ℕ) (arc : ℕ × ℕ) → get_elem? (net.row v) i ≡ Some arc → Cheap limit costs arc.0 (d + arc.1))
+    → (from : ℕ) (path : List (ℕ × ℕ)) (to d : ℕ) → Leads net from path to → Labelled costs from d → Cheap limit costs to (d + cost path)
+bounded_cost limit net costs settled from [] to d is at = inl (d, subst (λ v. Labelled costs v d) is at, omega)
+bounded_cost limit net costs settled from (arc ∷ rest) to d (first, more) at =
+  elim (settled from d at first.0 arc first.1) [
+      inl step ↦ let (e, there, le) = step in elim (bounded_cost limit net costs settled arc.0 rest to e more there) [
+          inl end ↦ let (f, there, less) = end in inl (f, there, omega only (le, less))
+        | inr much ↦ inr (omega only (le, much))
+        ]
+    | inr much ↦ inr (omega only (much))
+    ]
+
+pub same_pair : (a b c d : ℕ) → ((a ≡ c) × (b ≡ d)) ⊎ (◌≢◌ {A = ℕ × ℕ} (a, b) (c, d))
+same_pair a b c d = elim (same_or_not a c) [
+    inr other ↦ inr (λ is. other (ap (λ x. x.0) is))
+  | inl one ↦ elim (same_or_not b d) [ inr other ↦ inr (λ is. other (ap (λ x. x.1) is)) | inl two ↦ inl (one, two) ]
+  ]
+
+mod _ (limit : ℕ) (net : Net) (source : ℕ) (costs : List (Option ℕ)) (links : List (ℕ × ℕ)) (done : List Bool) where
+
+  -- What is taken out of the heap is a node that is done already.
+  pub search_skip : (heap heap' : List (ℕ × ℕ)) (d v node upto floor : ℕ) → Search limit net source costs links done heap node upto floor
+      → Perm ((d, v) ∷ heap') heap → Done done v → Search limit net source costs links done heap' node upto floor
+  search_skip heap heap' d v node upto floor it moved v_done = record {
+    long = it.long; wide = it.wide; full = it.full; begins = it.begins; zeroth = it.zeroth; back = it.back; count = it.count; under = it.under;
+    seen = it.seen; settled = it.settled;
+    waits = λ u e at u_not. mem_of_ne_of_mem
+      (λ same. let is : u ≡ v = ap (λ x. x.1) same in let v_not = ap (get_elem? done) is in grind_qf only (v_not, u_not, v_done))
+      (Perm.subset (Perm.symm moved) _ (it.waits u e at u_not));
+    holds = λ e u member. it.holds e u (Perm.subset moved _ (mem-cons_of_mem (d, v) member));
+  }
+
+  -- ... or the nearest of those that aren't.
+  pub search_take : (heap heap' : List (ℕ × ℕ)) (d v floor : ℕ) → Search limit net source costs links done heap net.size 0 floor
+      → Perm ((d, v) ∷ heap') heap → ((e u : ℕ) → Mem (e, u) heap → d ≤ e) → get_elem? done v ≡ Some false
+      → Labelled costs v d × Search limit net source costs links (set done v true) heap' v 0 d
+  search_take heap heap' d v floor it moved least v_not = (label, record {
+    long = it.long; wide = it.wide; full = length-set done v true ∙ it.full; begins = it.begins; zeroth = it.zeroth; under = it.under;
+    back = λ u e h p at link. let (p_done, comes) = it.back u e h p at link in (keep p p_done, comes);
+    count = λ u e h p at link. let c = (it.count u e h p at link).0 in let less = undone_set done v v_not in
+      (omega only (c, less), λ _. omega only (c, less));
+    seen = λ u at. elim (split u at) [
+        inl is ↦ (d, subst (λ u. Labelled costs u d) (sym is) label, omega)
+      | inr old ↦ let (e, e_at, le) = it.seen u old in (e, e_at, omega only (le, floor_le))
+      ];
+    waits = λ u e at u_not. let apart = differs u u_not in mem_of_ne_of_mem (λ same. apart (ap (λ x. x.1) same))
+      (Perm.subset (Perm.symm moved) _ (it.waits u e at (sym (at_set_other done v u true apart) ∙ u_not)));
+    holds = λ e u member. let in_old = Perm.subset moved _ (mem-cons_of_mem (d, v) member) in
+      (least e u in_old, (it.holds e u in_old).1);
+    settled = λ u e at u_label i arc within arc_is. elim (split u at) [
+        inl is ↦ absurd (omega only (within is))
+      | inr old ↦ it.settled u e old u_label i arc (λ same. absurd (omega only (same, at_bound costs u u_label, it.long))) arc_is
+      ];
+  })
+    where
+      in_heap : Mem (d, v) heap
+      in_heap = Perm.subset moved _ mem-cons_self
+      label : Labelled costs v d
+      label = let (e, at, le) = (it.holds d v in_heap).1 in let other = least e v (it.waits v e at v_not) in
+        let same : e ≡ d = omega only (le, other) in subst (Labelled costs v) same at
+      floor_le : floor ≤ d
+      floor_le = (it.holds d v in_heap).0
+      keep : (u : ℕ) → Done done u → Done (set done v true) u
+      keep u at = elim (same_or_not u v) [
+          inl is ↦ ap (get_elem? (set done v true)) is ∙ at_set_same done v true (at_bound done v v_not)
+        | inr other ↦ at_set_other done v u true other ∙ at
+        ]
+      split : (u : ℕ) → Done (set done v true) u → (u ≡ v) ⊎ Done done u
+      split u at = elim (same_or_not u v) [ inl is ↦ inl is | inr other ↦ inr (sym (at_set_other done v u true other) ∙ at) ]
+      differs : (u : ℕ) → get_elem? (set done v true) u ≡ Some false → u ≢ v
+      differs u at is = let a = ap (get_elem? (set done v true)) is in let b = at_set_same done v true (at_bound done v v_not) in
+        grind_qf only (at, a, b)
+
+  mod _ (heap : List (ℕ × ℕ)) (node upto floor t w : ℕ) (it : Search limit net source costs links done heap node upto floor)
+      (node_label : Labelled costs node floor) (arc_at : get_elem? (net.row node) upto ≡ Some (t, w)) where
+    abbrev costs' : List (Option ℕ)
+    costs' = set costs t (Some (floor + w))
+    abbrev links' : ℕ → List (ℕ × ℕ)
+    links' h = set links t (h + 1, node)
+
+    -- The next arc offers nothing better.
+    pub search_seen : Cheap limit costs t (floor + w) → Search limit net source costs links done heap node (upto + 1) floor
+    search_seen cheap = record {
+      long = it.long; wide = it.wide; full = it.full; begins = it.begins; zeroth = it.zeroth; back = it.back; count = it.count; under = it.under;
+      seen = it.seen; waits = it.waits; holds = it.holds;
+      settled = λ v d at label i arc within arc_is. elim (same_or_not i upto) [
+          inr other ↦ it.settled v d at label i arc (λ is. omega only (within is, other)) arc_is
+        | inl i_is ↦ elim (same_or_not v node) [
+            inr other ↦ it.settled v d at label i arc (λ is. absurd (other is)) arc_is
+          | inl v_is ↦
+              let same : arc ≡ (t, w) = (let a = ap (λ i. get_elem? (net.row v) i) i_is in let b = ap (λ v. get_elem? (net.row v) upto) v_is in
+                grind_qf only (a, b, arc_is, arc_at)) in
+              let d_is = same_label costs node d floor (subst (λ v. Labelled costs v d) v_is label) node_label in
+              subst (λ c. Cheap limit costs arc.0 c) (ap (λ d. d + arc.1) (sym d_is))
+                (subst (λ a. Cheap limit costs a.0 (floor + a.1)) (sym same) cheap)
+          ]
+        ];
+    }
+
+    -- The next arc leads to `t` for less than any before.
+    pub search_better : (h p : ℕ) (heap' : List (ℕ × ℕ)) → Done done node → Linked links node h p → t < net.size → floor + w < limit
+        → ((e : ℕ) → Labelled costs t e → floor + w < e) → Perm heap' ((floor + w, t) ∷ heap)
+        → Search limit net source (set costs t (Some (floor + w))) (set links t (h + 1, node)) done heap' node (upto + 1) floor
+    search_better h p heap' node_done node_link t_small small better moved = record {
+      under = λ v d at. elim (same_or_not v t) [
+          inl is ↦ omega only (label_is v d is at, small)
+        | inr other ↦ it.under v d (home v d other at)
+        ];
+      long = length-set costs t (Some (floor + w)) ∙ it.long;
+      wide = length-set links t (h + 1, node) ∙ it.wide;
+      full = it.full;
+      begins = elim (same_or_not source t) [
+          inl is ↦ absurd (omega only (better 0 (subst (λ v. Labelled costs v 0) is it.begins)))
+        | inr other ↦ away source 0 other it.begins
+        ];
+      zeroth = λ v d q at link. elim (same_or_not v t) [
+          inl is ↦ absurd (omega only ((link_is v 0 q is link).0))
+        | inr other ↦ it.zeroth v d q (home v d other at) (link_home v 0 q other link)
+        ];
+      back = λ v d k q at link. elim (same_or_not v t) [
+          inl is ↦ let (k_is, q_is) = link_is v (suc k) q is link in let k_eq : h ≡ k = omega only (k_is) in
+            let made : Done done node × Comes net costs' (links' h) v d h node =
+              (node_done, (floor, w, p, link_away node h p node_not node_link, away node floor node_not node_label,
+                (upto, arc_at ∙ ap (λ t. Some (t, w)) (sym is)), sym (label_is v d is at))) in
+            subst (λ q. Done done q × Comes net costs' (links' h) v d k q) (sym q_is)
+              (subst (λ k. Done done node × Comes net costs' (links' h) v d k node) k_eq made)
+        | inr other ↦ let (q_done, comes) = it.back v d k q (home v d other at) (link_home v (suc k) q other link) in
+            let (e, x, r, q_link, q_label, joins, sum) = comes in let q_not = done_not q q_done in
+            (q_done, (e, x, r, link_away q k r q_not q_link, away q e q_not q_label, joins, sum))
+        ];
+      count = λ v d k q at link. elim (same_or_not v t) [
+          inl is ↦ let k_is = (link_is v k q is link).0 in let c = (it.count node floor h p node_label node_link).1 node_done in
+            (omega only (k_is, c), λ v_done. absurd (done_not v v_done is))
+        | inr other ↦ it.count v d k q (home v d other at) (link_home v k q other link)
+        ];
+      seen = λ v at. let (e, e_at, le) = it.seen v at in (e, away v e (done_not v at) e_at, le);
+      waits = λ v d at v_not. Perm.subset (Perm.symm moved) _ (elim (same_or_not v t) [
+          inl is ↦ subst (λ x. Mem x ((floor + w, t) ∷ heap)) (ap (λ d. (d, t)) (sym (label_is v d is at)) ∙ ap (λ v. (d, v)) (sym is)) mem-cons_self
+        | inr other ↦ mem-cons_of_mem (floor + w, t) (it.waits v d (home v d other at) v_not)
+        ]);
+      holds = λ d v member. let there = Perm.subset moved _ member in elim (same_pair d v (floor + w) t) [
+          inl is ↦ (omega only (is.0), (floor + w, subst (λ v. Labelled costs' v (floor + w)) (sym is.1) new_label, omega only (is.0)))
+        | inr apart ↦ let (le, within) = it.holds d v (mem_of_ne_of_mem apart there) in (le, lower v d within)
+        ];
+      settled = λ v d at label i arc within arc_is. let v_not = done_not v at in let old = home v d v_not label in
+        elim (same_or_not i upto) [
+          inr other ↦ cheaper arc.0 (d + arc.1) (it.settled v d at old i arc (λ is. omega only (within is, other)) arc_is)
+        | inl i_is ↦ elim (same_or_not v node) [
+            inr other ↦ cheaper arc.0 (d + arc.1) (it.settled v d at old i arc (λ is. absurd (other is)) arc_is)
+          | inl v_is ↦
+              let same : arc ≡ (t, w) = (let a = ap (λ i. get_elem? (net.row v) i) i_is in let b = ap (λ v. get_elem? (net.row v) upto) v_is in
+                grind_qf only (a, b, arc_is, arc_at)) in
+              let d_is = same_label costs node d floor (subst (λ v. Labelled costs v d) v_is old) node_label in
+              subst (λ c. Cheap limit costs' arc.0 c) (ap (λ d. d + arc.1) (sym d_is))
+                (subst (λ a. Cheap limit costs' a.0 (floor + a.1)) (sym same) (inl (floor + w, new_label, omega)))
+          ]
+        ];
+    }
+      where
+        done_not : (v : ℕ) → Done done v → v ≢ t
+        done_not v at is = let (e, e_at, le) = it.seen v at in omega only (better e (subst (λ v. Labelled costs v e) is e_at), le)
+        node_not : node ≢ t
+        node_not = done_not node node_done
+        t_costs : t < length costs
+        t_costs = omega only (t_small, it.long)
+        t_links : t < length links
+        t_links = omega only (t_small, it.wide)
+        new_label : Labelled costs' t (floor + w)
+        new_label = at_set_same costs t (Some (floor + w)) t_costs
+        away : (v e : ℕ) → v ≢ t → Labelled costs v e → Labelled costs' v e
+        away v e other at = at_set_other costs t v (Some (floor + w)) other ∙ at
+        home : (v e : ℕ) → v ≢ t → Labelled costs' v e → Labelled costs v e
+        home v e other at = sym (at_set_other costs t v (Some (floor + w)) other) ∙ at
+        label_is : (v e : ℕ) → v ≡ t → Labelled costs' v e → e ≡ floor + w
+        label_is v e is at = same_label costs' t e (floor + w) (subst (λ v. Labelled costs' v e) is at) new_label
+        link_away : (v k q : ℕ) → v ≢ t → Linked links v k q → Linked (links' h) v k q
+        link_away v k q other at = at_set_other links t v (h + 1, node) other ∙ at
+        link_home : (v k q : ℕ) → v ≢ t → Linked (links' h) v k q → Linked links v k q
+        link_home v k q other at = sym (at_set_other links t v (h + 1, node) other) ∙ at
+        link_is : (v k q : ℕ) → v ≡ t → Linked (links' h) v k q → (k ≡ h + 1) × (q ≡ node)
+        link_is v k q is at = same_link (links' h) t k q (h + 1) node (subst (λ v. Linked (links' h) v k q) is at)
+          (at_set_same links t (h + 1, node) t_links)
+        lower : (v c : ℕ) → Within costs v c → Within costs' v c
+        lower v c (e, at, le) = elim (same_or_not v t) [
+            inl is ↦ (floor + w, subst (λ v. Labelled costs' v (floor + w)) (sym is) new_label,
+              omega only (le, better e (subst (λ v. Labelled costs v e) is at)))
+          | inr other ↦ (e, away v e other at, le)
+          ]
+        cheaper : (v c : ℕ) → Cheap limit costs v c → Cheap limit costs' v c
+        cheaper v c it = elim it [ inl a ↦ inl (lower v c a) | inr much ↦ inr much ]
+
+  -- All the arcs of `node` are settled.
+  pub search_turn : (heap : List (ℕ × ℕ)) (node upto floor : ℕ) → Search limit net source costs links done heap node upto floor
+      → length (net.row node) ≤ upto → Search limit net source costs links done heap net.size 0 floor
+  search_turn heap node upto floor it all = record {
+    long = it.long; wide = it.wide; full = it.full; begins = it.begins; zeroth = it.zeroth; back = it.back; count = it.count; under = it.under;
+    seen = it.seen; waits = it.waits; holds = it.holds;
+    settled = λ v d at label i arc _ arc_is. it.settled v d at label i arc
+      (λ is. let same = ap (λ v. length (net.row v)) is in omega only (at_bound (net.row v) i arc_is, same, all)) arc_is;
+  }
+
+  pub search_ends : (floor : ℕ) → Search limit net source costs links done [] net.size 0 floor → Explored limit net source costs links
+  search_ends floor it = record {
+    long = it.long; wide = it.wide; zeroth = it.zeroth;
+    back = λ v d h p at link. (it.back v d h p at link).1;
+    small = λ v d h p at link. omega only ((it.count v d h p at link).1 (all_done v d at));
+    exact = λ v answer at. answers v answer at;
+  }
+    where
+      all_done : (v d : ℕ) → Labelled costs v d → Done done v
+      all_done v d at = elim (done_or done v (omega only (at_bound costs v at, it.long, it.full))) [
+          inl is ↦ is | inr v_not ↦ absurd (not-mem-nil (it.waits v d at v_not)) ]
+      cost_more : (path : List (ℕ × ℕ)) (v w : ℕ) → cost (path ++ [ (v, w) ]) ≡ cost path + w
+      cost_more [] v w = omega
+      cost_more (arc ∷ rest) v w = omega (cost_more rest v w)
+      real : (h v d p : ℕ) → Labelled costs v d → Linked links v h p → (path : List (ℕ × ℕ)) × Leads net source path v × (cost path ≡ d)
+      real zero v d p at link = let (is, zeroed) = it.zeroth v d p at link in ([], sym is, sym zeroed)
+      real (suc h) v d p at link =
+        let (e, w, q, p_link, p_label, joins, sum) = (it.back v d h p at link).1 in
+        let (path, leads, total) = real h p e q p_label p_link in
+        (path ++ [ (v, w) ], extended net source path p v w leads joins, omega only (cost_more path v w, total, sum))
+      settled : (v d : ℕ) → Labelled costs v d → (i : ℕ) (arc : ℕ × ℕ) → get_elem? (net.row v) i ≡ Some arc → Cheap limit costs arc.0 (d + arc.1)
+      settled v d at i arc arc_is = it.settled v d (all_done v d at) at i arc
+        (λ is. absurd (omega only (is, at_bound costs v at, it.long))) arc_is
+      least : (v : ℕ) (path : List (ℕ × ℕ)) → Leads net source path v → Cheap limit costs v (cost path)
+      least v path leads = let none : 0 + cost path ≡ cost path = omega in
+        subst (Cheap limit costs v) none (bounded_cost limit net costs settled source path v 0 leads it.begins)
+      answers : (v : ℕ) (answer : Option ℕ) → get_elem? costs v ≡ Some answer → Cheapest limit net source v answer
+      answers v None at = λ path leads. elim (least v path leads) [
+          inl within ↦ let (e, label, _) = within in absurd (grind_qf only (at, label)) | inr much ↦ much ]
+      answers v (Some d) at = let ((h, p), link) = has_some links v (omega only (at_bound costs v at, it.long, it.wide)) in
+        let (path, leads, total) = real h v d p at link in
+        (path, (leads, λ other also. elim (least v other also) [
+            inl within ↦ let (e, label, le) = within in omega only (same_label costs v d e at label, le, total)
+          | inr much ↦ omega only (it.under v d at, much, total) ]), total)
+
+linked : (n v h p : ℕ) → Linked (replicate n (0, 0)) v h p → h ≡ 0
+unfolding replicate
+linked zero v h p at = grind_qf only (at)
+linked (suc n) zero h p at = grind_qf only (at)
+linked (suc n) (suc v) h p at = linked n v h p at
+
+pub clones_of : {A : Type 0} (a : A) {R : Relation A} → ((c : A) → R a c → c ≡ a)
+    → (n : ℕ) (l : List A) → AreClones R (replicate n a) l → l ≡ replicate n a
+unfolding replicate
+clones_of a same zero [] _ = refl
+clones_of a same zero (x ∷ l) never = absurd never
+clones_of a same (suc n) [] never = absurd never
+clones_of a {R = R} same (suc n) (x ∷ l) (first, rest) = ap (λ x. x ∷ l) (same x first) ∙ ap (λ l. a ∷ l) (clones_of a {R = R} same n l rest)
+
+-- Where the search begins.
+pub search_starts : (limit : ℕ) (net : Net) (source : ℕ) (heap : List (ℕ × ℕ)) → 0 < limit → source < net.size
+    → Perm heap [ (0, source) ]
+    → Search limit net source (set (replicate net.size None) source (Some 0)) (replicate net.size (0, 0)) (replicate net.size false) heap net.size 0 0
+search_starts limit net source heap some small moved = record {
+  long = length-set (replicate net.size None) source (Some 0) ∙ length-replicate net.size None;
+  wide = length-replicate net.size (0, 0);
+  full = length-replicate net.size false;
+  begins = itself (replicate net.size None) source 0 blank;
+  zeroth = λ v d p at link. only_one v d at;
+  back = λ v d h p at link. absurd (omega only (linked net.size v (suc h) p link));
+  count = λ v d h p at link. let e = linked net.size v h p link in
+    (omega only (e, undone_all net.size), λ v_done. absurd (none_done net.size v v_done));
+  seen = λ v v_done. absurd (none_done net.size v v_done);
+  under = λ v d at. omega only ((only_one v d at).1, some);
+  waits = λ v d at _. let (v_is, d_is) = only_one v d at in Perm.subset (Perm.symm moved) _
+    (subst (λ x. Mem x [ (0, source) ]) (ap (λ d. (d, source)) (sym d_is) ∙ ap (λ v. (d, v)) (sym v_is)) mem-cons_self);
+  holds = λ d v member. let is = single (d, v) (0, source) (Perm.subset moved _ member) in
+    (omega, (0, subst (λ v. Labelled (set (replicate net.size None) source (Some 0)) v 0) (sym (is.1)) (itself (replicate net.size None) source 0 blank), omega));
+  settled = λ v d v_done. absurd (none_done net.size v v_done);
+}
+  where
+    blank : get_elem? (replicate {A = Option ℕ} net.size None) source ≡ Some None
+    blank = none_at net.size source small
+    only_one : (v d : ℕ) → Labelled (set (replicate net.size None) source (Some 0)) v d → (v ≡ source) × (d ≡ 0)
+    only_one v d at = elim (was (replicate net.size None) source 0 blank v d at) [ inl is ↦ is | inr old ↦ absurd (none_labelled net.size v d old) ]
+    single : (x y : ℕ × ℕ) → Mem x [ y ] → (x.0 ≡ y.0) × (x.1 ≡ y.1)
+    single x y member = elim (same_pair x.0 x.1 y.0 y.1) [ inl is ↦ is | inr apart ↦ absurd (not-mem-nil (mem_of_ne_of_mem apart member)) ]
+
+-- From outside the graph, no node can be reached.
+pub outside : (limit : ℕ) (net : Net) (source : ℕ) → net.size ≤ source → net.row source ≡ []
+    → Explored limit net source (replicate net.size None) (replicate net.size (0, 0))
+outside limit net source far empty = record {
+  long = length-replicate net.size None; wide = length-replicate net.size (0, 0);
+  zeroth = λ v d p at. absurd (none_labelled net.size v d at);
+  back = λ v d h p at. absurd (none_labelled net.size v d at);
+  small = λ v d h p at. absurd (none_labelled net.size v d at);
+  exact = λ v answer at. answers v answer at;
+}
+  where
+    nowhere : (v : ℕ) → get_elem? (replicate {A = Option ℕ} net.size None) v ≡ Some None → (path : List (ℕ × ℕ)) → Leads net source path v → ⊥
+    nowhere v at [] is = omega (at_bound (replicate {A = Option ℕ} net.size None) v at, length-replicate {A = Option ℕ} net.size None, is, far)
+    nowhere v at (arc ∷ rest) (first, _) = let found = first.1 in
+      let e = ap (λ r. get_elem? r first.0) empty in grind_qf only (e, found)
+    answers : (v : ℕ) (answer : Option ℕ) → get_elem? (replicate net.size None) v ≡ Some answer → Cheapest limit net source v answer
+    answers v None at = λ path leads. absurd (nowhere v at path leads)
+    answers v (Some d) at = absurd (none_labelled net.size v d at)

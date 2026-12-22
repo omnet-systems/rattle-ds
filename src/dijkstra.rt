@@ -1,0 +1,202 @@
+//! Shortest paths by weight, from one node to every other, by Dijkstra's algorithm.
+//!
+//! With `n` nodes and `m` arcs a search takes time proportional to `n + m log m`. Weights are `u64`, so none is
+//! negative. A path whose weights add up to `2^64` or more counts as no path: sums never wrap around.
+//!
+//! ```text
+//! let roads = Graph::from_edges(4, &[(0, 1, 4), (0, 2, 1), (2, 1, 2)]);
+//! distances(&roads, 0)           // [Some(0), Some(3), Some(1), None]
+//! shortest_path(&roads, 0, 1)    // Some((3, [0, 2, 1]))
+//! ```
+
+use crate::graph::Graph;
+use crate::heap::MinHeap;
+use std::vec::Vec;
+
+ghost { from Prim.Native.Nat use suc };
+ghost { from Rattle.rattle_ds.specs.Bfs use Labelled, Within };
+ghost { from Rattle.rattle_ds.specs.Dijkstra use Done, Explored, Linked, Search, budget };
+ghost { from Rattle.rattle_ds.specs.Graph use Cheapest, Costly, Leads, Lightest, cost as cost_of, stops };
+ghost { from std.List use Mem };
+ghost { from native.List use get_elem? as item_at, replicate, set };
+
+/// The least cost of a path from `source` to each node. Proved over every path: one with that cost exists, and
+/// none costs less. `None` means that no path to the node costs less than `2^64`.
+pub fn distances(graph: &Graph, source: usize) -> Vec<Option<u64>>
+    ensures size { length result ≡ graph.now.size }
+    ensures costs {
+        (v : ℕ) (answer : Option ℕ) → item_at result v ≡ Some answer → Cheapest (2 ^ 64) graph.now source v answer
+    }
+{
+    let (costs, _) = explore(graph, source);
+    costs
+}
+
+/// A path of least cost, as that cost and the nodes it visits, both ends included. `None` if no path from `from`
+/// to `to` costs less than `2^64`, or if `to` isn't a node.
+pub fn shortest_path(graph: &Graph, from: usize, to: usize) -> Option<(u64, Vec<usize>)>
+    ensures path {
+        (total : ℕ) (nodes : List ℕ) → result ≡ Some (total, nodes)
+        → (path : List (ℕ × ℕ)) × Lightest graph.now from path to × (cost_of path ≡ total) × (nodes ≡ from ∷ stops path)
+    }
+    ensures none { result ≡ None → to < graph.now.size → Costly (2 ^ 64) graph.now from to }
+{
+    let (costs, links) = explore(graph, from);
+    if to >= costs.len() {
+        return None;
+    }
+    match costs[to] {
+        None => None,
+        Some(total) => {
+            let hops = links[to].0;
+            let mut nodes = filled(hops + 1, 0);
+            trace(graph, from, to, total, hops, costs.as_slice(), links.as_slice(), nodes.as_mut_slice());
+            Some((total, nodes))
+        }
+    }
+}
+
+/// Fills `nodes` with the path that `links` holds, from its end.
+fn trace(
+    graph: &Graph, from: usize, to: usize, total: u64, hops: usize, costs: &[Option<u64>], links: &[(usize, usize)], nodes: &mut [usize],
+)
+    requires explored { Explored (2 ^ 64) graph.now from costs.now links.now }
+    requires total { Labelled costs.now to total }
+    requires hops { (p : ℕ) × Linked links.now to hops p }
+    requires long { length nodes.old ≡ hops + 1 }
+    ensures {
+        (path : List (ℕ × ℕ)) × Leads graph.now from path to × (cost_of path ≡ total) × (nodes.new ≡ from ∷ stops path)
+    }
+{
+    let mut at = to;
+    let mut left = hops;
+    while left > 0 {
+        nodes[left] = at;
+        at = links[at].1;
+        left -= 1;
+    }
+    nodes[0] = at;
+}
+
+/// `count` times `value`.
+fn filled(count: usize, value: usize) -> Vec<usize>
+    ensures { result ≡ replicate count value }
+{
+    vec![value; count]
+}
+
+/// `count` times no label.
+fn unlabelled(count: usize) -> Vec<Option<u64>>
+    ensures { result ≡ replicate count None }
+{
+    vec![None; count]
+}
+
+/// `count` times an empty link.
+fn unlinked(count: usize) -> Vec<(usize, usize)>
+    ensures { result ≡ replicate count (0, 0) }
+{
+    vec![(0, 0); count]
+}
+
+/// `count` times `false`.
+fn all_waiting(count: usize) -> Vec<bool>
+    ensures { result ≡ replicate count false }
+{
+    vec![false; count]
+}
+
+/// The least cost of each node, and how the search came there: the number of steps, and the node before.
+fn explore(graph: &Graph, source: usize) -> (Vec<Option<u64>>, Vec<(usize, usize)>)
+    ensures { Explored (2 ^ 64) graph.now source result.0 result.1 }
+{
+    let size = graph.len();
+    let mut costs = unlabelled(size);
+    let mut links = unlinked(size);
+    if source >= size {
+        return (costs, links);
+    }
+    let mut done = all_waiting(size);
+    let mut heap = MinHeap::new();
+    heap.push((0, source));
+    begin(source, costs.as_mut_slice());
+    search(graph, source, costs.as_mut_slice(), links.as_mut_slice(), done.as_mut_slice(), &mut heap);
+    (costs, links)
+}
+
+/// The source costs nothing.
+fn begin(source: usize, costs: &mut [Option<u64>])
+    requires { source < length costs.old }
+    ensures { costs.new ≡ set costs.old source (Some 0) }
+{
+    costs[source] = Some(0);
+}
+
+/// Takes nodes from the heap, nearest first, until none is left.
+fn search(
+    graph: &Graph, source: usize, costs: &mut [Option<u64>], links: &mut [(usize, usize)], done: &mut [bool], heap: &mut MinHeap<(u64, usize)>,
+)
+    requires { Search (2 ^ 64) graph.now source costs.old links.old done.old heap.old graph.now.size 0 0 }
+    ensures { Explored (2 ^ 64) graph.now source costs.new links.new }
+{
+    while let Some((cost, node)) = nearest(heap) {
+        if done[node] {
+            continue;
+        }
+        done[node] = true;
+        relax(graph, source, node, cost, costs, links, done, heap);
+    }
+}
+
+/// Takes what costs least from the heap.
+#[inline]
+fn nearest(heap: &mut MinHeap<(u64, usize)>) -> Option<(u64, usize)>
+    ensures none { result ≡ None → heap.old ≡ [] }
+    ensures contents { (it : ℕ × ℕ) → result ≡ Some it → specs.Perm (it ∷ heap.new) heap.old }
+    ensures least { (it other : ℕ × ℕ) → result ≡ Some it → Mem other heap.old → it.0 ≤ other.0 }
+{
+    heap.pop()
+}
+
+/// Offers every node one arc away from `node` the path through it.
+fn relax(
+    graph: &Graph, source: usize, node: usize, cost: u64,
+    costs: &mut [Option<u64>], links: &mut [(usize, usize)], done: &[bool], heap: &mut MinHeap<(u64, usize)>,
+)
+    requires search { Search (2 ^ 64) graph.now source costs.old links.old done.now heap.old node 0 cost }
+    requires done { Done done.now node }
+    requires cost { Labelled costs.old node cost }
+    ensures search { Search (2 ^ 64) graph.now source costs.new links.new done.now heap.new graph.now.size 0 cost }
+    ensures room { length heap.new ≤ length heap.old + length (graph.now.row node) }
+{
+    let _ = graph.len();
+    let hops = links[node].0 + 1;
+    let arcs = graph.arcs(node);
+    let mut upto = 0;
+    while upto < arcs.len() {
+        let (next, weight) = arcs[upto];
+        upto += 1;
+        let total = match cost.checked_add(weight) {
+            Some(total) => total,
+            None => continue,
+        };
+        if !improves(costs[next], total) {
+            continue;
+        }
+        costs[next] = Some(total);
+        links[next] = (hops, node);
+        heap.push((total, next));
+    }
+}
+
+/// Whether `total` is less than what is known.
+#[inline]
+fn improves(known: Option<u64>, total: u64) -> bool
+    ensures yes { result ≡ true → (e : ℕ) → known ≡ Some e → total < e }
+    ensures no { result ≡ false → (e : ℕ) × (known ≡ Some e) × (e ≤ total) }
+{
+    match known {
+        None => true,
+        Some(least) => total < least,
+    }
+}

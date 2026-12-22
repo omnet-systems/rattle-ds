@@ -1,0 +1,210 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Dijkstra ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Option, None, Some, [], false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌^◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from Rattle.rattle_ds.crate.proofs.BfsLaws use clones_none, filled_from
+from Rattle.rattle_ds.crate.proofs.DijkstraLaws use
+    budget_set, clones_of, outside, search_better, search_ends, search_seen, search_skip, search_starts, search_take, search_turn
+from Rattle.rattle_ds.specs.Bfs use Labelled, Within
+from Rattle.rattle_ds.specs.Dijkstra use Cheap, Comes, Done, Explored, Linked, Search, budget
+from Rattle.core.specs.Numbers.Int use SomeIf
+from Rattle.rattle_ds.specs.Heap use Takes
+from Rattle.rattle_ds.specs.Heap use Takes
+from Rattle.rattle_ds.specs.Graph use Joins, Leads, Net, cost, stops
+from native.List use drop, drop_of_length-le, get_elem?, length-replicate, length-set, Perm-length-eq, replicate, set
+from std.List use Mem, mem-cons_self
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Traits.Cmp use IsAtMost, Ordering, Perm
+use std.List.Perm
+
+-- ---- trace
+
+comes : (limit : ℕ) (net : Net) (source : ℕ) (costs : List (Option ℕ)) (links : List (ℕ × ℕ)) (v d h p : ℕ)
+    → Explored limit net source costs links → Labelled costs v d → Linked links v h p → 0 < h → Comes net costs links v d (h - 1) p
+comes limit net source costs links v d zero p it at link lt = absurd (omega only (lt))
+comes limit net source costs links v d (suc h) p it at link lt = let e : suc h - 1 ≡ h = omega in
+  subst (λ h. Comes net costs links v d h p) (sym e) (it.back v d h p at link)
+
+pub dijkstra-trace-loop-left-init {𝓁} : needs.dijkstra-trace-loop-left-init-goal {𝓁}
+dijkstra-trace-loop-left-init known =
+  let (p, link) = known.requires.hops in
+  ((known.args.total, p, [], known.requires.total, link, refl, omega,
+      drop_of_length-le known.args.nodes.old {i = known.args.hops + 1} (omega (known.requires.long))),
+    known.requires.long, omega)
+
+pub dijkstra-trace-in_bounds-links {𝓁} : needs.dijkstra-trace-in_bounds-links-goal {𝓁}
+dijkstra-trace-in_bounds-links known =
+  let (d, p, path, label, link, _, _, _) = known.loop-left.invariant.0 in
+  at_bound known.args.links.now known.loop-left.at link
+
+pub dijkstra-trace-loop-left-preserved {𝓁} : needs.dijkstra-trace-loop-left-preserved-goal {𝓁}
+dijkstra-trace-loop-left-preserved known =
+  let (d, p, path, label, link, leads, sum, tail) = known.loop-left.invariant.0 in
+  let v = known.loop-left.at in let left = known.loop-left.left in
+  let (e, w, q, p_link, p_label, joins, step) = comes (2 ^ 64) known.args.graph.now known.args.from known.args.costs.now known.args.links.now v d left p
+    known.requires.explored label link known.loop-left-test.is in
+  let l_is : left - 1 ≡ known.left.result = omega in let up : known.left.result + 1 ≡ left = omega in
+  let is : p ≡ known.element-links.value.1 = (let b = known.element-links.is in grind_qf only (link, b)) in
+  let q_link = subst (λ h. Linked known.args.links.now p h q) l_is p_link in
+  let made = subst (λ p. Labelled known.args.costs.now p e × Linked known.args.links.now p known.left.result q × Joins known.args.graph.now p v w) is
+    (p_label, q_link, joins) in
+  ((e, q, (v, w) ∷ path, made.0, made.1, (made.2, leads), omega (sum, step),
+      ap (λ i. drop i (set known.loop-left.nodes left v)) up ∙ filled_from known.loop-left.nodes left v (omega (known.loop-left.invariant)) ∙ ap (λ r. v ∷ r) tail),
+    length-set known.loop-left.nodes left v ∙ known.loop-left.invariant.1, omega)
+
+pub dijkstra-trace-returns {𝓁} : needs.dijkstra-trace-returns-goal {𝓁}
+dijkstra-trace-returns known =
+  let (d, p, path, label, link, leads, sum, tail) = known.loop-left.invariant.0 in
+  let v = known.loop-left.at in let z : known.loop-left.left ≡ 0 = omega in
+  let (v_is, d_is) = known.requires.explored.zeroth v d p label (subst (λ h. Linked known.args.links.now v h p) z link) in
+  (path, subst (λ v. Leads known.args.graph.now v path known.args.to) v_is leads, omega (sum, d_is),
+    known.end-nodes ∙ filled_from known.loop-left.nodes 0 v (omega (known.loop-left.invariant.1)) ∙ ap (λ x. x ∷ drop 1 known.loop-left.nodes) v_is
+      ∙ ap (λ r. known.args.from ∷ r) (ap (λ i. drop (i + 1) known.loop-left.nodes) (sym z) ∙ tail))
+
+-- ---- explore
+
+pub dijkstra-unlabelled-returns {𝓁} : needs.dijkstra-unlabelled-returns-goal {𝓁}
+dijkstra-unlabelled-returns known = clones_none (λ c it. elim it [ inl e ↦ e | inr is ↦ is.0.0 ]) known.args.count known.vec!from_elem.result known.vec!from_elem.ensures.elements
+
+pub dijkstra-explore-returns-then-source-size {𝓁} : needs.dijkstra-explore-returns-then-source-size-goal {𝓁}
+dijkstra-explore-returns-then-source-size known =
+  let net = known.args.graph.now in let source = known.args.source in
+  let far : net.size ≤ source = omega (known.if-source-size.is, known.len-size.ensures.value) in
+  subst (λ l. Explored (2 ^ 64) net source l known.unlinked-links.result)
+    (ap (λ n. replicate n None) (sym known.len-size.ensures.value) ∙ sym known.unlabelled-costs.ensures.value)
+    (subst (Explored (2 ^ 64) net source (replicate net.size None))
+      (ap (λ n. replicate n (0, 0)) (sym known.len-size.ensures.value) ∙ sym known.unlinked-links.ensures.value)
+      (outside (2 ^ 64) net source far (known.len-size.ensures.closed.outside source far)))
+
+pub dijkstra-explore-search-requires {𝓁} : needs.dijkstra-explore-search-requires-goal {𝓁}
+dijkstra-explore-search-requires known =
+  let net = known.args.graph.now in let source = known.args.source in let size = known.len-size.ensures.value in
+  let small : source < net.size = omega (known.if-source-size.is, size) in
+  let costs : known.as_mut_slice-2.result.old ≡ set (replicate net.size None) source (Some 0) =
+    known.as_mut_slice-2.ensures.before ∙ known.as_mut_slice.ensures.after ∙ known.end-value ∙ known.begin.ensures.value
+      ∙ ap (λ l. set l source (Some 0)) (known.as_mut_slice.ensures.before ∙ known.unlabelled-costs.ensures.value ∙ ap (λ n. replicate n None) size) in
+  let links : known.as_mut_slice-3.result.old ≡ replicate net.size (0, 0) =
+    known.as_mut_slice-3.ensures.before ∙ known.unlinked-links.ensures.value ∙ ap (λ n. replicate n (0, 0)) size in
+  let done : known.as_mut_slice-4.result.old ≡ replicate net.size false =
+    known.as_mut_slice-4.ensures.before ∙ known.all_waiting-done.ensures.value ∙ ap (λ n. replicate n false) size in
+  let heap : Perm known.borrow-push.new [ (0, source) ] =
+    subst (λ l. Perm known.borrow-push.new ((0, source) ∷ l)) known.new-heap.ensures.value known.push.ensures.value in
+  let begun = search_starts (2 ^ 64) net source known.borrow-push.new omega small heap in
+  subst (λ c. Search (2 ^ 64) net source c known.as_mut_slice-3.result.old known.as_mut_slice-4.result.old known.borrow-push.new net.size 0 0) (sym costs)
+    (subst (λ l. Search (2 ^ 64) net source (set (replicate net.size None) source (Some 0)) l known.as_mut_slice-4.result.old known.borrow-push.new net.size 0 0) (sym links)
+      (subst (λ d. Search (2 ^ 64) net source (set (replicate net.size None) source (Some 0)) (replicate net.size (0, 0)) d known.borrow-push.new net.size 0 0) (sym done) begun))
+
+pub dijkstra-unlinked-returns {𝓁} : needs.dijkstra-unlinked-returns-goal {𝓁}
+dijkstra-unlinked-returns known = clones_of (0, 0) (λ c it. elim it [ inl e ↦ e | inr is ↦ grind_qf only (is.0, is.1) ]) known.args.count known.vec!from_elem.result known.vec!from_elem.ensures.elements
+
+-- ---- search
+
+least_in : {cmp : ℕ × ℕ → ℕ × ℕ → Ordering} (old new : List (ℕ × ℕ)) (r : Option (ℕ × ℕ)) (it : ℕ × ℕ) → Takes cmp old r new
+    → r ≡ Some it → (x : ℕ × ℕ) → Mem x old → IsAtMost cmp it x
+least_in {cmp} old new r it takes is = (subst (λ r. Takes cmp old r new) is takes).1
+
+pub dijkstra-nearest-returns-clause-least {𝓁} : needs.dijkstra-nearest-returns-clause-least-goal {𝓁}
+dijkstra-nearest-returns-clause-least known it other is member =
+  let le = least_in known.args.heap.old known.args.heap.new known.pop.result it known.pop.ensures.value is other member in
+  grind
+
+pub dijkstra-search-in_bounds-done {𝓁} : needs.dijkstra-search-in_bounds-done-goal {𝓁}
+dijkstra-search-in_bounds-done known =
+  let (floor, it) = known.loop-heap.invariant in let v = known.in-Some.field-0.1 in
+  let member = Perm.subset (known.nearest.ensures.contents known.in-Some.field-0 known.in-Some.is) _ mem-cons_self in
+  let (e, label, _) = (it.holds known.in-Some.field-0.0 v member).1 in
+  omega (at_bound known.loop-heap.costs v label, it.long, it.full)
+
+pub dijkstra-search-loop-heap-preserved {𝓁} : needs.dijkstra-search-loop-heap-preserved-goal {𝓁}
+dijkstra-search-loop-heap-preserved known =
+  let (floor, it) = known.loop-heap.invariant in let (d, v) = known.in-Some.field-0 in
+  (floor, search_skip (2 ^ 64) known.args.graph.now known.args.source known.loop-heap.costs known.loop-heap.links known.loop-heap.done
+    known.loop-heap.heap known.borrow-nearest.new known.in-Some.field-0.0 known.in-Some.field-0.1 known.args.graph.now.size 0 floor it
+    (known.nearest.ensures.contents known.in-Some.field-0 known.in-Some.is) (known.element-done.is ∙ ap Some known.if-done.is))
+
+pub dijkstra-search-returns {𝓁} : needs.dijkstra-search-returns-goal {𝓁}
+dijkstra-search-returns known =
+  let (floor, it) = known.loop-heap.invariant in
+  let ended = search_ends (2 ^ 64) known.args.graph.now known.args.source known.loop-heap.costs known.loop-heap.links known.loop-heap.done floor
+    (subst (λ h. Search (2 ^ 64) known.args.graph.now known.args.source known.loop-heap.costs known.loop-heap.links known.loop-heap.done h
+      known.args.graph.now.size 0 floor) (known.nearest.ensures.none known.in-None.is) it) in
+  subst (λ c. Explored (2 ^ 64) known.args.graph.now known.args.source c known.args.links.new) (sym known.end-costs)
+    (subst (Explored (2 ^ 64) known.args.graph.now known.args.source known.loop-heap.costs) (sym known.end-links) ended)
+
+pub dijkstra-search-relax-requires-clause-search {𝓁} : needs.dijkstra-search-relax-requires-clause-search-goal {𝓁}
+dijkstra-search-relax-requires-clause-search known =
+  let (floor, it) = known.loop-heap.invariant in
+  (search_take (2 ^ 64) known.args.graph.now known.args.source known.loop-heap.costs known.loop-heap.links known.loop-heap.done
+    known.loop-heap.heap known.borrow-nearest.new known.in-Some.field-0.0 known.in-Some.field-0.1 floor it
+    (known.nearest.ensures.contents known.in-Some.field-0 known.in-Some.is)
+    (λ e u. known.nearest.ensures.least known.in-Some.field-0 (e, u) known.in-Some.is) (known.element-done.is ∙ ap Some known.if-done.is)).1
+
+pub dijkstra-search-relax-requires-clause-done {𝓁} : needs.dijkstra-search-relax-requires-clause-done-goal {𝓁}
+dijkstra-search-relax-requires-clause-done known = at_set_same known.loop-heap.done known.in-Some.field-0.1 true
+  (at_bound known.loop-heap.done known.in-Some.field-0.1 known.element-done.is)
+
+pub dijkstra-search-relax-requires-clause-cost {𝓁} : needs.dijkstra-search-relax-requires-clause-cost-goal {𝓁}
+dijkstra-search-relax-requires-clause-cost known =
+  let (floor, it) = known.loop-heap.invariant in
+  (search_take (2 ^ 64) known.args.graph.now known.args.source known.loop-heap.costs known.loop-heap.links known.loop-heap.done
+    known.loop-heap.heap known.borrow-nearest.new known.in-Some.field-0.0 known.in-Some.field-0.1 floor it
+    (known.nearest.ensures.contents known.in-Some.field-0 known.in-Some.is)
+    (λ e u. known.nearest.ensures.least known.in-Some.field-0 (e, u) known.in-Some.is) (known.element-done.is ∙ ap Some known.if-done.is)).0
+
+pub dijkstra-search-loop-heap-smaller-2 {𝓁} : needs.dijkstra-search-loop-heap-smaller-2-goal {𝓁}
+dijkstra-search-loop-heap-smaller-2 known =
+  let taken = Perm-length-eq (known.nearest.ensures.contents known.in-Some.field-0 known.in-Some.is) in
+  let less = budget_set known.args.graph.now.row 0 known.loop-heap.done known.in-Some.field-0.1 (known.element-done.is ∙ ap Some known.if-done.is) in
+  let zeroed : 0 + known.in-Some.field-0.1 ≡ known.in-Some.field-0.1 = omega in
+  omega (taken, less, ap (λ v. length (known.args.graph.now.row v)) zeroed, known.relax.ensures.room)
+
+-- ---- relax
+
+some_of : (l : List (Option ℕ)) (k : ℕ) (o : Option ℕ) (e : ℕ) → get_elem? l k ≡ Some o → get_elem? l k ≡ Some (Some e) → o ≡ Some e
+some_of l k o e one other = grind_qf only (one, other)
+
+pub dijkstra-relax-in_bounds-links {𝓁} : needs.dijkstra-relax-in_bounds-links-goal {𝓁}
+dijkstra-relax-in_bounds-links known = omega (at_bound known.args.costs.old known.args.node known.requires.cost, known.requires.search.long, known.requires.search.wide)
+
+pub dijkstra-relax-loop-upto-preserved-3 {𝓁} : needs.dijkstra-relax-loop-upto-preserved-3-goal {𝓁}
+dijkstra-relax-loop-upto-preserved-3 known =
+  let (it, label, linked, room, _) = known.loop-upto.invariant in let (h, p, link, h_is) = linked in
+  let net = known.args.graph.now in let node = known.args.node in let u = known.loop-upto.upto in let arc = known.element-arcs.value in
+  let cost = known.args.cost in
+  let row_at = ap (λ r. get_elem? r u) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let sum = subst (λ r. SomeIf r (cost + arc.1 < 2 ^ 64) (cost + arc.1)) known.in-Some.is known.checked_add.ensures.value in
+  let better : (e : ℕ) → Labelled known.loop-upto.costs arc.0 e → cost + arc.1 < e = λ e e_at.
+    let less = known.improves.ensures.yes known.if-not-improves.is e (some_of known.loop-upto.costs arc.0 known.element-costs.value e known.element-costs.is e_at) in
+    omega only (less, sum.1) in
+  let made = search_better (2 ^ 64) net known.args.source known.loop-upto.costs known.loop-upto.links known.args.done.now known.loop-upto.heap node u cost arc.0 arc.1
+    it label row_at h p known.borrow-push.new known.requires.done link (known.len.ensures.closed.inside node u arc row_at) sum.0
+    better (subst (λ t. Perm known.borrow-push.new ((t, arc.0) ∷ known.loop-upto.heap)) sum.1 known.push.ensures.value) in
+  let t = known.in-Some.field-0 in let u_is : u + 1 ≡ known.upto.result = omega in
+  let apart : node ≢ arc.0 = (λ is. let e = better cost (subst (λ v. Labelled known.loop-upto.costs v cost) is label) in omega only (e)) in
+  let all = subst (λ t. Search (2 ^ 64) net known.args.source (set known.loop-upto.costs arc.0 (Some t)) (set known.loop-upto.links arc.0 (known.hops.result, node))
+      known.args.done.now known.borrow-push.new node known.upto.result cost) (sym sum.1)
+    (subst (λ h. Search (2 ^ 64) net known.args.source (set known.loop-upto.costs arc.0 (Some (cost + arc.1))) (set known.loop-upto.links arc.0 (h, node))
+        known.args.done.now known.borrow-push.new node known.upto.result cost) h_is
+      (subst (λ u. Search (2 ^ 64) net known.args.source (set known.loop-upto.costs arc.0 (Some (cost + arc.1))) (set known.loop-upto.links arc.0 (h + 1, node))
+        known.args.done.now known.borrow-push.new node u cost) u_is made)) in
+  (all, at_set_other known.loop-upto.costs arc.0 node (Some t) apart ∙ label,
+    (h, p, at_set_other known.loop-upto.links arc.0 node (known.hops.result, node) apart ∙ link, h_is),
+    omega (Perm-length-eq known.push.ensures.value, room, u_is), omega (known.loop-upto-test.is, known.len-2.ensures.value, u_is))
+
+pub dijkstra-relax-returns-clause-search {𝓁} : needs.dijkstra-relax-returns-clause-search-goal {𝓁}
+dijkstra-relax-returns-clause-search known =
+  let it = known.loop-upto.invariant.0 in let net = known.args.graph.now in let source = known.args.source in
+  let row = ap length known.arcs-arcs.ensures.value in
+  let turned = search_turn (2 ^ 64) net source known.loop-upto.costs known.loop-upto.links known.args.done.now known.loop-upto.heap known.args.node known.loop-upto.upto known.args.cost it
+    (omega (known.loop-upto-test.is, row, known.len-2.ensures.value)) in
+  subst (λ c. Search (2 ^ 64) net source c known.args.links.new known.args.done.now known.args.heap.new net.size 0 known.args.cost) (sym known.end-costs)
+    (subst (λ l. Search (2 ^ 64) net source known.loop-upto.costs l known.args.done.now known.args.heap.new net.size 0 known.args.cost) (sym known.end-links)
+      (subst (λ h. Search (2 ^ 64) net source known.loop-upto.costs known.loop-upto.links known.args.done.now h net.size 0 known.args.cost) (sym known.end-heap) turned))
+
+pub dijkstra-relax-returns-clause-room {𝓁} : needs.dijkstra-relax-returns-clause-room-goal {𝓁}
+dijkstra-relax-returns-clause-room known =
+  let (_, _, _, room, inside) = known.loop-upto.invariant in
+  omega (room, inside, ap length known.end-heap, ap length known.arcs-arcs.ensures.value)

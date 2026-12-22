@@ -1,0 +1,61 @@
+-- What Dijkstra's search holds while it runs, and when it is done. Costs from `limit` on are left out.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, length, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Bfs use Labelled, Within
+from Rattle.rattle_ds.specs.Graph use Cheapest, Joins, Net
+from native.List use get_elem?
+from std.List use Mem
+
+-- A label of at most `c`, unless `c` is too large.
+abbrev pub Cheap : (limit : ℕ) → List (Option ℕ) → (v c : ℕ) → Type 0
+Cheap limit costs v c = Within costs v c ⊎ (limit ≤ c)
+
+abbrev pub Done : List Bool → ℕ → Type 0
+Done done v = get_elem? done v ≡ Some true
+
+abbrev pub undone : List Bool → ℕ
+undone [] = 0
+undone (true ∷ rest) = undone rest
+undone (false ∷ rest) = suc (undone rest)
+
+-- The arcs of the nodes from `base` on that aren't done.
+abbrev pub budget : (ℕ → List (ℕ × ℕ)) → (base : ℕ) → List Bool → ℕ
+budget row base [] = 0
+budget row base (true ∷ rest) = budget row (suc base) rest
+budget row base (false ∷ rest) = length (row base) + budget row (suc base) rest
+
+-- A link holds the number of steps from the source, and the node before.
+abbrev pub Linked : List (ℕ × ℕ) → (v hops p : ℕ) → Type 0
+Linked links v hops p = get_elem? links v ≡ Some (hops, p)
+
+abbrev pub Comes : Net → List (Option ℕ) → List (ℕ × ℕ) → (v d hops p : ℕ) → Type 0
+Comes net costs links v d hops p =
+    (e w q : ℕ) × Linked links p hops q × Labelled costs p e × Joins net p v w × (e + w ≡ d)
+
+pub record Explored (limit : ℕ) (net : Net) (source : ℕ) (costs : List (Option ℕ)) (links : List (ℕ × ℕ)) : Type 0 where
+  pub long : length costs ≡ net.size
+  pub wide : length links ≡ net.size
+  pub zeroth : (v d p : ℕ) → Labelled costs v d → Linked links v 0 p → (v ≡ source) × (d ≡ 0)
+  pub back : (v d hops p : ℕ) → Labelled costs v d → Linked links v (suc hops) p → Comes net costs links v d hops p
+  pub small : (v d hops p : ℕ) → Labelled costs v d → Linked links v hops p → hops < net.size
+  pub exact : (v : ℕ) (answer : Option ℕ) → get_elem? costs v ≡ Some answer → Cheapest limit net source v answer
+
+-- The nodes that are done have their least cost, which is at most `floor`; what waits costs no less. Every arc of a
+-- node that is done is settled, except for `node`, where the first `upto` are.
+pub record Search (limit : ℕ) (net : Net) (source : ℕ) (costs : List (Option ℕ)) (links : List (ℕ × ℕ)) (done : List Bool)
+    (heap : List (ℕ × ℕ)) (node upto floor : ℕ) : Type 0 where
+  pub long : length costs ≡ net.size
+  pub wide : length links ≡ net.size
+  pub full : length done ≡ net.size
+  pub begins : Labelled costs source 0
+  pub zeroth : (v d p : ℕ) → Labelled costs v d → Linked links v 0 p → (v ≡ source) × (d ≡ 0)
+  pub back : (v d hops p : ℕ) → Labelled costs v d → Linked links v (suc hops) p
+      → Done done p × Comes net costs links v d hops p
+  pub count : (v d hops p : ℕ) → Labelled costs v d → Linked links v hops p
+      → (hops + undone done ≤ net.size) × (Done done v → hops + undone done < net.size)
+  pub seen : (v : ℕ) → Done done v → Within costs v floor
+  pub under : (v d : ℕ) → Labelled costs v d → d < limit
+  pub waits : (v d : ℕ) → Labelled costs v d → get_elem? done v ≡ Some false → Mem (d, v) heap
+  pub holds : (d v : ℕ) → Mem (d, v) heap → (floor ≤ d) × Within costs v d
+  pub settled : (v d : ℕ) → Done done v → Labelled costs v d
+      → (i : ℕ) (arc : ℕ × ℕ) → (v ≡ node → i < upto) → get_elem? (net.row v) i ≡ Some arc → Cheap limit costs arc.0 (d + arc.1)
