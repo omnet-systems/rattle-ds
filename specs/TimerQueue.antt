@@ -1,0 +1,31 @@
+-- Things that are due at some time, the one that is due first at the front.
+from Rattle.core.specs.Traits.Cmp use IsTotalOrder, Ordering, and_then, nat_cmp
+from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total, then_total, total_on
+from Rattle.std.specs.Collections.BTree use lookup
+from RattleGenerated.Prelude use List, None, Option, Some, ℕ, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
+from native.List use get_elem?
+
+-- A timer is its time and its number. Those with the same time come in order of their numbers.
+abbrev pub by_due : (x y : ℕ × ℕ) → Ordering
+by_due x y = and_then (nat_cmp x.0 y.0) (nat_cmp x.1 y.1)
+
+pub due_total : IsTotalOrder by_due
+due_total = then_total (total_on (λ (x : ℕ × ℕ). x.0) nat_total) (total_on (λ (x : ℕ × ℕ). x.1) nat_total)
+
+pub record Timers (T : Type 0) : Type 0 where
+  pub waiting : List ((ℕ × ℕ) × T)
+  -- How many timers were ever put in. Each one has its own number below this.
+  pub made : ℕ
+
+mod _ {T : Type 0} where
+  -- What a timer that waits has with it.
+  abbrev pub held : List ((ℕ × ℕ) × T) → (ℕ × ℕ) → Option T
+  held waiting timer = lookup (by_due timer) waiting
+
+  -- What comes out at `now`: the first one if it is due, or nothing if none is.
+  abbrev pub Rings : (old new : List ((ℕ × ℕ) × T)) → (now : ℕ) → Option (ℕ × T) → Type 0
+  Rings old new now (Some it) = (number : ℕ) × (old ≡ ((it.0, number), it.1) ∷ new) × (it.0 ≤ now)
+  Rings old new now None = (new ≡ old) × ((i : ℕ) (it : (ℕ × ℕ) × T) → get_elem? old i ≡ Some it → now < it.0.0)
+
+  abbrev pub Numbered : List ((ℕ × ℕ) × T) → ℕ → Type 0
+  Numbered waiting made = (i : ℕ) (it : (ℕ × ℕ) × T) → get_elem? waiting i ≡ Some it → it.0.1 < made

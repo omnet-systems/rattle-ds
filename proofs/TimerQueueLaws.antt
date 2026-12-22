@@ -1,0 +1,74 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, nat_cmp
+from Rattle.rattle_ds.crate.proofs.MultisetLaws use by_order
+from Rattle.rattle_ds.specs.TimerQueue use Numbered, by_due, held
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, keyed, lookup, pick, put
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, refl, ℕ, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Comparing timers
+
+pub less_due : (x y : ℕ × ℕ) → by_due x y ≡ Less → x.0 ≤ y.0
+less_due x y less = grind
+
+pub same_number : (x y : ℕ × ℕ) → by_due x y ≡ Equal → x.1 ≡ y.1
+same_number x y same = grind
+
+mod _ {T : Type 0} where
+  abbrev pub E : Type 0
+  E = (ℕ × ℕ) × T
+
+  pub least_first : (first : E) (rest : List E) → Ascends by_due (first ∷ rest) → (i : ℕ) (it : E) → get_elem? (first ∷ rest) i ≡ Some it → first.0.0 ≤ it.0.0
+  least_first first rest up zero it at = let e : first ≡ it = grind_qf only (at) in let f = ap (λ (t : E). t.0.0) e in omega
+  least_first first rest up (suc i) it at = less_due first.0 it.0 (each rest i it up.0 at)
+    where
+      each : (list : List E) (i : ℕ) (it : E) → Each (λ (t : E). by_due first.0 t.0 ≡ Less) list → get_elem? list i ≡ Some it → by_due first.0 it.0 ≡ Less
+      each [] i it all at = absurd (grind_qf only (at))
+      each (x ∷ list) zero it all at = let e : x ≡ it = grind_qf only (at) in subst (λ (t : E). by_due first.0 t.0 ≡ Less) e all.0
+      each (x ∷ list) (suc i) it all at = each list i it all.1 at
+
+  pub new_number : (due made : ℕ) (list : List E) → Numbered list made → held list (due, made) ≡ None
+  new_number due made [] below = refl
+  new_number due made (first ∷ rest) below = let more = new_number due made rest (λ i. below (suc i)) in elim (by_order (by_due (due, made) first.0)) [
+      inl less ↦ ap (λ o. pick o None (Some first.1) (held rest (due, made))) less
+    | inr other ↦ elim other [
+        inl same ↦ (let e = same_number (due, made) first.0 same in let b = below 0 first refl in absurd omega)
+      | inr greater ↦ ap (λ o. pick o None (Some first.1) (held rest (due, made))) greater ∙ more
+      ]
+    ]
+
+  -- What is in a list after a change was there, or was added, or has the key of one that was there.
+  altered_from : (query : ℕ × ℕ → Ordering) (added : Option E) (value : Option T) (list : List E) (P : ℕ × ℕ → Type 0)
+      → ((i : ℕ) (it : E) → get_elem? list i ≡ Some it → P it.0) → ((it : E) → added ≡ Some it → P it.0)
+      → (i : ℕ) (it : E) → get_elem? (altered query added value list) i ≡ Some it → P it.0
+  altered_from query None value [] P old new i it at = absurd (grind_qf only (at))
+  altered_from query (Some x) value [] P old new zero it at = new it at
+  altered_from query (Some x) value [] P old new (suc i) it at = absurd (grind_qf only (at))
+  altered_from query added value (first ∷ rest) P old new i it at = elim (by_order (query first.0)) [
+      inl less ↦ in_put added new i (goes less at)
+    | inr other ↦ elim other [
+        inl same ↦ kept value i (goes same at)
+      | inr greater ↦ passed (λ i. altered_from query added value rest P (λ i. old (suc i)) new i it) i (goes greater at)
+      ]
+    ]
+    where
+      goes : {o : Ordering} → query first.0 ≡ o → {i : ℕ} → get_elem? (altered query added value (first ∷ rest)) i ≡ Some it
+          → get_elem? (pick o (put added (first ∷ rest)) (put (keyed first.0 value) rest) (first ∷ altered query added value rest)) i ≡ Some it
+      goes is {i} at = ap (λ o. get_elem? (pick o (put added (first ∷ rest)) (put (keyed first.0 value) rest) (first ∷ altered query added value rest)) i) (sym is) ∙ at
+      in_put : (more : Option E) → ((it : E) → more ≡ Some it → P it.0) → (i : ℕ) → get_elem? (put more (first ∷ rest)) i ≡ Some it → P it.0
+      in_put None is i at = old i it at
+      in_put (Some x) is zero at = is it at
+      in_put (Some x) is (suc i) at = old i it at
+      kept : (value : Option T) (i : ℕ) → get_elem? (put (keyed first.0 value) rest) i ≡ Some it → P it.0
+      kept None i at = old (suc i) it at
+      kept (Some v) zero at = let e : (first.0, v) ≡ it = grind_qf only (at) in subst (λ (t : E). P t.0) e (old 0 first refl)
+      kept (Some v) (suc i) at = old (suc i) it at
+      passed : ((i : ℕ) → get_elem? (altered query added value rest) i ≡ Some it → P it.0) → (i : ℕ) → get_elem? (first ∷ altered query added value rest) i ≡ Some it → P it.0
+      passed more zero at = old 0 it at
+      passed more (suc i) at = more i at
+
+  pub still_numbered : (query : ℕ × ℕ → Ordering) (added : Option E) (value : Option T) (list : List E) (made more : ℕ) → made ≤ more
+      → Numbered list made → ((it : E) → added ≡ Some it → it.0.1 < more) → Numbered (altered query added value list) more
+  still_numbered query added value list made more le old new i it at =
+      altered_from query added value list (λ t. t.1 < more) (λ i it at. let b = old i it at in omega) new i it at

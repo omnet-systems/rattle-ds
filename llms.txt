@@ -3177,6 +3177,89 @@ SlidingWindow: pub fn when(&self, now: u64) -> Option<u64>
 The first time from `now` on when `allow` would be true, if it isn't called before. It is `None` if the limit is 0, or if that isn't before 2^64.
     ensures { FirstTime (λ time. lets self.now time) now result }
 
+## rattle_ds::timer_queue
+
+Things to do at some time: timeouts of connections, retries, or reminders. Each one can be taken back.
+
+`insert`, `cancel` and `pop_due` take O(log n) comparisons for n timers that wait, and so does `next_due`.
+The time is a number that grows, in a unit that you choose. Timers that are due at the same time come out in
+the order that they went in.
+
+```
+let mut timers = TimerQueue::new();
+let a = timers.insert(30, "close a").unwrap();
+let b = timers.insert(20, "close b").unwrap();
+timers.next_due();             // Some(20): sleep until then
+timers.cancel(b);              // Some("close b")
+timers.pop_due(29);            // None
+timers.pop_due(35);            // Some((30, "close a"))
+timers.cancel(a);              // None, since it came out already
+```
+
+It is proved that what comes out is due and that nothing else was due before it, that nothing comes out only
+if nothing is due, and that everything else stays. A timer that was cancelled is gone, and no later one is
+ever equal to it, so a `TimerId` that you kept can't cancel the wrong one.
+
+pub struct TimerId
+Stands for one timer of a queue, to cancel it.
+
+TimerId: pub fn due(&self) -> u64
+When the timer is due.
+    ensures { result ≡ self.now.0 }
+
+pub struct TimerQueue<T>
+The timers that wait, in the order in which they are due, and the number of the next one.
+
+TimerQueue: pub fn new() -> TimerQueue<T>
+No timers.
+    ensures { result ≡ record { waiting = []; made = 0 } }
+
+TimerQueue: pub fn len(&self) -> usize
+How many timers wait.
+    ensures { result ≡ length self.now.waiting }
+
+TimerQueue: pub fn is_empty(&self) -> bool
+Whether none waits.
+    ensures { result ≡ eqb (length self.now.waiting) 0 }
+
+TimerQueue: pub fn insert(&mut self, due: u64, value: T) -> Option<TimerId> where T: Drop,
+Puts in `value`, to come out once the time is `due`. Each timer gets a number that none had before. It is `None`, and `value` is dropped, only if there are no numbers left, after 2^64 - 1 timers.
+    ensures made {
+        (id : ℕ × ℕ) → result ≡ Some id
+        → (id ≡ (due, self.old.made)) × (self.new.made ≡ self.old.made + 1) × (held self.old.waiting id ≡ None)
+        × Alters by_due self.old.waiting self.new.waiting (by_due id) (Some (id, value)) (Some value)
+    }
+    ensures refused { result ≡ None → (self.new ≡ self.old) × (self.old.made ≡ 2 ^ 64 - 1) }
+
+TimerQueue: pub fn cancel(&mut self, timer: TimerId) -> Option<T> where T: Drop,
+Takes a timer back, and gives what it had. It is `None`, and nothing changes, if it came out or was cancelled before.
+    ensures value { result ≡ held self.old.waiting timer }
+    ensures rest { Alters by_due self.old.waiting self.new.waiting (by_due timer) None None }
+    ensures gone { held self.new.waiting timer ≡ None }
+    ensures made { self.new.made ≡ self.old.made }
+
+TimerQueue: pub fn next_due(&self) -> Option<u64>
+When the first timer is due, or `None` if there is no timer.
+    ensures first { (due : ℕ) → result ≡ Some due → (it : (ℕ × ℕ) × T) × (item_at self.now.waiting 0 ≡ Some it) × (due ≡ it.0.0) }
+    ensures least {
+        (due : ℕ) → result ≡ Some due → (i : ℕ) (it : (ℕ × ℕ) × T) → item_at self.now.waiting i ≡ Some it → due ≤ it.0.0
+    }
+    ensures none { result ≡ None → self.now.waiting ≡ [] }
+    ensures ascends { Ascends by_due self.now.waiting }
+
+TimerQueue: pub fn pop_due(&mut self, now: u64) -> Option<(u64, T)> where T: Drop,
+Takes out the first timer if it is due at the time `now`, and gives when it was due and what it had. It is `None`, and nothing changes, only if no timer is due yet. Call it until then.
+    ensures rings { Rings self.old.waiting self.new.waiting now result }
+    ensures earliest {
+        (first : ℕ × T) → result ≡ Some first
+        → (i : ℕ) (it : (ℕ × ℕ) × T) → item_at self.old.waiting i ≡ Some it → first.0 ≤ it.0.0
+    }
+    ensures made { self.new.made ≡ self.old.made }
+
+TimerQueue: pub fn clear(&mut self) where T: Drop,
+Takes every timer out. Timers that are made later are still different from these.
+    ensures { self.new ≡ record { waiting = []; made = self.old.made } }
+
 # Encode and compress
 
 ## rattle_ds::hex

@@ -1,0 +1,211 @@
+//! Things to do at some time: timeouts of connections, retries, or reminders. Each one can be taken back.
+//!
+//! `insert`, `cancel` and `pop_due` take O(log n) comparisons for n timers that wait, and so does `next_due`.
+//! The time is a number that grows, in a unit that you choose. Timers that are due at the same time come out in
+//! the order that they went in.
+//!
+//! ```
+//! let mut timers = TimerQueue::new();
+//! let a = timers.insert(30, "close a").unwrap();
+//! let b = timers.insert(20, "close b").unwrap();
+//! timers.next_due();             // Some(20): sleep until then
+//! timers.cancel(b);              // Some("close b")
+//! timers.pop_due(29);            // None
+//! timers.pop_due(35);            // Some((30, "close a"))
+//! timers.cancel(a);              // None, since it came out already
+//! ```
+//!
+//! It is proved that what comes out is due and that nothing else was due before it, that nothing comes out only
+//! if nothing is due, and that everything else stays. A timer that was cancelled is gone, and no later one is
+//! ever equal to it, so a `TimerId` that you kept can't cancel the wrong one.
+
+use core::cmp::Ordering;
+use core::marker::Model;
+use std::collections::BTreeMap;
+
+ghost { from Rattle.std.specs.Collections.BTree use Alters, Ascends };
+ghost { from Rattle.rattle_ds.specs.TimerQueue use Numbered, Rings, Timers, by_due, due_total, held };
+ghost { use Rattle.core.specs.Traits.Cmp as order };
+ghost { use Rattle.core.specs.Lemmas.Traits.Cmp as orders };
+ghost { use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial_orders };
+ghost { from native.List use get_elem? as item_at };
+
+/// Stands for one timer of a queue, to cancel it.
+#[derive(Clone, Copy, Drop)]
+pub struct TimerId {
+    due: u64,
+    number: u64,
+}
+
+impl Model for TimerId {
+    ghost Value = { ℕ × ℕ };
+    ghost TimerId = { λ due number. (due, number) };
+}
+
+impl PartialEq for TimerId {
+    ghost eq = { λ x y. order.is_eq (by_due x y) };
+    ghost laws = { partial_orders.of_ties due_total };
+
+    fn eq(&self, other: &Self) -> bool {
+        self.due == other.due && self.number == other.number
+    }
+}
+
+impl Eq for TimerId {
+    ghost laws = { orders.ties due_total };
+}
+
+impl PartialOrd for TimerId {
+    ghost partial_cmp = { λ x y. Some (by_due x y) };
+    ghost laws = { partial_orders.of_total due_total };
+
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// The one that is due first is less, and of two that are due at the same time, the one that was made first.
+impl Ord for TimerId {
+    ghost cmp = { by_due };
+    ghost total = { due_total };
+    ghost matches_partial_cmp = { λ _ _. refl };
+    ghost matches_eq = { λ _ _. refl };
+
+    fn cmp(&self, other: &Self) -> Ordering {
+        match self.due.cmp(&other.due) {
+            Ordering::Equal => self.number.cmp(&other.number),
+            other => other,
+        }
+    }
+}
+
+impl TimerId {
+    /// When the timer is due.
+    pub fn due(&self) -> u64
+        ensures { result ≡ self.now.0 }
+    {
+        self.due
+    }
+}
+
+/// The timers that wait, in the order in which they are due, and the number of the next one.
+#[derive(Drop)]
+pub struct TimerQueue<T> {
+    waiting: BTreeMap<TimerId, T>,
+    made: u64,
+    ghost ascends: { Ascends by_due waiting },
+    ghost numbered: { Numbered waiting made },
+}
+
+impl<T> Model for TimerQueue<T> {
+    ghost Value = { Timers T };
+    ghost TimerQueue = { λ waiting made. record { waiting = waiting; made = made } };
+}
+
+impl<T> TimerQueue<T> {
+    /// No timers.
+    pub fn new() -> TimerQueue<T>
+        ensures { result ≡ record { waiting = []; made = 0 } }
+    {
+        TimerQueue { waiting: BTreeMap::new(), made: 0 }
+    }
+
+    /// How many timers wait.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.waiting }
+    {
+        self.waiting.len()
+    }
+
+    /// Whether none waits.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.waiting) 0 }
+    {
+        self.waiting.is_empty()
+    }
+
+    /// Puts in `value`, to come out once the time is `due`. Each timer gets a number that none had before. It
+    /// is `None`, and `value` is dropped, only if there are no numbers left, after 2^64 - 1 timers.
+    pub fn insert(&mut self, due: u64, value: T) -> Option<TimerId>
+    where
+        T: Drop,
+        ensures made {
+            (id : ℕ × ℕ) → result ≡ Some id
+                → (id ≡ (due, self.old.made)) × (self.new.made ≡ self.old.made + 1) × (held self.old.waiting id ≡ None)
+                    × Alters by_due self.old.waiting self.new.waiting (by_due id) (Some (id, value)) (Some value)
+        }
+        ensures refused { result ≡ None → (self.new ≡ self.old) × (self.old.made ≡ 2 ^ 64 - 1) }
+    {
+        let number = self.made;
+        if number == u64::MAX {
+            return None;
+        }
+        self.made = number + 1;
+        let timer = TimerId { due, number };
+        self.waiting.insert(timer, value);
+        Some(timer)
+    }
+
+    /// Takes a timer back, and gives what it had. It is `None`, and nothing changes, if it came out or was
+    /// cancelled before.
+    pub fn cancel(&mut self, timer: TimerId) -> Option<T>
+    where
+        T: Drop,
+        ensures value { result ≡ held self.old.waiting timer }
+        ensures rest { Alters by_due self.old.waiting self.new.waiting (by_due timer) None None }
+        ensures gone { held self.new.waiting timer ≡ None }
+        ensures made { self.new.made ≡ self.old.made }
+    {
+        self.waiting.remove(&timer)
+    }
+
+    /// When the first timer is due, or `None` if there is no timer.
+    pub fn next_due(&self) -> Option<u64>
+        ensures first { (due : ℕ) → result ≡ Some due → (it : (ℕ × ℕ) × T) × (item_at self.now.waiting 0 ≡ Some it) × (due ≡ it.0.0) }
+        ensures least {
+            (due : ℕ) → result ≡ Some due → (i : ℕ) (it : (ℕ × ℕ) × T) → item_at self.now.waiting i ≡ Some it → due ≤ it.0.0
+        }
+        ensures none { result ≡ None → self.now.waiting ≡ [] }
+        ensures ascends { Ascends by_due self.now.waiting }
+    {
+        match self.waiting.first_key_value() {
+            Some(first) => Some(first.0.due),
+            None => None,
+        }
+    }
+
+    /// Takes out the first timer if it is due at the time `now`, and gives when it was due and what it had. It
+    /// is `None`, and nothing changes, only if no timer is due yet. Call it until then.
+    pub fn pop_due(&mut self, now: u64) -> Option<(u64, T)>
+    where
+        T: Drop,
+        ensures rings { Rings self.old.waiting self.new.waiting now result }
+        ensures earliest {
+            (first : ℕ × T) → result ≡ Some first
+                → (i : ℕ) (it : (ℕ × ℕ) × T) → item_at self.old.waiting i ≡ Some it → first.0 ≤ it.0.0
+        }
+        ensures made { self.new.made ≡ self.old.made }
+    {
+        match self.waiting.first_key_value() {
+            Some(first) => {
+                if first.0.due > now {
+                    return None;
+                }
+            }
+            None => return None,
+        }
+        match self.waiting.pop_first() {
+            Some(first) => Some((first.0.due, first.1)),
+            None => None,
+        }
+    }
+
+    /// Takes every timer out. Timers that are made later are still different from these.
+    pub fn clear(&mut self)
+    where
+        T: Drop,
+        ensures { self.new ≡ record { waiting = []; made = self.old.made } }
+    {
+        self.waiting.clear();
+    }
+}

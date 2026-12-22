@@ -1,0 +1,113 @@
+from RattleGenerated.Prelude use ThisTarget
+mod TimerQueue ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc
+use Rattle.rattle_ds.crate.needs as needs
+from Rattle.core.specs.Traits.Iterator use YieldsFirst
+from RattleOwnership.References use RefValue
+from Rattle.rattle_ds.crate.proofs.TimerQueueLaws use E, least_first, new_number, still_numbered
+from Rattle.rattle_ds.specs.TimerQueue use Numbered, Rings, Timers, by_due, held
+from Rattle.std.contracts use collections-btree_map-BTreeMap-kept_invariants-Hidden, collections-btree_map-BTreeMap-read-Hidden
+from Rattle.std.specs.Collections.BTree use Alters, Ascends
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, refl, ℕ, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub timer_queue-impl-TimerQueue-T-insert-invariant_of-self {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.timer_queue-impl-TimerQueue-T-insert-invariant_of-self-goal {𝓁}
+timer_queue-impl-TimerQueue-T-insert-invariant_of-self g known =
+  let inv = known.invariant_of-self in let made = known.fields_of-self.made in let alters = known.insert.ensures.value.1 in
+  record {
+    ascends = alters.0.1.ascends;
+    numbered = subst (λ list. Numbered list (made + 1)) (sym alters.1)
+      (still_numbered (by_due (known.args.due, made)) (Some ((known.args.due, made), known.args.value)) (Some known.args.value) known.fields_of-self.waiting made (made + 1) omega inv.numbered
+        (λ it e. let n : made ≡ it.0.1 = ap (λ (o : Option (E {T = g.T.Value})). elim o [ Some t ↦ t.0.1 | None ↦ 0 ]) e in omega))
+  }
+
+pub timer_queue-impl-TimerQueue-T-insert-returns-clause-made {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.timer_queue-impl-TimerQueue-T-insert-returns-clause-made-goal {𝓁}
+timer_queue-impl-TimerQueue-T-insert-returns-clause-made g known id is =
+  let made = known.fields_of-self.made in let was = known.fields_of-self.is in let key : ℕ × ℕ = (known.args.due, made) in
+  let same : key ≡ id = grind_qf only (is) in
+  subst (λ (id : ℕ × ℕ). (id ≡ (known.args.due, known.args.self.old.made)) × (known.args.self.new.made ≡ known.args.self.old.made + 1) × (held known.args.self.old.waiting id ≡ None)
+      × Alters by_due known.args.self.old.waiting known.args.self.new.waiting (by_due id) (Some (id, known.args.value)) (Some known.args.value)) same
+    (ap (λ (it : Timers g.T.Value). (known.args.due, it.made)) (sym was),
+     ap (λ (it : Timers g.T.Value). it.made) known.end-self ∙ ap (λ (it : Timers g.T.Value). it.made + 1) (sym was),
+     ap (λ (it : Timers g.T.Value). held it.waiting key) was ∙ new_number known.args.due made known.fields_of-self.waiting known.invariant_of-self.numbered,
+     subst (λ (it : Timers g.T.Value). Alters by_due known.args.self.old.waiting it.waiting (by_due key) (Some (key, known.args.value)) (Some known.args.value)) (sym known.end-self)
+       (subst (λ (it : Timers g.T.Value). Alters by_due it.waiting known.borrow-insert.new (by_due key) (Some (key, known.args.value)) (Some known.args.value)) (sym was) known.insert.ensures.value.1))
+
+pub timer_queue-impl-TimerQueue-T-cancel-invariant_of-self {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.timer_queue-impl-TimerQueue-T-cancel-invariant_of-self-goal {𝓁}
+timer_queue-impl-TimerQueue-T-cancel-invariant_of-self g known =
+  let inv = known.invariant_of-self in let made = known.fields_of-self.made in let alters = known.remove.ensures.removes.1 in
+  record {
+    ascends = alters.0.1.ascends;
+    numbered = subst (λ list. Numbered list made) (sym alters.1)
+      (still_numbered (by_due known.args.timer) None None known.fields_of-self.waiting made made omega inv.numbered (λ it e. absurd (grind_qf only (e))))
+  }
+
+-- What the first look says of the list.
+looked : {T : Type 0} (list : List (E {T = T})) (first : E {T = T}) → Some first ≡ get_elem? list 0 → (rest : List (E {T = T})) × (list ≡ first ∷ rest)
+looked [] first at = absurd (grind_qf only (at))
+looked (x ∷ rest) first at = let e : x ≡ first = grind_qf only (at) in (rest, ap (λ x. x ∷ rest) e)
+
+least_of : {T : Type 0} (list : List (E {T = T})) (first : E {T = T}) → Ascends by_due list → Some first ≡ get_elem? list 0
+    → (i : ℕ) (it : E {T = T}) → get_elem? list i ≡ Some it → first.0.0 ≤ it.0.0
+least_of list first up at i it there = let split = looked list first at in
+  least_first first split.0 (subst (Ascends by_due) split.1 up) i it (ap (λ list. get_elem? list i) (sym split.1) ∙ there)
+
+nothing : {T : Type 0} (list : List (E {T = T})) → None ≡ get_elem? list 0 → list ≡ []
+nothing [] at = refl
+nothing (x ∷ rest) at = absurd (grind_qf only (at))
+
+-- What is left after the first is taken is still in order.
+popped : {T : Type 0} (list new : List (E {T = T})) (r : Option (E {T = T})) (made : ℕ) → YieldsFirst list r new → Ascends by_due list → Numbered list made
+    → Ascends by_due new × Numbered new made
+popped list new (Some first) made is up below =
+  ((subst (Ascends by_due) is up).1, λ i it at. below (suc i) it (ap (λ list. get_elem? list (suc i)) is ∙ at))
+popped list new None made is up below = (subst (Ascends by_due) (is.0 ∙ sym is.1) up, subst (λ list. Numbered list made) (is.0 ∙ sym is.1) below)
+
+pub timer_queue-impl-TimerQueue-T-next_due-returns-clause-first {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.timer_queue-impl-TimerQueue-T-next_due-returns-clause-first-goal {𝓁}
+timer_queue-impl-TimerQueue-T-next_due-returns-clause-first g known due is =
+  let waits = ap (λ (it : Timers g.T.Value). it.waiting) known.fields_of-self.is in elim known.match-first_key_value.branch [
+    inl way ↦
+      (let f = way.in-Some.field-0 in
+  let seen = ap (λ (r : Option (RefValue (ℕ × ℕ) × RefValue g.T.Value)). elim r [ Some it ↦ Some (it.0.now, it.1.now) | None ↦ None ]) (sym way.in-Some.is) ∙ known.first_key_value.ensures.value in
+       let same : f.0.now.0 ≡ due = (let v = way.value-is in let t = ap (λ (t : ℕ × ℕ). t.0) way.fields_of-first-field-0.is in grind_qf only (v, is, t)) in
+       ((f.0.now, f.1.now), ap (λ list. get_elem? list 0) waits ∙ sym seen, sym same))
+  | inr way ↦ (let v = way.value-is in absurd (grind_qf only (v, is)))
+  ]
+
+pub timer_queue-impl-TimerQueue-T-next_due-returns-clause-least {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.timer_queue-impl-TimerQueue-T-next_due-returns-clause-least-goal {𝓁}
+timer_queue-impl-TimerQueue-T-next_due-returns-clause-least g known due is i it at =
+  let waits = ap (λ (it : Timers g.T.Value). it.waiting) known.fields_of-self.is in elim known.match-first_key_value.branch [
+    inl way ↦
+      (let f = way.in-Some.field-0 in
+  let seen = ap (λ (r : Option (RefValue (ℕ × ℕ) × RefValue g.T.Value)). elim r [ Some it ↦ Some (it.0.now, it.1.now) | None ↦ None ]) (sym way.in-Some.is) ∙ known.first_key_value.ensures.value in
+       let same : f.0.now.0 ≡ due = (let v = way.value-is in let t = ap (λ (t : ℕ × ℕ). t.0) way.fields_of-first-field-0.is in grind_qf only (v, is, t)) in
+       subst (λ n. n ≤ it.0.0) same (least_of known.fields_of-self.waiting (f.0.now, f.1.now) known.invariant_of-self.ascends seen i it (ap (λ list. get_elem? list i) (sym waits) ∙ at)))
+  | inr way ↦ (let v = way.value-is in absurd (grind_qf only (v, is)))
+  ]
+
+pub timer_queue-impl-TimerQueue-T-pop_due-returns-then-due-now-clause-rings {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.timer_queue-impl-TimerQueue-T-pop_due-returns-then-due-now-clause-rings-goal {𝓁}
+timer_queue-impl-TimerQueue-T-pop_due-returns-then-due-now-clause-rings g known =
+  let waits = ap (λ (it : Timers g.T.Value). it.waiting) known.fields_of-self.is in let f = known.in-Some.field-0 in
+  let seen = ap (λ (r : Option (RefValue (ℕ × ℕ) × RefValue g.T.Value)). elim r [ Some it ↦ Some (it.0.now, it.1.now) | None ↦ None ]) (sym known.in-Some.is) ∙ known.first_key_value.ensures.value in
+  (ap (λ (it : Timers g.T.Value). it.waiting) known.end-self,
+   λ i it at. (let least = least_of known.fields_of-self.waiting (f.0.now, f.1.now) known.invariant_of-self.ascends seen i it (ap (λ list. get_elem? list i) (sym waits) ∙ at) in
+     let late = known.if-due-now.is in let t = ap (λ (t : ℕ × ℕ). t.0) known.fields_of-first-field-0.is in omega))
+
+pub timer_queue-impl-TimerQueue-T-pop_due-invariant_of-self {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.timer_queue-impl-TimerQueue-T-pop_due-invariant_of-self-goal {𝓁}
+timer_queue-impl-TimerQueue-T-pop_due-invariant_of-self g known =
+  let inv = known.invariant_of-self in
+  let both = popped known.fields_of-self.waiting known.borrow-pop_first.new known.pop_first.result known.fields_of-self.made known.pop_first.ensures.value inv.ascends inv.numbered in
+  record { ascends = both.0; numbered = both.1 }
+
+pub timer_queue-impl-TimerQueue-T-pop_due-returns-clause-earliest {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.timer_queue-impl-TimerQueue-T-pop_due-returns-clause-earliest-goal {𝓁}
+timer_queue-impl-TimerQueue-T-pop_due-returns-clause-earliest g known first is i it at =
+  let waits = ap (λ (it : Timers g.T.Value). it.waiting) known.fields_of-self.is in elim known.match-pop_first.branch [
+    inl way ↦
+      (let x = way.in-Some-pop_first.field-0 in
+       let split = subst (λ r. YieldsFirst known.fields_of-self.waiting r known.borrow-pop_first.new) way.in-Some-pop_first.is known.pop_first.ensures.value in
+       let same : x.0.0 ≡ first.0 = (let v = way.value-is in let t = ap (λ (t : ℕ × ℕ). t.0) way.fields_of-first-field-0-2.is in grind_qf only (v, is, t)) in
+       subst (λ n. n ≤ it.0.0) same (least_of known.fields_of-self.waiting x known.invariant_of-self.ascends (ap (λ list. get_elem? list 0) (sym split)) i it (ap (λ list. get_elem? list i) (sym waits) ∙ at)))
+  | inr way ↦ (let v = way.value-is in absurd (grind_qf only (v, is)))
+  ]

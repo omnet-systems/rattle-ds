@@ -1,6 +1,6 @@
 # Catalog
 
-85 modules with 397 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+86 modules with 406 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -101,6 +101,7 @@
 | Module | What it does | Functions |
 |---|---|---|
 | [`rate_limiter`](src/rate_limiter.rt) | Limits how often something may happen: requests of one user, attempts to log in, or calls to a paid service. | `new`, `allow`, `when`, `available` |
+| [`timer_queue`](src/timer_queue.rt) | Things to do at some time: timeouts of connections, retries, or reminders. | `due`, `new`, `len`, `is_empty`, `insert`, `cancel`, `next_due`, `pop_due`, `clear` |
 
 ## Encode and compress
 
