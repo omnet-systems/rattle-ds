@@ -1,0 +1,221 @@
+//! Reads patterns and writes their programs.
+
+use super::json_number::peek;
+use super::regex_code::Op;
+use super::regex_text::{bracket, byte, repetition, short};
+use std::vec::Vec;
+
+ghost { from native.List use drop };
+ghost { from Rattle.rattle_ds.specs.Regex use is_one_of, size };
+ghost { from Rattle.rattle_ds.specs.RegexCode use code, repeated, table };
+ghost { from Rattle.rattle_ds.specs.RegexRead use Reads };
+ghost { from Rattle.rattle_ds.specs.RegexText use Atom, Choice, Item, Leaf, Sequence };
+
+fn is_in(c: u8, negated: bool, ranges: &[(u8, u8)]) -> bool
+    ensures { result ≡ is_one_of negated ranges.now c }
+{
+    for i in 0..ranges.len() {
+        let (low, high) = ranges[i];
+        if low <= c && c <= high {
+            return !negated;
+        }
+    }
+    negated
+}
+
+/// For each byte whether it is one of them.
+fn table_of(negated: bool, ranges: &[(u8, u8)]) -> Vec<bool>
+    ensures { result ≡ table negated ranges.now 256 }
+{
+    let mut out = Vec::with_capacity(256);
+    for c in 0usize..256 {
+        out.push(is_in(c as u8, negated, ranges));
+    }
+    out
+}
+
+fn copy(op: &Op) -> Op
+    ensures { result ≡ op.now }
+{
+    match op {
+        Op::Exactly(byte) => Op::Exactly(*byte),
+        Op::Within(table) => Op::Within(table.as_slice().to_vec()),
+        Op::AtStart => Op::AtStart,
+        Op::AtEnd => Op::AtEnd,
+        Op::Save => Op::Save,
+        Op::Swap => Op::Swap,
+        Op::Join => Op::Join,
+        Op::Loop(size) => Op::Loop(*size),
+        Op::Again => Op::Again,
+    }
+}
+
+fn append(out: &mut Vec<Op>, ops: &[Op])
+    ensures { out.new ≡ out.old ++ ops.now }
+{
+    for i in 0..ops.len() {
+        out.push(copy(&ops[i]));
+    }
+}
+
+/// The program that runs `ops` as often as asked, if it has at most `limit` steps.
+fn repeat(ops: &[Op], least: usize, extra: Option<usize>, limit: usize) -> Option<Vec<Op>>
+    ensures {
+        elim result [
+          Some out ↦ (out ≡ repeated least extra ops.now) × (length out ≤ limit)
+        | None ↦ limit < length (repeated least extra ops.now)
+        ]
+    }
+{
+    let mut out = Vec::new();
+    let whole = if extra.is_none() && least > 0 { least - 1 } else { least };
+    for _k in 0..whole {
+        append(&mut out, ops);
+        if out.len() > limit {
+            return None;
+        }
+    }
+    match extra {
+        None => {
+            if least == 0 {
+                out.push(Op::Save);
+            }
+            out.push(Op::Loop(ops.len()));
+            append(&mut out, ops);
+            out.push(Op::Again);
+            if least == 0 {
+                out.push(Op::Join);
+            }
+        }
+        Some(extra) => {
+            for _k in 0..extra {
+                out.push(Op::Save);
+                append(&mut out, ops);
+                out.push(Op::Join);
+                if out.len() > limit {
+                    return None;
+                }
+            }
+        }
+    }
+    if out.len() > limit { None } else { Some(out) }
+}
+
+/// A pattern of one step.
+fn leaf(text: &[u8], at: usize) -> Option<(Op, usize)>
+    requires { at ≤ length text.now }
+    ensures small { elim result [ Some (_, next) ↦ (at < next) × (next ≤ length text.now) | None ↦ ⊤ ] }
+    ensures read {
+        elim result [
+          Some (op, next) ↦ (pattern : _) × ([ op ] ≡ code pattern) × Leaf pattern (drop at text.now) (drop next text.now)
+              × ((other : _) (rest : List ℕ) → Leaf other (drop at text.now) rest → (other ≡ pattern) × (rest ≡ drop next text.now))
+        | None ↦ (other : _) (rest : List ℕ) → Leaf other (drop at text.now) rest → ⊥
+        ]
+    }
+{
+    let c = peek(text, at);
+    if c == 94 {
+        return Some((Op::AtStart, at + 1));
+    }
+    if c == 36 {
+        return Some((Op::AtEnd, at + 1));
+    }
+    if c == 91 {
+        let Some(((negated, ranges), next)) = bracket(text, at) else { return None };
+        return Some((Op::Within(table_of(negated, ranges.as_slice())), next));
+    }
+    if let Some((negated, ranges)) = short(text, at) {
+        let next = if c == 46 { at + 1 } else { at + 2 };
+        return Some((Op::Within(table_of(negated, ranges.as_slice())), next));
+    }
+    let Some((byte, size)) = byte(text, at, false) else { return None };
+    Some((Op::Exactly(byte), at + size))
+}
+
+fn atom(text: &[u8], at: usize, limit: usize, most: usize) -> Option<(Vec<Op>, usize)>
+    requires { at ≤ length text.now }
+    ensures small { elim result [ Some (ops, next) ↦ (at < next) × (next ≤ length text.now) × (length ops ≤ limit) | None ↦ ⊤ ] }
+    ensures read { Reads Atom text.now at limit most result }
+{
+    if peek(text, at) == 40 {
+        if most == 0 {
+            return None;
+        }
+        let inside = if peek(text, at + 1) == 63 && peek(text, at + 2) == 58 { at + 3 } else { at + 1 };
+        let Some((ops, next)) = choice(text, inside, limit, most - 1) else { return None };
+        if peek(text, next) != 41 {
+            return None;
+        }
+        return Some((ops, next + 1));
+    }
+    if limit == 0 {
+        return None;
+    }
+    let Some((op, next)) = leaf(text, at) else { return None };
+    let mut ops = Vec::new();
+    ops.push(op);
+    Some((ops, next))
+}
+
+fn item(text: &[u8], at: usize, limit: usize, most: usize) -> Option<(Vec<Op>, usize)>
+    requires { at ≤ length text.now }
+    ensures small { elim result [ Some (ops, next) ↦ (at < next) × (next ≤ length text.now) × (length ops ≤ limit) | None ↦ ⊤ ] }
+    ensures read { Reads Item text.now at limit most result }
+{
+    let Some((ops, next)) = atom(text, at, limit, most) else { return None };
+    if let Some(((least, extra), size)) = repetition(text, next) {
+        let Some(out) = repeat(ops.as_slice(), least, extra, limit) else { return None };
+        return Some((out, next + size));
+    }
+    if peek(text, next) == 123 { None } else { Some((ops, next)) }
+}
+
+fn sequence(text: &[u8], at: usize, limit: usize, most: usize) -> Option<(Vec<Op>, usize)>
+    requires { at ≤ length text.now }
+    ensures small { elim result [ Some (ops, next) ↦ (at ≤ next) × (next ≤ length text.now) × (length ops ≤ limit) | None ↦ ⊤ ] }
+    ensures read { Reads Sequence text.now at limit most result }
+{
+    let mut out = Vec::new();
+    let mut next = at;
+    loop {
+        if next >= text.len() || text[next] == 124 || text[next] == 41 {
+            return Some((out, next));
+        }
+        let Some((mut ops, end)) = item(text, next, limit, most) else { return None };
+        out.append(&mut ops);
+        if out.len() > limit {
+            return None;
+        }
+        next = end;
+    }
+}
+
+/// Reads a pattern from `at` on, up to the end of the text or a parenthesis that closes more than was opened.
+/// Parentheses stand at most `most` deep in each other.
+pub(crate) fn choice(text: &[u8], at: usize, limit: usize, most: usize) -> Option<(Vec<Op>, usize)>
+    requires { at ≤ length text.now }
+    ensures small { elim result [ Some (ops, next) ↦ (at ≤ next) × (next ≤ length text.now) × (length ops ≤ limit) | None ↦ ⊤ ] }
+    ensures read { Reads Choice text.now at limit most result }
+{
+    let mut out = Vec::new();
+    let mut next = at;
+    let mut joins: usize = 0;
+    loop {
+        let Some((mut ops, end)) = sequence(text, next, limit, most) else { return None };
+        if peek(text, end) != 124 {
+            out.append(&mut ops);
+            for _k in 0..joins {
+                out.push(Op::Join);
+            }
+            return if out.len() > limit { None } else { Some((out, end)) };
+        }
+        out.push(Op::Save);
+        out.append(&mut ops);
+        out.push(Op::Swap);
+        if out.len() > limit {
+            return None;
+        }
+        joins += 1;
+        next = end + 1;
+    }
+}

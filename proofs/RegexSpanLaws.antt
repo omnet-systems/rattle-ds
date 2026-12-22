@@ -1,0 +1,448 @@
+-- Programs do what patterns mean. At each place `j` of a text a program knows, for each place in the pattern, the least start
+-- of those that have come there. `R k m` says that start `k` has come to the program's own start at `m`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ⊤, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.crate.proofs.HtmlEscapeLaws use either
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or, same_or, same_some
+from Rattle.rattle_ds.crate.proofs.RegexCodeLaws use least_less, least_not, onto_onto
+from Rattle.rattle_ds.specs.Regex use Times
+from Rattle.rattle_ds.specs.RegexCode use AllFrom, Code, Ended, least, looped, onto, optional, run
+from Rattle.rattle_ds.types use Again, AtEnd, AtStart, Exactly, Join, Loop, Save, Swap, Within, regex_code-Op
+from native.List use get_elem?, get_or, length-append, length-replicate, replicate
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub Rel : Type 1
+Rel = ℕ → ℕ → Type 0
+
+-- First by one and then by the other.
+abbrev pub Then_by : (R S : Rel) → Rel
+Then_by R S k j = (m : ℕ) × R k m × S m j
+
+abbrev pub Star : (S : Rel) → Rel
+Star S i j = (n : ℕ) × Times S n i j
+
+abbrev pub Plus : (S : Rel) → Rel
+Plus S i j = (n : ℕ) × Times S (suc n) i j
+
+-- ---- lists
+
+pub wrap : {A : Type 0} (a : List A) (y : A) (rest : List A) → (a ++ [ y ]) ++ rest ≡ a ++ (y ∷ rest)
+wrap a y rest = append_assoc a [ y ] rest
+
+pub two_wrap : {A : Type 0} (a : List A) (x : A) (b : List A) (y : A) (rest : List A) → (a ++ (x ∷ (b ++ [ y ]))) ++ rest ≡ a ++ (x ∷ (b ++ (y ∷ rest)))
+two_wrap a x b y rest = append_assoc a (x ∷ (b ++ [ y ])) rest ∙ ap (λ l. a ++ (x ∷ l)) (wrap b y rest)
+
+replicate_add : (m n x : ℕ) → replicate (m + n) x ≡ replicate m x ++ replicate n x
+unfolding replicate
+replicate_add zero n x = ap (λ k. replicate k x) {x = 0 + n} {y = n} omega
+replicate_add (suc m) n x = ap (λ k. replicate k x) {x = suc m + n} {y = suc (m + n)} omega ∙ ap (λ l. x ∷ l) (replicate_add m n x)
+
+one_blank : (x : ℕ) → replicate 1 x ≡ [ x ]
+unfolding replicate
+one_blank x = refl
+
+blanks : {A : Type 0} (one : List A) (x : ℕ) {y : A} → replicate (suc (length (one ++ [ y ]))) x ≡ x ∷ (replicate (length one) x ++ [ x ])
+unfolding replicate
+blanks one x {y} = ap (λ l. x ∷ l) (ap (λ n. replicate n x) (length-append one [ y ]) ∙ replicate_add (length one) 1 x)
+
+two_blanks : {A : Type 0} (one other : List A) (x : ℕ) {y z : A}
+    → replicate (suc (length (one ++ (y ∷ (other ++ [ z ]))))) x ≡ x ∷ (replicate (length one) x ++ (x ∷ (replicate (length other) x ++ [ x ])))
+unfolding replicate
+two_blanks one other x {y} {z} = ap (λ l. x ∷ l) (ap (λ n. replicate n x) (length-append one (y ∷ (other ++ [ z ]))) ∙ replicate_add (length one) (suc (length (other ++ [ z ]))) x
+  ∙ ap (λ l. replicate (length one) x ++ (x ∷ l)) (ap (λ n. replicate n x) (length-append other [ z ]) ∙ replicate_add (length other) 1 x))
+
+at_length : (a : List ℕ) (z : ℕ) (rest : List ℕ) (other : ℕ) → get_or ((a ++ [ z ]) ++ rest) (length a) other ≡ z
+at_length [] z rest other = refl
+at_length (x ∷ a) z rest other = at_length a z rest other
+
+pub all_split : (bound : ℕ) (a b : List ℕ) → AllFrom bound (a ++ b) → AllFrom bound a × AllFrom bound b
+all_split bound [] b all = (record {}, all)
+all_split bound (c ∷ a) b (one, all) = let both = all_split bound a b all in ((one, both.0), both.1)
+
+-- ---- repetition
+
+pub times_order : (S : Rel) → ((i j : ℕ) → S i j → i ≤ j) → (n i j : ℕ) → Times S n i j → i ≤ j
+times_order S order zero i j is = omega only (is)
+times_order S order (suc n) i j (m, more, one) = let a = times_order S order n i m more in let b = order m j one in omega only (a, b)
+
+-- A repetition is empty, or some copy in it is the last one that isn't.
+pub times_last : (S : Rel) → ((i j : ℕ) → S i j → i ≤ j) → (n i j : ℕ) → Times S n i j → (i ≡ j) ⊎ ((m : ℕ) × (m < j) × Star S i m × S m j)
+times_last S order zero i j is = inl is
+times_last S order (suc n) i j (m, more, one) = let less = order m j one in elim (below_or m j) [
+    inl small ↦ inr (m, small, (n, more), one)
+  | inr big ↦ let e : m ≡ j = omega only (less, big) in times_last S order n i j (subst (Times S n i) e more) ]
+
+pub times_front : (S : Rel) (n i m j : ℕ) → S i m → Times S n m j → Times S (suc n) i j
+times_front S zero i m j one is = (i, refl, subst (S i) is one)
+times_front S (suc n) i m j one (l, more, last) = (l, times_front S n i m l one more, last)
+
+pub times_split : (S : Rel) (n i j : ℕ) → Times S (suc n) i j → (m : ℕ) × S i m × Times S n m j
+times_split S zero i j (m, is, one) = (j, subst (λ i. S i j) (sym is) one, refl)
+times_split S (suc n) i j (l, more, last) = let (m, one, rest) = times_split S n i l more in (m, one, (l, rest, last))
+
+pub times_add : (S : Rel) (a b i m j : ℕ) → Times S a i m → Times S b m j → Times S (a + b) i j
+times_add S a zero i m j one is = subst (λ n. Times S n i j) {x = a} {y = a + 0} omega (subst (Times S a i) is one)
+times_add S a (suc b) i m j one (l, more, last) = subst (λ n. Times S n i j) {x = suc (a + b)} {y = a + suc b} omega (l, times_add S a b i m l one more, last)
+
+pub times_cut : (S : Rel) (a b i j : ℕ) → Times S (a + b) i j → (m : ℕ) × Times S a i m × Times S b m j
+times_cut S a zero i j all = (j, subst (λ n. Times S n i j) {x = a + 0} {y = a} omega all, refl)
+times_cut S a (suc b) i j all = let (l, more, last) = subst (λ n. Times S n i j) {x = a + suc b} {y = suc (a + b)} omega all in
+  let (m, one, other) = times_cut S a b i l more in (m, one, (l, other, last))
+
+pub times_map : (S T : Rel) → ((i j : ℕ) → S i j → T i j) → (n i j : ℕ) → Times S n i j → Times T n i j
+times_map S T to zero i j is = is
+times_map S T to (suc n) i j (m, more, one) = (m, times_map S T to n i m more, to m j one)
+
+-- ---- least starts
+
+mod _ (none : ℕ) where
+  -- `v` is a start that `P` holds for, or `none`, and no start below `bound` that `P` holds for is less.
+  abbrev pub Least : (bound : ℕ) (P : ℕ → Type 0) (v : ℕ) → Type 0
+  Least bound P v = ((v ≡ none) ⊎ P v) × ((k : ℕ) → P k → k < bound → v ≤ k)
+
+  pub least_same : (bound : ℕ) (P Q : ℕ → Type 0) (v : ℕ) → ((k : ℕ) → P k → Q k) → ((k : ℕ) → Q k → P k) → Least bound P v → Least bound Q v
+  least_same bound P Q v to back (one, all) = (elim one [ inl e ↦ inl e | inr p ↦ inr (to v p) ], λ k q less. all k (back k q) less)
+
+  pub least_nobody : (bound : ℕ) (P : ℕ → Type 0) → ((k : ℕ) → P k → ⊥) → Least bound P none
+  least_nobody bound P nobody = (inl refl, λ k p _. absurd (nobody k p))
+
+  pub least_weaker : (bound other : ℕ) (P : ℕ → Type 0) (v : ℕ) → other ≤ bound → Least bound P v → Least other P v
+  least_weaker bound other P v less (one, all) = (one, λ k p small. all k p (omega only (small, less)))
+
+  pub least_cases : (v w : ℕ) → ((least v w ≡ v) ⊎ (least v w ≡ w)) × (least v w ≤ v) × (least v w ≤ w)
+  least_cases v w = elim (below_or v w) [
+      inl less ↦ let e = least_less v w less in (inl e, omega only (e), omega only (e, less))
+    | inr more ↦ let e = least_not v w more in (inr e, omega only (e, more), omega only (e)) ]
+
+  -- The lesser of two is least for a union that each is sound for and that each start is in one part of.
+  pub least_both : (bound : ℕ) (Q : ℕ → Type 0) (v w : ℕ) → ((v ≡ none) ⊎ Q v) → ((w ≡ none) ⊎ Q w) → ((k : ℕ) → Q k → k < bound → (v ≤ k) ⊎ (w ≤ k)) → Least bound Q (least v w)
+  least_both bound Q v w one other all = let (is, below_v, below_w) = least_cases v w in
+    (elim is [ inl e ↦ subst (λ x. (x ≡ none) ⊎ Q x) (sym e) one | inr e ↦ subst (λ x. (x ≡ none) ⊎ Q x) (sym e) other ],
+      λ k q small. elim (all k q small) [ inl a ↦ omega only (a, below_v) | inr a ↦ omega only (a, below_w) ])
+
+  pub least_or : (bound : ℕ) (P Q : ℕ → Type 0) (v w : ℕ) → Least bound P v → Least bound Q w → Least bound (λ k. P k ⊎ Q k) (least v w)
+  least_or bound P Q v w (one, all) (other, every) = least_both bound (λ k. P k ⊎ Q k) v w
+    (elim one [ inl e ↦ inl e | inr p ↦ inr (inl p) ]) (elim other [ inl e ↦ inl e | inr q ↦ inr (inr q) ])
+    (λ k either small. elim either [ inl p ↦ inl (all k p small) | inr q ↦ inr (every k q small) ])
+
+  mod _ (text : List ℕ) where
+    -- The starts that come out at `t` of a part that spans `S`: of those that came in before, and of those `Y` that come in now.
+    abbrev pub Out : (S R : Rel) (Y : ℕ → Type 0) (t k : ℕ) → Type 0
+    Out S R Y t k = ((m : ℕ) × (m < t) × R k m × S m t) ⊎ (Y k × S t t)
+
+    abbrev pub At : (j : ℕ) (first last next_last : Bool) → Type 0
+    At j first last next_last = (first ≡ eqb j 0) × (last ≡ eqb j (length text)) × (next_last ≡ eqb (suc j) (length text))
+
+    abbrev pub Stepped : (code : Code) (S : Rel) (Inv : ℕ → Rel → ℕ → List ℕ → Type 0) (j c : ℕ) (first last next_last : Bool) (R : Rel) (bound : ℕ) (cells : List ℕ) (now next : ℕ)
+      (Y : ℕ → Type 0) (rest : Code) (others : List ℕ) (saved : List (ℕ × ℕ)) → Type 0
+    Stepped code S Inv j c first last next_last R bound cells now next Y rest others saved =
+      (cells' : List ℕ) × (now' next' : ℕ)
+        × (run none c first last next_last (code ++ rest) (cells ++ others) now next saved ≡ onto cells' (run none c first last next_last rest others now' next' saved))
+        × Least bound (λ k. Then_by R S k j) now'
+        × (get_elem? text j ≡ Some c → Least bound (Out S R Y (suc j)) next' × Inv (suc j) R bound cells')
+
+    -- The code spans what `S` does.
+    pub record Works (code : Code) (S : Rel) : Type 1 where
+      -- What the cells are before place `j`.
+      pub Inv : (j : ℕ) (R : Rel) (bound : ℕ) (cells : List ℕ) → Type 0
+      pub order : (i j : ℕ) → S i j → i ≤ j
+      pub long : (j : ℕ) (R : Rel) (bound : ℕ) (cells : List ℕ) → Inv j R bound cells → length cells ≡ length code
+      pub blank : (j : ℕ) (R : Rel) (bound : ℕ) → ((k m : ℕ) → m < j → R k m → ⊥) → Inv j R bound (replicate (length code) none)
+      pub weaker : (j : ℕ) (R : Rel) (bound other : ℕ) (cells : List ℕ) → other ≤ bound → Inv j R bound cells → Inv j R other cells
+      pub step : (j c : ℕ) (first last next_last : Bool) (R : Rel) (bound : ℕ) (cells : List ℕ) (now next : ℕ) (Y : ℕ → Type 0) → At j first last next_last → Inv j R bound cells
+        → Least bound (λ k. R k j) now → (get_elem? text j ≡ Some c → Least bound Y next) → ((k : ℕ) → Y k → R k (suc j)) → (rest : Code) (others : List ℕ) (saved : List (ℕ × ℕ))
+        → Stepped code S Inv j c first last next_last R bound cells now next Y rest others saved
+      -- With all cells from `bound` on, no start below it gets past `j`.
+      pub cross : (j : ℕ) (R : Rel) (bound : ℕ) (cells : List ℕ) → Inv j R bound cells → AllFrom bound cells
+        → (k m e : ℕ) → R k m → m < j → k < bound → S m e → j ≤ e → ⊥
+
+    pub works_same : (code : Code) (S T : Rel) → ((i j : ℕ) → S i j → T i j) → ((i j : ℕ) → T i j → S i j) → Works code S → Works code T
+    works_same code S T to back W = record {
+      Inv = W.Inv;
+      order = λ i j t. W.order i j (back i j t);
+      long = W.long;
+      blank = W.blank;
+      weaker = W.weaker;
+      step = λ j c first last next_last R bound cells now next Y here inv n y within rest others saved.
+        let (cells', now', next', runs, one, more) = W.step j c first last next_last R bound cells now next Y here inv n y within rest others saved in
+        (cells', now', next', runs, least_same bound (λ k. Then_by R S k j) (λ k. Then_by R T k j) now' (λ k (m, r, s). (m, r, to m j s)) (λ k (m, r, t). (m, r, back m j t)) one,
+          λ is. let both = more is in (least_same bound (Out S R Y (suc j)) (Out T R Y (suc j)) next'
+            (λ k o. elim o [ inl (m, less, r, s) ↦ inl (m, less, r, to m (suc j) s) | inr (y, s) ↦ inr (y, to (suc j) (suc j) s) ])
+            (λ k o. elim o [ inl (m, less, r, s) ↦ inl (m, less, r, back m (suc j) s) | inr (y, s) ↦ inr (y, back (suc j) (suc j) s) ]) both.0, both.1));
+      cross = λ j R bound cells inv all k m e r less small t over. W.cross j R bound cells inv all k m e r less small (back m e t) over;
+    }
+
+    -- ---- nothing
+
+    abbrev IsNone : (cells : List ℕ) → Type 0
+    IsNone [] = ⊤
+    IsNone (cell ∷ cells) = ⊥
+
+    pub works_nothing : Works [] (λ i j. i ≡ j)
+    unfolding replicate
+    works_nothing = record {
+      Inv = λ j R bound cells. IsNone cells;
+      order = λ i j is. omega only (is);
+      long = λ j R bound cells inv. none_long cells inv;
+      blank = λ j R bound _. record {};
+      weaker = λ j R bound other cells _ inv. inv;
+      step = λ j c first last next_last R bound cells now next Y here inv n y within rest others saved.
+        ([], now, next, ap (λ l. run none c first last next_last rest (l ++ others) now next saved) (none_is cells inv),
+          least_same bound (λ k. R k j) (λ k. Then_by R (λ i j. i ≡ j) k j) now (λ k r. (j, r, refl)) (λ k (m, r, e). subst (R k) e r) n,
+          λ is. (least_same bound Y (Out (λ i j. i ≡ j) R Y (suc j)) next (λ k y. inr (y, refl))
+            (λ k o. elim o [ inl (m, less, r, e) ↦ absurd (omega only (less, e)) | inr (y, _) ↦ y ]) (y is), record {}));
+      cross = λ j R bound cells inv all k m e r less small is over. omega only (is, less, over);
+    }
+      where
+        none_is : (cells : List ℕ) → IsNone cells → cells ≡ []
+        none_is [] _ = refl
+        none_is (cell ∷ cells) nope = absurd nope
+        none_long : (cells : List ℕ) → IsNone cells → length cells ≡ 0
+        none_long [] _ = refl
+        none_long (cell ∷ cells) nope = absurd nope
+
+    -- ---- one step
+
+    abbrev pub IsOne : (P : ℕ → Type 0) (cells : List ℕ) → Type 0
+    IsOne P cells = (cell : ℕ) × (cells ≡ [ cell ]) × P cell
+
+    -- A step that takes a byte.
+    pub works_byte : (op : regex_code-Op) (hit : ℕ → Bool) (S : Rel)
+      → ((c : ℕ) (first last next_last : Bool) (rest : Code) (cell : ℕ) (others : List ℕ) (now next : ℕ) (saved : List (ℕ × ℕ))
+          → run none c first last next_last (op ∷ rest) (cell ∷ others) now next saved
+            ≡ onto [ cond (hit c) now none ] (run none c first last next_last rest others cell (cond (hit c) now none) saved))
+      → ((i j : ℕ) → S i j → (c : ℕ) × (get_elem? text i ≡ Some c) × (hit c ≡ true) × (j ≡ suc i))
+      → ((i c : ℕ) → get_elem? text i ≡ Some c → hit c ≡ true → S i (suc i))
+      → Works [ op ] S
+    works_byte op hit S runs is_byte byte_is = record {
+      Inv = λ j R bound cells. IsOne (Least bound (λ k. Then_by R S k j)) cells;
+      order = λ i j s. let (_, _, _, e) = is_byte i j s in omega only (e);
+      long = λ j R bound cells (cell, is, _). ap length is;
+      blank = λ j R bound nobody. (none, one_blank none, least_nobody bound (λ k. Then_by R S k j) (λ k (m, r, s). let (_, _, _, e) = is_byte m j s in nobody k m (omega only (e)) r));
+      weaker = λ j R bound other cells less (cell, is, inv). (cell, is, least_weaker bound other (λ k. Then_by R S k j) cell less inv);
+      step = λ j c first last next_last R bound cells now next Y here (cell, is, inv) n y within rest others saved.
+        let taken = cond (hit c) now none in
+        ([ taken ], cell, taken, ap (λ l. run none c first last next_last (op ∷ rest) (l ++ others) now next saved) is ∙ runs c first last next_last rest cell others now next saved, inv,
+          λ at. let new = after j c R bound now at n in
+            (least_same bound (λ k. Then_by R S k (suc j)) (Out S R Y (suc j)) taken
+                (λ k (m, r, s). let (_, _, _, e) = is_byte m (suc j) s in inl (m, omega only (e), r, s))
+                (λ k o. elim o [ inl (m, _, r, s) ↦ (m, r, s) | inr (_, s) ↦ absurd (let (_, _, _, e) = is_byte (suc j) (suc j) s in omega only (e)) ]) new,
+              (taken, refl, new)));
+      cross = λ j R bound cells (cell, is, inv) all k m e r less small s over.
+        let (_, _, _, e_is) = is_byte m e s in let j_is : e ≡ j = omega only (e_is, less, over) in
+        let a = (subst (AllFrom bound) is all).0 in let b = inv.1 k (m, r, subst (S m) j_is s) small in omega only (a, b, small);
+    }
+      where
+        after : (j c : ℕ) (R : Rel) (bound now : ℕ) → get_elem? text j ≡ Some c → Least bound (λ k. R k j) now → Least bound (λ k. Then_by R S k (suc j)) (cond (hit c) now none)
+        after j c R bound now at n = elim (either (hit c)) [
+            inl yes_ ↦ subst (Least bound (λ k. Then_by R S k (suc j))) (sym (ap (λ b. cond b now none) yes_))
+              (least_same bound (λ k. R k j) (λ k. Then_by R S k (suc j)) now (λ k r. (j, r, byte_is j c at yes_))
+                (λ k (m, r, s). let (_, _, _, e) = is_byte m (suc j) s in subst (R k) {x = m} {y = j} (omega only (e)) r) n)
+          | inr no_ ↦ subst (Least bound (λ k. Then_by R S k (suc j))) (sym (ap (λ b. cond b now none) no_))
+              (least_nobody bound (λ k. Then_by R S k (suc j)) (λ k (m, r, s). let (d, there, hits, e) = is_byte m (suc j) s in
+                let same : d ≡ c = same_some d c (sym there ∙ ap (get_elem? text) {x = m} {y = j} (omega only (e)) ∙ at) in absurd (let h = ap hit same in grind only (h, hits, no_)))) ]
+
+    -- A step that lets go on at some places only.
+    pub works_place : (op : regex_code-Op) (S : Rel) (now_goes next_goes : (first last next_last : Bool) → Bool)
+      → ((c : ℕ) (first last next_last : Bool) (rest : Code) (cell : ℕ) (others : List ℕ) (now next : ℕ) (saved : List (ℕ × ℕ))
+          → run none c first last next_last (op ∷ rest) (cell ∷ others) now next saved
+            ≡ onto [ cell ] (run none c first last next_last rest others (cond (now_goes first last next_last) now none) (cond (next_goes first last next_last) next none) saved))
+      → ((i j : ℕ) → S i j → i ≡ j)
+      → ((j : ℕ) (first last next_last : Bool) → At j first last next_last → ((now_goes first last next_last ≡ true) × S j j) ⊎ ((now_goes first last next_last ≡ false) × (S j j → ⊥)))
+      → ((j : ℕ) (first last next_last : Bool) → At j first last next_last → ((next_goes first last next_last ≡ true) × S (suc j) (suc j)) ⊎ ((next_goes first last next_last ≡ false) × (S (suc j) (suc j) → ⊥)))
+      → Works [ op ] S
+    works_place op S now_goes next_goes runs same now_right next_right = record {
+      Inv = λ j R bound cells. IsOne (λ _. ⊤) cells;
+      order = λ i j s. let e = same i j s in omega only (e);
+      long = λ j R bound cells (cell, is, _). ap length is;
+      blank = λ j R bound nobody. (none, one_blank none, record {});
+      weaker = λ j R bound other cells less inv. inv;
+      step = λ j c first last next_last R bound cells now next Y here (cell, is, _) n y within rest others saved.
+        ([ cell ], cond (now_goes first last next_last) now none, cond (next_goes first last next_last) next none,
+          ap (λ l. run none c first last next_last (op ∷ rest) (l ++ others) now next saved) is ∙ runs c first last next_last rest cell others now next saved,
+          least_same bound (λ k. R k j × S j j) (λ k. Then_by R S k j) (cond (now_goes first last next_last) now none) (λ k (r, s). (j, r, s))
+            (λ k (m, r, s). let e = same m j s in (subst (R k) e r, subst (λ i. S i j) e s))
+            (goes bound (λ k. R k j) now (S j j) (now_goes first last next_last) n (now_right j first last next_last here)),
+          λ at. (least_same bound (λ k. Y k × S (suc j) (suc j)) (Out S R Y (suc j)) (cond (next_goes first last next_last) next none) (λ k both. inr both)
+            (λ k o. elim o [ inl (m, less, _, s) ↦ absurd (let e = same m (suc j) s in omega only (e, less)) | inr both ↦ both ])
+            (goes bound Y next (S (suc j) (suc j)) (next_goes first last next_last) (y at) (next_right j first last next_last here)), (cell, refl, record {})));
+      cross = λ j R bound cells inv all k m e r less small s over. let is = same m e s in omega only (is, less, over);
+    }
+      where
+        goes : (bound : ℕ) (P : ℕ → Type 0) (v : ℕ) (Q : Type 0) (b : Bool) → Least bound P v → ((b ≡ true) × Q) ⊎ ((b ≡ false) × (Q → ⊥)) → Least bound (λ k. P k × Q) (cond b v none)
+        goes bound P v Q b least_v (inl (is, q)) = subst (Least bound (λ k. P k × Q)) (sym (ap (λ b. cond b v none) is))
+          (least_same bound P (λ k. P k × Q) v (λ k p. (p, q)) (λ k both. both.0) least_v)
+        goes bound P v Q b least_v (inr (is, no_)) = subst (Least bound (λ k. P k × Q)) (sym (ap (λ b. cond b v none) is)) (least_nobody bound (λ k. P k × Q) (λ k both. no_ both.1))
+
+    -- ---- one after the other
+
+    pub works_then : (one other : Code) (S T : Rel) → Works one S → Works other T → Works (one ++ other) (Then_by S T)
+    works_then one other S T V W = record {
+      Inv = λ j R bound cells. (a b : List ℕ) × (cells ≡ a ++ b) × V.Inv j R bound a × W.Inv j (Then_by R S) bound b;
+      order = λ i j (m, s, t). let x = V.order i m s in let y = W.order m j t in omega only (x, y);
+      long = λ j R bound cells (a, b, is, v, w).
+        let x = V.long j R bound a v in let y = W.long j (Then_by R S) bound b w in let l = length-append a b in let r = length-append one other in let e = ap length is in omega only (x, y, l, r, e);
+      blank = λ j R bound nobody. (replicate (length one) none, replicate (length other) none,
+        ap (λ n. replicate n none) (length-append one other) ∙ replicate_add (length one) (length other) none, V.blank j R bound nobody,
+        W.blank j (Then_by R S) bound (λ k m less (l, r, s). nobody k l (let x = V.order l m s in omega only (x, less)) r));
+      weaker = λ j R bound less_bound cells less (a, b, is, v, w). (a, b, is, V.weaker j R bound less_bound a less v, W.weaker j (Then_by R S) bound less_bound b less w);
+      step = λ j c first last next_last R bound cells now next Y here (a, b, is, v, w) n y within rest others saved.
+        let t = suc j in let Run = run none c first last next_last in
+        let (a', now1, next1, runs1, least1, more1) = V.step j c first last next_last R bound a now next Y here v n y within (other ++ rest) (b ++ others) saved in
+        let (b', now2, next2, runs2, least2, more2) = W.step j c first last next_last (Then_by R S) bound b now1 next1 (Out S R Y t) here w least1 (λ at. (more1 at).0)
+          (λ k o. elim o [ inl (m, _, r, s) ↦ (m, r, s) | inr (y, s) ↦ (t, within k y, s) ]) rest others saved in
+        (a' ++ b', now2, next2,
+          (λ i. Run (append_assoc one other rest i) ((is i) ++ others) now next saved) ∙ ap (λ l. Run (one ++ (other ++ rest)) l now next saved) (append_assoc a b others)
+            ∙ runs1 ∙ ap (onto a') runs2 ∙ onto_onto a' b' (Run rest others now2 next2 saved),
+          least_same bound (λ k. Then_by (Then_by R S) T k j) (λ k. Then_by R (Then_by S T) k j) now2 (λ k (m, (l, r, s), t). (l, r, (m, s, t))) (λ k (l, r, (m, s, t)). (m, (l, r, s), t)) least2,
+          λ at. let (x, w') = more2 at in
+            (least_same bound (Out T (Then_by R S) (Out S R Y t) t) (Out (Then_by S T) R Y t) next2 (outs R Y t) (backs R Y t) x, (a', b', refl, (more1 at).1, w')));
+      cross = λ j R bound cells (a, b, is, v, w) all k m e r less small (l, s, t) over.
+        let both = all_split bound a b (subst (AllFrom bound) is all) in
+        elim (below_or l j) [
+            inl before ↦ W.cross j (Then_by R S) bound b w both.1 k l e (m, r, s) before small t over
+          | inr after ↦ V.cross j R bound a v both.0 k m l r less small s after ];
+    }
+      where
+        outs : (R : Rel) (Y : ℕ → Type 0) (t k : ℕ) → Out T (Then_by R S) (Out S R Y t) t k → Out (Then_by S T) R Y t k
+        outs R Y t k (inl (m, less, (l, r, s), u)) = let x = V.order l m s in inl (l, omega only (x, less), r, (m, s, u))
+        outs R Y t k (inr (inl (l, less, r, s), u)) = inl (l, less, r, (t, s, u))
+        outs R Y t k (inr (inr (y, s), u)) = inr (y, (t, s, u))
+        backs : (R : Rel) (Y : ℕ → Type 0) (t k : ℕ) → Out (Then_by S T) R Y t k → Out T (Then_by R S) (Out S R Y t) t k
+        backs R Y t k (inl (l, less, r, (m, s, u))) = let x = W.order m t u in elim (below_or m t) [
+            inl small ↦ inl (m, small, (l, r, s), u)
+          | inr big ↦ let e : m ≡ t = omega only (x, big) in inr (inl (l, less, r, subst (S l) e s), subst (λ m. T m t) e u) ]
+        backs R Y t k (inr (y, (m, s, u))) = let a = V.order t m s in let b = W.order m t u in let e : m ≡ t = omega only (a, b) in
+          inr (inr (y, subst (S t) e s), subst (λ m. T m t) e u)
+
+    -- ---- one or the other
+
+    pub works_or : (one other : Code) (S T : Rel) → Works one S → Works other T → Works (Save ∷ (one ++ (Swap ∷ (other ++ [ Join ])))) (λ i j. S i j ⊎ T i j)
+    works_or one other S T V W = record {
+      Inv = λ j R bound cells. (x y z : ℕ) × (a b : List ℕ) × (cells ≡ x ∷ (a ++ (y ∷ (b ++ [ z ])))) × V.Inv j R bound a × W.Inv j R bound b;
+      order = λ i j s. elim s [ inl s ↦ V.order i j s | inr t ↦ W.order i j t ];
+      long = λ j R bound cells (x, y, z, a, b, is, v, w).
+        let p = V.long j R bound a v in let q = W.long j R bound b w in
+        ap length is ∙ ap suc (length-append a (y ∷ (b ++ [ z ])) ∙ ap (λ n. length a + suc n) (length-append b [ z ]) ∙ (λ i. p i + suc (q i + 1))
+          ∙ sym (length-append one (Swap ∷ (other ++ [ Join ])) ∙ ap (λ n. length one + suc n) (length-append other [ Join ])));
+      blank = λ j R bound nobody. (none, none, none, replicate (length one) none, replicate (length other) none, two_blanks one other none, V.blank j R bound nobody, W.blank j R bound nobody);
+      weaker = λ j R bound less_bound cells less (x, y, z, a, b, is, v, w). (x, y, z, a, b, is, V.weaker j R bound less_bound a less v, W.weaker j R bound less_bound b less w);
+      step = λ j c first last next_last R bound cells now next Y here (x, y0, z, a, b, is, v, w) n y within rest others saved.
+        let t = suc j in let Run = run none c first last next_last in
+        let (a', now1, next1, runs1, least1, more1) = V.step j c first last next_last R bound a now next Y here v n y within
+          (Swap ∷ (other ++ (Join ∷ rest))) (y0 ∷ (b ++ (z ∷ others))) ((now, next) ∷ saved) in
+        let (b', now2, next2, runs2, least2, more2) = W.step j c first last next_last R bound b now next Y here w n y within (Join ∷ rest) (z ∷ others) ((now1, next1) ∷ saved) in
+        let end = Run rest others (least now1 now2) (least next1 next2) saved in
+        (x ∷ (a' ++ (y0 ∷ (b' ++ [ z ]))), least now1 now2, least next1 next2,
+          (λ i. Run (Save ∷ two_wrap one Swap other Join rest i) (is i ++ others) now next saved)
+            ∙ ap (λ l. Run (Save ∷ (one ++ (Swap ∷ (other ++ (Join ∷ rest))))) (x ∷ l) now next saved) (two_wrap a y0 b z others)
+            ∙ ap (onto [ x ]) (runs1 ∙ ap (λ e. onto a' (onto [ y0 ] e)) runs2)
+            ∙ ap (λ l. (x ∷ l, end.1)) (sym (two_wrap a' y0 b' z end.0)),
+          least_same bound (λ k. Then_by R S k j ⊎ Then_by R T k j) (λ k. Then_by R (λ i j. S i j ⊎ T i j) k j) (least now1 now2)
+            (λ k o. elim o [ inl (m, r, s) ↦ (m, r, inl s) | inr (m, r, s) ↦ (m, r, inr s) ])
+            (λ k (m, r, o). elim o [ inl s ↦ inl (m, r, s) | inr s ↦ inr (m, r, s) ])
+            (least_or bound (λ k. Then_by R S k j) (λ k. Then_by R T k j) now1 now2 least1 least2),
+          λ at. (least_same bound (λ k. Out S R Y t k ⊎ Out T R Y t k) (Out (λ i j. S i j ⊎ T i j) R Y t) (least next1 next2)
+              (λ k o. elim o [ inl (inl (m, l, r, s)) ↦ inl (m, l, r, inl s) | inl (inr (y, s)) ↦ inr (y, inl s) | inr (inl (m, l, r, s)) ↦ inl (m, l, r, inr s) | inr (inr (y, s)) ↦ inr (y, inr s) ])
+              (λ k o. elim o [ inl (m, l, r, inl s) ↦ inl (inl (m, l, r, s)) | inl (m, l, r, inr s) ↦ inr (inl (m, l, r, s)) | inr (y, inl s) ↦ inl (inr (y, s)) | inr (y, inr s) ↦ inr (inr (y, s)) ])
+              (least_or bound (Out S R Y t) (Out T R Y t) next1 next2 (more1 at).0 (more2 at).0),
+            (x, y0, z, a', b', refl, (more1 at).1, (more2 at).1)));
+      cross = λ j R bound cells (x, y, z, a, b, is, v, w) all k m e r less small s over.
+        let all' = (subst (AllFrom bound) is all).1 in let both = all_split bound a (y ∷ (b ++ [ z ])) all' in
+        elim s [
+            inl s ↦ V.cross j R bound a v both.0 k m e r less small s over
+          | inr s ↦ W.cross j R bound b w (all_split bound b [ z ] both.1.1).0 k m e r less small s over ];
+    }
+
+    -- ---- one or nothing
+
+    pub works_optional : (one : Code) (S : Rel) → Works one S → Works (optional one) (λ i j. S i j ⊎ (i ≡ j))
+    works_optional one S V = record {
+      Inv = λ j R bound cells. (x z : ℕ) × (a : List ℕ) × (cells ≡ x ∷ (a ++ [ z ])) × V.Inv j R bound a;
+      order = λ i j s. elim s [ inl s ↦ V.order i j s | inr e ↦ omega only (e) ];
+      long = λ j R bound cells (x, z, a, is, v). ap length is ∙ ap suc (length-append a [ z ] ∙ ap (λ n. n + 1) (V.long j R bound a v) ∙ sym (length-append one [ Join ]));
+      blank = λ j R bound nobody. (none, none, replicate (length one) none, blanks one none, V.blank j R bound nobody);
+      weaker = λ j R bound less_bound cells less (x, z, a, is, v). (x, z, a, is, V.weaker j R bound less_bound a less v);
+      step = λ j c first last next_last R bound cells now next Y here (x, z, a, is, v) n y within rest others saved.
+        let t = suc j in let Run = run none c first last next_last in
+        let (a', now1, next1, runs1, least1, more1) = V.step j c first last next_last R bound a now next Y here v n y within (Join ∷ rest) (z ∷ others) ((now, next) ∷ saved) in
+        let end = Run rest others (least now now1) (least next next1) saved in
+        (x ∷ (a' ++ [ z ]), least now now1, least next next1,
+          (λ i. Run (Save ∷ wrap one Join rest i) (is i ++ others) now next saved) ∙ ap (λ l. Run (Save ∷ (one ++ (Join ∷ rest))) (x ∷ l) now next saved) (wrap a z others)
+            ∙ ap (onto [ x ]) runs1 ∙ ap (λ l. (x ∷ l, end.1)) (sym (wrap a' z end.0)),
+          least_same bound (λ k. R k j ⊎ Then_by R S k j) (λ k. Then_by R (λ i j. S i j ⊎ (i ≡ j)) k j) (least now now1)
+            (λ k o. elim o [ inl r ↦ (j, r, inr refl) | inr (m, r, s) ↦ (m, r, inl s) ])
+            (λ k (m, r, o). elim o [ inl s ↦ inr (m, r, s) | inr e ↦ inl (subst (R k) e r) ])
+            (least_or bound (λ k. R k j) (λ k. Then_by R S k j) now now1 n least1),
+          λ at. (least_same bound (λ k. Y k ⊎ Out S R Y t k) (Out (λ i j. S i j ⊎ (i ≡ j)) R Y t) (least next next1)
+              (λ k o. elim o [ inl y ↦ inr (y, inr refl) | inr (inl (m, l, r, s)) ↦ inl (m, l, r, inl s) | inr (inr (y, s)) ↦ inr (y, inl s) ])
+              (λ k o. elim o [ inl (m, l, r, inl s) ↦ inr (inl (m, l, r, s)) | inl (m, l, r, inr e) ↦ absurd (omega only (l, e)) | inr (y, inl s) ↦ inr (inr (y, s)) | inr (y, inr _) ↦ inl y ])
+              (least_or bound Y (Out S R Y t) next next1 (y at) (more1 at).0),
+            (x, z, a', refl, (more1 at).1)));
+      cross = λ j R bound cells (x, z, a, is, v) all k m e r less small s over.
+        let both = all_split bound a [ z ] (subst (AllFrom bound) is all).1 in
+        elim s [ inl s ↦ V.cross j R bound a v both.0 k m e r less small s over | inr is ↦ omega only (is, less, over) ];
+    }
+
+    -- ---- again and again
+
+    -- What the cell of `Again` is before place `j`: the least start that has come through the loop, if it came in before.
+    abbrev pub Again_is : (S : Rel) (j : ℕ) (R : Rel) (bound z : ℕ) → Type 0
+    Again_is S j R bound z = ((z ≡ none) ⊎ Then_by R (Plus S) z j) × ((k : ℕ) → ((m : ℕ) × (m < j) × Then_by R (Star S) k m × S m j) → k < bound → z ≤ k)
+
+    pub works_looped : (one : Code) (S : Rel) → Works one S → Works (looped one) (Plus S)
+    works_looped one S V = record {
+      Inv = λ j R bound cells. (x z : ℕ) × (a : List ℕ) × (cells ≡ x ∷ (a ++ [ z ])) × V.Inv j (Then_by R (Star S)) bound a × Again_is S j R bound z;
+      order = λ i j (n, s). times_order S V.order (suc n) i j s;
+      long = λ j R bound cells (x, z, a, is, v, _). ap length is ∙ ap suc (length-append a [ z ] ∙ ap (λ n. n + 1) (V.long j (Then_by R (Star S)) bound a v) ∙ sym (length-append one [ Again ]));
+      blank = λ j R bound nobody. (none, none, replicate (length one) none, blanks one none,
+        V.blank j (Then_by R (Star S)) bound (λ k m less (l, r, (n, s)). nobody k l (let x = times_order S V.order n l m s in omega only (x, less)) r),
+        (inl refl, λ k (m, less, (l, r, (n, s)), _) _. absurd (nobody k l (let x = times_order S V.order n l m s in omega only (x, less)) r)));
+      weaker = λ j R bound less_bound cells less (x, z, a, is, v, (sound, all)).
+        (x, z, a, is, V.weaker j (Then_by R (Star S)) bound less_bound a less v, (sound, λ k it small. all k it (omega only (small, less))));
+      step = λ j c first last next_last R bound cells now next Y here (x, z, a, is, v, again) n y within rest others saved.
+        let t = suc j in let Run = run none c first last next_last in let RS = Then_by R (Star S) in
+        let now0 = least z now in
+        let found : get_or ((a ++ [ z ]) ++ others) (length one) now ≡ z = ap (λ n. get_or ((a ++ [ z ]) ++ others) n now) (sym (V.long j RS bound a v)) ∙ at_length a z others now in
+        let (a', now1, next1, runs1, least1, more1) = V.step j c first last next_last RS bound a now0 next Y here v (comes j R bound z now again n) y
+          (λ k y. (t, within k y, (0, refl))) (Again ∷ rest) (z ∷ others) saved in
+        let end = Run rest others now1 next1 saved in
+        (x ∷ (a' ++ [ next1 ]), now1, next1,
+          (λ i. Run (Loop (length one) ∷ wrap one Again rest i) (is i ++ others) now next saved)
+            ∙ ap (λ n. onto [ x ] (Run (one ++ (Again ∷ rest)) ((a ++ [ z ]) ++ others) (least n now) next saved)) found
+            ∙ ap (λ l. onto [ x ] (Run (one ++ (Again ∷ rest)) l now0 next saved)) (wrap a z others)
+            ∙ ap (onto [ x ]) runs1 ∙ ap (λ l. (x ∷ l, end.1)) (sym (wrap a' next1 end.0)),
+          least_same bound (λ k. Then_by RS S k j) (λ k. Then_by R (Plus S) k j) now1 (λ k (m, (l, r, (n, s)), u). (l, r, (n, (m, s, u)))) (λ k (l, r, (n, (m, s, u))). (m, (l, r, (n, s)), u)) least1,
+          λ at. let (made, v') = more1 at in
+            (least_same bound (Out S RS Y t) (Out (Plus S) R Y t) next1 (outs R Y t) (backs R Y t) made,
+              (x, next1, a', refl, v',
+                (elim made.0 [ inl e ↦ inl e | inr (inl (m, _, (l, r, (n, s)), u)) ↦ inr (l, r, (n, (m, s, u))) | inr (inr (y, s)) ↦ inr (t, within next1 y, (0, (t, refl, s))) ],
+                  λ k it small. made.1 k (inl it) small))));
+      cross = λ j R bound cells (x, z, a, is, v, _) all k m e r less small (n, s) over.
+        crossed j R bound a v (all_split bound a [ z ] (subst (AllFrom bound) is all).1).0 k small m r less (suc n) e s over;
+    }
+      where
+        comes : (j : ℕ) (R : Rel) (bound z now : ℕ) → Again_is S j R bound z → Least bound (λ k. R k j) now → Least bound (λ k. Then_by R (Star S) k j) (least z now)
+        comes j R bound z now (sound, all) (one_, least_now) = least_both bound (λ k. Then_by R (Star S) k j) z now
+          (elim sound [ inl e ↦ inl e | inr (l, r, (n, s)) ↦ inr (l, r, (suc n, s)) ]) (elim one_ [ inl e ↦ inl e | inr r ↦ inr (j, r, (0, refl)) ])
+          (λ k (l, r, (n, s)) small. elim (times_last S V.order n l j s) [
+              inl e ↦ inr (least_now k (subst (R k) e r) small)
+            | inr (m, less, before, u) ↦ inl (all k (m, less, (l, r, before), u) small) ])
+
+        outs : (R : Rel) (Y : ℕ → Type 0) (t k : ℕ) → Out S (Then_by R (Star S)) Y t k → Out (Plus S) R Y t k
+        outs R Y t k (inl (m, less, (l, r, (n, s)), u)) = let x = times_order S V.order n l m s in inl (l, omega only (x, less), r, (n, (m, s, u)))
+        outs R Y t k (inr (y, s)) = inr (y, (0, (t, refl, s)))
+
+        backs : (R : Rel) (Y : ℕ → Type 0) (t k : ℕ) → Out (Plus S) R Y t k → Out S (Then_by R (Star S)) Y t k
+        backs R Y t k (inl (l, less, r, (n, s))) = elim (times_last S V.order (suc n) l t s) [
+            inl e ↦ absurd (omega only (less, e))
+          | inr (m, small, before, u) ↦ inl (m, small, (l, r, before), u) ]
+        backs R Y t k (inr (y, (n, (m, s, u)))) = let a = times_order S V.order n t m s in let b = V.order m t u in inr (y, subst (λ m. S m t) {x = m} {y = t} (omega only (a, b)) u)
+
+        crossed : (j : ℕ) (R : Rel) (bound : ℕ) (a : List ℕ) → V.Inv j (Then_by R (Star S)) bound a → AllFrom bound a → (k : ℕ) → k < bound
+            → (m : ℕ) → R k m → m < j → (n e : ℕ) → Times S n m e → j ≤ e → ⊥
+        crossed j R bound a v all k small m r less zero e s over = omega only (s, less, over)
+        crossed j R bound a v all k small m r less (suc n) e (l, s, u) over = elim (below_or l j) [
+            inl before ↦ V.cross j (Then_by R (Star S)) bound a v all k l e (m, r, (n, s)) before small u over
+          | inr after ↦ crossed j R bound a v all k small m r less n l s after ]

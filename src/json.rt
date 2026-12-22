@@ -3,7 +3,9 @@
 //! What is proved: `parse` gives a value only if the whole text is a text of that value, by the grammar in
 //! `specs/Json.antt`, `specs/JsonString.antt` and `specs/JsonNumber.antt`, which are short enough to read. It gives
 //! that value for every text of a value whose arrays and objects are at most `limit` deep in each other. `print`
-//! gives a text of its value, so `parse` of it gives the value back if `limit` is enough. Neither panics.
+//! gives a text of its value, so `parse` of it gives the value back if `limit` is enough. `parse_or_explain` does what
+//! `parse` does and says why a text was refused: because it is no JSON, or because it goes deeper than `limit`. None of
+//! them panics.
 //!
 //! What it does where parsers differ:
 //!
@@ -36,7 +38,7 @@ use std::string::String;
 use std::vec::Vec;
 
 ghost { from native.List use drop };
-ghost { from Rattle.rattle_ds.specs.Json use AllWithin, IsFine, IsJson, IsLast, Items, Members, MembersWithin, Reads, Within, items_of, members_of, printed, trim, truth };
+ghost { from Rattle.rattle_ds.specs.Json use AllWithin, Explains, IsFine, IsJson, IsLast, IsPlace, Items, Members, MembersWithin, Reads, Within, items_of, members_of, printed, trim, truth };
 ghost { from Rattle.rattle_ds.types use Array, Null, Number, Object, Text };
 ghost { from Rattle.rattle_ds.specs.JsonNumber use IsInteger, IsNumber, number };
 ghost { from RattleIntegers.Integer use negsuc, pos };
@@ -183,127 +185,149 @@ fn begins(text: &[u8], at: usize, word: &[u8]) -> bool
     true
 }
 
+/// Why a text was refused, and where: the place of a byte in the text, or its length for its end.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Trouble {
+    /// It is no JSON at any limit. The place is that of the first value, name or mark that couldn't be read.
+    Syntax(usize),
+    /// It has an array or object that is deeper than the limit, and this is where that one starts. What comes after it
+    /// was not read, so it may also have errors.
+    TooDeep(usize),
+}
+
 /// The value that starts at `at`, and where the text goes on after it.
-fn value(text: &[u8], at: usize, depth: usize) -> Option<(Json, usize)>
+fn value(text: &[u8], at: usize, depth: usize) -> Result<(Json, usize), Trouble>
     requires { at ≤ length text.now }
     ensures right {
         elim result [
-          Some (value, next) ↦ (at ≤ next) × (next ≤ length text.now) × Reads value (drop at text.now) (drop next text.now)
-        | None ↦ ⊤
+          Ok (value, next) ↦ (at ≤ next) × (next ≤ length text.now) × Reads value (drop at text.now) (drop next text.now)
+        | Err trouble ↦ IsPlace text.now trouble
         ]
     }
     ensures complete {
-        (value : _) (rest : List ℕ) → Reads value (drop at text.now) rest → Within depth value
-          → elim result [ Some (found, next) ↦ (found ≡ value) × (rest ≡ drop next text.now) | None ↦ ⊥ ]
+        (value : _) (rest : List ℕ) → Reads value (drop at text.now) rest
+          → elim result [ Ok (found, next) ↦ (found ≡ value) × (rest ≡ drop next text.now) | Err trouble ↦ Explains trouble (Within depth value) ]
     }
 {
     let first = peek(text, at);
     if first == 34 {
-        let Some((string, next)) = json_string::read(text, at + 1) else { return None };
-        return Some((Json::Text(string), next));
+        let Some((string, next)) = json_string::read(text, at + 1) else { return Err(Trouble::Syntax(at)) };
+        return Ok((Json::Text(string), next));
     }
     if first == 91 {
         if depth == 0 {
-            return None;
+            return Err(Trouble::TooDeep(at));
         }
-        let Some((items, next)) = array(text, skip(text, at + 1), depth - 1) else { return None };
-        return Some((Json::Array(items), next));
+        return match array(text, skip(text, at + 1), depth - 1) {
+            Ok((items, next)) => Ok((Json::Array(items), next)),
+            Err(trouble) => Err(trouble),
+        };
     }
     if first == 123 {
         if depth == 0 {
-            return None;
+            return Err(Trouble::TooDeep(at));
         }
-        let Some((members, next)) = object(text, skip(text, at + 1), depth - 1) else { return None };
-        return Some((Json::Object(members), next));
+        return match object(text, skip(text, at + 1), depth - 1) {
+            Ok((members, next)) => Ok((Json::Object(members), next)),
+            Err(trouble) => Err(trouble),
+        };
     }
     if first == 110 {
-        return if begins(text, at, &[110, 117, 108, 108]) { Some((Json::Null, at + 4)) } else { None };
+        return if begins(text, at, &[110, 117, 108, 108]) { Ok((Json::Null, at + 4)) } else { Err(Trouble::Syntax(at)) };
     }
     if first == 116 {
-        return if begins(text, at, &[116, 114, 117, 101]) { Some((Json::Bool(true), at + 4)) } else { None };
+        let there = begins(text, at, &[116, 114, 117, 101]);
+        return if there { Ok((Json::Bool(true), at + 4)) } else { Err(Trouble::Syntax(at)) };
     }
     if first == 102 {
-        return if begins(text, at, &[102, 97, 108, 115, 101]) { Some((Json::Bool(false), at + 5)) } else { None };
+        let there = begins(text, at, &[102, 97, 108, 115, 101]);
+        return if there { Ok((Json::Bool(false), at + 5)) } else { Err(Trouble::Syntax(at)) };
     }
     let size = json_number::size(text, at);
     if size == 0 {
-        return None;
+        return Err(Trouble::Syntax(at));
     }
     let digits = text[at..at + size].to_vec();
-    Some((Json::Number(Decimal { text: digits }), at + size))
+    Ok((Json::Number(Decimal { text: digits }), at + size))
 }
 
 /// The items of an array, from the first one or the closing bracket at `start` on.
-fn array(text: &[u8], start: usize, depth: usize) -> Option<(Vec<Json>, usize)>
+fn array(text: &[u8], start: usize, depth: usize) -> Result<(Vec<Json>, usize), Trouble>
     requires { start ≤ length text.now }
     ensures right {
         elim result [
-          Some (items, next) ↦ (start ≤ next) × (next ≤ length text.now) × Items (items_of items) (drop start text.now) (drop next text.now)
-        | None ↦ ⊤
+          Ok (items, next) ↦ (start ≤ next) × (next ≤ length text.now) × Items (items_of items) (drop start text.now) (drop next text.now)
+        | Err trouble ↦ IsPlace text.now trouble
         ]
     }
     ensures complete {
-        (items : _) (rest : List ℕ) → Items items (drop start text.now) rest → AllWithin depth items
-          → elim result [ Some (found, next) ↦ (items_of found ≡ items) × (rest ≡ drop next text.now) | None ↦ ⊥ ]
+        (items : _) (rest : List ℕ) → Items items (drop start text.now) rest
+          → elim result [ Ok (found, next) ↦ (items_of found ≡ items) × (rest ≡ drop next text.now) | Err trouble ↦ Explains trouble (AllWithin depth items) ]
     }
 {
     let mut items = Vec::new();
     if peek(text, start) == 93 {
-        return Some((items, start + 1));
+        return Ok((items, start + 1));
     }
     let mut at = start;
     loop {
-        let Some((item, next)) = value(text, at, depth) else { return None };
+        let (item, next) = match value(text, at, depth) {
+            Ok(found) => found,
+            Err(trouble) => return Err(trouble),
+        };
         items.push(item);
         let end = skip(text, next);
         let mark = peek(text, end);
         if mark == 93 {
-            return Some((items, end + 1));
+            return Ok((items, end + 1));
         }
         if mark != 44 {
-            return None;
+            return Err(Trouble::Syntax(end));
         }
         at = skip(text, end + 1);
     }
 }
 
 /// The members of an object, from the first one or the closing brace at `start` on.
-fn object(text: &[u8], start: usize, depth: usize) -> Option<(Vec<(String, Json)>, usize)>
+fn object(text: &[u8], start: usize, depth: usize) -> Result<(Vec<(String, Json)>, usize), Trouble>
     requires { start ≤ length text.now }
     ensures right {
         elim result [
-          Some (members, next) ↦ (start ≤ next) × (next ≤ length text.now) × Members (members_of members) (drop start text.now) (drop next text.now)
-        | None ↦ ⊤
+          Ok (members, next) ↦ (start ≤ next) × (next ≤ length text.now) × Members (members_of members) (drop start text.now) (drop next text.now)
+        | Err trouble ↦ IsPlace text.now trouble
         ]
     }
     ensures complete {
-        (members : _) (rest : List ℕ) → Members members (drop start text.now) rest → MembersWithin depth members
-          → elim result [ Some (found, next) ↦ (members_of found ≡ members) × (rest ≡ drop next text.now) | None ↦ ⊥ ]
+        (members : _) (rest : List ℕ) → Members members (drop start text.now) rest
+          → elim result [ Ok (found, next) ↦ (members_of found ≡ members) × (rest ≡ drop next text.now) | Err trouble ↦ Explains trouble (MembersWithin depth members) ]
     }
 {
     let mut members = Vec::new();
     if peek(text, start) == 125 {
-        return Some((members, start + 1));
+        return Ok((members, start + 1));
     }
     let mut at = start;
     loop {
         if peek(text, at) != 34 {
-            return None;
+            return Err(Trouble::Syntax(at));
         }
-        let Some((name, after)) = json_string::read(text, at + 1) else { return None };
+        let Some((name, after)) = json_string::read(text, at + 1) else { return Err(Trouble::Syntax(at)) };
         let colon = skip(text, after);
         if peek(text, colon) != 58 {
-            return None;
+            return Err(Trouble::Syntax(colon));
         }
-        let Some((item, next)) = value(text, skip(text, colon + 1), depth) else { return None };
+        let (item, next) = match value(text, skip(text, colon + 1), depth) {
+            Ok(found) => found,
+            Err(trouble) => return Err(trouble),
+        };
         members.push((name, item));
         let end = skip(text, next);
         let mark = peek(text, end);
         if mark == 125 {
-            return Some((members, end + 1));
+            return Ok((members, end + 1));
         }
         if mark != 44 {
-            return None;
+            return Err(Trouble::Syntax(end));
         }
         at = skip(text, end + 1);
     }
@@ -319,11 +343,33 @@ impl Json {
         ensures right { elim result [ Some value ↦ IsJson value text.now | None ↦ ⊤ ] }
         ensures complete { (value : _) → IsJson value text.now → Within limit value → result ≡ Some value }
     {
-        let Some((value, next)) = value(text, skip(text, 0), limit) else { return None };
-        if skip(text, next) != text.len() {
-            return None;
+        match Json::parse_or_explain(text, limit) {
+            Ok(value) => Some(value),
+            Err(_) => None,
         }
-        Some(value)
+    }
+
+    /// As `parse`, but with the reason if there is no answer.
+    ///
+    /// Proved: `Syntax` is only for texts that stand for no value, however deep. `TooDeep` is only for texts that stand
+    /// for no value within the limit, and its place is that of a `[` or a `{`. The place of a `Syntax` is in the text or
+    /// at its end. It is not proved that these places are the very ones that `Trouble` describes.
+    pub fn parse_or_explain(text: &[u8], limit: usize) -> Result<Json, Trouble>
+        ensures right { elim result [ Ok value ↦ IsJson value text.now | Err trouble ↦ IsPlace text.now trouble ] }
+        ensures complete {
+            (value : _) → IsJson value text.now
+              → elim result [ Ok found ↦ found ≡ value | Err trouble ↦ Explains trouble (Within limit value) ]
+        }
+    {
+        let (value, next) = match value(text, skip(text, 0), limit) {
+            Ok(found) => found,
+            Err(trouble) => return Err(trouble),
+        };
+        let end = skip(text, next);
+        if end != text.len() {
+            return Err(Trouble::Syntax(end));
+        }
+        Ok(value)
     }
 
     /// Whether it is `null`.

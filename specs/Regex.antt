@@ -1,0 +1,87 @@
+-- Patterns and which parts of a text they stand for. `RegexText` says how patterns are written. Texts and patterns are lists of bytes.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, leb, length, true, false, ℕ, ⊤, ◌&&◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌||◌, ◌⊎◌
+from Rattle.rattle_ds.specs.JsonNumber use char
+from native.List use drop, get_elem?
+
+pub data Pattern : Type 0 where
+  -- This byte.
+  Byte : (byte : ℕ) → Pattern
+  -- Any byte in one of these ranges, each its first and last byte, or if it is negated any byte in none of them.
+  OneOf : (negated : Bool) (ranges : List (ℕ × ℕ)) → Pattern
+  -- Nothing, and only at the start or at the end of the text.
+  Start End : Pattern
+  -- Nothing, anywhere.
+  Nothing : Pattern
+  -- The first, and then the rest.
+  Then : (first rest : Pattern) → Pattern
+  Or : (one other : Pattern) → Pattern
+  -- What stands in parentheses.
+  Group : (inner : Pattern) → Pattern
+  -- At least `least` of it one after the other, and at most `extra` more. `None` is for any number more.
+  Repeat : (least : ℕ) (extra : Option ℕ) (inner : Pattern) → Pattern
+
+abbrev pub in_ranges : (ranges : List (ℕ × ℕ)) (c : ℕ) → Bool
+in_ranges [] c = false
+in_ranges (range ∷ ranges) c = (leb range.0 c && leb c range.1) || in_ranges ranges c
+
+abbrev pub is_one_of : (negated : Bool) (ranges : List (ℕ × ℕ)) (c : ℕ) → Bool
+is_one_of negated ranges c = cond negated (cond (in_ranges ranges c) false true) (in_ranges ranges c)
+
+-- So many spans that `Spans` allows, one after the other, lead from `i` to `j`.
+abbrev pub Times : (Spans : ℕ → ℕ → Type 0) (count i j : ℕ) → Type 0
+Times Spans zero i j = i ≡ j
+Times Spans (suc count) i j = (middle : ℕ) × Times Spans count i middle × Spans middle j
+
+abbrev pub Allows : (least : ℕ) (extra : Option ℕ) (count : ℕ) → Type 0
+Allows least None count = least ≤ count
+Allows least (Some extra) count = (least ≤ count) × (count ≤ least + extra)
+
+-- The pattern stands for the part of the text from `i` up to but not including `j`.
+abbrev pub Spans : (text : List ℕ) (pattern : Pattern) (i j : ℕ) → Type 0
+Spans text (Byte byte) i j = (get_elem? text i ≡ Some byte) × (j ≡ suc i)
+Spans text (OneOf negated ranges) i j = (c : ℕ) × (get_elem? text i ≡ Some c) × (is_one_of negated ranges c ≡ true) × (j ≡ suc i)
+Spans text Start i j = (i ≡ 0) × (i ≡ j)
+Spans text End i j = (i ≡ length text) × (i ≡ j)
+Spans text Nothing i j = i ≡ j
+Spans text (Then first rest) i j = (middle : ℕ) × Spans text first i middle × Spans text rest middle j
+Spans text (Or one other) i j = Spans text one i j ⊎ Spans text other i j
+Spans text (Group inner) i j = Spans text inner i j
+Spans text (Repeat least extra inner) i j = (count : ℕ) × Allows least extra count × Times (Spans text inner) count i j
+
+-- The most steps that the program for a pattern takes for each byte of a text. It is their number, but {0} counts as {1} does without its 2 steps:
+-- the pattern before it has to be read, too.
+abbrev pub size : (pattern : Pattern) → ℕ
+size Nothing = 0
+size (Then first rest) = size first + size rest
+size (Or one other) = size one + size other + 3
+size (Group inner) = size inner
+size (Repeat zero None inner) = size inner + 4
+size (Repeat (suc least) None inner) = least * size inner + (size inner + 2)
+size (Repeat zero (Some zero) inner) = size inner
+size (Repeat least (Some extra) inner) = least * size inner + extra * (size inner + 2)
+size _ = 1
+
+-- How deep parentheses stand in each other.
+abbrev pub depth : (pattern : Pattern) → ℕ
+depth (Then first rest) = cond (leb (depth first) (depth rest)) (depth rest) (depth first)
+depth (Or one other) = cond (leb (depth one) (depth other)) (depth other) (depth one)
+depth (Group inner) = suc (depth inner)
+depth (Repeat least extra inner) = depth inner
+depth _ = 0
+
+-- ---- where a pattern is found
+
+-- The pattern stands for the part from `i` up to `j`, which doesn't start before `start`.
+abbrev pub Found : (text : List ℕ) (pattern : Pattern) (start i j : ℕ) → Type 0
+Found text pattern start i j = (start ≤ i) × (i ≤ j) × (j ≤ length text) × Spans text pattern i j
+
+-- No such part starts before this one, and none that starts where it does is longer.
+abbrev pub IsFirst : (text : List ℕ) (pattern : Pattern) (start i j : ℕ) → Type 0
+IsFirst text pattern start i j = Found text pattern start i j
+  × ((a b : ℕ) → Found text pattern start a b → (i ≤ a) × (a ≡ i → b ≤ j))
+
+-- What `find` gives: the first part that the pattern stands for, or none if there is none.
+abbrev pub Finds : (text : List ℕ) (pattern : Pattern) (start : ℕ) (result : Option (ℕ × ℕ)) → Type 0
+Finds text pattern start (Some (i, j)) = IsFirst text pattern start i j
+Finds text pattern start None = (i j : ℕ) → Found text pattern start i j → ⊥

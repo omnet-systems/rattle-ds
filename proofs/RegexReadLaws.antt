@@ -1,0 +1,581 @@
+-- What reading a pattern part by part gives: at each step the one pattern that the text starts with, or none within the bounds.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, inl, inr, leb, length, refl, true, false, ℕ, ⊤, ◌&&◌, ◌||◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.rattle_ds.crate.proofs.HtmlEscapeLaws use either
+from Rattle.rattle_ds.crate.proofs.JsonNumberLaws use char_dropped, char_inside, front_dropped
+from Rattle.rattle_ds.specs.JsonNumber use char
+from Rattle.rattle_ds.specs.Regex use Byte, End, Group, Nothing, OneOf, Or, Pattern, Repeat, Start, Then, depth, in_ranges, size
+from Rattle.rattle_ds.specs.RegexCode use Code, code, copies, looped, optional, repeated, table
+from Rattle.rattle_ds.specs.RegexRead use Reads
+from Rattle.rattle_ds.specs.RegexText use Atom, Bracket, Choice, Item, Leaf, Ranges, Sequence, class, class_size, inside, is_end, is_repeated, is_special, literal, quantifier
+from Rattle.rattle_ds.types use Again, AtEnd, AtStart, Exactly, Join, Loop, Save, Swap, Within, regex_code-Op
+from native.List use drop, drop-drop, get_elem?, length-append
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- how large programs are
+
+pub length_copies : (count : ℕ) (ops : Code) → length (copies count ops) ≡ count * length ops
+length_copies zero ops = omega
+length_copies (suc count) ops = length-append ops (copies count ops) ∙ ap (λ n. length ops + n) (length_copies count ops) ∙ omega
+
+pub times_less : (n a b : ℕ) → a ≤ b → n * a ≤ n * b
+times_less zero a b less = omega
+times_less (suc n) a b less = let e = times_less n a b less in omega only (e, less)
+
+length_looped : (ops : Code) → length (looped ops) ≡ length ops + 2
+length_looped ops = let e = length-append ops [ Again ] in omega only (e)
+
+length_optional : (ops : Code) → length (optional ops) ≡ length ops + 2
+length_optional ops = let e = length-append ops [ Join ] in omega only (e)
+
+repeated_size : (least : ℕ) (extra : Option ℕ) (inner : Pattern) (ops : Code) → length ops ≤ size inner → length (repeated least extra ops) ≤ size (Repeat least extra inner)
+repeated_size zero None inner ops less = let e = length_optional (looped ops) in let f = length_looped ops in omega only (e, f, less)
+repeated_size (suc least) None inner ops less =
+  let e = length-append (copies least ops) (looped ops) in let f = length_copies least ops in let g = length_looped ops in let h = times_less least (length ops) (size inner) less in
+  omega only (e, f, g, h, less)
+repeated_size zero (Some zero) inner ops less = omega
+repeated_size zero (Some (suc extra)) inner ops less =
+  let e = length_copies (suc extra) (optional ops) in let h = times_less (suc extra) (length (optional ops)) (size inner + 2) (let g = length_optional ops in omega only (g, less)) in
+  omega only (e, h)
+repeated_size (suc least) (Some extra) inner ops less =
+  let e = length-append (copies (suc least) ops) (copies extra (optional ops)) in let f = length_copies (suc least) ops in let g = length_copies extra (optional ops) in
+  let h = times_less (suc least) (length ops) (size inner) less in
+  let i = times_less extra (length (optional ops)) (size inner + 2) (let g = length_optional ops in omega only (g, less)) in
+  omega only (e, f, g, h, i)
+
+pub code_size : (pattern : Pattern) → length (code pattern) ≤ size pattern
+code_size (Byte byte) = omega
+code_size (OneOf negated ranges) = omega
+code_size Start = omega
+code_size End = omega
+code_size Nothing = omega
+code_size (Then first rest) = let e = length-append (code first) (code rest) in let a = code_size first in let b = code_size rest in omega only (e, a, b)
+code_size (Or one other) =
+  let e = length-append (code one) (Swap ∷ (code other ++ [ Join ])) in let f = length-append (code other) [ Join ] in let a = code_size one in let b = code_size other in omega only (e, f, a, b)
+code_size (Group inner) = code_size inner
+code_size (Repeat least extra inner) = repeated_size least extra inner (code inner) (code_size inner)
+
+pub inner_size : (least : ℕ) (extra : Option ℕ) (inner : Pattern) → size inner ≤ size (Repeat least extra inner)
+inner_size zero None inner = omega
+inner_size (suc least) None inner = omega
+inner_size zero (Some zero) inner = omega
+inner_size zero (Some (suc extra)) inner = omega
+inner_size (suc least) (Some extra) inner = omega
+
+abbrev pub greater : (a b : ℕ) → ℕ
+greater a b = cond (leb a b) b a
+
+pub greater_one : (a b : ℕ) → a ≤ greater a b
+greater_one a b = grind
+
+pub greater_other : (a b : ℕ) → b ≤ greater a b
+greater_other a b = grind
+
+-- ---- patterns of one step
+
+literal_front : (text : List ℕ) (found : ℕ × ℕ) → literal text ≡ Some found → (char text 0 ≡ 92) ⊎ (is_special (char text 0) ≡ false)
+literal_front [] found is = absurd (grind only (is))
+literal_front (c ∷ text) found is = elim (either (is_special c)) [
+    inl t ↦ elim (either (eqb c 92)) [ inl s ↦ inl (grind only (s)) | inr s ↦ absurd (grind only (is, t, s)) ]
+  | inr f ↦ inr f ]
+
+pub class_front : (text : List ℕ) (found : Bool × Ranges) → class text ≡ Some found → (char text 0 ≡ 46) ⊎ (char text 0 ≡ 92)
+class_front text found is = elim (either (eqb (char text 0) 46)) [
+    inl t ↦ inl (grind only (t))
+  | inr f ↦ elim (either (eqb (char text 0) 92)) [ inl t ↦ inr (grind only (t)) | inr g ↦ absurd (grind only (is, f, g)) ] ]
+
+pub letters : (text : List ℕ) (found : Bool × Ranges) → class text ≡ Some found → char text 0 ≡ 92
+    → (char text 1 ≡ 100) ⊎ (char text 1 ≡ 119) ⊎ (char text 1 ≡ 115) ⊎ (char text 1 ≡ 68) ⊎ (char text 1 ≡ 87) ⊎ (char text 1 ≡ 83)
+letters text found is slash = grind only (is, slash)
+
+pub not_both : (text : List ℕ) (one : Bool × Ranges) (other : ℕ × ℕ) → class text ≡ Some one → literal text ≡ Some other → ⊥
+not_both [] one other is as_byte = grind only (as_byte)
+not_both (c ∷ text) one other is as_byte = elim (class_front (c ∷ text) one is) [
+    inl point ↦ grind only (point, as_byte)
+  | inr slash ↦ let l = letters (c ∷ text) one is slash in grind only (l, slash, as_byte) ]
+
+-- What is known of a text that starts with such a pattern.
+pub leaf_front : (pattern : Pattern) (text rest : List ℕ) → Leaf pattern text rest → (size pattern ≡ 1) × (is_end text ≡ false) × (char text 0 ≢ 40)
+leaf_front (Byte byte) [] rest (size, is, _) = absurd (grind only (is))
+leaf_front (Byte byte) (c ∷ text) rest (size, is, _) = let f = literal_front (c ∷ text) (byte, size) is in (refl, grind only (f), grind only (f))
+leaf_front (OneOf negated ranges) [] rest (inl (is, _)) = absurd (elim (class_front [] (negated, ranges) is) [ inl a ↦ grind only (a) | inr a ↦ grind only (a) ])
+leaf_front (OneOf negated ranges) (c ∷ text) rest (inl (is, _)) = let f = class_front (c ∷ text) (negated, ranges) is in (refl, grind only (f), grind only (f))
+leaf_front (OneOf negated ranges) [] rest (inr (here, _, _)) = absurd (grind only (here))
+leaf_front (OneOf negated ranges) (c ∷ text) rest (inr (here, _, _)) = (refl, grind only (here), grind only (here))
+leaf_front Start [] rest (here, _) = absurd (grind only (here))
+leaf_front Start (c ∷ text) rest (here, _) = (refl, grind only (here), grind only (here))
+leaf_front End [] rest (here, _) = absurd (grind only (here))
+leaf_front End (c ∷ text) rest (here, _) = (refl, grind only (here), grind only (here))
+leaf_front Nothing text rest is = absurd is
+leaf_front (Then first more) text rest is = absurd is
+leaf_front (Or one other) text rest is = absurd is
+leaf_front (Group inner) text rest is = absurd is
+leaf_front (Repeat least extra inner) text rest is = absurd is
+
+pub leaf_start : (text : List ℕ) → char text 0 ≡ 94 → (other : Pattern) (rest : List ℕ) → Leaf other text rest → (other ≡ Start) × (rest ≡ drop 1 text)
+leaf_start text here (Byte byte) rest (size, is, _) = let f = literal_front text (byte, size) is in absurd (grind only (f, here))
+leaf_start text here (OneOf negated ranges) rest (inl (is, _)) = let f = class_front text (negated, ranges) is in absurd (grind only (f, here))
+leaf_start text here (OneOf negated ranges) rest (inr (there, _, _)) = absurd (grind only (here, there))
+leaf_start text here Start rest (_, is) = (refl, is)
+leaf_start text here End rest (there, _) = absurd (grind only (here, there))
+leaf_start text here Nothing rest x' = elim x' [ ]
+leaf_start text here (Then first _) rest x'' = elim x'' [ ]
+leaf_start text here (Or one other) rest x3 = elim x3 [ ]
+leaf_start text here (Group inner) rest x4 = elim x4 [ ]
+leaf_start text here (Repeat least extra inner) rest x5 = elim x5 [ ]
+
+pub leaf_end : (text : List ℕ) → char text 0 ≡ 36 → (other : Pattern) (rest : List ℕ) → Leaf other text rest → (other ≡ End) × (rest ≡ drop 1 text)
+leaf_end text here (Byte byte) rest (size, is, _) = let f = literal_front text (byte, size) is in absurd (grind only (f, here))
+leaf_end text here (OneOf negated ranges) rest (inl (is, _)) = let f = class_front text (negated, ranges) is in absurd (grind only (f, here))
+leaf_end text here (OneOf negated ranges) rest (inr (there, _, _)) = absurd (grind only (here, there))
+leaf_end text here Start rest (there, _) = absurd (grind only (here, there))
+leaf_end text here End rest (_, is) = (refl, is)
+leaf_end text here Nothing rest x' = elim x' [ ]
+leaf_end text here (Then first _) rest x'' = elim x'' [ ]
+leaf_end text here (Or one other) rest x3 = elim x3 [ ]
+leaf_end text here (Group inner) rest x4 = elim x4 [ ]
+leaf_end text here (Repeat least extra inner) rest x5 = elim x5 [ ]
+
+pub leaf_bracket : (text : List ℕ) → char text 0 ≡ 91 → (other : Pattern) (rest : List ℕ) → Leaf other text rest
+    → (negated : Bool) × (ranges : Ranges) × (other ≡ OneOf negated ranges) × Bracket negated ranges text rest
+leaf_bracket text here (Byte byte) rest (size, is, _) = let f = literal_front text (byte, size) is in absurd (grind only (f, here))
+leaf_bracket text here (OneOf negated ranges) rest (inl (is, _)) = let f = class_front text (negated, ranges) is in absurd (grind only (f, here))
+leaf_bracket text here (OneOf negated ranges) rest (inr is) = (negated, ranges, refl, is)
+leaf_bracket text here Start rest (there, _) = absurd (grind only (here, there))
+leaf_bracket text here End rest (there, _) = absurd (grind only (here, there))
+leaf_bracket text here Nothing rest x' = elim x' [ ]
+leaf_bracket text here (Then first _) rest x'' = elim x'' [ ]
+leaf_bracket text here (Or one other) rest x3 = elim x3 [ ]
+leaf_bracket text here (Group inner) rest x4 = elim x4 [ ]
+leaf_bracket text here (Repeat least extra inner) rest x5 = elim x5 [ ]
+
+pub leaf_class : (text : List ℕ) (negated : Bool) (ranges : Ranges) → class text ≡ Some (negated, ranges) → (other : Pattern) (rest : List ℕ) → Leaf other text rest
+    → (other ≡ OneOf negated ranges) × (rest ≡ drop (class_size text) text)
+leaf_class text negated ranges known (Byte byte) rest (size, is, _) = absurd (not_both text (negated, ranges) (byte, size) known is)
+leaf_class text negated ranges known (OneOf sign others) rest (inl (is, left)) = let e = sym is ∙ known in (grind only (e), left)
+leaf_class text negated ranges known (OneOf sign others) rest (inr (there, _, _)) = let f = class_front text (negated, ranges) known in absurd (grind only (f, there))
+leaf_class text negated ranges known Start rest (there, _) = let f = class_front text (negated, ranges) known in absurd (grind only (f, there))
+leaf_class text negated ranges known End rest (there, _) = let f = class_front text (negated, ranges) known in absurd (grind only (f, there))
+leaf_class text negated ranges known Nothing rest x' = elim x' [ ]
+leaf_class text negated ranges known (Then first _) rest x'' = elim x'' [ ]
+leaf_class text negated ranges known (Or one other) rest x3 = elim x3 [ ]
+leaf_class text negated ranges known (Group inner) rest x4 = elim x4 [ ]
+leaf_class text negated ranges known (Repeat least extra inner) rest x5 = elim x5 [ ]
+
+pub leaf_byte : (text : List ℕ) → class text ≡ None → char text 0 ≢ 91 → char text 0 ≢ 94 → char text 0 ≢ 36 → (other : Pattern) (rest : List ℕ) → Leaf other text rest
+    → (byte size : ℕ) × (other ≡ Byte byte) × (literal text ≡ Some (byte, size)) × (rest ≡ drop size text)
+leaf_byte text none a b c (Byte byte) rest (size, is, left) = (byte, size, refl, is, left)
+leaf_byte text none a b c (OneOf sign others) rest (inl (is, left)) = let e = sym is ∙ none in absurd (grind only (e))
+leaf_byte text none a b c (OneOf sign others) rest (inr (there, _, _)) = absurd (a there)
+leaf_byte text none a b c Start rest (there, _) = absurd (b there)
+leaf_byte text none a b c End rest (there, _) = absurd (c there)
+leaf_byte text none a b c Nothing rest x' = elim x' [ ]
+leaf_byte text none a b c (Then first _) rest x'' = elim x'' [ ]
+leaf_byte text none a b c (Or one other) rest x3 = elim x3 [ ]
+leaf_byte text none a b c (Group inner) rest x4 = elim x4 [ ]
+leaf_byte text none a b c (Repeat least extra inner) rest x5 = elim x5 [ ]
+
+-- ---- atoms
+
+pub atom_group : (text rest : List ℕ) → char text 0 ≡ 40 → (pattern : Pattern) → Atom pattern text rest
+    → (inner : Pattern) × (pattern ≡ Group inner) × Choice inner (drop (inside text) text) (41 ∷ rest)
+atom_group text rest here (Group inner) (_, is) = (inner, refl, is)
+atom_group text rest here (Byte byte) is = absurd ((leaf_front (Byte byte) text rest is).2 here)
+atom_group text rest here (OneOf negated ranges) is = absurd ((leaf_front (OneOf negated ranges) text rest is).2 here)
+atom_group text rest here Start is = absurd ((leaf_front Start text rest is).2 here)
+atom_group text rest here End is = absurd ((leaf_front End text rest is).2 here)
+atom_group text rest here Nothing is = elim is [ ]
+atom_group text rest here (Then first _) is = elim is [ ]
+atom_group text rest here (Or one other) is = elim is [ ]
+atom_group text rest here (Repeat least extra inner) is = elim is [ ]
+
+pub atom_leaf : (text rest : List ℕ) → char text 0 ≢ 40 → (pattern : Pattern) → Atom pattern text rest → Leaf pattern text rest
+atom_leaf text rest other (Group inner) (here, _) = absurd (other here)
+atom_leaf text rest other (Byte byte) is = is
+atom_leaf text rest other (OneOf negated ranges) is = is
+atom_leaf text rest other Start is = is
+atom_leaf text rest other End is = is
+atom_leaf text rest other Nothing is = elim is [ ]
+atom_leaf text rest other (Then first _) is = elim is [ ]
+atom_leaf text rest other (Or one _) is = elim is [ ]
+atom_leaf text rest other (Repeat least extra inner) is = elim is [ ]
+
+pub leaf_atom : (text rest : List ℕ) (pattern : Pattern) → Leaf pattern text rest → Atom pattern text rest
+leaf_atom text rest (Byte byte) is = is
+leaf_atom text rest (OneOf negated ranges) is = is
+leaf_atom text rest Start is = is
+leaf_atom text rest End is = is
+leaf_atom text rest Nothing is = elim is [ ]
+leaf_atom text rest (Then first _) is = elim is [ ]
+leaf_atom text rest (Or one other) is = elim is [ ]
+leaf_atom text rest (Group inner) is = elim is [ ]
+leaf_atom text rest (Repeat least extra inner) is = elim is [ ]
+
+pub atom_front : (pattern : Pattern) (text rest : List ℕ) → Atom pattern text rest → is_end text ≡ false
+atom_front (Group inner) [] rest (here, _) = absurd (grind only (here))
+atom_front (Group inner) (c ∷ text) rest (here, _) = grind only (here)
+atom_front (Byte byte) text rest is = (leaf_front (Byte byte) text rest is).1
+atom_front (OneOf negated ranges) text rest is = (leaf_front (OneOf negated ranges) text rest is).1
+atom_front Start text rest is = (leaf_front Start text rest is).1
+atom_front End text rest is = (leaf_front End text rest is).1
+atom_front Nothing text rest is = elim is [ ]
+atom_front (Then first _) text rest is = elim is [ ]
+atom_front (Or one other) text rest is = elim is [ ]
+atom_front (Repeat least extra inner) text rest is = elim is [ ]
+
+mod _ (text : List ℕ) (at limit most : ℕ) where
+
+  pub group_deep : char (drop at text) 0 ≡ 40 → most ≡ 0 → Reads Atom text at limit most None
+  group_deep here none pattern rest is small shallow =
+    let (inner, e, _) = atom_group (drop at text) rest here pattern is in let d = subst (λ p. depth p ≤ most) e shallow in omega only (d, none)
+
+  pub group_none : (place : ℕ) → char (drop at text) 0 ≡ 40 → place ≡ at + inside (drop at text) → Reads Choice text place limit (most - 1) None → Reads Atom text at limit most None
+  group_none place here place_is none pattern rest is small shallow =
+    let (inner, e, reads) = atom_group (drop at text) rest here pattern is in let d = subst (λ p. depth p ≤ most) e shallow in let s = subst (λ p. size p ≤ limit) e small in
+    none inner (41 ∷ rest) (subst (λ t. Choice inner t (41 ∷ rest)) (drop-drop (inside (drop at text)) at text ∙ ap (λ n. drop n text) (sym place_is)) reads) s (omega only (d))
+
+  pub group_open : (place : ℕ) (ops : Code) (next : ℕ) → char (drop at text) 0 ≡ 40 → place ≡ at + inside (drop at text) → Reads Choice text place limit (most - 1) (Some (ops, next))
+      → char text next ≢ 41 → Reads Atom text at limit most None
+  group_open place ops next here place_is (_, _, _, only) other pattern rest is small shallow =
+    let (inner, e, reads) = atom_group (drop at text) rest here pattern is in
+    let (_, left) = only inner (41 ∷ rest) (subst (λ t. Choice inner t (41 ∷ rest)) (drop-drop (inside (drop at text)) at text ∙ ap (λ n. drop n text) (sym place_is)) reads) in
+    other (sym (front_dropped text next) ∙ ap (λ t. char t 0) (sym left))
+
+  pub group_read : (place : ℕ) (ops : Code) (next : ℕ) → char (drop at text) 0 ≡ 40 → place ≡ at + inside (drop at text) → Reads Choice text place limit (most - 1) (Some (ops, next))
+      → char text next ≡ 41 → Reads Atom text at limit most (Some (ops, next + 1))
+  group_read place ops next here place_is (inner, made, reads, only) close =
+    let moved = drop-drop (inside (drop at text)) at text ∙ ap (λ n. drop n text) (sym place_is) in
+    let end : drop next text ≡ 41 ∷ drop (next + 1) text = closes (drop next text) (front_dropped text next ∙ close) ∙ ap (λ t. 41 ∷ t) (drop-drop 1 next text) in
+    (Group inner, made, (here, subst (λ t. Choice inner t (41 ∷ drop (next + 1) text)) (sym moved) (subst (λ r. Choice inner (drop place text) r) end reads)),
+      (λ other rest is.
+        let (within, e, reads) = atom_group (drop at text) rest here other is in
+        let (same, left) = only within (41 ∷ rest) (subst (λ t. Choice within t (41 ∷ rest)) moved reads) in
+        (e ∙ ap Group same, ap (drop 1) (left ∙ end)))) where
+    closes : (text : List ℕ) → char text 0 ≡ 41 → text ≡ 41 ∷ drop 1 text
+    closes [] here = absurd (grind only (here))
+    closes (c ∷ text) here = λ i. here i ∷ text
+
+  pub one_read : (op : regex_code-Op) (next : ℕ) → char (drop at text) 0 ≢ 40
+      → (pattern : Pattern) × ([ op ] ≡ code pattern) × Leaf pattern (drop at text) (drop next text)
+          × ((other : Pattern) (rest : List ℕ) → Leaf other (drop at text) rest → (other ≡ pattern) × (rest ≡ drop next text))
+      → Reads Atom text at limit most (Some ([ op ], next))
+  one_read op next front (pattern, made, is, only) =
+    (pattern, made, leaf_atom (drop at text) (drop next text) pattern is, (λ other rest there. only other rest (atom_leaf (drop at text) rest front other there)))
+
+  pub one_none : char (drop at text) 0 ≢ 40 → ((other : Pattern) (rest : List ℕ) → Leaf other (drop at text) rest → ⊥) → Reads Atom text at limit most None
+  one_none front never pattern rest is _ _ = never pattern rest (atom_leaf (drop at text) rest front pattern is)
+
+  pub one_over : char (drop at text) 0 ≢ 40 → limit ≡ 0 → Reads Atom text at limit most None
+  one_over front over pattern rest is small _ = let e = (leaf_front pattern (drop at text) rest (atom_leaf (drop at text) rest front pattern is)).0 in omega only (e, over, small)
+
+-- ---- items
+
+abbrev pub IsRepeat : (pattern : Pattern) (text rest : List ℕ) → Type 0
+IsRepeat pattern text rest = (least : ℕ) × (extra : Option ℕ) × (inner : Pattern) × (pattern ≡ Repeat least extra inner)
+  × ((after : List ℕ) × (size : ℕ) × Atom inner text after × (quantifier after ≡ Some ((least, extra), size)) × (rest ≡ drop size after))
+
+pub item_is : (pattern : Pattern) (text rest : List ℕ) → Item pattern text rest → IsRepeat pattern text rest ⊎ (Atom pattern text rest × (is_repeated rest ≡ false))
+item_is (Repeat least extra inner) text rest is = inl (least, extra, inner, refl, is)
+item_is (Group inner) text rest (here, is, plain) = inr ((here, is), plain)
+item_is (Byte byte) text rest is = inr is
+item_is (OneOf negated ranges) text rest is = inr is
+item_is Start text rest is = inr is
+item_is End text rest is = inr is
+item_is Nothing text rest is = absurd is.0
+item_is (Then first _) text rest is = absurd is.0
+item_is (Or one other) text rest is = absurd is.0
+
+pub item_of : (pattern : Pattern) (text rest : List ℕ) → Atom pattern text rest → is_repeated rest ≡ false → Item pattern text rest
+item_of (Group inner) text rest (here, is) plain = (here, is, plain)
+item_of (Byte byte) text rest is plain = (is, plain)
+item_of (OneOf negated ranges) text rest is plain = (is, plain)
+item_of Start text rest is plain = (is, plain)
+item_of End text rest is plain = (is, plain)
+item_of Nothing text rest is plain = elim is [ ]
+item_of (Then first _) text rest is plain = elim is [ ]
+item_of (Or one other) text rest is plain = elim is [ ]
+item_of (Repeat least extra inner) text rest is plain = elim is [ ]
+
+pub item_front : (pattern : Pattern) (text rest : List ℕ) → Item pattern text rest → is_end text ≡ false
+item_front pattern text rest is = elim (item_is pattern text rest is) [
+    inl (least, extra, inner, _, (after, _, here, _, _)) ↦ atom_front inner text after here
+  | inr (here, _) ↦ atom_front pattern text rest here ]
+
+pub repeats : (text : List ℕ) (found : (ℕ × Option ℕ) × ℕ) → quantifier text ≡ Some found → is_repeated text ≡ true
+repeats text found is = elim (either (is_repeated text)) [ inl t ↦ t | inr f ↦ absurd (grind only (f, is)) ]
+
+pub repeats_not : (text : List ℕ) → quantifier text ≡ None → char text 0 ≢ 123 → is_repeated text ≡ false
+repeats_not text none other = grind only (none, other)
+
+mod _ (text : List ℕ) (at limit most : ℕ) where
+  pub item_none : Reads Atom text at limit most None → Reads Item text at limit most None
+  item_none none pattern rest is small shallow = elim (item_is pattern (drop at text) rest is) [
+      inl (least, extra, inner, e, (after, _, here, _, _)) ↦
+        let s = subst (λ p. size p ≤ limit) e small in let d = subst (λ p. depth p ≤ most) e shallow in let i = inner_size least extra inner in
+        none inner after here (omega only (s, i)) d
+    | inr (here, _) ↦ none pattern rest here small shallow ]
+
+  pub item_plain : (ops : Code) (next : ℕ) → Reads Atom text at limit most (Some (ops, next)) → is_repeated (drop next text) ≡ false → Reads Item text at limit most (Some (ops, next))
+  item_plain ops next (pattern, made, is, only) plain = (pattern, made, item_of pattern (drop at text) (drop next text) is plain, (λ other rest there.
+    elim (item_is other (drop at text) rest there) [
+      inl (least, extra, inner, e, (after, size, here, how, _)) ↦
+        let r = repeats after ((least, extra), size) how in let left = (only inner after here).1 in absurd (let q = ap is_repeated left in grind only (r, q, plain))
+    | inr (here, _) ↦ only other rest here ]))
+
+  pub item_open : (ops : Code) (next : ℕ) → Reads Atom text at limit most (Some (ops, next)) → quantifier (drop next text) ≡ None → char text next ≡ 123 → Reads Item text at limit most None
+  item_open ops next (pattern, made, is, only) none brace other rest there _ _ = elim (item_is other (drop at text) rest there) [
+      inl (least, extra, inner, e, (after, size, here, how, _)) ↦ let q = sym how ∙ ap quantifier (only inner after here).1 ∙ none in grind only (q)
+    | inr (here, plain) ↦ let q = ap is_repeated (only other rest here).1 in let c = front_dropped text next in grind only (q, plain, brace, c) ]
+
+  same_count : (after : List ℕ) (l k : ℕ) (e f : Option ℕ) (m n : ℕ) → quantifier after ≡ Some ((l, e), m) → quantifier after ≡ Some ((k, f), n) → (l ≡ k) × (e ≡ f) × (m ≡ n)
+  same_count after l k e f m n one other = let q = sym one ∙ other in (grind only (q), grind only (q), grind only (q))
+
+  pub item_read : (ops out : Code) (next more least : ℕ) (extra : Option ℕ) → Reads Atom text at limit most (Some (ops, next)) → quantifier (drop next text) ≡ Some ((least, extra), more)
+      → out ≡ repeated least extra ops → Reads Item text at limit most (Some (out, next + more))
+  item_read ops out next more least extra (pattern, made, is, only) how out_is =
+    (Repeat least extra pattern, out_is ∙ ap (repeated least extra) made, (drop next text, more, is, how, sym (drop-drop more next text)), (λ other rest there.
+      elim (item_is other (drop at text) rest there) [
+        inl (l, x, inner, e, (after, m, here, how', left)) ↦
+          let (same, gone) = only inner after here in let (a, b, c) = same_count (drop next text) l least x extra m more (ap quantifier (sym gone) ∙ how') how in
+          (e ∙ (λ i. Repeat (a i) (b i) (same i)), left ∙ (λ i. drop (c i) (gone i)) ∙ drop-drop more next text)
+      | inr (here, plain) ↦ let q = ap is_repeated (only other rest here).1 in let r = repeats (drop next text) ((least, extra), more) how in absurd (grind only (q, r, plain)) ]))
+
+  pub item_over : (ops : Code) (next more least : ℕ) (extra : Option ℕ) → Reads Atom text at limit most (Some (ops, next)) → quantifier (drop next text) ≡ Some ((least, extra), more)
+      → limit < length (repeated least extra ops) → Reads Item text at limit most None
+  item_over ops next more least extra reads how over other rest there small _ =
+    let (pattern, made, _, only) = item_read ops (repeated least extra ops) next more least extra reads how refl in
+    let e = (only other rest there).0 in let s = code_size other in let l = ap length (made ∙ ap code (sym e)) in omega only (s, l, over, small)
+
+-- ---- sequences
+
+pub sequence_over : (first more : Pattern) (text rest : List ℕ) → is_end text ≡ true → Sequence (Then first more) text rest → ⊥
+sequence_over first more text rest over (after, here, _) = let f = item_front first text after here in grind only (f, over)
+
+-- `wrap` puts what was read in front of a pattern, and `out` is its program.
+abbrev pub Line : (text : List ℕ) (at next : ℕ) (out : Code) → Type 0
+Line text at next out = (wrap : Pattern → Pattern)
+  × ((q : Pattern) → code (wrap q) ≡ out ++ code q)
+  × ((q : Pattern) → (size q ≤ size (wrap q)) × (depth q ≤ depth (wrap q)))
+  × ((q : Pattern) (rest : List ℕ) → Sequence q (drop next text) rest → Sequence (wrap q) (drop at text) rest)
+  × ((q : Pattern) (rest : List ℕ) → Sequence q (drop at text) rest → (left : Pattern) × (q ≡ wrap left) × Sequence left (drop next text) rest)
+
+pub line_starts : (text : List ℕ) (at : ℕ) → Line text at at []
+line_starts text at = ((λ q. q), (λ q. refl), (λ q. (omega, omega)), (λ q rest is. is), (λ q rest is. (q, refl, is)))
+
+pub line_ends : (text : List ℕ) (at next limit most : ℕ) (out : Code) → is_end (drop next text) ≡ true → Line text at next out → Reads Sequence text at limit most (Some (out, next))
+line_ends text at next limit most out over (wrap, made, _, right, complete) =
+  (wrap Nothing, sym (made Nothing ∙ append-nil out), right Nothing (drop next text) (refl, over), (λ other rest is.
+    let (left, e, here) = complete other rest is in go left rest e here)) where
+  go : {other : Pattern} (left : Pattern) (rest : List ℕ) → other ≡ wrap left → Sequence left (drop next text) rest → (other ≡ wrap Nothing) × (rest ≡ drop next text)
+  go Nothing rest e (is, _) = (e, sym is)
+  go (Then first more) rest e here = absurd (sequence_over first more (drop next text) rest over here)
+  go (Byte byte) rest e here = elim here [ ]
+  go (OneOf negated ranges) rest e here = elim here [ ]
+  go Start rest e here = elim here [ ]
+  go End rest e here = elim here [ ]
+  go (Or one _) rest e here = elim here [ ]
+  go (Group inner) rest e here = elim here [ ]
+  go (Repeat least extra inner) rest e here = elim here [ ]
+
+abbrev pub within : (wrap : Pattern → Pattern) (first : Pattern) → Pattern → Pattern
+within wrap first q = wrap (Then first q)
+
+pub line_on : (text : List ℕ) (at next end limit most : ℕ) (out ops : Code) → is_end (drop next text) ≡ false → Reads Item text next limit most (Some (ops, end)) → Line text at next out
+    → Line text at end (out ++ ops)
+line_on text at next end limit most out ops goes (first, ops_is, reads, only) (wrap, made, sizes, right, complete) =
+  (within wrap first,
+    (λ q. made (Then first q) ∙ ap (λ l. out ++ (l ++ code q)) (sym ops_is) ∙ sym (append_assoc out ops (code q))),
+    (λ q. let (s, d) = sizes (Then first q) in let g = greater_other (depth first) (depth q) in (omega only (s), omega only (d, g))),
+    (λ q rest is. right (Then first q) rest (drop end text, reads, is)),
+    (λ q rest is. let (left, e, here) = complete q rest is in go left rest e here)) where
+  go : {q : Pattern} (left : Pattern) (rest : List ℕ) → q ≡ wrap left → Sequence left (drop next text) rest → (more : Pattern) × (q ≡ wrap (Then first more)) × Sequence more (drop end text) rest
+  go Nothing rest e (_, over) = absurd (grind only (goes, over))
+  go (Then one more) rest e (after, here, there) = let (same, gone) = only one after here in
+    (more, e ∙ (λ i. wrap (Then (same i) more)), subst (λ t. Sequence more t rest) gone there)
+  go (Byte byte) rest e x5 = elim x5 [ ]
+  go (OneOf negated ranges) rest e x6 = elim x6 [ ]
+  go Start rest e x7 = elim x7 [ ]
+  go End rest e x8 = elim x8 [ ]
+  go (Or one other) rest e x9 = elim x9 [ ]
+  go (Group inner) rest e x10 = elim x10 [ ]
+  go (Repeat least extra inner) rest e x11 = elim x11 [ ]
+
+pub line_none : (text : List ℕ) (at next limit most : ℕ) (out : Code) → is_end (drop next text) ≡ false → Reads Item text next limit most None → Line text at next out
+    → Reads Sequence text at limit most None
+line_none text at next limit most out goes none (wrap, made, sizes, right, complete) other rest is small shallow =
+  let (left, e, here) = complete other rest is in
+  let (s, d) = sizes left in let small' = subst (λ p. size p ≤ limit) e small in let shallow' = subst (λ p. depth p ≤ most) e shallow in
+  go left here (omega only (s, small')) (omega only (d, shallow')) where
+  go : (left : Pattern) → Sequence left (drop next text) rest → size left ≤ limit → depth left ≤ most → ⊥
+  go Nothing (_, over) _ _ = grind only (goes, over)
+  go (Then first more) (after, here, _) s d = let g = greater_one (depth first) (depth more) in none first after here (omega only (s)) (omega only (d, g))
+  go (Byte byte) x7 s d = elim x7 [ ]
+  go (OneOf negated ranges) x8 s d = elim x8 [ ]
+  go Start x9 s d = elim x9 [ ]
+  go End x10 s d = elim x10 [ ]
+  go (Or one _) x11 s d = elim x11 [ ]
+  go (Group inner) x12 s d = elim x12 [ ]
+  go (Repeat least extra inner) x13 s d = elim x13 [ ]
+
+pub line_over : (text : List ℕ) (at next limit most : ℕ) (out : Code) → limit < length out → Line text at next out → Reads Sequence text at limit most None
+line_over text at next limit most out over (wrap, made, _, _, complete) other rest is small _ =
+  let (left, e, _) = complete other rest is in let s = code_size other in let l = ap length (ap code e ∙ made left) ∙ length-append out (code left) in omega only (s, l, over, small)
+
+-- ---- choices
+
+pub choice_is : (pattern : Pattern) (text rest : List ℕ) → Choice pattern text rest
+    → ((one more : Pattern) × (pattern ≡ Or one more) × ((after : List ℕ) × Sequence one text (124 ∷ after) × Choice more after rest))
+      ⊎ (Sequence pattern text rest × (char rest 0 ≢ 124))
+choice_is (Or one more) text rest is = inl (one, more, refl, is)
+choice_is Nothing text rest (a, b, c) = inr ((a, b), c)
+choice_is (Then first more) text rest (after, a, b, c) = inr ((after, a, b), c)
+choice_is (Byte byte) text rest is = elim is [ ]
+choice_is (OneOf negated ranges) text rest is = elim is [ ]
+choice_is Start text rest is = elim is [ ]
+choice_is End text rest is = elim is [ ]
+choice_is (Group inner) text rest is = elim is [ ]
+choice_is (Repeat least extra inner) text rest is = elim is [ ]
+
+pub choice_of : (pattern : Pattern) (text rest : List ℕ) → Sequence pattern text rest → char rest 0 ≢ 124 → Choice pattern text rest
+choice_of Nothing text rest (a, b) c = (a, b, c)
+choice_of (Then first more) text rest (after, a, b) c = (after, a, b, c)
+choice_of (Byte byte) text rest x'' c = elim x'' [ ]
+choice_of (OneOf negated ranges) text rest x3 c = elim x3 [ ]
+choice_of Start text rest x4 c = elim x4 [ ]
+choice_of End text rest x5 c = elim x5 [ ]
+choice_of (Or one other) text rest x6 c = elim x6 [ ]
+choice_of (Group inner) text rest x7 c = elim x7 [ ]
+choice_of (Repeat least extra inner) text rest x8 c = elim x8 [ ]
+
+abbrev pub joins : (count : ℕ) → Code
+joins zero = []
+joins (suc count) = Join ∷ joins count
+
+pub joins_more : (count : ℕ) → joins count ++ [ Join ] ≡ joins (suc count)
+joins_more zero = refl
+joins_more (suc count) = ap (λ l. Join ∷ l) (joins_more count)
+
+abbrev pub Fork : (text : List ℕ) (at next : ℕ) (out : Code) (count : ℕ) → Type 0
+Fork text at next out count = (wrap : Pattern → Pattern)
+  × ((q : Pattern) → code (wrap q) ≡ out ++ (code q ++ joins count))
+  × ((q : Pattern) → (size q ≤ size (wrap q)) × (depth q ≤ depth (wrap q)))
+  × ((q : Pattern) (rest : List ℕ) → Choice q (drop next text) rest → Choice (wrap q) (drop at text) rest)
+  × ((q : Pattern) (rest : List ℕ) → Choice q (drop at text) rest → (left : Pattern) × (q ≡ wrap left) × Choice left (drop next text) rest)
+
+pub fork_starts : (text : List ℕ) (at : ℕ) → Fork text at at [] 0
+fork_starts text at = ((λ q. q), (λ q. sym (append-nil (code q))), (λ q. (omega, omega)), (λ q rest is. is), (λ q rest is. (q, refl, is)))
+
+pub fork_none : (text : List ℕ) (at next limit most : ℕ) (out : Code) (count : ℕ) → Reads Sequence text next limit most None → Fork text at next out count → Reads Choice text at limit most None
+fork_none text at next limit most out count none (wrap, made, sizes, right, complete) other rest is small shallow =
+  let (left, e, here) = complete other rest is in
+  let (s, d) = sizes left in let small' = subst (λ p. size p ≤ limit) e small in let shallow' = subst (λ p. depth p ≤ most) e shallow in
+  let s' : size left ≤ limit = omega only (s, small') in let d' : depth left ≤ most = omega only (d, shallow') in
+  elim (choice_is left (drop next text) rest here) [
+    inl (one, more, f, (after, there, _)) ↦
+      let s2 = subst (λ p. size p ≤ limit) f s' in let d2 = subst (λ p. depth p ≤ most) f d' in let g = greater_one (depth one) (depth more) in
+      none one (124 ∷ after) there (omega only (s2)) (omega only (d2, g))
+  | inr (there, _) ↦ none left rest there s' d' ]
+
+pub fork_ends : (text : List ℕ) (at next end limit most : ℕ) (out ops all : Code) (count : ℕ) → Reads Sequence text next limit most (Some (ops, end)) → char text end ≢ 124
+    → all ≡ (out ++ ops) ++ joins count → Fork text at next out count → Reads Choice text at limit most (Some (all, end))
+fork_ends text at next end limit most out ops all count (last, ops_is, reads, only) stops all_is (wrap, made, sizes, right, complete) =
+  let front = front_dropped text end in
+  (wrap last, all_is ∙ append_assoc out ops (joins count) ∙ ap (λ l. out ++ (l ++ joins count)) ops_is ∙ sym (made last),
+    right last (drop end text) (choice_of last (drop next text) (drop end text) reads (λ e. stops (sym front ∙ e))),
+    (λ other rest is. let (left, e, here) = complete other rest is in
+      elim (choice_is left (drop next text) rest here) [
+        inl (one, more, _, (after, there, _)) ↦ absurd (stops (sym front ∙ ap (λ t. char t 0) (sym (only one (124 ∷ after) there).1)))
+      | inr (there, _) ↦ let (same, gone) = only left rest there in (e ∙ ap wrap same, gone) ]))
+
+pub fork_over : (text : List ℕ) (at limit most end : ℕ) (all : Code) → limit < length all → Reads Choice text at limit most (Some (all, end)) → Reads Choice text at limit most None
+fork_over text at limit most end all over (pattern, made, _, only) other rest is small _ =
+  let e = (only other rest is).0 in let s = code_size other in let l = ap length (made ∙ ap code (sym e)) in omega only (s, l, over, small)
+
+pub branch_over : (text : List ℕ) (at next limit most count : ℕ) (out : Code) → limit < length out → Fork text at next out count → Reads Choice text at limit most None
+branch_over text at next limit most count out over (wrap, made, _, _, complete) other rest is small _ =
+  let (left, e, _) = complete other rest is in let s = code_size other in let l = ap length (ap code e ∙ made left) ∙ length-append out (code left ++ joins count) in omega only (s, l, over, small)
+
+abbrev pub branch : (wrap : Pattern → Pattern) (one : Pattern) → Pattern → Pattern
+branch wrap one q = wrap (Or one q)
+
+pub fork_on : (text : List ℕ) (at next end limit most : ℕ) (out ops all : Code) (count : ℕ) → Reads Sequence text next limit most (Some (ops, end)) → char text end ≡ 124
+    → all ≡ ((out ++ [ Save ]) ++ ops) ++ [ Swap ] → Fork text at next out count → Fork text at (end + 1) all (suc count)
+fork_on text at next end limit most out ops all count (one, ops_is, reads, only) bar all_is (wrap, made, sizes, right, complete) =
+  let front = front_dropped text end ∙ bar in
+  let there : drop end text ≡ 124 ∷ drop (end + 1) text = bars (drop end text) front ∙ ap (λ t. 124 ∷ t) (drop-drop 1 end text) in
+  (branch wrap one, (λ q. made (Or one q) ∙ codes q),
+    (λ q. let (s, d) = sizes (Or one q) in let g = greater_other (depth one) (depth q) in (omega only (s), omega only (d, g))),
+    (λ q rest is. right (Or one q) rest (drop (end + 1) text, subst (Sequence one (drop next text)) there reads, is)),
+    (λ q rest is. let (left, e, here) = complete q rest is in
+      elim (choice_is left (drop next text) rest here) [
+        inl (first, more, f, (after, reads', later)) ↦ let (same, gone) = only first (124 ∷ after) reads' in
+          (more, e ∙ ap wrap (f ∙ (λ i. Or (same i) more)), subst (λ t. Choice more t rest) (ap (drop 1) (gone ∙ there)) later)
+      | inr (reads', stops) ↦ absurd (stops (ap (λ t. char t 0) (only left rest reads').1 ∙ front)) ])) where
+  bars : (text : List ℕ) → char text 0 ≡ 124 → text ≡ 124 ∷ drop 1 text
+  bars [] here = absurd (grind only (here))
+  bars (c ∷ text) here = λ i. here i ∷ text
+  codes : (q : Pattern) → out ++ (code (Or one q) ++ joins count) ≡ all ++ (code q ++ joins (suc count))
+  codes q =
+    let inside : (code one ++ (Swap ∷ (code q ++ [ Join ]))) ++ joins count ≡ ops ++ (Swap ∷ (code q ++ joins (suc count))) =
+      append_assoc (code one) (Swap ∷ (code q ++ [ Join ])) (joins count) ∙ (λ i. sym ops_is i ++ (Swap ∷ append_assoc (code q) [ Join ] (joins count) i)) in
+    ap (λ l. out ++ (Save ∷ l)) inside
+      ∙ sym (append_assoc out [ Save ] (ops ++ (Swap ∷ (code q ++ joins (suc count)))))
+      ∙ sym (append_assoc (out ++ [ Save ]) ops (Swap ∷ (code q ++ joins (suc count))))
+      ∙ sym (append_assoc ((out ++ [ Save ]) ++ ops) [ Swap ] (code q ++ joins (suc count)))
+      ∙ ap (λ l. l ++ (code q ++ joins (suc count))) (sym all_is)
+
+-- ---- programs
+
+abbrev pub Small : (from_at : ℕ) (text : List ℕ) (limit : ℕ) (result : Option (Code × ℕ)) → Type 0
+Small from_at text limit result = elim result [ Some (ops, next) ↦ (from_at ≤ next) × (next ≤ length text) × (length ops ≤ limit) | None ↦ ⊤ ]
+
+pub one_range : (ranges : Ranges) (i c : ℕ) (range : ℕ × ℕ) → get_elem? ranges i ≡ Some range
+    → in_ranges (drop i ranges) c ≡ ((leb range.0 c && leb c range.1) || in_ranges (drop (i + 1) ranges) c)
+one_range ranges i c range at = ap (λ l. in_ranges l c) (drop_next ranges i at)
+
+pub copies_last : (count : ℕ) (ops : Code) → copies (count + 1) ops ≡ copies count ops ++ ops
+copies_last zero ops = append-nil ops
+copies_last (suc count) ops = ap (λ n. copies n ops) {x = suc count + 1} {y = suc (count + 1)} omega ∙ ap (λ l. ops ++ l) (copies_last count ops)
+  ∙ sym (append_assoc ops (copies count ops) ops)
+
+pub fewer : (a b n : ℕ) → a ≤ b → a * n ≤ b * n
+fewer zero b n less = omega
+fewer (suc a) zero n less = absurd (omega only (less))
+fewer (suc a) (suc b) n less = let e = fewer a b n (omega only (less)) in omega only (e)
+
+fewer_copies : (a b limit : ℕ) (ops : Code) → a ≤ b → limit < length (copies a ops) → limit < length (copies b ops)
+fewer_copies a b limit ops less over = let e = length_copies a ops in let f = length_copies b ops in let g = fewer a b (length ops) less in omega only (e, f, g, over)
+
+pub repeated_some : (least extra : ℕ) (ops : Code) → repeated least (Some extra) ops ≡ copies least ops ++ copies extra (optional ops)
+repeated_some zero extra ops = refl
+repeated_some (suc least) extra ops = refl
+
+-- How many copies come before the rest.
+abbrev pub Whole : (least : ℕ) (extra : Option ℕ) (whole : ℕ) → Type 0
+Whole least extra whole = ((extra ≡ None) × ((least ≡ suc whole) ⊎ ((least ≡ 0) × (whole ≡ 0)))) ⊎ ((more : ℕ) × (extra ≡ Some more) × (whole ≡ least))
+
+pub first_over : (least : ℕ) (extra : Option ℕ) (whole k limit : ℕ) (ops : Code) → Whole least extra whole → k < whole → limit < length (copies (k + 1) ops) → limit < length (repeated least extra ops)
+first_over least extra whole k limit ops (inl (none, inl more)) less over =
+  let e = length-append (copies whole ops) (looped ops) in let f = fewer_copies (k + 1) whole limit ops (omega only (less)) over in
+  subst (λ x. limit < length (repeated least x ops)) (sym none) (subst (λ l. limit < length (repeated l None ops)) (sym more) (omega only (e, f)))
+first_over least extra whole k limit ops (inl (none, inr (_, zero_is))) less over = absurd (omega only (less, zero_is))
+first_over least extra whole k limit ops (inr (more, some, is)) less over =
+  let e = length-append (copies least ops) (copies more (optional ops)) in let f = fewer_copies (k + 1) least limit ops (omega only (less, is)) over in
+  subst (λ x. limit < length (repeated least x ops)) (sym some) (let r = ap length (repeated_some least more ops) in omega only (e, f, r))
+
+pub more_copies : (base out : Code) (k : ℕ) (ops : Code) → out ≡ base ++ copies k (optional ops) → ((out ++ [ Save ]) ++ ops) ++ [ Join ] ≡ base ++ copies (k + 1) (optional ops)
+more_copies base out k ops is =
+  append_assoc (out ++ [ Save ]) ops [ Join ] ∙ append_assoc out [ Save ] (ops ++ [ Join ]) ∙ ap (λ l. l ++ optional ops) is
+    ∙ append_assoc base (copies k (optional ops)) (optional ops) ∙ ap (λ l. base ++ l) (sym (copies_last k (optional ops)))
+
+pub then_over : (least more k limit : ℕ) (out ops : Code) → out ≡ copies least ops ++ copies (k + 1) (optional ops) → k < more → limit < length out → limit < length (repeated least (Some more) ops)
+then_over least more k limit out ops is less over =
+  let r = ap length (repeated_some least more ops) in let e = length-append (copies least ops) (copies more (optional ops)) in
+  let f = length-append (copies least ops) (copies (k + 1) (optional ops)) in let g = ap length is in
+  let h = length_copies (k + 1) (optional ops) in let i = length_copies more (optional ops) in let j = fewer (k + 1) more (length (optional ops)) (omega only (less)) in
+  omega only (r, e, f, g, h, i, j, over)
+
+pub looped_onto : (base ops : Code) → ((base ++ [ Loop (length ops) ]) ++ ops) ++ [ Again ] ≡ base ++ looped ops
+looped_onto base ops = append_assoc (base ++ [ Loop (length ops) ]) ops [ Again ] ∙ append_assoc base [ Loop (length ops) ] (ops ++ [ Again ])

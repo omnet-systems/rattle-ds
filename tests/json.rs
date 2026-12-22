@@ -1,5 +1,5 @@
 use crate::support::Random;
-use rattle_ds::json::{Decimal, Json};
+use rattle_ds::json::{Decimal, Json, Trouble};
 
 /// The value of the text, which has to be one.
 fn read(text: &str) -> Json {
@@ -167,6 +167,28 @@ pub fn test() {
     assert!(Json::parse(&vec![b'['; 1000000], 128).is_none());
     assert!(Json::parse("{\"a\":".repeat(200000).as_bytes(), 128).is_none());
 
+    // Why a text was refused, and where.
+    for (text, limit, trouble) in [
+        ("", 9, Trouble::Syntax(0)),
+        ("  ", 9, Trouble::Syntax(2)),
+        ("[1, 2,]", 9, Trouble::Syntax(6)),
+        ("[1 2]", 9, Trouble::Syntax(3)),
+        ("[1, tru]", 9, Trouble::Syntax(4)),
+        ("[1", 9, Trouble::Syntax(2)),
+        ("{\"a\" 1}", 9, Trouble::Syntax(5)),
+        ("{\"a\": 1, b: 2}", 9, Trouble::Syntax(9)),
+        ("{\"a\": \"\\q\"}", 9, Trouble::Syntax(6)),
+        ("1 2", 9, Trouble::Syntax(2)),
+        ("[[1]]", 1, Trouble::TooDeep(1)),
+        ("{\"a\": {}", 1, Trouble::TooDeep(6)),
+        ("[1, x, []]", 1, Trouble::Syntax(4)),
+        ("[[[", 3, Trouble::Syntax(3)),
+        ("[[[", 2, Trouble::TooDeep(2)),
+    ] {
+        assert!(Json::parse_or_explain(text.as_bytes(), limit).err() == Some(trouble), "{}", text);
+    }
+    assert!(Json::parse_or_explain(b"[1]", 1).is_ok());
+
     let mut random = Random::new(61);
     for _ in 0..1000 {
         let n = random.next() >> random.below(64);
@@ -186,6 +208,12 @@ pub fn test() {
         let found = Json::parse(text.as_bytes(), depth).unwrap();
         assert!(same(&found, &made), "{}", text);
         assert!(depth == 0 || Json::parse(text.as_bytes(), depth - 1).is_none());
+        if depth > 0 {
+            match Json::parse_or_explain(text.as_bytes(), depth - 1) {
+                Err(Trouble::TooDeep(at)) => assert!(text.as_bytes()[at] == b'[' || text.as_bytes()[at] == b'{'),
+                _ => panic!("{}", text),
+            }
+        }
         let printed = made.print();
         assert!(same(&Json::parse(printed.as_bytes(), depth).unwrap(), &made), "{}", printed);
         // A text that something went wrong with: whatever is still read can be printed and read again.
@@ -195,6 +223,9 @@ pub fn test() {
                 let i = random.below(broken.len());
                 broken[i] = marks[random.below(marks.len())];
             }
+        }
+        if let Err(trouble) = Json::parse_or_explain(&broken, 128) {
+            assert!(matches!(trouble, Trouble::Syntax(at) if at <= broken.len()));
         }
         if let Some(read) = Json::parse(&broken, 128) {
             assert!(same(&Json::parse(read.print().as_bytes(), 128).unwrap(), &read));

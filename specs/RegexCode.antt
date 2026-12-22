@@ -1,0 +1,84 @@
+-- The program of a pattern: what `regex_code` runs once for each byte of a text.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, ℕ, ⊤, ◌≤◌, ◌+◌, ◌++◌, ◌-◌, ◌∷◌, ◌≡◌
+from Rattle.rattle_ds.specs.Regex use Byte, End, Group, Nothing, OneOf, Or, Pattern, Repeat, Start, Then, is_one_of
+from native.List use get_or
+from Rattle.rattle_ds.types use Again, AtEnd, AtStart, Exactly, Join, Loop, Save, Swap, Within, regex_code-Op
+
+abbrev pub Code : Type 0
+Code = List regex_code-Op
+
+-- Whether each byte below `count` is one of them.
+abbrev pub table : (negated : Bool) (ranges : List (ℕ × ℕ)) (count : ℕ) → List Bool
+table negated ranges zero = []
+table negated ranges (suc count) = table negated ranges count ++ [ is_one_of negated ranges count ]
+
+abbrev pub copies : (count : ℕ) (code : Code) → Code
+copies zero code = []
+copies (suc count) code = code ++ copies count code
+
+abbrev pub looped : (code : Code) → Code
+looped code = Loop (length code) ∷ (code ++ [ Again ])
+
+abbrev pub optional : (code : Code) → Code
+optional code = Save ∷ (code ++ [ Join ])
+
+abbrev pub repeated : (least : ℕ) (extra : Option ℕ) (code : Code) → Code
+repeated zero None code = optional (looped code)
+repeated (suc least) None code = copies least code ++ looped code
+repeated least (Some extra) code = copies least code ++ copies extra (optional code)
+
+abbrev pub code : (pattern : Pattern) → Code
+code (Byte byte) = [ Exactly byte ]
+code (OneOf negated ranges) = [ Within (table negated ranges 256) ]
+code Start = [ AtStart ]
+code End = [ AtEnd ]
+code Nothing = []
+code (Then first rest) = code first ++ code rest
+code (Or one other) = Save ∷ (code one ++ (Swap ∷ (code other ++ [ Join ])))
+code (Group inner) = code inner
+code (Repeat least extra inner) = repeated least extra (code inner)
+
+-- ---- what running a program at one place of a text does: the cells that it leaves, and what has come to its end
+
+abbrev pub least : (one other : ℕ) → ℕ
+least one other = cond (ltb one other) one other
+
+abbrev pub Ended : Type 0
+Ended = List ℕ × ℕ
+
+abbrev pub onto : (cells : List ℕ) (ended : Ended) → Ended
+onto cells ended = (cells ++ ended.0, ended.1)
+
+-- The numbers aside, the last one first. A `Vec` has it last.
+abbrev pub stacked : (saved : List (ℕ × ℕ)) → List (ℕ × ℕ)
+stacked [] = []
+stacked (top ∷ saved) = stacked saved ++ [ top ]
+
+abbrev pub run : (none c : ℕ) (first last next_last : Bool) (code : Code) (cells : List ℕ) (now next : ℕ) (saved : List (ℕ × ℕ)) → Ended
+run none c first last next_last [] cells now next saved = (cells, now)
+run none c first last next_last (op ∷ code) [] now next saved = ([], none)
+run none c first last next_last (Exactly byte ∷ code) (cell ∷ cells) now next saved =
+  let taken = cond (eqb byte c) now none in onto [ taken ] (run none c first last next_last code cells cell taken saved)
+run none c first last next_last (Within table ∷ code) (cell ∷ cells) now next saved =
+  let taken = cond (get_or table c false) now none in onto [ taken ] (run none c first last next_last code cells cell taken saved)
+run none c first last next_last (AtStart ∷ code) (cell ∷ cells) now next saved =
+  onto [ cell ] (run none c first last next_last code cells (cond first now none) none saved)
+run none c first last next_last (AtEnd ∷ code) (cell ∷ cells) now next saved =
+  onto [ cell ] (run none c first last next_last code cells (cond last now none) (cond next_last next none) saved)
+run none c first last next_last (Save ∷ code) (cell ∷ cells) now next saved =
+  onto [ cell ] (run none c first last next_last code cells now next ((now, next) ∷ saved))
+run none c first last next_last (Swap ∷ code) (cell ∷ cells) now next [] = onto [ cell ] (run none c first last next_last code cells none none [ (now, next) ])
+run none c first last next_last (Swap ∷ code) (cell ∷ cells) now next (top ∷ saved) =
+  onto [ cell ] (run none c first last next_last code cells top.0 top.1 ((now, next) ∷ saved))
+run none c first last next_last (Join ∷ code) (cell ∷ cells) now next [] = onto [ cell ] (run none c first last next_last code cells (least none now) (least none next) [])
+run none c first last next_last (Join ∷ code) (cell ∷ cells) now next (top ∷ saved) =
+  onto [ cell ] (run none c first last next_last code cells (least top.0 now) (least top.1 next) saved)
+run none c first last next_last (Loop size ∷ code) (cell ∷ cells) now next saved =
+  onto [ cell ] (run none c first last next_last code cells (least (get_or cells size now) now) next saved)
+run none c first last next_last (Again ∷ code) (cell ∷ cells) now next saved = onto [ next ] (run none c first last next_last code cells now next saved)
+
+-- Each is at least `bound`.
+abbrev pub AllFrom : (bound : ℕ) (cells : List ℕ) → Type 0
+AllFrom bound [] = ⊤
+AllFrom bound (cell ∷ cells) = (bound ≤ cell) × AllFrom bound cells

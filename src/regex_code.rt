@@ -1,0 +1,165 @@
+//! The programs that `regex` runs. One is run once for each place in a text, from its first step to its last, and
+//! carries along where the matches begin that have come this far. This is all that it keeps, so the time for a text
+//! is at most in proportion to the text's length times the program's.
+
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Regex use Found, IsFirst };
+ghost { from Rattle.rattle_ds.specs.RegexCode use AllFrom, code, run };
+
+/// A step of a program. Each has a cell, which keeps a number until the next place in the text.
+#[derive(Drop)]
+pub(crate) enum Op {
+    /// Takes this byte.
+    Exactly(u8),
+    /// Takes the bytes whose entry is `true`.
+    Within(Vec<bool>),
+    /// Goes on only at the start of the text.
+    AtStart,
+    /// Goes on only at the end of the text.
+    AtEnd,
+    /// Puts what has come this far aside.
+    Save,
+    /// Puts what has come this far aside, and goes on with what was aside.
+    Swap,
+    /// Goes on with both what has come this far and what was aside.
+    Join,
+    /// The start of a loop with this many steps between it and its `Again`.
+    Loop(usize),
+    /// The end of a loop.
+    Again,
+}
+
+/// Runs a program at one place of a text, where matches that begin at `new` come in. `c` is the byte there, or any
+/// at the end. `none` stands for no place. `next_last` is whether the next place is the end. The answer is the least place where a match begins
+/// that ends here. `saved` can be anything: it is here so that its memory is used again.
+pub(crate) fn step(
+    ops: &[Op],
+    cells: &mut [usize],
+    saved: &mut Vec<(usize, usize)>,
+    none: usize,
+    new: usize,
+    c: u8,
+    first: bool,
+    last: bool,
+    next_last: bool,
+) -> usize
+    requires { length cells.old ≡ length ops.now }
+    ensures { (cells.new, result) ≡ run none c first last next_last ops.now cells.old new none [] }
+{
+    saved.clear();
+    let mut now = new;
+    let mut next = none;
+    let mut i = 0;
+    while i < ops.len() {
+        match &ops[i] {
+            Op::Exactly(byte) => {
+                let taken = if *byte == c { now } else { none };
+                now = cells[i];
+                next = taken;
+                cells[i] = taken;
+            }
+            Op::Within(table) => {
+                let taken = if (c as usize) < table.len() && table[c as usize] { now } else { none };
+                now = cells[i];
+                next = taken;
+                cells[i] = taken;
+            }
+            Op::AtStart => {
+                if !first {
+                    now = none;
+                }
+                next = none;
+            }
+            Op::AtEnd => {
+                if !last {
+                    now = none;
+                }
+                if !next_last {
+                    next = none;
+                }
+            }
+            Op::Save => saved.push((now, next)),
+            Op::Swap => {
+                let (one, other) = saved.pop().unwrap_or((none, none));
+                saved.push((now, next));
+                now = one;
+                next = other;
+            }
+            Op::Join => {
+                let (one, other) = saved.pop().unwrap_or((none, none));
+                if one < now {
+                    now = one;
+                }
+                if other < next {
+                    next = other;
+                }
+            }
+            Op::Loop(size) => {
+                if *size < cells.len() - i - 1 {
+                    let again = cells[i + 1 + *size];
+                    if again < now {
+                        now = again;
+                    }
+                }
+            }
+            Op::Again => cells[i] = next,
+        }
+        i += 1;
+    }
+    now
+}
+
+/// Whether a program finds something in the text that doesn't start before `from`, and where. With `any` it stops at
+/// the first place where something ends. Without, it goes on to the longest one of those that start first.
+pub(crate) fn search(ops: &[Op], text: &[u8], from: usize, any: bool) -> Option<(usize, usize)>
+    ensures found {
+        (pattern : _) → ops.now ≡ code pattern
+          → elim result [ Some (i, j) ↦ Found text.now pattern «from» i j | None ↦ (i j : ℕ) → Found text.now pattern «from» i j → ⊥ ]
+    }
+    ensures first {
+        (pattern : _) → ops.now ≡ code pattern → any ≡ false → elim result [ Some (i, j) ↦ IsFirst text.now pattern «from» i j | None ↦ ⊤ ]
+    }
+{
+    let none = usize::MAX;
+    if from > text.len() {
+        return None;
+    }
+    let mut cells = Vec::with_capacity(ops.len());
+    for _k in 0..ops.len() {
+        cells.push(none);
+    }
+    let mut saved = Vec::new();
+    let mut first = none;
+    let mut last = 0;
+    let mut j = from;
+    loop {
+        let c = if j < text.len() { text[j] } else { 0 };
+        let new = if first == none { j } else { none };
+        let ends = j == text.len();
+        let start = step(ops, cells.as_mut_slice(), &mut saved, none, new, c, j == 0, ends, j + 1 == text.len());
+        if start != none && start <= first {
+            first = start;
+            last = j;
+        }
+        if first != none && (any || ends || all_after(cells.as_slice(), first)) {
+            return Some((first, last));
+        }
+        if ends {
+            return None;
+        }
+        j += 1;
+    }
+}
+
+/// Whether each cell is greater than `first`, so that nothing that starts there or before goes on.
+fn all_after(cells: &[usize], first: usize) -> bool
+    ensures { result ≡ true → AllFrom (first + 1) cells.now }
+{
+    for i in 0..cells.len() {
+        if cells[i] <= first {
+            return false;
+        }
+    }
+    true
+}

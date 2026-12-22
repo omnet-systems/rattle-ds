@@ -2,12 +2,12 @@ from RattleGenerated.Prelude use ThisTarget
 mod Json ⦃this_target : ThisTarget⦄ where
 
 use Rattle.rattle_ds.crate.needs as needs
-from RattleGenerated.Prelude use Err, List, None, Ok, Option, Some, [], cond, eqb, false, true, inl, inr, length, refl, ℕ, ⊤, ◌+◌, ◌++◌, ◌-◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from RattleGenerated.Prelude use Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, true, inl, inr, length, refl, ℕ, ⊤, ◌+◌, ◌++◌, ◌-◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Auto use with_exact_clones
 from Rattle.rattle_ds.crate.proofs.JsonNumberLaws use char_dropped, char_inside, front_dropped, number_taken, past
 from Rattle.rattle_ds.crate.proofs.JsonReadLaws use
-    First, One, OnlyMember, OnlyString, OnlyValue, char_front, is_array, is_false, is_null, is_number, is_object, is_text, is_true, items_done, items_next, items_start, items_stuck,
-    matches, name_only, only_member, reads_first, value_at, members_done, members_next, members_start, members_stuck
+    First, One, OnlyMember, OnlyString, OnlyValue, char_front, is_array, is_false, is_null, is_number, is_object, is_text, is_true, items_done, items_next, items_start, items_there,
+    matches, name_only, only_member, reads_first, value_at, members_done, members_next, members_start, members_there
 from Rattle.rattle_ds.crate.proofs.HuffmanReadLaws use all_dropped, next
 from Rattle.rattle_ds.crate.proofs.Lz77Laws use between_is, length_drop
 from Rattle.core.specs.Text.Utf8 use IsUtf8
@@ -18,10 +18,10 @@ from Rattle.rattle_ds.crate.proofs.JsonLaws use
     ReadingItems, ReadingMembers,
     comma, item_smaller, items_end, items_left, items_step, member_put, member_smaller, members_end, members_left, members_step, quote_put, same_items, same_members, trim_next
 from Rattle.rattle_ds.specs.Json use
-    AllFine, AllWithin, IsFine, IsJson, Items, Members, MembersFine, MembersWithin, Reads, Value, Within, false_text, null_text, true_text, is_space, items_of, items_printed, members_of, members_printed, printed, quoted, size, trim
+    AllFine, AllWithin, Explains, IsFine, IsJson, IsPlace, Items, Members, MembersFine, MembersWithin, Reads, Value, Within, false_text, null_text, true_text, is_space, items_of, items_printed, members_of, members_printed, printed, quoted, size, trim
 from Rattle.rattle_ds.specs.JsonString use Pieces, all_written
 from Rattle.rattle_ds.types use
-    Array, Bool as Truth, Null, Number, Object, Text, json-Json-Object-pair-list, json-Json-Object-pair-list-cons,
+    Array, Bool as Truth, Null, Number, Object, Syntax, Text, TooDeep, json-Trouble, json-Json-Object-pair-list, json-Json-Object-pair-list-cons,
     json-Json-Object-pair-list-nil, json-Json-Object-pair-make, json-Json-list, json-Json-list-cons, json-Json-list-nil
 from RattleLanguage.Target use address_space
 from RattleOwnership.References use RefValue
@@ -185,24 +185,34 @@ json-begins-returns-clause-right known _ =
 
 -- ---- a value
 
-abbrev ValueRight : (text : List ℕ) (at : ℕ) → Option (Value × ℕ) → Type 0
-ValueRight text at result = elim result [ Some (value, next) ↦ (at ≤ next) × (next ≤ length text) × Reads value (drop at text) (drop next text) | None ↦ ⊤ ]
+abbrev ValueRight : (text : List ℕ) (at : ℕ) → Result (Value × ℕ) json-Trouble → Type 0
+ValueRight text at result = elim result [
+    Ok (value, next) ↦ (at ≤ next) × (next ≤ length text) × Reads value (drop at text) (drop next text) | Err trouble ↦ IsPlace text trouble ]
 
-abbrev ValueSame : (text : List ℕ) (value : Value) (rest : List ℕ) → Option (Value × ℕ) → Type 0
-ValueSame text value rest result = elim result [ Some (found, next) ↦ (found ≡ value) × (rest ≡ drop next text) | None ↦ ⊥ ]
+abbrev ValueSame : (text : List ℕ) (depth : ℕ) (value : Value) (rest : List ℕ) → Result (Value × ℕ) json-Trouble → Type 0
+ValueSame text depth value rest result = elim result [ Ok (found, next) ↦ (found ≡ value) × (rest ≡ drop next text) | Err trouble ↦ Explains trouble (Within depth value) ]
 
-abbrev ItemsRight : (text : List ℕ) (start : ℕ) → Option (List Value × ℕ) → Type 0
-ItemsRight text start result = elim result [ Some (items, next) ↦ (start ≤ next) × (next ≤ length text) × Items (items_of items) (drop start text) (drop next text) | None ↦ ⊤ ]
+abbrev ItemsRight : (text : List ℕ) (start : ℕ) → Result (List Value × ℕ) json-Trouble → Type 0
+ItemsRight text start result = elim result [
+    Ok (items, next) ↦ (start ≤ next) × (next ≤ length text) × Items (items_of items) (drop start text) (drop next text) | Err trouble ↦ IsPlace text trouble ]
 
-abbrev ItemsSame : (text : List ℕ) (items : json-Json-list (List ℕ)) (rest : List ℕ) → Option (List Value × ℕ) → Type 0
-ItemsSame text items rest result = elim result [ Some (found, next) ↦ (items_of found ≡ items) × (rest ≡ drop next text) | None ↦ ⊥ ]
+abbrev ItemsSame : (text : List ℕ) (depth : ℕ) (items : json-Json-list (List ℕ)) (rest : List ℕ) → Result (List Value × ℕ) json-Trouble → Type 0
+ItemsSame text depth items rest result = elim result [ Ok (found, next) ↦ (items_of found ≡ items) × (rest ≡ drop next text) | Err trouble ↦ Explains trouble (AllWithin depth items) ]
 
-abbrev MembersRight : (text : List ℕ) (start : ℕ) → Option (List (List ℕ × Value) × ℕ) → Type 0
-MembersRight text start result =
-  elim result [ Some (members, next) ↦ (start ≤ next) × (next ≤ length text) × Members (members_of members) (drop start text) (drop next text) | None ↦ ⊤ ]
+abbrev MembersRight : (text : List ℕ) (start : ℕ) → Result (List (List ℕ × Value) × ℕ) json-Trouble → Type 0
+MembersRight text start result = elim result [
+    Ok (members, next) ↦ (start ≤ next) × (next ≤ length text) × Members (members_of members) (drop start text) (drop next text) | Err trouble ↦ IsPlace text trouble ]
 
-abbrev MembersSame : (text : List ℕ) (members : json-Json-Object-pair-list (List ℕ)) (rest : List ℕ) → Option (List (List ℕ × Value) × ℕ) → Type 0
-MembersSame text members rest result = elim result [ Some (found, next) ↦ (members_of found ≡ members) × (rest ≡ drop next text) | None ↦ ⊥ ]
+abbrev MembersSame : (text : List ℕ) (depth : ℕ) (members : json-Json-Object-pair-list (List ℕ)) (rest : List ℕ) → Result (List (List ℕ × Value) × ℕ) json-Trouble → Type 0
+MembersSame text depth members rest result = elim result [ Ok (found, next) ↦ (members_of found ≡ members) × (rest ≡ drop next text) | Err trouble ↦ Explains trouble (MembersWithin depth members) ]
+
+-- A reason that no part is allowed is one that the whole isn't.
+explains_more : (trouble : json-Trouble) (Part Whole : Type 0) → (Whole → Part) → Explains trouble Part → Explains trouble Whole
+explains_more (Syntax at) Part Whole inner never = never
+explains_more (TooDeep at) Part Whole inner refused = λ whole. refused (inner whole)
+
+explains_never : (trouble : json-Trouble) (Whole : Type 0) → ⊥ → Explains trouble Whole
+explains_never trouble Whole never = absurd never
 
 abbrev StringRight : (text : List ℕ) (start : ℕ) → Option (List ℕ × ℕ) → Type 0
 StringRight text start result = elim result [
@@ -216,7 +226,7 @@ first_is : (text : List ℕ) (at c first : ℕ) → first ≡ char text at → f
 first_is text at c first is that = front_dropped text at ∙ sym is ∙ that
 
 pub json-value-returns-else-read-clause-complete {𝓁} : needs.json-value-returns-else-read-clause-complete-goal {𝓁}
-json-value-returns-else-read-clause-complete known value rest it _ =
+json-value-returns-else-read-clause-complete known value rest it =
   let text = known.args.text.now in let at = known.args.at in
   let (string, _, (_, utf8, (n, pieces))) = is_text value (drop at text) rest (first_is text at 34 _ known.peek-first.ensures.value known.if-first-eq34.is) it in
   subst (StringSame text string rest) known.in-None.is
@@ -230,7 +240,7 @@ json-value-returns-then-first-eq34-clause-right known =
     (first_is text at 34 _ known.peek-first.ensures.value known.if-first-eq34.is, utf8, (n, subst (λ t. Pieces n t string (drop end text)) (sym (drop-drop 1 at text)) pieces)))
 
 pub json-value-returns-then-first-eq34-clause-complete {𝓁} : needs.json-value-returns-then-first-eq34-clause-complete-goal {𝓁}
-json-value-returns-then-first-eq34-clause-complete known value rest it _ =
+json-value-returns-then-first-eq34-clause-complete known value rest it =
   let text = known.args.text.now in let at = known.args.at in
   let (string, is, (_, utf8, (n, pieces))) = is_text value (drop at text) rest (first_is text at 34 _ known.peek-first.ensures.value known.if-first-eq34.is) it in
   let (same, rest_is) = subst (StringSame text string rest) known.in-Some.is
@@ -242,98 +252,99 @@ inner_start : (text : List ℕ) (at to : ℕ) → drop to text ≡ trim (drop (a
 inner_start text at to is = ap trim (drop-drop 1 at text) ∙ sym is
 
 pub json-value-returns-then-depth-eq0-clause-complete {𝓁} : needs.json-value-returns-then-depth-eq0-clause-complete-goal {𝓁}
-json-value-returns-then-depth-eq0-clause-complete known value rest it within =
-  let text = known.args.text.now in let at = known.args.at in
-  let (items, is, _) = is_array value (drop at text) rest (first_is text at 91 _ known.peek-first.ensures.value known.if-first-eq91.is) it in
-  let (some, _) = subst (Within known.args.depth) is within in absurd (omega only (some, known.if-depth-eq0.is))
-
-pub json-value-returns-else-array-clause-complete {𝓁} : needs.json-value-returns-else-array-clause-complete-goal {𝓁}
-json-value-returns-else-array-clause-complete known value rest it within =
+json-value-returns-then-depth-eq0-clause-complete known value rest it =
   let text = known.args.text.now in let at = known.args.at in
   let (items, is, inner) = is_array value (drop at text) rest (first_is text at 91 _ known.peek-first.ensures.value known.if-first-eq91.is) it in
-  subst (ItemsSame text items rest) known.in-None-array.is
-    (known.array-items.ensures.complete items rest (subst (λ t. Items items t rest) (inner_start text at known.skip.result known.skip.ensures.value) inner) (subst (Within known.args.depth) is within).1)
+  λ within. let (some, _) = subst (Within known.args.depth) is within in omega only (some, known.if-depth-eq0.is)
 
 pub json-value-returns-then-first-eq91-clause-right {𝓁} : needs.json-value-returns-then-first-eq91-clause-right-goal {𝓁}
 json-value-returns-then-first-eq91-clause-right known =
-  let text = known.args.text.now in let at = known.args.at in let (items, end) = known.in-Some-array.field-0 in
-  let (after, inside, there) = subst (ItemsRight text known.skip.result) known.in-Some-array.is known.array-items.ensures.right in
-  (omega only (after, known.skip.ensures.inside.0), inside,
-    (first_is text at 91 _ known.peek-first.ensures.value known.if-first-eq91.is,
-      subst (λ t. Items (items_of items) t (drop end text)) (sym (inner_start text at known.skip.result known.skip.ensures.value)) there))
+  let text = known.args.text.now in let at = known.args.at in
+  elim known.match-array.branch [
+    inl a ↦ let (items, end) = a.in-Ok.field-0 in
+      let (after, inside, there) = subst (ItemsRight text known.skip.result) a.in-Ok.is known.array.ensures.right in
+      subst (ValueRight text at) (sym a.value-2-is) (omega only (after, known.skip.ensures.inside.0), inside,
+        (first_is text at 91 _ known.peek-first.ensures.value known.if-first-eq91.is,
+          subst (λ t. Items (items_of items) t (drop end text)) (sym (inner_start text at known.skip.result known.skip.ensures.value)) there))
+  | inr a ↦ subst (ValueRight text at) (sym a.value-2-is) (subst (ItemsRight text known.skip.result) a.in-Err.is known.array.ensures.right) ]
 
 pub json-value-returns-then-first-eq91-clause-complete {𝓁} : needs.json-value-returns-then-first-eq91-clause-complete-goal {𝓁}
-json-value-returns-then-first-eq91-clause-complete known value rest it within =
+json-value-returns-then-first-eq91-clause-complete known value rest it =
   let text = known.args.text.now in let at = known.args.at in
   let (items, is, inner) = is_array value (drop at text) rest (first_is text at 91 _ known.peek-first.ensures.value known.if-first-eq91.is) it in
-  let (same, rest_is) = subst (ItemsSame text items rest) known.in-Some-array.is
-    (known.array-items.ensures.complete items rest (subst (λ t. Items items t rest) (inner_start text at known.skip.result known.skip.ensures.value) inner) (subst (Within known.args.depth) is within).1) in
-  (ap (λ i. Array i) same ∙ sym is, rest_is)
+  let all = known.array.ensures.complete items rest (subst (λ t. Items items t rest) (inner_start text at known.skip.result known.skip.ensures.value) inner) in
+  let depth = known.args.depth in
+  elim known.match-array.branch [
+    inl a ↦ let (same, rest_is) = subst (ItemsSame text (depth - 1) items rest) a.in-Ok.is all in
+      subst (ValueSame text depth value rest) (sym a.value-2-is) (ap (λ i. Array i) same ∙ sym is, rest_is)
+  | inr a ↦ subst (ValueSame text depth value rest) (sym a.value-2-is)
+      (explains_more a.in-Err.field-0 (AllWithin (depth - 1) items) (Within depth value) (λ w. (subst (Within depth) is w).1) (subst (ItemsSame text (depth - 1) items rest) a.in-Err.is all)) ]
 
 pub json-value-returns-then-depth-eq0-2-clause-complete {𝓁} : needs.json-value-returns-then-depth-eq0-2-clause-complete-goal {𝓁}
-json-value-returns-then-depth-eq0-2-clause-complete known value rest it within =
+json-value-returns-then-depth-eq0-2-clause-complete known value rest it =
   let text = known.args.text.now in let at = known.args.at in
-  let (members, is, _) = is_object value (drop at text) rest (first_is text at 123 _ known.peek-first.ensures.value known.if-first-eq123.is) it in
-  let (some, _) = subst (Within known.args.depth) is within in absurd (omega only (some, known.if-depth-eq0-then-first-eq123.is))
-
-pub json-value-returns-else-object-clause-complete {𝓁} : needs.json-value-returns-else-object-clause-complete-goal {𝓁}
-json-value-returns-else-object-clause-complete known value rest it within =
-  let text = known.args.text.now in let at = known.args.at in let skipped = known.skip-then-first-eq123 in
   let (members, is, inner) = is_object value (drop at text) rest (first_is text at 123 _ known.peek-first.ensures.value known.if-first-eq123.is) it in
-  subst (MembersSame text members rest) known.in-None-object.is
-    (known.object-members.ensures.complete members rest (subst (λ t. Members members t rest) (inner_start text at skipped.result skipped.ensures.value) inner) (subst (Within known.args.depth) is within).1)
+  λ within. let (some, _) = subst (Within known.args.depth) is within in omega only (some, known.if-depth-eq0-then-first-eq123.is)
 
 pub json-value-returns-then-first-eq123-clause-right {𝓁} : needs.json-value-returns-then-first-eq123-clause-right-goal {𝓁}
 json-value-returns-then-first-eq123-clause-right known =
-  let text = known.args.text.now in let at = known.args.at in let (members, end) = known.in-Some-object.field-0 in let skipped = known.skip-then-first-eq123 in
-  let (after, inside, there) = subst (MembersRight text skipped.result) known.in-Some-object.is known.object-members.ensures.right in
-  (omega only (after, skipped.ensures.inside.0), inside,
-    (first_is text at 123 _ known.peek-first.ensures.value known.if-first-eq123.is,
-      subst (λ t. Members (members_of members) t (drop end text)) (sym (inner_start text at skipped.result skipped.ensures.value)) there))
+  let text = known.args.text.now in let at = known.args.at in let skipped = known.skip-then-first-eq123 in
+  elim known.match-object.branch [
+    inl a ↦ let (members, end) = a.in-Ok-object.field-0 in
+      let (after, inside, there) = subst (MembersRight text skipped.result) a.in-Ok-object.is known.object.ensures.right in
+      subst (ValueRight text at) (sym a.value-2-is) (omega only (after, skipped.ensures.inside.0), inside,
+        (first_is text at 123 _ known.peek-first.ensures.value known.if-first-eq123.is,
+          subst (λ t. Members (members_of members) t (drop end text)) (sym (inner_start text at skipped.result skipped.ensures.value)) there))
+  | inr a ↦ subst (ValueRight text at) (sym a.value-2-is) (subst (MembersRight text skipped.result) a.in-Err-object.is known.object.ensures.right) ]
 
 pub json-value-returns-then-first-eq123-clause-complete {𝓁} : needs.json-value-returns-then-first-eq123-clause-complete-goal {𝓁}
-json-value-returns-then-first-eq123-clause-complete known value rest it within =
+json-value-returns-then-first-eq123-clause-complete known value rest it =
   let text = known.args.text.now in let at = known.args.at in let skipped = known.skip-then-first-eq123 in
   let (members, is, inner) = is_object value (drop at text) rest (first_is text at 123 _ known.peek-first.ensures.value known.if-first-eq123.is) it in
-  let (same, rest_is) = subst (MembersSame text members rest) known.in-Some-object.is
-    (known.object-members.ensures.complete members rest (subst (λ t. Members members t rest) (inner_start text at skipped.result skipped.ensures.value) inner) (subst (Within known.args.depth) is within).1) in
-  (ap (λ m. Object m) same ∙ sym is, rest_is)
+  let all = known.object.ensures.complete members rest (subst (λ t. Members members t rest) (inner_start text at skipped.result skipped.ensures.value) inner) in
+  let depth = known.args.depth in
+  elim known.match-object.branch [
+    inl a ↦ let (same, rest_is) = subst (MembersSame text (depth - 1) members rest) a.in-Ok-object.is all in
+      subst (ValueSame text depth value rest) (sym a.value-2-is) (ap (λ m. Object m) same ∙ sym is, rest_is)
+  | inr a ↦ subst (ValueSame text depth value rest) (sym a.value-2-is)
+      (explains_more a.in-Err-object.field-0 (MembersWithin (depth - 1) members) (Within depth value) (λ w. (subst (Within depth) is w).1)
+        (subst (MembersSame text (depth - 1) members rest) a.in-Err-object.is all)) ]
 
 word_rest : (word text rest : List ℕ) (at : ℕ) → drop at text ≡ word ++ rest → drop at text ≡ word ++ drop (at + length word) text → rest ≡ drop (at + length word) text
 word_rest word text rest at is that = sym (all_dropped word rest) ∙ ap (drop (length word)) (sym is ∙ that) ∙ all_dropped word (drop (at + length word) text)
 
 pub json-value-returns-then-first-eq110-clause-complete {𝓁} : needs.json-value-returns-then-first-eq110-clause-complete-goal {𝓁}
-json-value-returns-then-first-eq110-clause-complete known value rest it _ =
+json-value-returns-then-first-eq110-clause-complete known value rest it =
   let text = known.args.text.now in let at = known.args.at in
   let (is, there) = is_null value (drop at text) rest (first_is text at 110 _ known.peek-first.ensures.value known.if-first-eq110.is) it in
   let found = known.begins.ensures.complete rest there in
   elim known.if-begins.branch [
-      inl a ↦ subst (ValueSame text value rest) (sym a.value-is) (sym is, word_rest null_text text rest at there (known.begins.ensures.right found).1)
+      inl a ↦ subst (ValueSame text known.args.depth value rest) (sym a.value-is) (sym is, word_rest null_text text rest at there (known.begins.ensures.right found).1)
     | inr a ↦ absurd (grind only (found, a.if-begins.is)) ]
 
 pub json-value-returns-then-first-eq116-clause-complete {𝓁} : needs.json-value-returns-then-first-eq116-clause-complete-goal {𝓁}
-json-value-returns-then-first-eq116-clause-complete known value rest it _ =
-  let text = known.args.text.now in let at = known.args.at in let begins = known.begins-then-first-eq116 in
+json-value-returns-then-first-eq116-clause-complete known value rest it =
+  let text = known.args.text.now in let at = known.args.at in let begins = known.begins-there in
   let (is, there) = is_true value (drop at text) rest (first_is text at 116 _ known.peek-first.ensures.value known.if-first-eq116.is) it in
   let found = begins.ensures.complete rest there in
-  elim known.if-begins-then-first-eq116.branch [
-      inl a ↦ subst (ValueSame text value rest) (sym a.value-is) (sym is, word_rest true_text text rest at there (begins.ensures.right found).1)
-    | inr a ↦ absurd (grind only (found, a.if-begins-then-first-eq116.is)) ]
+  elim known.if-there.branch [
+      inl a ↦ subst (ValueSame text known.args.depth value rest) (sym a.value-is) (sym is, word_rest true_text text rest at there (begins.ensures.right found).1)
+    | inr a ↦ absurd (grind only (found, a.if-there.is)) ]
 
 pub json-value-returns-then-first-eq102-clause-complete {𝓁} : needs.json-value-returns-then-first-eq102-clause-complete-goal {𝓁}
-json-value-returns-then-first-eq102-clause-complete known value rest it _ =
-  let text = known.args.text.now in let at = known.args.at in let begins = known.begins-then-first-eq102 in
+json-value-returns-then-first-eq102-clause-complete known value rest it =
+  let text = known.args.text.now in let at = known.args.at in let begins = known.begins-there-then-first-eq102 in
   let (is, there) = is_false value (drop at text) rest (first_is text at 102 _ known.peek-first.ensures.value known.if-first-eq102.is) it in
   let found = begins.ensures.complete rest there in
-  elim known.if-begins-then-first-eq102.branch [
-      inl a ↦ subst (ValueSame text value rest) (sym a.value-is) (sym is, word_rest false_text text rest at there (begins.ensures.right found).1)
-    | inr a ↦ absurd (grind only (found, a.if-begins-then-first-eq102.is)) ]
+  elim known.if-there-then-first-eq102.branch [
+      inl a ↦ subst (ValueSame text known.args.depth value rest) (sym a.value-is) (sym is, word_rest false_text text rest at there (begins.ensures.right found).1)
+    | inr a ↦ absurd (grind only (found, a.if-there-then-first-eq102.is)) ]
 
 other_first : (text : List ℕ) (at c first : ℕ) → first ≡ char text at → first ≢ c → char (drop at text) 0 ≢ c
 other_first text at c first is other that = other (is ∙ sym (front_dropped text at) ∙ that)
 
 pub json-value-returns-then-size-eq0-clause-complete {𝓁} : needs.json-value-returns-then-size-eq0-clause-complete-goal {𝓁}
-json-value-returns-then-size-eq0-clause-complete known value rest it _ =
+json-value-returns-then-size-eq0-clause-complete known value rest it =
   let text = known.args.text.now in let at = known.args.at in let other = λ (c : ℕ). other_first text at c known.peek-first.result known.peek-first.ensures.value in
   let (_, some, _) = is_number value (drop at text) rest (other 34 known.if-first-eq34.is) (other 91 known.if-first-eq91.is) (other 123 known.if-first-eq123.is)
     (other 110 known.if-first-eq110.is) (other 116 known.if-first-eq116.is) (other 102 known.if-first-eq102.is) it in
@@ -356,7 +367,7 @@ json-value-returns-clause-right known =
       sym (drop-drop known.size-size.result at text) ∙ ap (λ n. drop n (drop at text)) n))
 
 pub json-value-returns-clause-complete {𝓁} : needs.json-value-returns-clause-complete-goal {𝓁}
-json-value-returns-clause-complete known value rest it _ =
+json-value-returns-clause-complete known value rest it =
   let text = known.args.text.now in let at = known.args.at in let n = known.size-size.ensures.value in
   let other = λ (c : ℕ). other_first text at c known.peek-first.result known.peek-first.ensures.value in
   let (is, _, rest_is) = is_number value (drop at text) rest (other 34 known.if-first-eq34.is) (other 91 known.if-first-eq91.is) (other 123 known.if-first-eq123.is)
@@ -373,10 +384,10 @@ here_is text at c first is that some = next text at 0 (char_inside text at (λ e
 inside_at : (text : List ℕ) (at c first : ℕ) → first ≡ char text at → first ≡ c → 0 < c → at + 1 ≤ length text
 inside_at text at c first is that some = let e = char_inside text at (λ e. omega only (e, is, that, some)) in omega only (e)
 
-value_only : (text : List ℕ) (at depth : ℕ) (value : Value) (next : ℕ) (result : Option (Value × ℕ)) → result ≡ Some (value, next) → ValueRight text at result
-    → ((v : Value) (rest : List ℕ) → Reads v (drop at text) rest → Within depth v → ValueSame text v rest result) → OnlyValue text at depth value next
+value_only : (text : List ℕ) (at depth : ℕ) (value : Value) (next : ℕ) (result : Result (Value × ℕ) json-Trouble) → result ≡ Ok (value, next) → ValueRight text at result
+    → ((v : Value) (rest : List ℕ) → Reads v (drop at text) rest → ValueSame text depth v rest result) → OnlyValue text at depth value next
 value_only text at depth value next result is right complete =
-  ((subst (ValueRight text at) is right).2, λ v rest reads small. subst (ValueSame text v rest) is (complete v rest reads small))
+  ((subst (ValueRight text at) is right).2, λ v rest reads. subst (ValueSame text depth v rest) is (complete v rest reads))
 
 pub json-array-returns-then-peek-eq93-clause-right {𝓁} : needs.json-array-returns-then-peek-eq93-clause-right-goal {𝓁}
 json-array-returns-then-peek-eq93-clause-right known =
@@ -400,7 +411,7 @@ nothing_there text start depth (json-Json-list-cons x items) rest here (after, r
     never (Object m) f e = omega only (f, e)
 
 pub json-array-returns-then-peek-eq93-clause-complete {𝓁} : needs.json-array-returns-then-peek-eq93-clause-complete-goal {𝓁}
-json-array-returns-then-peek-eq93-clause-complete known items rest it _ =
+json-array-returns-then-peek-eq93-clause-complete known items rest it =
   let text = known.args.text.now in let start = known.args.start in
   let (same, rest_is) = nothing_there text start 0 items rest (here_is text start 93 _ known.peek.ensures.value known.if-peek-eq93.is omega) it in
   (ap items_of known.new-items.ensures.value ∙ same, rest_is)
@@ -414,38 +425,43 @@ json-array-loop-text-init known =
 pub json-array-returns-then-mark-eq93-clause-right {𝓁} : needs.json-array-returns-then-mark-eq93-clause-right-goal {𝓁}
 json-array-returns-then-mark-eq93-clause-right known =
   let text = known.args.text.now in let start = known.args.start in let at = known.loop-text.at in let depth = known.args.depth in let (before, _, read) = known.loop-text.invariant in
-  let (item, after) = known.in-Some.field-0 in let end = known.skip-end.result in let is = known.peek-mark.ensures.value in let that = known.if-mark-eq93.is in
-  let one = value_only text at depth item after known.value-item.result known.in-Some.is known.value-item.ensures.right known.value-item.ensures.complete in
+  let (item, after) = known.in-Ok.field-0 in let end = known.skip-end.result in let is = known.peek-mark.ensures.value in let that = known.if-mark-eq93.is in
+  let one = value_only text at depth item after known.value.result known.in-Ok.is known.value.ensures.right known.value.ensures.complete in
   let (there, _) = items_done text start depth known.loop-text.items at item after end read one known.skip-end.ensures.value (here_is text end 93 _ is that omega) in
-  let order = (subst (ValueRight text at) known.in-Some.is known.value-item.ensures.right).0 in
+  let order = (subst (ValueRight text at) known.in-Ok.is known.value.ensures.right).0 in
   (omega only (before, order, known.skip-end.ensures.inside.0), inside_at text end 93 _ is that omega,
     subst (λ l. Items (items_of l) (drop start text) (drop (end + 1) text)) (sym known.push.ensures.value) there)
 
 pub json-array-returns-then-mark-eq93-clause-complete {𝓁} : needs.json-array-returns-then-mark-eq93-clause-complete-goal {𝓁}
-json-array-returns-then-mark-eq93-clause-complete known items rest it within =
+json-array-returns-then-mark-eq93-clause-complete known items rest it =
   let text = known.args.text.now in let start = known.args.start in let at = known.loop-text.at in let depth = known.args.depth in let (before, _, read) = known.loop-text.invariant in
-  let (item, after) = known.in-Some.field-0 in let end = known.skip-end.result in let is = known.peek-mark.ensures.value in let that = known.if-mark-eq93.is in
-  let one = value_only text at depth item after known.value-item.result known.in-Some.is known.value-item.ensures.right known.value-item.ensures.complete in
+  let (item, after) = known.in-Ok.field-0 in let end = known.skip-end.result in let is = known.peek-mark.ensures.value in let that = known.if-mark-eq93.is in
+  let one = value_only text at depth item after known.value.result known.in-Ok.is known.value.ensures.right known.value.ensures.complete in
   let (_, only) = items_done text start depth known.loop-text.items at item after end read one known.skip-end.ensures.value (here_is text end 93 _ is that omega) in
-  let (same, rest_is) = only items rest it within in (ap items_of known.push.ensures.value ∙ same, rest_is)
+  let (same, rest_is) = only items rest it in (ap items_of known.push.ensures.value ∙ same, rest_is)
 
 pub json-array-returns-then-mark-ne44-clause-complete {𝓁} : needs.json-array-returns-then-mark-ne44-clause-complete-goal {𝓁}
-json-array-returns-then-mark-ne44-clause-complete known items rest it within =
+json-array-returns-then-mark-ne44-clause-complete known items rest it =
   let text = known.args.text.now in let start = known.args.start in let at = known.loop-text.at in let depth = known.args.depth in let (_, _, read) = known.loop-text.invariant in
-  let (item, after) = known.in-Some.field-0 in let end = known.skip-end.result in let is = known.peek-mark.ensures.value in
-  let (_, only) = value_only text at depth item after known.value-item.result known.in-Some.is known.value-item.ensures.right known.value-item.ensures.complete in
-  items_stuck text start depth known.loop-text.items at read
-    (λ v rest reads small mark. let (_, rest_is) = only v rest reads small in let e = ap trim rest_is ∙ sym known.skip-end.ensures.value in
-      elim mark [ inl m ↦ other_first text end 93 _ is known.if-mark-eq93.is (ap (λ t. char t 0) (sym e) ∙ m)
-        | inr m ↦ other_first text end 44 _ is known.if-mark-ne44.is (ap (λ t. char t 0) (sym e) ∙ m) ])
-    items rest it within
+  let (item, after) = known.in-Ok.field-0 in let end = known.skip-end.result in let is = known.peek-mark.ensures.value in
+  let (_, only) = value_only text at depth item after known.value.result known.in-Ok.is known.value.ensures.right known.value.ensures.complete in
+  let (v, later, reads, mark, _) = items_there text start depth known.loop-text.items at read items rest it in
+  let (_, rest_is) = only v later reads in let e = ap trim rest_is ∙ sym known.skip-end.ensures.value in
+  elim mark [ inl m ↦ other_first text end 93 _ is known.if-mark-eq93.is (ap (λ t. char t 0) (sym e) ∙ m)
+    | inr m ↦ other_first text end 44 _ is known.if-mark-ne44.is (ap (λ t. char t 0) (sym e) ∙ m) ]
+
+pub json-array-returns-in-Err-clause-complete {𝓁} : needs.json-array-returns-in-Err-clause-complete-goal {𝓁}
+json-array-returns-in-Err-clause-complete known items rest it =
+  let text = known.args.text.now in let start = known.args.start in let at = known.loop-text.at in let depth = known.args.depth in let (_, _, read) = known.loop-text.invariant in
+  let (v, after, reads, _, inner) = items_there text start depth known.loop-text.items at read items rest it in
+  explains_more known.in-Err.field-0 (Within depth v) (AllWithin depth items) inner (subst (ValueSame text depth v after) known.in-Err.is (known.value.ensures.complete v after reads))
 
 pub json-array-loop-text-preserved {𝓁} : needs.json-array-loop-text-preserved-goal {𝓁}
 json-array-loop-text-preserved known =
   let text = known.args.text.now in let start = known.args.start in let at = known.loop-text.at in let depth = known.args.depth in let (before, _, read) = known.loop-text.invariant in
-  let (item, after) = known.in-Some.field-0 in let end = known.skip-end.result in let to = known.skip-at.result in
-  let one = value_only text at depth item after known.value-item.result known.in-Some.is known.value-item.ensures.right known.value-item.ensures.complete in
-  let order = (subst (ValueRight text at) known.in-Some.is known.value-item.ensures.right).0 in
+  let (item, after) = known.in-Ok.field-0 in let end = known.skip-end.result in let to = known.skip-at.result in
+  let one = value_only text at depth item after known.value.result known.in-Ok.is known.value.ensures.right known.value.ensures.complete in
+  let order = (subst (ValueRight text at) known.in-Ok.is known.value.ensures.right).0 in
   (omega only (before, order, known.skip-end.ensures.inside.0, known.skip-at.ensures.inside.0), known.skip-at.ensures.inside.1,
     subst (λ l. ReadingItems text start depth l to) (sym known.push.ensures.value)
       (items_next text start depth known.loop-text.items at item after end to read one known.skip-end.ensures.value
@@ -467,7 +483,7 @@ json-object-returns-then-peek-eq125-clause-right known =
     subst (λ l. Members (members_of l) (drop start text) (drop (start + 1) text)) (sym known.new-members.ensures.value) (here_is text start 125 _ is that omega))
 
 pub json-object-returns-then-peek-eq125-clause-complete {𝓁} : needs.json-object-returns-then-peek-eq125-clause-complete-goal {𝓁}
-json-object-returns-then-peek-eq125-clause-complete known members rest it _ =
+json-object-returns-then-peek-eq125-clause-complete known members rest it =
   let text = known.args.text.now in let start = known.args.start in
   let (same, rest_is) = no_members text start members rest (here_is text start 125 _ known.peek.ensures.value known.if-peek-eq125.is omega) it in
   (ap members_of known.new-members.ensures.value ∙ same, rest_is)
@@ -479,99 +495,95 @@ json-object-loop-text-init known =
     (members_start text start known.args.depth (other_first text start 125 _ known.peek.ensures.value known.if-peek-eq125.is)))
 
 pub json-object-returns-then-peek-ne34-clause-complete {𝓁} : needs.json-object-returns-then-peek-ne34-clause-complete-goal {𝓁}
-json-object-returns-then-peek-ne34-clause-complete known members rest it within =
-  let text = known.args.text.now in let at = known.loop-text.at in let (_, _, read) = known.loop-text.invariant in
-  members_stuck text known.args.start known.args.depth known.loop-text.members at read
-    (λ n x after (_, quoted, _, _) small _. other_first text at 34 _ known.peek-2.ensures.value known.if-peek-ne34.is quoted.0) members rest it within
+json-object-returns-then-peek-ne34-clause-complete known members rest it =
+  let text = known.args.text.now in let at = known.loop-text.at in let depth = known.args.depth in let (_, _, read) = known.loop-text.invariant in
+  let (n, x, last, (c, quoted, mid, reads), mark, inner) = members_there text known.args.start depth known.loop-text.members at read members rest it in
+  other_first text at 34 _ known.peek-2.ensures.value known.if-peek-ne34.is quoted.0
 
 pub json-object-returns-else-read-clause-complete {𝓁} : needs.json-object-returns-else-read-clause-complete-goal {𝓁}
-json-object-returns-else-read-clause-complete known members rest it within =
-  let text = known.args.text.now in let at = known.loop-text.at in let (_, _, read) = known.loop-text.invariant in
-  members_stuck text known.args.start known.args.depth known.loop-text.members at read
-    (λ n x after (c, (_, utf8, (count, pieces)), _, _) small _.
-      subst (StringSame text n c) known.in-None.is (known.read-name.ensures.complete count n c (subst (λ t. Pieces count t n c) (drop-drop 1 at text) pieces) utf8))
-    members rest it within
+json-object-returns-else-read-clause-complete known members rest it =
+  let text = known.args.text.now in let at = known.loop-text.at in let depth = known.args.depth in let (_, _, read) = known.loop-text.invariant in
+  let (n, x, last, (c, quoted, mid, reads), mark, inner) = members_there text known.args.start depth known.loop-text.members at read members rest it in
+  let (_, utf8, (count, pieces)) = quoted in
+  subst (StringSame text n c) known.in-None.is (known.read-name.ensures.complete count n c (subst (λ t. Pieces count t n c) (drop-drop 1 at text) pieces) utf8)
 
 string_only : (text : List ℕ) (at : ℕ) (name : List ℕ) (after : ℕ) (result : Option (List ℕ × ℕ)) → result ≡ Some (name, after)
     → ((count : ℕ) (string rest : List ℕ) → Pieces count (drop at text) string rest → IsUtf8 string → StringSame text string rest result) → OnlyString text at name after
 string_only text at name after result is complete count string rest pieces utf8 = subst (StringSame text string rest) is (complete count string rest pieces utf8)
 
 pub json-object-returns-then-peek-ne58-clause-complete {𝓁} : needs.json-object-returns-then-peek-ne58-clause-complete-goal {𝓁}
-json-object-returns-then-peek-ne58-clause-complete known members rest it within =
-  let text = known.args.text.now in let at = known.loop-text.at in let (_, _, read) = known.loop-text.invariant in let (name, after) = known.in-Some.field-0 in let colon = known.skip-colon.result in
+json-object-returns-then-peek-ne58-clause-complete known members rest it =
+  let text = known.args.text.now in let at = known.loop-text.at in let depth = known.args.depth in let (_, _, read) = known.loop-text.invariant in
+  let (n, x, last, (c, quoted, mid, reads), mark, inner) = members_there text known.args.start depth known.loop-text.members at read members rest it in
+  let (name, after) = known.in-Some.field-0 in let colon = known.skip-colon.result in
   let named = string_only text (at + 1) name after known.read-name.result known.in-Some.is known.read-name.ensures.complete in
-  members_stuck text known.args.start known.args.depth known.loop-text.members at read
-    (λ n x _ (c, quoted, mark, _) small _.
-      let (_, c_is) = name_only text at name after colon named known.skip-colon.ensures.value n c quoted in
-      other_first text colon 58 _ known.peek-3.ensures.value known.if-peek-ne58.is (ap (λ t. char t 0) (sym c_is) ∙ mark))
-    members rest it within
+  let (_, c_is) = name_only text at name after colon named known.skip-colon.ensures.value n c quoted in
+  other_first text colon 58 _ known.peek-3.ensures.value known.if-peek-ne58.is (ap (λ t. char t 0) (sym c_is) ∙ mid)
 
-pub json-object-returns-else-value-clause-complete {𝓁} : needs.json-object-returns-else-value-clause-complete-goal {𝓁}
-json-object-returns-else-value-clause-complete known members rest it within =
-  let text = known.args.text.now in let at = known.loop-text.at in let (_, _, read) = known.loop-text.invariant in let (name, after) = known.in-Some.field-0 in let colon = known.skip-colon.result in
+pub json-object-returns-in-Err-clause-complete {𝓁} : needs.json-object-returns-in-Err-clause-complete-goal {𝓁}
+json-object-returns-in-Err-clause-complete known members rest it =
+  let text = known.args.text.now in let at = known.loop-text.at in let depth = known.args.depth in let (_, _, read) = known.loop-text.invariant in
+  let (n, x, last, (c, quoted, mid, reads), mark, inner) = members_there text known.args.start depth known.loop-text.members at read members rest it in
+  let (name, after) = known.in-Some.field-0 in let colon = known.skip-colon.result in
   let named = string_only text (at + 1) name after known.read-name.result known.in-Some.is known.read-name.ensures.complete in
-  members_stuck text known.args.start known.args.depth known.loop-text.members at read
-    (λ n x last (c, quoted, _, reads) small _.
-      let (_, c_is) = name_only text at name after colon named known.skip-colon.ensures.value n c quoted in
-      subst (ValueSame text x last) known.in-None-value.is
-        (known.value-item.ensures.complete x last (subst (λ t. Reads x t last) (value_at text colon known.skip.result c c_is known.skip.ensures.value) reads) small))
-    members rest it within
+  let (_, c_is) = name_only text at name after colon named known.skip-colon.ensures.value n c quoted in
+  explains_more known.in-Err.field-0 (Within depth x) (MembersWithin depth members) inner (subst (ValueSame text depth x last) known.in-Err.is
+    (known.value.ensures.complete x last (subst (λ t. Reads x t last) (value_at text colon known.skip.result c c_is known.skip.ensures.value) reads)))
 
 pub json-object-returns-then-mark-eq125-clause-right {𝓁} : needs.json-object-returns-then-mark-eq125-clause-right-goal {𝓁}
 json-object-returns-then-mark-eq125-clause-right known =
   let text = known.args.text.now in let start = known.args.start in let at = known.loop-text.at in let depth = known.args.depth in let (before, _, read) = known.loop-text.invariant in
   let (name, after) = known.in-Some.field-0 in let colon = known.skip-colon.result in let place = known.skip.result in
-  let (value, last) = known.in-Some-value.field-0 in let end = known.skip-end.result in let is = known.peek-mark.ensures.value in let that = known.if-mark-eq125.is in
+  let (value, last) = known.in-Ok.field-0 in let end = known.skip-end.result in let is = known.peek-mark.ensures.value in let that = known.if-mark-eq125.is in
   let named = string_only text (at + 1) name after known.read-name.result known.in-Some.is known.read-name.ensures.complete in
   let (order_name, _, utf8, pieces) = subst (StringRight text (at + 1)) known.in-Some.is known.read-name.ensures.right in
-  let order_value = (subst (ValueRight text place) known.in-Some-value.is known.value-item.ensures.right).0 in
+  let order_value = (subst (ValueRight text place) known.in-Ok.is known.value.ensures.right).0 in
   let one = only_member text at depth name value after colon place last (first_is text at 34 _ known.peek-2.ensures.value known.if-peek-ne34.is) utf8 pieces named
     known.skip-colon.ensures.value (first_is text colon 58 _ known.peek-3.ensures.value known.if-peek-ne58.is) known.skip.ensures.value
-    (value_only text place depth value last known.value-item.result known.in-Some-value.is known.value-item.ensures.right known.value-item.ensures.complete) in
+    (value_only text place depth value last known.value.result known.in-Ok.is known.value.ensures.right known.value.ensures.complete) in
   let (there, _) = members_done text start depth known.loop-text.members at name value last end read one known.skip-end.ensures.value (here_is text end 125 _ is that omega) in
   (omega only (before, order_name, order_value, known.skip-colon.ensures.inside.0, known.skip.ensures.inside.0, known.skip-end.ensures.inside.0), inside_at text end 125 _ is that omega,
     subst (λ l. Members (members_of l) (drop start text) (drop (end + 1) text)) (sym known.push.ensures.value) there)
 
 pub json-object-returns-then-mark-eq125-clause-complete {𝓁} : needs.json-object-returns-then-mark-eq125-clause-complete-goal {𝓁}
-json-object-returns-then-mark-eq125-clause-complete known members rest it within =
+json-object-returns-then-mark-eq125-clause-complete known members rest it =
   let text = known.args.text.now in let start = known.args.start in let at = known.loop-text.at in let depth = known.args.depth in let (_, _, read) = known.loop-text.invariant in
   let (name, after) = known.in-Some.field-0 in let colon = known.skip-colon.result in let place = known.skip.result in
-  let (value, last) = known.in-Some-value.field-0 in let end = known.skip-end.result in let is = known.peek-mark.ensures.value in let that = known.if-mark-eq125.is in
+  let (value, last) = known.in-Ok.field-0 in let end = known.skip-end.result in let is = known.peek-mark.ensures.value in let that = known.if-mark-eq125.is in
   let named = string_only text (at + 1) name after known.read-name.result known.in-Some.is known.read-name.ensures.complete in
   let (_, _, utf8, pieces) = subst (StringRight text (at + 1)) known.in-Some.is known.read-name.ensures.right in
   let one = only_member text at depth name value after colon place last (first_is text at 34 _ known.peek-2.ensures.value known.if-peek-ne34.is) utf8 pieces named
     known.skip-colon.ensures.value (first_is text colon 58 _ known.peek-3.ensures.value known.if-peek-ne58.is) known.skip.ensures.value
-    (value_only text place depth value last known.value-item.result known.in-Some-value.is known.value-item.ensures.right known.value-item.ensures.complete) in
+    (value_only text place depth value last known.value.result known.in-Ok.is known.value.ensures.right known.value.ensures.complete) in
   let (_, only) = members_done text start depth known.loop-text.members at name value last end read one known.skip-end.ensures.value (here_is text end 125 _ is that omega) in
-  let (same, rest_is) = only members rest it within in (ap members_of known.push.ensures.value ∙ same, rest_is)
+  let (same, rest_is) = only members rest it in (ap members_of known.push.ensures.value ∙ same, rest_is)
 
 pub json-object-returns-then-mark-ne44-clause-complete {𝓁} : needs.json-object-returns-then-mark-ne44-clause-complete-goal {𝓁}
-json-object-returns-then-mark-ne44-clause-complete known members rest it within =
+json-object-returns-then-mark-ne44-clause-complete known members rest it =
   let text = known.args.text.now in let start = known.args.start in let at = known.loop-text.at in let depth = known.args.depth in let (_, _, read) = known.loop-text.invariant in
   let (name, after) = known.in-Some.field-0 in let colon = known.skip-colon.result in let place = known.skip.result in
-  let (value, last) = known.in-Some-value.field-0 in let end = known.skip-end.result in let is = known.peek-mark.ensures.value in
+  let (value, last) = known.in-Ok.field-0 in let end = known.skip-end.result in let is = known.peek-mark.ensures.value in
   let named = string_only text (at + 1) name after known.read-name.result known.in-Some.is known.read-name.ensures.complete in
   let (_, _, utf8, pieces) = subst (StringRight text (at + 1)) known.in-Some.is known.read-name.ensures.right in
   let (_, only) = only_member text at depth name value after colon place last (first_is text at 34 _ known.peek-2.ensures.value known.if-peek-ne34.is) utf8 pieces named
     known.skip-colon.ensures.value (first_is text colon 58 _ known.peek-3.ensures.value known.if-peek-ne58.is) known.skip.ensures.value
-    (value_only text place depth value last known.value-item.result known.in-Some-value.is known.value-item.ensures.right known.value-item.ensures.complete) in
-  members_stuck text start depth known.loop-text.members at read
-    (λ n x rest one small mark. let (_, _, rest_is) = only n x rest one small in let e = ap trim rest_is ∙ sym known.skip-end.ensures.value in
-      elim mark [ inl m ↦ other_first text end 125 _ is known.if-mark-eq125.is (ap (λ t. char t 0) (sym e) ∙ m)
-        | inr m ↦ other_first text end 44 _ is known.if-mark-ne44.is (ap (λ t. char t 0) (sym e) ∙ m) ])
-    members rest it within
+    (value_only text place depth value last known.value.result known.in-Ok.is known.value.ensures.right known.value.ensures.complete) in
+  let (n, x, later, found, mark, _) = members_there text start depth known.loop-text.members at read members rest it in
+  let (_, _, rest_is) = only n x later found in let e = ap trim rest_is ∙ sym known.skip-end.ensures.value in
+  elim mark [ inl m ↦ other_first text end 125 _ is known.if-mark-eq125.is (ap (λ t. char t 0) (sym e) ∙ m)
+    | inr m ↦ other_first text end 44 _ is known.if-mark-ne44.is (ap (λ t. char t 0) (sym e) ∙ m) ]
 
 pub json-object-loop-text-preserved {𝓁} : needs.json-object-loop-text-preserved-goal {𝓁}
 json-object-loop-text-preserved known =
   let text = known.args.text.now in let start = known.args.start in let at = known.loop-text.at in let depth = known.args.depth in let (before, _, read) = known.loop-text.invariant in
   let (name, after) = known.in-Some.field-0 in let colon = known.skip-colon.result in let place = known.skip.result in let to = known.skip-at.result in
-  let (value, last) = known.in-Some-value.field-0 in let end = known.skip-end.result in
+  let (value, last) = known.in-Ok.field-0 in let end = known.skip-end.result in
   let named = string_only text (at + 1) name after known.read-name.result known.in-Some.is known.read-name.ensures.complete in
   let (order_name, _, utf8, pieces) = subst (StringRight text (at + 1)) known.in-Some.is known.read-name.ensures.right in
-  let order_value = (subst (ValueRight text place) known.in-Some-value.is known.value-item.ensures.right).0 in
+  let order_value = (subst (ValueRight text place) known.in-Ok.is known.value.ensures.right).0 in
   let one = only_member text at depth name value after colon place last (first_is text at 34 _ known.peek-2.ensures.value known.if-peek-ne34.is) utf8 pieces named
     known.skip-colon.ensures.value (first_is text colon 58 _ known.peek-3.ensures.value known.if-peek-ne58.is) known.skip.ensures.value
-    (value_only text place depth value last known.value-item.result known.in-Some-value.is known.value-item.ensures.right known.value-item.ensures.complete) in
+    (value_only text place depth value last known.value.result known.in-Ok.is known.value.ensures.right known.value.ensures.complete) in
   (omega only (before, order_name, order_value, known.skip-colon.ensures.inside.0, known.skip.ensures.inside.0, known.skip-end.ensures.inside.0, known.skip-at.ensures.inside.0),
     known.skip-at.ensures.inside.1,
     subst (λ l. ReadingMembers text start depth l to) (sym known.push.ensures.value)
@@ -581,12 +593,12 @@ json-object-loop-text-preserved known =
 
 -- ---- a whole text
 
-pub json-impl-Json-parse-returns-clause-right {𝓁} : needs.json-impl-Json-parse-returns-clause-right-goal {𝓁}
-json-impl-Json-parse-returns-clause-right known =
-  let text = known.args.text.now in let (value, next) = known.in-Some.field-0 in
-  let there = (subst (ValueRight text known.skip.result) known.in-Some.is known.value-value.ensures.right).2 in
+pub json-impl-Json-parse_or_explain-returns-clause-right {𝓁} : needs.json-impl-Json-parse_or_explain-returns-clause-right-goal {𝓁}
+json-impl-Json-parse_or_explain-returns-clause-right known =
+  let text = known.args.text.now in let (value, next) = known.in-Ok.field-0 in
+  let there = (subst (ValueRight text known.skip.result) known.in-Ok.is known.value.ensures.right).2 in
   (drop next text, subst (λ t. Reads value t (drop next text)) known.skip.ensures.value there,
-    sym known.skip-2.ensures.value ∙ drop_of_length-le text {i = known.skip-2.result} (omega only (known.if-skip-len.is, known.len.ensures.value)))
+    sym known.skip-end.ensures.value ∙ drop_of_length-le text {i = known.skip-end.result} (omega only (known.if-end-len.is, known.len.ensures.value)))
 
 pub json-impl-Json-print-returns-clause-same {𝓁} : needs.json-impl-Json-print-returns-clause-same-goal {𝓁}
 json-impl-Json-print-returns-clause-same known =

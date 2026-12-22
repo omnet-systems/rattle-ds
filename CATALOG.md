@@ -1,6 +1,6 @@
 # Catalog
 
-123 modules with 612 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+124 modules with 618 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 The basic structures are in `std`, proved: `Vec`, `VecDeque`, `LinkedList`, `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet` and `BinaryHeap`.
 
@@ -138,7 +138,8 @@ The basic structures are in `std`, proved: `Vec`, `VecDeque`, `LinkedList`, `Has
 | [`huffman`](src/huffman.rt) | Huffman codes: words of bits for symbols, short for the frequent ones, to make data smaller. | `new`, `len`, `is_empty`, `word`, `encode`, `decode` |
 | [`bits`](src/bits.rt) | Bits packed into bytes, eight to each, to store or send what a [`crate::huffman`] code gives. | `pack`, `unpack` |
 | [`lz77`](src/lz77.rt) | Compression by pointing back at what came before (LZ77), the idea behind gzip, LZ4 and Zstandard. | `compress`, `decompress` |
-| [`json`](src/json.rt) | JSON: a parser, a printer and the values between them, after RFC 8259. | `new`, `as_bytes`, `as_u64`, `as_i64`, `from_u64`, `from_i64`, `parse`, `is_null`, `as_bool`, `as_number`, `as_str`, `as_array`, `as_object`, `at`, `get`, `print` |
+| [`json`](src/json.rt) | JSON: a parser, a printer and the values between them, after RFC 8259. | `new`, `as_bytes`, `as_u64`, `as_i64`, `from_u64`, `from_i64`, `parse`, `parse_or_explain`, `is_null`, `as_bool`, `as_number`, `as_str`, `as_array`, `as_object`, `at`, `get`, `print` |
+| [`regex`](src/regex.rt) | Regular expressions that no text can make slow: patterns over bytes, and where they match. | `new`, `as_bytes`, `is_match`, `find`, `find_at` |
 | [`csv`](src/csv.rt) | Tables as comma-separated values (CSV), after RFC 4180: `parse` and `write`. | `parse`, `write` |
 | [`html_escape`](src/html_escape.rt) | Text in HTML pages: `escape` makes a text safe to put into one, and `unescape` gives it back. | `escape`, `unescape` |
 | [`url`](src/url.rt) | The parts of a URL, and the names and values of its query. | `split`, `join`, `parse_query`, `write_query` |

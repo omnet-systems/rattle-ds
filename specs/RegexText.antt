@@ -1,0 +1,153 @@
+-- How patterns are written. Each `Atom`, `Item`, `Sequence` and `Choice` says that a text starts with a pattern, and what comes after it.
+-- `char text i` is the byte at `i`, or 0 after the end. The numbers are bytes: 40 and 41 are parentheses, 42 is *, 43 +, 44 a comma, 45 -, 46 .,
+-- 36 $, 58 a colon, 63 a question mark, 91 and 93 are brackets, 92 is a backslash, 94 ^, 123 and 125 are braces, and 124 is |.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, leb, ltb, length, true, false, ℕ, ⊤, ◌&&◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌||◌, ◌⊎◌
+from Rattle.rattle_ds.specs.JsonNumber use char
+from Rattle.rattle_ds.specs.Regex use Byte, End, Group, Nothing, OneOf, Or, Pattern, Repeat, Start, Then
+from native.List use drop
+
+abbrev pub Ranges : Type 0
+Ranges = List (ℕ × ℕ)
+
+-- These stand for themselves only after a backslash: ( ) * + . ? [ \ ] ^ { | } $
+abbrev pub is_special : (c : ℕ) → Bool
+is_special c = (leb 40 c && leb c 43) || (eqb c 46 || (eqb c 63 || ((leb 91 c && leb c 94) || ((leb 123 c && leb c 125) || eqb c 36))))
+
+-- The marks of ASCII and the space, which a backslash may stand before.
+abbrev pub is_mark : (c : ℕ) → Bool
+is_mark c = (leb 32 c && leb c 47) || ((leb 58 c && leb c 64) || ((leb 91 c && leb c 96) || (leb 123 c && leb c 126)))
+
+-- The value of a hexadecimal digit, and 16 for any other byte.
+abbrev pub hex_value : (c : ℕ) → ℕ
+hex_value c = cond (leb 48 c && leb c 57) (c - 48) (cond (leb 97 c && leb c 102) (c - 87) (cond (leb 65 c && leb c 70) (c - 55) 16))
+
+-- The byte that a text after a backslash starts with, and how many bytes it takes: a mark, n, r, t, or x and two digits.
+abbrev pub escaped : (text : List ℕ) → Option (ℕ × ℕ)
+escaped text =
+  cond (eqb (char text 0) 110) (Some (10, 1)) (cond (eqb (char text 0) 114) (Some (13, 1)) (cond (eqb (char text 0) 116) (Some (9, 1))
+    (cond (eqb (char text 0) 120)
+      (cond (ltb (hex_value (char text 1)) 16 && ltb (hex_value (char text 2)) 16) (Some (hex_value (char text 1) * 16 + hex_value (char text 2), 3)) None)
+      (cond (is_mark (char text 0)) (Some (char text 0, 1)) None))))
+
+-- With the backslash.
+abbrev pub after_slash : (found : Option (ℕ × ℕ)) → Option (ℕ × ℕ)
+after_slash (Some (byte, size)) = Some (byte, size + 1)
+after_slash None = None
+
+-- A byte that stands for itself, outside of brackets.
+abbrev pub literal : (text : List ℕ) → Option (ℕ × ℕ)
+literal [] = None
+literal (c ∷ text) = cond (eqb c 92) (after_slash (escaped text)) (cond (is_special c) None (Some (c, 1)))
+
+-- And inside of them, where only [ ] and the backslash are special.
+abbrev pub literal_inside : (text : List ℕ) → Option (ℕ × ℕ)
+literal_inside [] = None
+literal_inside (c ∷ text) = cond (eqb c 92) (after_slash (escaped text)) (cond (eqb c 91 || eqb c 93) None (Some (c, 1)))
+
+-- \d is a digit, \w a letter, a digit or _, and \s a space, a tab or another blank of ASCII.
+abbrev pub shorthand : (c : ℕ) → Option Ranges
+shorthand c = cond (eqb c 100) (Some [ (48, 57) ]) (cond (eqb c 119) (Some [ (97, 122), (65, 90), (48, 57), (95, 95) ]) (cond (eqb c 115) (Some [ (9, 13), (32, 32) ]) None))
+
+-- One member of a bracket: \d, \w, \s, a byte, or two with a - between them. A - before the closing bracket is a byte.
+abbrev pub up_to : (low size : ℕ) (high : Option (ℕ × ℕ)) → Option (Ranges × ℕ)
+up_to low size (Some (high, more)) = cond (leb low high) (Some ([ (low, high) ], size + 1 + more)) None
+up_to low size None = None
+
+abbrev pub from_byte : (text : List ℕ) (first : Option (ℕ × ℕ)) → Option (Ranges × ℕ)
+from_byte text (Some (low, size)) =
+  cond (eqb (char text size) 45 && cond (eqb (char text (size + 1)) 93) false true) (up_to low size (literal_inside (drop (size + 1) text))) (Some ([ (low, low) ], size))
+from_byte text None = None
+
+abbrev pub member : (text : List ℕ) → Option (Ranges × ℕ)
+member text = elim (cond (eqb (char text 0) 92) (shorthand (char text 1)) None) [ Some ranges ↦ Some (ranges, 2) | None ↦ from_byte text (literal_inside text) ]
+
+-- So many members, the closing bracket, and then `rest`.
+abbrev pub Members : (count : ℕ) (ranges : Ranges) (text rest : List ℕ) → Type 0
+Members zero ranges text rest = (ranges ≡ []) × (text ≡ 93 ∷ rest)
+Members (suc count) ranges text rest = (first : Ranges) × (more : Ranges) × (size : ℕ) × (member text ≡ Some (first, size)) × (ranges ≡ first ++ more) × Members count more (drop size text) rest
+
+-- A bracket. A ^ after it negates it.
+abbrev pub Bracket : (negated : Bool) (ranges : Ranges) (text rest : List ℕ) → Type 0
+Bracket negated ranges text rest = (char text 0 ≡ 91) × (negated ≡ eqb (char text 1) 94) × ((count : ℕ) × Members (suc count) ranges (drop (cond (eqb (char text 1) 94) 2 1) text) rest)
+
+-- A point is any byte but a line feed, and \D, \W and \S are what \d, \w and \s aren't. `size` is how many bytes it takes.
+abbrev pub named : (negated : Bool) (ranges : Option Ranges) → Option (Bool × Ranges)
+named negated (Some ranges) = Some (negated, ranges)
+named negated None = None
+
+abbrev pub class : (text : List ℕ) → Option (Bool × Ranges)
+class text = cond (eqb (char text 0) 46) (Some (true, [ (10, 10) ]))
+  (cond (eqb (char text 0) 92) (elim (shorthand (char text 1)) [ Some ranges ↦ Some (false, ranges) | None ↦ named true (shorthand (char text 1 + 32)) ]) None)
+
+abbrev pub class_size : (text : List ℕ) → ℕ
+class_size text = cond (eqb (char text 0) 46) 1 2
+
+-- The number that a text starts with and how many digits it has. Any number over 1000 may stand for a greater one.
+abbrev pub count_from : (value digits : ℕ) (text : List ℕ) → ℕ × ℕ
+count_from value digits [] = (value, digits)
+count_from value digits (c ∷ text) = cond (leb 48 c && leb c 57) (count_from (cond (leb value 1000) (value * 10 + (c - 48)) value) (digits + 1) text) (value, digits)
+
+-- What stands after a pattern to repeat it: * + ? {m} {m,} {m,n}, with numbers up to 1000. The least count, how many more there may be, and its size.
+abbrev pub second_count : (least before : ℕ) (text : List ℕ) (second : ℕ × ℕ) → Option ((ℕ × Option ℕ) × ℕ)
+second_count least before text (most, digits) = cond (eqb (char text digits) 125)
+  (cond (eqb digits 0) (Some ((least, None), before + 1)) (cond (leb least most && leb most 1000) (Some ((least, Some (most - least)), before + digits + 1)) None)) None
+
+abbrev pub first_count : (text : List ℕ) (first : ℕ × ℕ) → Option ((ℕ × Option ℕ) × ℕ)
+first_count text (least, digits) = cond (eqb digits 0 || cond (leb least 1000) false true) None
+  (cond (eqb (char text digits) 125) (Some ((least, Some 0), digits + 2))
+    (cond (eqb (char text digits) 44) (second_count least (digits + 2) (drop (digits + 1) text) (count_from 0 0 (drop (digits + 1) text))) None))
+
+abbrev pub quantifier : (text : List ℕ) → Option ((ℕ × Option ℕ) × ℕ)
+quantifier text = cond (eqb (char text 0) 42) (Some ((0, None), 1)) (cond (eqb (char text 0) 43) (Some ((1, None), 1)) (cond (eqb (char text 0) 63) (Some ((0, Some 1), 1))
+  (cond (eqb (char text 0) 123) (first_count (drop 1 text) (count_from 0 0 (drop 1 text))) None)))
+
+abbrev pub is_repeated : (text : List ℕ) → Bool
+is_repeated text = eqb (char text 0) 42 || (eqb (char text 0) 43 || (eqb (char text 0) 63 || eqb (char text 0) 123))
+
+-- A sequence ends at the end of the text, at a | and at a closing parenthesis.
+abbrev pub is_end : (text : List ℕ) → Bool
+is_end [] = true
+is_end (c ∷ text) = eqb c 124 || eqb c 41
+
+-- What is in parentheses comes after `(` or after `(?:`, which mean the same here.
+abbrev pub inside : (text : List ℕ) → ℕ
+inside text = cond (eqb (char text 1) 63 && eqb (char text 2) 58) 3 1
+
+-- An atom with no pattern in it: a byte, a class, a bracket, ^ or $.
+abbrev pub Leaf : (pattern : Pattern) (text rest : List ℕ) → Type 0
+Leaf (Byte byte) text rest = (size : ℕ) × (literal text ≡ Some (byte, size)) × (rest ≡ drop size text)
+Leaf (OneOf negated ranges) text rest = ((class text ≡ Some (negated, ranges)) × (rest ≡ drop (class_size text) text)) ⊎ Bracket negated ranges text rest
+Leaf Start text rest = (char text 0 ≡ 94) × (rest ≡ drop 1 text)
+Leaf End text rest = (char text 0 ≡ 36) × (rest ≡ drop 1 text)
+Leaf _ text rest = ⊥
+
+abbrev mutual
+  -- One of those, or a pattern in parentheses.
+  pub Atom : (pattern : Pattern) (text rest : List ℕ) → Type 0
+  Atom (Group inner) text rest = (char text 0 ≡ 40) × Choice inner (drop (inside text) text) (41 ∷ rest)
+  Atom pattern text rest = Leaf pattern text rest
+
+  -- An atom and what repeats it, or an atom that nothing repeats.
+  pub Item : (pattern : Pattern) (text rest : List ℕ) → Type 0
+  Item (Repeat least extra inner) text rest =
+    (after : List ℕ) × (size : ℕ) × Atom inner text after × (quantifier after ≡ Some ((least, extra), size)) × (rest ≡ drop size after)
+  Item (Group inner) text rest = (char text 0 ≡ 40) × Choice inner (drop (inside text) text) (41 ∷ rest) × (is_repeated rest ≡ false)
+  Item pattern text rest = Leaf pattern text rest × (is_repeated rest ≡ false)
+
+  -- Items one after another, up to where a sequence ends.
+  pub Sequence : (pattern : Pattern) (text rest : List ℕ) → Type 0
+  Sequence Nothing text rest = (text ≡ rest) × (is_end text ≡ true)
+  Sequence (Then first more) text rest = (after : List ℕ) × Item first text after × Sequence more after rest
+  Sequence _ text rest = ⊥
+
+  -- One sequence, or several with | between them.
+  pub Choice : (pattern : Pattern) (text rest : List ℕ) → Type 0
+  Choice (Or one more) text rest = (after : List ℕ) × Sequence one text (124 ∷ after) × Choice more after rest
+  Choice Nothing text rest = (text ≡ rest) × (is_end text ≡ true) × (char rest 0 ≢ 124)
+  Choice (Then first more) text rest = (after : List ℕ) × Item first text after × Sequence more after rest × (char rest 0 ≢ 124)
+  Choice _ text rest = ⊥
+
+-- The whole text is this pattern.
+abbrev pub IsPattern : (pattern : Pattern) (text : List ℕ) → Type 0
+IsPattern pattern text = Choice pattern text []

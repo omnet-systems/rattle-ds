@@ -1,0 +1,148 @@
+-- Running a program step by step.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, drop_next
+from Rattle.rattle_ds.crate.proofs.HtmlEscapeLaws use either
+from Rattle.rattle_ds.crate.proofs.ListLaws use or_at, same_some
+from Rattle.rattle_ds.specs.RegexCode use Code, Ended, least, onto, run, stacked
+from Rattle.rattle_ds.types use Again, AtEnd, AtStart, Exactly, Join, Loop, Save, Swap, Within, regex_code-Op
+from native.List use drop, drop_of_length-le, get_elem?, get_or, length-append, set, take
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub least_less : (one other : ℕ) → one < other → least one other ≡ one
+least_less one other less = grind only (less)
+
+pub least_not : (one other : ℕ) → other ≤ one → least one other ≡ other
+least_not one other less = grind only (less)
+
+pub onto_onto : (a b : List ℕ) (e : Ended) → onto a (onto b e) ≡ onto (a ++ b) e
+onto_onto a b e = ap (λ l. (l, e.1)) (sym (append_assoc a b e.0))
+
+mod _ (none c : ℕ) (first last next_last : Bool) where
+  abbrev pub Run : (code : Code) (cells : List ℕ) (now next : ℕ) (saved : List (ℕ × ℕ)) → Ended
+  Run = run none c first last next_last
+
+  -- The first `i` steps are done, and the rest of the run gives what the whole one does.
+  abbrev pub Going : (code : Code) (before cells : List ℕ) (new now next : ℕ) (saved : List (ℕ × ℕ)) (i : ℕ) → Type 0
+  Going code before cells new now next saved i =
+    (done left : List ℕ) × (stack : List (ℕ × ℕ)) × (cells ≡ done ++ left) × (length done ≡ i) × (saved ≡ stacked stack)
+      × (onto done (Run (drop i code) left now next stack) ≡ Run code before new none [])
+
+  pub going_starts : (code : Code) (cells : List ℕ) (new : ℕ) (saved : List (ℕ × ℕ)) → saved ≡ [] → Going code cells cells new new none saved 0
+  going_starts code cells new saved is = ([], cells, [], refl, refl, is, refl)
+
+  pub going_ends : (code : Code) (before cells : List ℕ) (new now next : ℕ) (saved : List (ℕ × ℕ)) (i : ℕ) → length code ≤ i → Going code before cells new now next saved i
+      → (cells, now) ≡ Run code before new none []
+  going_ends code before cells new now next saved i over (done, left, stack, is, _, _, rest) =
+    ap (λ l. (l, now)) is ∙ ap (λ code. onto done (Run code left now next stack)) (sym (drop_of_length-le code {i = i} over)) ∙ rest
+
+  -- What a step does to the cell and the numbers that it finds.
+  abbrev pub Does : (op : regex_code-Op) (cell now next : ℕ) (left : List ℕ) (stack : List (ℕ × ℕ)) (cell' now' next' : ℕ) (stack' : List (ℕ × ℕ)) → Type 0
+  Does op cell now next left stack cell' now' next' stack' =
+    (code : Code) → Run (op ∷ code) (cell ∷ left) now next stack ≡ onto [ cell' ] (Run code left now' next' stack')
+
+  pub set_middle : (done left : List ℕ) (cell new i : ℕ) → length done ≡ i → set (done ++ (cell ∷ left)) i new ≡ (done ++ [ new ]) ++ left
+  set_middle [] left cell new zero is = refl
+  set_middle [] left cell new (suc i) is = absurd (omega only (is))
+  set_middle (d ∷ done) left cell new zero is = absurd (omega only (is))
+  set_middle (d ∷ done) left cell new (suc i) is = ap (λ l. d ∷ l) (set_middle done left cell new i (omega only (is)))
+
+  middle : (done left : List ℕ) (cell i : ℕ) → length done ≡ i → get_elem? (done ++ (cell ∷ left)) i ≡ Some cell
+  middle [] left cell zero is = refl
+  middle [] left cell (suc i) is = absurd (omega only (is))
+  middle (d ∷ done) left cell zero is = absurd (omega only (is))
+  middle (d ∷ done) left cell (suc i) is = middle done left cell i (omega only (is))
+
+  beyond : (done left : List ℕ) (i k other : ℕ) → length done ≡ i → get_or (done ++ left) (i + k) other ≡ get_or left k other
+  beyond [] left zero k other is = ap (λ n. get_or left n other) {x = 0 + k} {y = k} omega
+  beyond [] left (suc i) k other is = absurd (omega only (is))
+  beyond (d ∷ done) left zero k other is = absurd (omega only (is))
+  beyond (d ∷ done) left (suc i) k other is = ap (λ n. get_or (d ∷ (done ++ left)) n other) {x = suc i + k} {y = suc (i + k)} omega ∙ beyond done left i k other (omega only (is))
+
+  -- One step: `Going` is taken apart, and the caller says what the step does and how the cells and numbers aside are then.
+  pub going_on : (code : Code) (before cells cells' : List ℕ) (new now next now' next' : ℕ) (saved saved' : List (ℕ × ℕ)) (i : ℕ) (op : regex_code-Op)
+      → i < length cells → get_elem? code i ≡ Some op → Going code before cells new now next saved i
+      → ((cell : ℕ) (left : List ℕ) (stack : List (ℕ × ℕ)) → get_elem? cells i ≡ Some cell
+          → ((k other : ℕ) → get_or cells (i + 1 + k) other ≡ get_or left k other) → length cells ≡ i + 1 + length left → saved ≡ stacked stack
+          → (cell' : ℕ) × (stack' : List (ℕ × ℕ)) × Does op cell now next left stack cell' now' next' stack' × (saved' ≡ stacked stack')
+              × (((cell' ≡ cell) × (cells' ≡ cells)) ⊎ (cells' ≡ set cells i cell')))
+      → Going code before cells' new now' next' saved' (i + 1)
+  going_on code before cells cells' new now next now' next' saved saved' i op less at (done, [], stack, is, long, _, _) step =
+    absurd (let e = ap length is in let l = length-append done ([]) in omega only (less, e, l, long))
+  going_on code before cells cells' new now next now' next' saved saved' i op less at (done, cell ∷ left, stack, is, long, same, rest) step =
+    let there : get_elem? cells i ≡ Some cell = ap (λ l. get_elem? l i) is ∙ middle done left cell i long in
+    let all = ap length is ∙ length-append done (cell ∷ left) in
+    let after = λ (k other : ℕ). ap (λ l. get_or l (i + 1 + k) other) is ∙ ap (λ n. get_or (done ++ (cell ∷ left)) n other) {x = i + 1 + k} {y = i + suc k} omega
+      ∙ beyond done (cell ∷ left) i (suc k) other long in
+    let (cell', stack', does, same', cells_is) = step cell left stack there after (omega only (all, long)) same in
+    let new_cells : cells' ≡ (done ++ [ cell' ]) ++ left = elim cells_is [
+        inl (one, other) ↦ other ∙ is ∙ sym (append_assoc done [ cell ] left) ∙ ap (λ c. (done ++ [ c ]) ++ left) (sym one)
+      | inr put ↦ put ∙ ap (λ l. set l i cell') is ∙ set_middle done left cell cell' i long ] in
+    (done ++ [ cell' ], left, stack', new_cells, length-append done ([ cell' ]) ∙ ap (λ n. n + 1) long, same',
+      sym (onto_onto done [ cell' ] (Run (drop (i + 1) code) left now' next' stack')) ∙ ap (onto done) (sym (does (drop (i + 1) code)))
+        ∙ ap (λ code. onto done (Run code (cell ∷ left) now next stack)) (sym (drop_next code i at)) ∙ rest)
+
+  -- ---- each step
+
+  pub does_exactly : (byte cell now next taken : ℕ) (left : List ℕ) (stack : List (ℕ × ℕ)) → ((byte ≡ c) × (taken ≡ now)) ⊎ ((byte ≢ c) × (taken ≡ none))
+      → Does (Exactly byte) cell now next left stack taken cell taken stack
+  does_exactly byte cell now next taken left stack way code =
+    let e : cond (eqb byte c) now none ≡ taken = elim way [ inl (is, t) ↦ grind only (is, t) | inr (is, t) ↦ grind only (is, t) ] in
+    ap (λ t. onto [ t ] (Run code left cell t stack)) e
+
+  pub does_within : (table : List Bool) (cell now next taken : ℕ) (left : List ℕ) (stack : List (ℕ × ℕ))
+      → ((get_or table c false ≡ true) × (taken ≡ now)) ⊎ ((get_or table c false ≡ false) × (taken ≡ none)) → Does (Within table) cell now next left stack taken cell taken stack
+  does_within table cell now next taken left stack way code =
+    let e : cond (get_or table c false) now none ≡ taken = elim way [ inl (is, t) ↦ ap (λ b. cond b now none) is ∙ sym t | inr (is, t) ↦ ap (λ b. cond b now none) is ∙ sym t ] in
+    ap (λ t. onto [ t ] (Run code left cell t stack)) e
+
+  pub chosen : (b : Bool) (one other found : ℕ) → ((b ≡ true) × (found ≡ one)) ⊎ ((b ≡ false) × (found ≡ other)) → cond b one other ≡ found
+  chosen b one other found (inl (is, t)) = ap (λ b. cond b one other) is ∙ sym t
+  chosen b one other found (inr (is, t)) = ap (λ b. cond b one other) is ∙ sym t
+
+  pub does_start : (cell now next now' next' : ℕ) (left : List ℕ) (stack : List (ℕ × ℕ)) → cond first now none ≡ now' → none ≡ next' → Does AtStart cell now next left stack cell now' next' stack
+  does_start cell now next now' next' left stack one other code = λ i. onto [ cell ] (Run code left (one i) (other i) stack)
+
+  pub does_end : (cell now next now' next' : ℕ) (left : List ℕ) (stack : List (ℕ × ℕ)) → cond last now none ≡ now' → cond next_last next none ≡ next'
+      → Does AtEnd cell now next left stack cell now' next' stack
+  does_end cell now next now' next' left stack one other code = λ i. onto [ cell ] (Run code left (one i) (other i) stack)
+
+  -- What `pop` takes, and what it leaves.
+  abbrev pub Popped : (stack : List (ℕ × ℕ)) (top : ℕ × ℕ) (rest : List (ℕ × ℕ)) → Type 0
+  Popped [] top rest = (top ≡ (none, none)) × (rest ≡ [])
+  Popped (one ∷ stack) top rest = (top ≡ one) × (rest ≡ stacked stack)
+
+  pub popped : (stack saved rest : List (ℕ × ℕ)) (result : Option (ℕ × ℕ)) (top : ℕ × ℕ) → saved ≡ stacked stack → result ≡ get_elem? saved (length saved - 1)
+      → rest ≡ take (length saved - 1) saved → top ≡ elim result [ Some value ↦ value | None ↦ (none, none) ] → Popped stack top rest
+  popped [] saved rest result top is result_is rest_is top_is =
+    let r : result ≡ None = result_is ∙ ap (λ s. get_elem? s (length s - 1)) is in
+    (top_is ∙ ap (λ r. elim r [ Some value ↦ value | None ↦ (none, none) ]) r, rest_is ∙ ap (λ s. take (length s - 1) s) is)
+  popped (one ∷ stack) saved rest result top is result_is rest_is top_is =
+    let l : length (stacked stack ++ [ one ]) - 1 ≡ length (stacked stack) = (let e = length-append (stacked stack) ([ one ]) in omega only (e)) in
+    let r : result ≡ Some one = result_is ∙ ap (λ s. get_elem? s (length s - 1)) is ∙ ap (λ n. get_elem? (stacked stack ++ [ one ]) n) l ∙ at_end (stacked stack) one in
+    (top_is ∙ ap (λ r. elim r [ Some value ↦ value | None ↦ (none, none) ]) r,
+      rest_is ∙ ap (λ s. take (length s - 1) s) is ∙ ap (λ n. take n (stacked stack ++ [ one ])) l ∙ front (stacked stack) one)
+    where
+      front : (l : List (ℕ × ℕ)) (x : ℕ × ℕ) → take (length l) (l ++ [ x ]) ≡ l
+      front [] x = refl
+      front (y ∷ l) x = ap (λ l. y ∷ l) (front l x)
+
+  pub does_swap : (cell now next : ℕ) (left : List ℕ) (stack : List (ℕ × ℕ)) (top : ℕ × ℕ) (rest : List (ℕ × ℕ)) → Popped stack top rest
+      → (stack' : List (ℕ × ℕ)) × Does Swap cell now next left stack cell top.0 top.1 stack' × (rest ++ [ (now, next) ] ≡ stacked stack')
+  does_swap cell now next left [] top rest (is, none_left) =
+    ([ (now, next) ], (λ code. ap (λ t. onto [ cell ] (Run code left t.0 t.1 [ (now, next) ])) (sym is)), ap (λ l. l ++ [ (now, next) ]) none_left)
+  does_swap cell now next left (one ∷ stack) top rest (is, some_left) =
+    ((now, next) ∷ stack, (λ code. ap (λ t. onto [ cell ] (Run code left t.0 t.1 ((now, next) ∷ stack))) (sym is)), ap (λ l. l ++ [ (now, next) ]) some_left)
+
+  pub does_join : (cell now next now' next' : ℕ) (left : List ℕ) (stack : List (ℕ × ℕ)) (top : ℕ × ℕ) (rest : List (ℕ × ℕ)) → Popped stack top rest
+      → now' ≡ least top.0 now → next' ≡ least top.1 next
+      → (stack' : List (ℕ × ℕ)) × Does Join cell now next left stack cell now' next' stack' × (rest ≡ stacked stack')
+  does_join cell now next now' next' left [] top rest (is, none_left) one other =
+    ([], (λ code i. onto [ cell ] (Run code left (sym (one ∙ ap (λ t. least t.0 now) is) i) (sym (other ∙ ap (λ t. least t.1 next) is) i) [])), none_left)
+  does_join cell now next now' next' left (t ∷ stack) top rest (is, some_left) one other =
+    (stack, (λ code i. onto [ cell ] (Run code left (sym (one ∙ ap (λ t. least t.0 now) is) i) (sym (other ∙ ap (λ t. least t.1 next) is) i) stack)), some_left)
+
+  pub does_loop : (size cell now next now' : ℕ) (left : List ℕ) (stack : List (ℕ × ℕ)) → now' ≡ least (get_or left size now) now
+      → Does (Loop size) cell now next left stack cell now' next stack
+  does_loop size cell now next now' left stack is code = ap (λ n. onto [ cell ] (Run code left n next stack)) (sym is)

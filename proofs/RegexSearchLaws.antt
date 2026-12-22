@@ -1,0 +1,125 @@
+-- Searching a text for a pattern, place by place.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], eqb, false, inl, inr, length, refl, true, ℕ, ⊤, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or, same_or
+from Rattle.rattle_ds.crate.proofs.RegexPatternLaws use works_pattern
+from Rattle.rattle_ds.crate.proofs.RegexSpanLaws use Least, Rel, Then_by, Works, least_nobody
+from Rattle.rattle_ds.specs.Regex use Found, IsFirst, Pattern, Spans
+from Rattle.rattle_ds.specs.RegexCode use AllFrom, Code, Ended, code, run
+from native.List use get_elem?, replicate
+from std.List use append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ (none : ℕ) (text : List ℕ) (small : length text < none) (bytes : (i c : ℕ) → get_elem? text i ≡ Some c → c < 256) (pattern : Pattern) (start : ℕ) where
+  -- A match may begin at any place from `start` on.
+  abbrev pub Comes : Rel
+  Comes k i = (k ≡ i) × (start ≤ k)
+
+  abbrev pub S : Rel
+  S = Spans text pattern
+
+  pub W : Works none text (code pattern) S
+  W = works_pattern none text bytes pattern
+
+  -- `first` and `last` are the best match of those that end before `j`, or `first` is `none`.
+  abbrev pub Best : (first last j : ℕ) → Type 0
+  Best first last j =
+    ((first ≡ none) × ((a b : ℕ) → Found text pattern start a b → b < j → ⊥))
+      ⊎ ((first < none) × Found text pattern start first last × (last < j) × ((a b : ℕ) → Found text pattern start a b → b < j → (first ≤ a) × (a ≡ first → b ≤ last)))
+
+  abbrev pub State : (cells : List ℕ) (first last j : ℕ) → Type 0
+  State cells first last j = W.Inv j Comes (suc first) cells × Best first last j
+
+  pub search_starts : (cells : List ℕ) (last : ℕ) → cells ≡ replicate (length (code pattern)) none → State cells none last start
+  search_starts cells last is =
+    (subst (W.Inv start Comes (suc none)) (sym is) (W.blank start Comes (suc none) (λ k m less (e, from_start). omega only (e, from_start, less))),
+      inl (refl, λ a b found less. let x = found.0 in let y = found.1 in omega only (x, y, less)))
+
+  -- What one run of the program tells.
+  abbrev pub Told : (cells' : List ℕ) (first j now : ℕ) → Type 0
+  Told cells' first j now = Least none (suc first) (λ k. (start ≤ k) × S k j) now × (j < length text → W.Inv (suc j) Comes (suc first) cells')
+
+  pub search_step : (cells cells' : List ℕ) (first last j c new now : ℕ) (at_start ends next_ends : Bool) → start ≤ j → j ≤ length text → State cells first last j
+      → (j < length text → get_elem? text j ≡ Some c) → at_start ≡ eqb j 0 → ends ≡ eqb j (length text) → next_ends ≡ eqb (suc j) (length text)
+      → ((first ≡ none) × (new ≡ j)) ⊎ ((first ≢ none) × (new ≡ none))
+      → (cells', now) ≡ run none c at_start ends next_ends (code pattern) cells new none [] → Told cells' first j now
+  search_step cells cells' first last j c new now at_start ends next_ends from_start inside (inv, best) at a_is e_is n_is way runs =
+    let here : Least none (suc first) (λ k. Comes k j) new = elim way [
+        inl (_, is) ↦ (inr (is, let e = is in omega only (e, from_start)), λ k (e, _) _. omega only (e, is))
+      | inr (some, is) ↦ (inl is, λ k (e, _) less. elim best [ inl (nothing, _) ↦ absurd (some nothing) | inr (_, found, before, _) ↦ let o = found.1 in absurd (omega only (e, less, o, before)) ]) ] in
+    let (out, now', next', ran, told, later) = W.step j c at_start ends next_ends Comes (suc first) cells new none (λ _. ⊥) (a_is, e_is, n_is) inv here
+      (λ _. least_nobody none (suc first) (λ _. ⊥) (λ k no_. no_)) (λ k no_. absurd no_) [] [] [] in
+    let both : (cells', now) ≡ (out ++ [], now') = runs ∙ (λ i. run none c at_start ends next_ends (sym (append-nil (code pattern)) i) (sym (append-nil cells) i) new none []) ∙ ran in
+    let same : cells' ≡ out = ap (λ e. e.0) both ∙ append-nil out in
+    (subst (Least none (suc first) (λ k. (start ≤ k) × S k j)) (sym (ap (λ e. e.1) both))
+      ((elim told.0 [ inl e ↦ inl e | inr (m, (e, from_), s) ↦ inr (from_, subst (λ k. S k j) (sym e) s) ]), λ k (from_, s) less. told.1 k (k, (refl, from_), s) less),
+      λ less. subst (W.Inv (suc j) Comes (suc first)) (sym same) (later (at less)).1)
+
+  -- The best match, with those that end at `j`.
+  pub search_best : (cells' : List ℕ) (first last j now first' last' : ℕ) → j ≤ length text → Best first last j → Told cells' first j now
+      → ((now ≢ none) × (now ≤ first) × (first' ≡ now) × (last' ≡ j)) ⊎ (((now ≡ none) ⊎ (first < now)) × (first' ≡ first) × (last' ≡ last))
+      → Best first' last' (suc j) × (first' ≤ first)
+  search_best cells' first last j now first' last' inside best ((sound, all), _) (inl (some, less, f_is, l_is)) =
+    let found : Found text pattern start now j = elim sound [ inl e ↦ absurd (some e) | inr (from_, s) ↦ (from_, W.order now j s, inside, s) ] in
+    (subst (λ f. Best f last' (suc j)) (sym f_is) (subst (λ l. Best now l (suc j)) (sym l_is) (inr (
+        (let o = found.1 in omega only (o, inside, small)), found, omega,
+        λ a b it before. elim (below_or b j) [
+            inl earlier ↦ elim best [
+                inl (_, nobody) ↦ absurd (nobody a b it earlier)
+              | inr (_, _, _, least_) ↦ let o = (least_ a b it earlier).0 in (omega only (less, o), λ _. omega only (earlier)) ]
+          | inr late ↦ let e : b ≡ j = omega only (late, before) in elim (below_or a (suc first)) [
+                inl near ↦ (all a (it.0, subst (S a) e it.3) near, λ _. omega only (e))
+              | inr further ↦ (omega only (further, less), λ _. omega only (e)) ] ]))),
+      omega only (f_is, less))
+  search_best cells' first last j now first' last' inside best ((sound, all), _) (inr (not_better, f_is, l_is)) =
+    let far : first ≢ none → first < now = λ some. elim not_better [ inl e ↦ (elim best [ inl (nothing, _) ↦ absurd (some nothing) | inr (b, _, _, _) ↦ omega only (b, e) ]) | inr more ↦ more ] in
+    (subst (λ f. Best f last' (suc j)) (sym f_is) (subst (λ l. Best first l (suc j)) (sym l_is) (elim best [
+        inl (nothing, nobody) ↦ inl (nothing, λ a b it before. elim (below_or b j) [
+            inl earlier ↦ nobody a b it earlier
+          | inr late ↦ let e : b ≡ j = omega only (late, before) in let o = it.1 in let l = it.2 in
+              let bound = all a (it.0, subst (S a) e it.3) (omega only (o, l, small, nothing)) in
+              elim not_better [ inl is ↦ omega only (bound, is, o, l, small) | inr more ↦ omega only (bound, more, nothing, o, l, small) ] ])
+      | inr (some, found, last_before, least_) ↦ inr (some, found, omega only (last_before), λ a b it before. elim (below_or b j) [
+            inl earlier ↦ least_ a b it earlier
+          | inr late ↦ let e : b ≡ j = omega only (late, before) in let after = far (λ e. omega only (some, e)) in elim (below_or a (suc first)) [
+                inl near ↦ absurd (let bound = all a (it.0, subst (S a) e it.3) near in omega only (bound, after, near))
+              | inr further ↦ (omega only (further), λ e. absurd (omega only (further, e))) ] ]) ])),
+      omega only (f_is))
+
+  -- Nothing that starts where the best match does or before goes on after `j`.
+  pub search_over : (cells' : List ℕ) (first first' last' j : ℕ) → W.Inv (suc j) Comes (suc first) cells' → first' ≤ first → AllFrom (first' + 1) cells' → first' < none → Best first' last' (suc j)
+      → IsFirst text pattern start first' last'
+  search_over cells' first first' last' j inv less all some (inl (nothing, _)) = absurd (omega only (nothing, some))
+  search_over cells' first first' last' j inv less all some (inr (_, found, before, least_)) = (found, λ a b it. elim (below_or b (suc j)) [
+      inl earlier ↦ least_ a b it earlier
+    | inr later ↦ elim (below_or a (suc first')) [
+          inl near ↦ absurd (let o = found.1 in W.cross (suc j) Comes (suc first') cells' (W.weaker (suc j) Comes (suc first) (suc first') cells' (omega only (less)) inv)
+            (subst (λ n. AllFrom n cells') {x = first' + 1} {y = suc first'} omega all) a a b (refl, it.0) (omega only (near, o, before)) near it.3 (omega only (later)))
+        | inr further ↦ (omega only (further), λ e. absurd (omega only (further, e))) ] ])
+
+  pub search_whole : (first last j : ℕ) → j ≡ length text → first < none → Best first last (suc j) → IsFirst text pattern start first last
+  search_whole first last j end some (inl (nothing, _)) = absurd (omega only (nothing, some))
+  search_whole first last j end some (inr (_, found, _, least_)) = (found, λ a b it. least_ a b it (let l = it.2 in omega only (l, end)))
+
+  pub search_nothing : (first last j a b : ℕ) → j ≡ length text → first ≡ none → Best first last (suc j) → Found text pattern start a b → ⊥
+  search_nothing first last j a b end nothing (inl (_, nobody)) it = nobody a b it (let l = it.2 in omega only (l, end))
+  search_nothing first last j a b end nothing (inr (some, _, _, _)) it = omega only (some, nothing)
+
+  pub best_found : (first last j : ℕ) → first < none → Best first last j → Found text pattern start first last
+  best_found first last j some (inl (nothing, _)) = absurd (omega only (nothing, some))
+  best_found first last j some (inr (_, found, _, _)) = found
+
+  -- All that a round gives.
+  pub search_round : (cells cells' : List ℕ) (first last j c new now : ℕ) (at_start ends next_ends : Bool) (first' last' : ℕ) → start ≤ j → j ≤ length text → State cells first last j
+      → (j < length text → get_elem? text j ≡ Some c) → at_start ≡ eqb j 0 → ends ≡ eqb j (length text) → next_ends ≡ eqb (suc j) (length text)
+      → ((first ≡ none) × (new ≡ j)) ⊎ ((first ≢ none) × (new ≡ none))
+      → (cells', now) ≡ run none c at_start ends next_ends (code pattern) cells new none []
+      → ((now ≢ none) × (now ≤ first) × (first' ≡ now) × (last' ≡ j)) ⊎ (((now ≡ none) ⊎ (first < now)) × (first' ≡ first) × (last' ≡ last))
+      → Told cells' first j now × Best first' last' (suc j) × (first' ≤ first)
+  search_round cells cells' first last j c new now at_start ends next_ends first' last' from_start inside state at a_is e_is n_is way runs made =
+    let told = search_step cells cells' first last j c new now at_start ends next_ends from_start inside state at a_is e_is n_is way runs in
+    let best = search_best cells' first last j now first' last' inside state.1 told made in (told, best.0, best.1)
+
+  pub best_below : (first last j : ℕ) → first ≢ none → Best first last j → first < none
+  best_below first last j some (inl (nothing, _)) = absurd (some nothing)
+  best_below first last j some (inr (less, _, _, _)) = less

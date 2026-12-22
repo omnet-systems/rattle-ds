@@ -4674,7 +4674,9 @@ JSON: a parser, a printer and the values between them, after RFC 8259.
 What is proved: `parse` gives a value only if the whole text is a text of that value, by the grammar in
 `specs/Json.antt`, `specs/JsonString.antt` and `specs/JsonNumber.antt`, which are short enough to read. It gives
 that value for every text of a value whose arrays and objects are at most `limit` deep in each other. `print`
-gives a text of its value, so `parse` of it gives the value back if `limit` is enough. Neither panics.
+gives a text of its value, so `parse` of it gives the value back if `limit` is enough. `parse_or_explain` does what
+`parse` does and says why a text was refused: because it is no JSON, or because it goes deeper than `limit`. None of
+them panics.
 
 What it does where parsers differ:
 
@@ -4741,10 +4743,21 @@ The number whose text is this value's digits, after a minus sign if it is negati
 pub enum Json
 A JSON value.
 
+pub enum Trouble
+Why a text was refused, and where: the place of a byte in the text, or its length for its end.
+
 Json: pub fn parse(text: &[u8], limit: usize) -> Option<Json>
 The value that the text stands for, if its arrays and objects are at most `limit` deep in each other. An array of numbers is 1 deep, and a number is 0 deep.  Proved: `Some` is a value that the whole text is a text of. If the text is one of a value that is within the limit, the answer is that value, so it is `None` only if there is no such value.
     ensures right { elim result [ Some value ↦ IsJson value text.now | None ↦ ⊤ ] }
     ensures complete { (value : _) → IsJson value text.now → Within limit value → result ≡ Some value }
+
+Json: pub fn parse_or_explain(text: &[u8], limit: usize) -> Result<Json, Trouble>
+As `parse`, but with the reason if there is no answer.  Proved: `Syntax` is only for texts that stand for no value, however deep. `TooDeep` is only for texts that stand for no value within the limit, and its place is that of a `[` or a `{`. The place of a `Syntax` is in the text or at its end. It is not proved that these places are the very ones that `Trouble` describes.
+    ensures right { elim result [ Ok value ↦ IsJson value text.now | Err trouble ↦ IsPlace text.now trouble ] }
+    ensures complete {
+        (value : _) → IsJson value text.now
+        → elim result [ Ok found ↦ found ≡ value | Err trouble ↦ Explains trouble (Within limit value) ]
+    }
 
 Json: pub fn is_null(&self) -> bool
 Whether it is `null`.
@@ -4792,6 +4805,82 @@ Json: pub fn print(&self) -> String
 A text of the value, without spaces between its parts. In strings only quotes, backslashes and control characters are escaped.  Proved: it is the text that `printed` in `specs/Json.antt` says, and the value is one that this text stands for.
     ensures same { result ≡ printed self.now }
     ensures right { IsJson self.now result }
+
+## rattle_ds::regex
+
+Regular expressions that no text can make slow: patterns over bytes, and where they match.
+
+What is proved: `Regex::new` takes only what is a pattern by the grammar in `specs/RegexText.antt`, and every
+such pattern that stays within the limits. A pattern's text can be read in only one way. `specs/Regex.antt` says
+which parts of a text a pattern stands for. `is_match` is `true` just when there is such a part, and `find` gives
+the one that starts first, and of those that start there the longest. Nothing here panics.
+
+Patterns:
+
+- `a` is this byte, `.` any byte but a line feed, `ab` the one and then the other, `a|b` one of the two.
+- `a*`, `a+` and `a?` stand for any number of it, at least one, and at most one. `a{3}`, `a{3,}` and `a{3,5}` count,
+up to 1000. They belong to the byte, class or group before them. To repeat what is repeated, put it in parentheses.
+- `(ab)` is a group. So is `(?:ab)`, which means the same, as there are no captures.
+- `[a-z_]` is one of these bytes and `[^a-z_]` any other. `[`, `]` and `\` need a backslash there. A `-` is
+itself before the `]` and wherever the next byte, range or class would start, as in `[-a]`.
+- `\d` is a digit, `\w` a letter, a digit or `_`, and `\s` a blank, all of ASCII. `\D`, `\W` and `\S` are any other
+byte. In brackets there are only the first three.
+- `^` is the start of the text and `$` its end, whatever lines it has.
+- `\n`, `\r`, `\t` and `\x` with two digits, as in `\x7f`, are bytes. A backslash before a mark of ASCII or a space is
+that mark. Before any other letter or digit it is refused, and so is each brace, bracket or parenthesis that is not
+part of one of these.
+
+What it does where other engines differ:
+
+- `find` gives the longest match. Most engines give the one that they try first: for `a|ab` in `ab` they find `a`,
+and here it is `ab`. Whether there is a match doesn't depend on this.
+- There are no captures, no `*?`, no `\b`, no looking ahead or behind, and no references back.
+- Everything is about bytes. A pattern may hold any UTF-8, but `é*` repeats only the last byte of `é`. Write
+`(é)*`. In brackets, too, `é` is two bytes, and each of them alone is one of the class.
+
+The pattern is made into a program with a step for each byte and class in it, and a few for each `|` and each
+repetition. `{m,n}` writes the steps of what is before it out that often. The program runs once from its first
+step to its last for each byte of the text, so the time is at most in proportion to the text's length times the
+program's, and the memory to the program's. `limit` bounds the number of steps, so patterns from strangers can be
+taken, too, and 10000 is a good choice for your own. Reading a pattern takes time at most in proportion to its
+length times `limit`. The contracts here say nothing of time and memory.
+
+```text
+let date = Regex::new(b"\\d{4}-\\d\\d-\\d\\d", 1000).unwrap();
+assert!(date.is_match(b"on 2026-12-22"));
+assert!(date.find(b"on 2026-12-22, or later") == Some((3, 13)));
+assert!(Regex::new(b"(a+)+$", 1000).unwrap().find(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab") == None);
+```
+
+pub struct Regex
+A pattern, ready to search with. Contracts see it as the pattern's text, a list of bytes.
+
+Regex: pub fn new(pattern: &[u8], limit: usize) -> Option<Regex>
+Reads a pattern. It is `None` just when the text isn't a pattern, or when its program has more than `limit` steps or its groups stand more than 100 deep in each other. `(..){0}` counts as many steps as `(..)`. No text is two patterns.
+    ensures right {
+        elim result [
+        Some regex ↦ (regex ≡ pattern.now) × ((p : _) × IsPattern p pattern.now × ((other : _) → IsPattern other pattern.now → other ≡ p))
+        | None ↦ ⊤
+        ]
+    }
+    ensures complete { result ≡ None → (p : _) → IsPattern p pattern.now → size p ≤ limit → depth p ≤ 100 → ⊥ }
+
+Regex: pub fn as_bytes(&self) -> &[u8]
+The pattern's text.
+    ensures { result.now ≡ self.now }
+    ensures right { (p : _) × IsPattern p self.now }
+
+Regex: pub fn is_match(&self, text: &[u8]) -> bool
+Whether the pattern stands for some part of the text. To ask for the whole text, write `^(` and `)$` around the pattern.
+    ensures { (p : _) → IsPattern p self.now → (result ≡ true) ↔ ((i j : ℕ) × Found text.now p 0 i j) }
+
+Regex: pub fn find(&self, text: &[u8]) -> Option<(usize, usize)>
+Where the first part of the text that the pattern stands for starts, and where the text goes on after it. Of those that start there it is the longest. `None` is for no such part.
+    ensures { (p : _) → IsPattern p self.now → Finds text.now p 0 result }
+
+Regex: pub fn find_at(&self, text: &[u8], from: usize) -> Option<(usize, usize)>
+As `find`, but only for parts that don't start before `from`. `^` is still the start of the whole text. To go through all matches, go on from the end of the last one, and one further if it was empty.
+    ensures { (p : _) → IsPattern p self.now → Finds text.now p «from» result }
 
 ## rattle_ds::csv
 

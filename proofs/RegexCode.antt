@@ -1,0 +1,225 @@
+from RattleGenerated.Prelude use ThisTarget
+mod RegexCode ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, length, refl, true, eqb, ℕ, ⊤, ◌%◌, ◌≢◌, ◌+◌, ◌++◌, ◌∷◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.crate.proofs.ListLaws use or_at, same_some
+from Rattle.rattle_ds.crate.proofs.RegexCodeLaws use
+    Going, chosen, does_end, does_exactly, does_join, does_loop, does_start, does_swap, does_within, going_ends, going_on, going_starts, least_less, least_not, popped
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.rattle_ds.crate.proofs.DiffLaws use take_more
+from Rattle.rattle_ds.crate.proofs.RegexSearchLaws use Best, Comes, W as search_program, State, Told, best_below, best_found, search_nothing, search_over, search_round, search_starts, search_whole
+from Rattle.rattle_ds.crate.proofs.RunLengthLaws use replicate_more
+from Rattle.rattle_ds.specs.Regex use Found, IsFirst, Pattern, Spans
+from RattleLanguage.Target use address_space
+from Prim.Native.Nat use suc, zero
+from Rattle.rattle_ds.specs.RegexCode use AllFrom, code, least, onto, run, stacked
+from Rattle.rattle_ds.types use Again, AtEnd, AtStart, Exactly, Join, Loop, Save, Swap, Within, regex_code-Op
+from native.List use get_elem?, get_or, get_or-eq_default, length-replicate, replicate, take, take_of_length-le
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub regex_code-step-loop-i-init {𝓁} : needs.regex_code-step-loop-i-init-goal {𝓁}
+regex_code-step-loop-i-init known = let a = known.args in
+  going_starts a.none a.c a.first a.last a.next_last a.ops.now a.cells.old a.new known.borrow-clear.new known.clear.ensures.empties
+
+pub regex_code-step-returns {𝓁} : needs.regex_code-step-returns-goal {𝓁}
+regex_code-step-returns known = let a = known.args in
+  ap (λ l. (l, known.loop-i.now)) known.end-cells ∙ going_ends a.none a.c a.first a.last a.next_last a.ops.now a.cells.old known.loop-i.cells a.new known.loop-i.now known.loop-i.next known.loop-i.saved known.loop-i.i
+    (omega only (known.loop-i-test.is, known.len.ensures.value)) known.loop-i.invariant
+
+pub regex_code-step-loop-i-preserved {𝓁} : needs.regex_code-step-loop-i-preserved-goal {𝓁}
+regex_code-step-loop-i-preserved known =
+  let a = known.args in let i = known.loop-i.i in let cells = known.loop-i.cells in let now = known.loop-i.now in let next = known.loop-i.next in
+  let less : i < length cells = omega only (known.loop-i-test.is, known.len.ensures.value, known.requires, known.loop-i.cells-keeps_length) in
+  let new = known.match-ops.cells in let now' = known.match-ops.now in let next' = known.match-ops.next in let saved' = known.match-ops.saved in
+  let on = λ (op : regex_code-Op) (is : known.element-ops.value ≡ op).
+    going_on a.none a.c a.first a.last a.next_last a.ops.now a.cells.old cells new a.new now next now' next' known.loop-i.saved saved' i op less (known.element-ops.is ∙ ap Some is) known.loop-i.invariant in
+  let same_cell = λ (v cell : ℕ) (one : get_elem? cells i ≡ Some v) (other : get_elem? cells i ≡ Some cell). same_some v cell (sym one ∙ other) in
+  subst (Going a.none a.c a.first a.last a.next_last a.ops.now a.cells.old new a.new now' next' saved') (sym known.i.is) (elim known.match-ops.branch [
+      inl w ↦ on (Exactly w.in-Exactly.field-0) w.in-Exactly.is (λ cell left stack at after long same.
+        let taken = w.if-byte-c.taken in let c = w.now-is ∙ same_cell w.element-cells.value cell w.element-cells.is at in
+        (taken, stack, (λ code. does_exactly a.none a.c a.first a.last a.next_last w.in-Exactly.field-0 cell now next taken left stack
+            (elim w.if-byte-c.branch [ inl v ↦ inl (v.if-byte-c.is, v.taken-is) | inr v ↦ inr (v.if-byte-c.is, v.taken-is) ]) code
+              ∙ (λ k. onto [ taken ] (run a.none a.c a.first a.last a.next_last code left (sym c k) (sym w.next-is k) stack))), w.saved-is ∙ same, inr w.cells-is))
+    | inr (inl w) ↦ on (Within w.in-Within.field-0) w.in-Within.is (λ cell left stack at after long same.
+        let taken = w.after-if-c-len.taken in let c = w.now-is ∙ same_cell w.element-cells.value cell w.element-cells.is at in let table = w.in-Within.field-0 in
+        let size = w.len-in-Within.ensures.value in
+        (taken, stack, (λ code. does_within a.none a.c a.first a.last a.next_last table cell now next taken left stack
+            (elim w.after-if-c-len.branch [
+                inl v ↦ inl (or_at table a.c true false ((let e : table ≡ v.deref.result.now = grind_qf only (v.deref.ensures.value) in ap (λ l. get_elem? l a.c) e) ∙ v.element-value.is ∙ ap Some v.if-deref.is), v.taken-is)
+              | inr v ↦ inr (elim v.not-then-c-len.branch [
+                    inl u ↦ get_or-eq_default table false (omega only (u.if-c-len.is, size))
+                  | inr u ↦ or_at table a.c false false ((let e : table ≡ u.deref.result.now = grind_qf only (u.deref.ensures.value) in ap (λ l. get_elem? l a.c) e) ∙ u.element-value.is ∙ ap Some u.if-deref.is) ],
+                  v.taken-is) ]) code
+              ∙ (λ k. onto [ taken ] (run a.none a.c a.first a.last a.next_last code left (sym c k) (sym w.next-is k) stack))), w.saved-is ∙ same, inr w.cells-is))
+    | inr (inr (inl w)) ↦ on AtStart w.in-AtStart.is (λ cell left stack at after long same.
+        (cell, stack, does_start a.none a.c a.first a.last a.next_last cell now next now' next' left stack
+          (chosen a.none a.c a.first a.last a.next_last a.first now a.none now' (elim w.if-not-first.branch [
+            inl v ↦ inr (v.if-not-first.is, w.now-is ∙ v.now-is) | inr v ↦ inl (v.if-not-first.is, w.now-is ∙ v.now-is) ])) (sym w.next-is), w.saved-is ∙ same, inl (refl, w.cells-is)))
+    | inr (inr (inr (inl w))) ↦ on AtEnd w.in-AtEnd.is (λ cell left stack at after long same.
+        (cell, stack, does_end a.none a.c a.first a.last a.next_last cell now next now' next' left stack
+          (chosen a.none a.c a.first a.last a.next_last a.last now a.none now' (elim w.if-not-last.branch [
+            inl v ↦ inr (v.if-not-last.is, w.now-is ∙ v.now-is) | inr v ↦ inl (v.if-not-last.is, w.now-is ∙ v.now-is) ]))
+          (chosen a.none a.c a.first a.last a.next_last a.next_last next a.none next' (elim w.if-not-next_last.branch [
+            inl v ↦ inr (v.if-not-next_last.is, w.next-is ∙ v.next-is) | inr v ↦ inl (v.if-not-next_last.is, w.next-is ∙ v.next-is) ])), w.saved-is ∙ same, inl (refl, w.cells-is)))
+    | inr (inr (inr (inr (inl w)))) ↦ on Save w.in-Save.is (λ cell left stack at after long same.
+        (cell, (now, next) ∷ stack, (λ code k. onto [ cell ] (run a.none a.c a.first a.last a.next_last code left (sym w.now-is k) (sym w.next-is k) ((now, next) ∷ stack))),
+          w.saved-is ∙ w.push.ensures.value ∙ ap (λ l. l ++ [ (now, next) ]) same, inl (refl, w.cells-is)))
+    | inr (inr (inr (inr (inr (inl w))))) ↦ on Swap w.in-Swap.is (λ cell left stack at after long same.
+        let top = w.unwrap_or-one.result in
+        let p = popped a.none a.c a.first a.last a.next_last stack known.loop-i.saved w.borrow-pop.new w.pop.result top same w.pop.ensures.last w.pop.ensures.rest w.unwrap_or-one.ensures.chooses in
+        let (stack', does, is) = does_swap a.none a.c a.first a.last a.next_last cell now next left stack top w.borrow-pop.new p in
+        (cell, stack', (λ code. does code ∙ (λ k. onto [ cell ] (run a.none a.c a.first a.last a.next_last code left (sym w.now-is k) (sym w.next-is k) stack'))),
+          w.saved-is ∙ w.push-in-Swap.ensures.value ∙ is, inl (refl, w.cells-is)))
+    | inr (inr (inr (inr (inr (inr (inl w)))))) ↦ on Join w.in-Join.is (λ cell left stack at after long same.
+        let top = w.unwrap_or-one-in-Join.result in
+        let p = popped a.none a.c a.first a.last a.next_last stack known.loop-i.saved w.borrow-pop-in-Join.new w.pop-in-Join.result top same w.pop-in-Join.ensures.last w.pop-in-Join.ensures.rest
+          w.unwrap_or-one-in-Join.ensures.chooses in
+        let (stack', does, is) = does_join a.none a.c a.first a.last a.next_last cell now next now' next' left stack top w.borrow-pop-in-Join.new p
+          (w.now-is ∙ elim w.if-one-now.branch [ inl v ↦ v.now-is ∙ sym (least_less top.0 now v.if-one-now.is) | inr v ↦ v.now-is ∙ sym (least_not top.0 now v.if-one-now.is) ])
+          (w.next-is ∙ elim w.if-other-next.branch [ inl v ↦ v.next-is ∙ sym (least_less top.1 next v.if-other-next.is) | inr v ↦ v.next-is ∙ sym (least_not top.1 next v.if-other-next.is) ]) in
+        (cell, stack', does, w.saved-is ∙ is, inl (refl, w.cells-is)))
+    | inr (inr (inr (inr (inr (inr (inr (inl w))))))) ↦ on (Loop w.in-Loop.field-0) w.in-Loop.is (λ cell left stack at after long same.
+        let size = w.in-Loop.field-0 in let len = w.len-in-Loop.ensures.value in
+        let found : now' ≡ least (get_or left size now) now = w.now-is ∙ elim w.if-size-len.branch [
+            inl v ↦ let x = v.element-cells.value in let here : get_or left size now ≡ x = sym (after size now) ∙ or_at cells (i + 1 + size) x now v.element-cells.is in
+              v.now-is ∙ elim v.if-again-now.branch [ inl u ↦ u.now-is ∙ sym (least_less x now u.if-again-now.is) | inr u ↦ u.now-is ∙ sym (least_not x now u.if-again-now.is) ]
+                ∙ ap (λ x. least x now) (sym here)
+          | inr v ↦ v.now-is ∙ sym (least_not now now omega) ∙ ap (λ x. least x now) (sym (get_or-eq_default left now (omega only (v.if-size-len.is, len, long)))) ] in
+        (cell, stack, (λ code. does_loop a.none a.c a.first a.last a.next_last size cell now next now' left stack found code ∙ (λ k. onto [ cell ] (run a.none a.c a.first a.last a.next_last code left now' (sym w.next-is k) stack))),
+          w.saved-is ∙ same, inl (refl, w.cells-is)))
+    | inr (inr (inr (inr (inr (inr (inr (inr w))))))) ↦ on Again w.in-Again.is (λ cell left stack at after long same.
+        (next, stack, (λ code k. onto [ next ] (run a.none a.c a.first a.last a.next_last code left (sym w.now-is k) (sym w.next-is k) stack)), w.saved-is ∙ same, inr w.cells-is)) ])
+
+-- ---- searching
+
+pub regex_code-all_after-loop-i-preserved {𝓁} : needs.regex_code-all_after-loop-i-preserved-goal {𝓁}
+regex_code-all_after-loop-i-preserved known =
+  let cells = known.args.cells.now in let i = known.loop-i.i in let bound = known.args.first + 1 in let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  subst (λ n. AllFrom bound (take n cells)) (sym next) (subst (AllFrom bound) (sym (take_more cells i known.element-cells.value known.element-cells.is))
+    (joined (take i cells) known.loop-i.invariant (omega only (known.if-cells-first.is))))
+  where
+    joined : (cells : List ℕ) → AllFrom (known.args.first + 1) cells → known.args.first + 1 ≤ known.element-cells.value → AllFrom (known.args.first + 1) (cells ++ [ known.element-cells.value ])
+    joined [] _ one = (one, record {})
+    joined (c ∷ cells) (here, all) one = (here, joined cells all one)
+
+pub regex_code-all_after-returns {𝓁} : needs.regex_code-all_after-returns-goal {𝓁}
+regex_code-all_after-returns known _ =
+  subst (AllFrom (known.args.first + 1)) (take_of_length-le known.args.cells.now {i = known.loop-i.i} (omega only (known.loop-i-test.is, known.len.ensures.value))) known.loop-i.invariant
+
+pub regex_code-search-returns-then-from-len-clause-found {𝓁} : needs.regex_code-search-returns-then-from-len-clause-found-goal {𝓁}
+regex_code-search-returns-then-from-len-clause-found known pattern is i j found =
+  let a = found.0 in let b = found.1 in let c = found.2 in omega only (a, b, c, known.if-from-len.is, known.len.ensures.value)
+
+pub regex_code-search-loop-_k-init {𝓁} : needs.regex_code-search-loop-_k-init-goal {𝓁}
+unfolding replicate
+regex_code-search-loop-_k-init known = known.with_capacity-cells.ensures.value
+
+pub regex_code-search-loop-_k-preserved {𝓁} : needs.regex_code-search-loop-_k-preserved-goal {𝓁}
+regex_code-search-loop-_k-preserved known =
+  let k = known.loop-_k._k in let next : (k + 1) % address_space known.target ≡ k + 1 = grind_qf in
+  known.push.ensures.value ∙ ap (λ l. l ++ [ 18446744073709551615 ]) known.loop-_k.invariant ∙ sym (replicate_more k 18446744073709551615) ∙ ap (λ n. replicate n 18446744073709551615) (sym next)
+
+pub regex_code-search-loop-first-init {𝓁} : needs.regex_code-search-loop-first-init-goal {𝓁}
+regex_code-search-loop-first-init known =
+  let k : known.loop-_k._k ≡ length known.args.ops.now = (let t = known.loop-_k-test.is in let b = known.loop-_k.is-between in let l = known.len-3.ensures.value in omega only (t, b, l)) in
+  let cells = known.loop-_k.invariant ∙ ap (λ n. replicate n 18446744073709551615) k in
+  (omega, omega only (known.if-from-len.is, known.len.ensures.value), ap length cells ∙ length-replicate (length known.args.ops.now) 18446744073709551615,
+    λ small bytes pattern is. search_starts 18446744073709551615 known.args.text.now small bytes pattern known.args.from known.loop-_k.cells 0 (cells ∙ ap (λ c. replicate (length c) 18446744073709551615) is))
+
+pub regex_code-search-step-start-requires {𝓁} : needs.regex_code-search-step-start-requires-goal {𝓁}
+regex_code-search-step-start-requires known = ap length known.as_mut_slice.ensures.before ∙ known.loop-first.invariant.2
+
+pub regex_code-search-returns-then-all_after-clause-found {𝓁} : needs.regex_code-search-returns-then-all_after-clause-found-goal {𝓁}
+regex_code-search-returns-then-all_after-clause-found known pattern is =
+  let text = known.args.text.now in let l = known.loop-first in let inv = l.invariant in let e = known.after-if-start-none in let none : ℕ = 18446744073709551615 in let j = l.j in
+  let small : length text < none = let r = known.ranges.text-length in let w = known.wide_words.address_space in omega only (r, w) in
+  let bytes = λ (i c : ℕ) (at : get_elem? text i ≡ Some c). (let r = known.ranges.text-items i c at in let b : c < 256 = omega only (r) in b) in
+  let cells' = known.borrow-as_mut_slice.new in let now = known.step-start.result in let c = known.if-j-len.c in
+  let round = λ (small : length text < none) (bytes : (i c : ℕ) → get_elem? text i ≡ Some c → c < 256) (pattern : Pattern) (is : known.args.ops.now ≡ code pattern).
+    search_round none text small bytes pattern known.args.from l.cells cells' l.first l.last j c known.if-first-none.new now (eqb j 0) known.ends.result (eqb (j + 1) known.len-6.result) e.first e.last
+      inv.0 inv.1 (inv.3 small bytes pattern is)
+      (λ less. elim known.if-j-len.branch [ inl w ↦ w.element-text.is ∙ ap Some (sym w.c-is) | inr w ↦ absurd (omega only (less, w.if-j-len.is, known.len-4.ensures.value)) ])
+      refl (known.ends.is ∙ ap (eqb j) known.len-5.ensures.value) ((λ i. eqb (j + 1) (known.len-6.ensures.value i)) ∙ ap (λ n. eqb n (length text)) {x = j + 1} {y = suc j} omega)
+      (elim known.if-first-none.branch [ inl w ↦ inl (w.if-first-none.is, w.new-is) | inr w ↦ inr (w.if-first-none.is, w.new-is) ])
+      (ap (λ l. (l, now)) (known.as_mut_slice.ensures.after ∙ known.end-value) ∙ known.step-start.ensures.value
+        ∙ (λ i. run none c (eqb j 0) known.ends.result (eqb (j + 1) known.len-6.result) (is i) (known.as_mut_slice.ensures.before i) known.if-first-none.new none []))
+      (elim e.branch [
+          inl w ↦ inl (w.if-start-none.is, w.if-start-first.is, w.first-is, w.last-is)
+        | inr w ↦ inr ((elim w.not-then-start-none.branch [ inl v ↦ inl v.if-start-none.is | inr v ↦ inr v.if-start-first.is ]), w.first-is, w.last-is) ]) in
+  let (_, best, _) = round small bytes pattern is in
+  best_found none text small bytes pattern known.args.from e.first e.last (suc j) (best_below none text small bytes pattern known.args.from e.first e.last (suc j) known.if-first-none-2.is best) best
+
+pub regex_code-search-returns-then-all_after-clause-first {𝓁} : needs.regex_code-search-returns-then-all_after-clause-first-goal {𝓁}
+regex_code-search-returns-then-all_after-clause-first known pattern is whole =
+  let text = known.args.text.now in let l = known.loop-first in let inv = l.invariant in let e = known.after-if-start-none in let none : ℕ = 18446744073709551615 in let j = l.j in
+  let small : length text < none = let r = known.ranges.text-length in let w = known.wide_words.address_space in omega only (r, w) in
+  let bytes = λ (i c : ℕ) (at : get_elem? text i ≡ Some c). (let r = known.ranges.text-items i c at in let b : c < 256 = omega only (r) in b) in
+  let cells' = known.borrow-as_mut_slice.new in let now = known.step-start.result in let c = known.if-j-len.c in
+  let round = λ (small : length text < none) (bytes : (i c : ℕ) → get_elem? text i ≡ Some c → c < 256) (pattern : Pattern) (is : known.args.ops.now ≡ code pattern).
+    search_round none text small bytes pattern known.args.from l.cells cells' l.first l.last j c known.if-first-none.new now (eqb j 0) known.ends.result (eqb (j + 1) known.len-6.result) e.first e.last
+      inv.0 inv.1 (inv.3 small bytes pattern is)
+      (λ less. elim known.if-j-len.branch [ inl w ↦ w.element-text.is ∙ ap Some (sym w.c-is) | inr w ↦ absurd (omega only (less, w.if-j-len.is, known.len-4.ensures.value)) ])
+      refl (known.ends.is ∙ ap (eqb j) known.len-5.ensures.value) ((λ i. eqb (j + 1) (known.len-6.ensures.value i)) ∙ ap (λ n. eqb n (length text)) {x = j + 1} {y = suc j} omega)
+      (elim known.if-first-none.branch [ inl w ↦ inl (w.if-first-none.is, w.new-is) | inr w ↦ inr (w.if-first-none.is, w.new-is) ])
+      (ap (λ l. (l, now)) (known.as_mut_slice.ensures.after ∙ known.end-value) ∙ known.step-start.ensures.value
+        ∙ (λ i. run none c (eqb j 0) known.ends.result (eqb (j + 1) known.len-6.result) (is i) (known.as_mut_slice.ensures.before i) known.if-first-none.new none []))
+      (elim e.branch [
+          inl w ↦ inl (w.if-start-none.is, w.if-start-first.is, w.first-is, w.last-is)
+        | inr w ↦ inr ((elim w.not-then-start-none.branch [ inl v ↦ inl v.if-start-none.is | inr v ↦ inr v.if-start-first.is ]), w.first-is, w.last-is) ]) in
+  let (told, best, less) = round small bytes pattern is in
+  let some = best_below none text small bytes pattern known.args.from e.first e.last (suc j) known.if-first-none-2.is best in
+  let at_end = λ (yes_ : known.ends.result ≡ true). search_whole none text small bytes pattern known.args.from e.first e.last j (let q = sym known.ends.is ∙ yes_ in let v = known.len-5.ensures.value in let h : j ≡ known.len-5.result = grind only (q) in omega only (h, v)) some best in
+  elim known.after-if-any.branch [
+      inl w ↦ elim w.after-if-any-then-first-none.branch [
+          inl v ↦ absurd (let a = v.if-any.is in grind only (a, whole))
+        | inr v ↦ at_end v.if-ends.is ]
+    | inr w ↦
+        let before : j < length text = (let q = sym known.ends.is ∙ w.if-ends.is in let v = known.len-5.ensures.value in let h : j ≢ known.len-5.result = grind only (q) in let i = inv.1 in omega only (h, v, i)) in
+        search_over none text small bytes pattern known.args.from cells' l.first e.first e.last j (told.1 before) less
+          (subst (AllFrom (e.first + 1)) w.as_slice.ensures.value (w.all_after.ensures.value w.if-all_after.is)) some best ]
+
+pub regex_code-search-returns-then-ends-clause-found {𝓁} : needs.regex_code-search-returns-then-ends-clause-found-goal {𝓁}
+regex_code-search-returns-then-ends-clause-found known pattern is a b found =
+  let text = known.args.text.now in let l = known.loop-first in let inv = l.invariant in let e = known.after-if-start-none in let none : ℕ = 18446744073709551615 in let j = l.j in
+  let small : length text < none = let r = known.ranges.text-length in let w = known.wide_words.address_space in omega only (r, w) in
+  let bytes = λ (i c : ℕ) (at : get_elem? text i ≡ Some c). (let r = known.ranges.text-items i c at in let b : c < 256 = omega only (r) in b) in
+  let cells' = known.borrow-as_mut_slice.new in let now = known.step-start.result in let c = known.if-j-len.c in
+  let round = λ (small : length text < none) (bytes : (i c : ℕ) → get_elem? text i ≡ Some c → c < 256) (pattern : Pattern) (is : known.args.ops.now ≡ code pattern).
+    search_round none text small bytes pattern known.args.from l.cells cells' l.first l.last j c known.if-first-none.new now (eqb j 0) known.ends.result (eqb (j + 1) known.len-6.result) e.first e.last
+      inv.0 inv.1 (inv.3 small bytes pattern is)
+      (λ less. elim known.if-j-len.branch [ inl w ↦ w.element-text.is ∙ ap Some (sym w.c-is) | inr w ↦ absurd (omega only (less, w.if-j-len.is, known.len-4.ensures.value)) ])
+      refl (known.ends.is ∙ ap (eqb j) known.len-5.ensures.value) ((λ i. eqb (j + 1) (known.len-6.ensures.value i)) ∙ ap (λ n. eqb n (length text)) {x = j + 1} {y = suc j} omega)
+      (elim known.if-first-none.branch [ inl w ↦ inl (w.if-first-none.is, w.new-is) | inr w ↦ inr (w.if-first-none.is, w.new-is) ])
+      (ap (λ l. (l, now)) (known.as_mut_slice.ensures.after ∙ known.end-value) ∙ known.step-start.ensures.value
+        ∙ (λ i. run none c (eqb j 0) known.ends.result (eqb (j + 1) known.len-6.result) (is i) (known.as_mut_slice.ensures.before i) known.if-first-none.new none []))
+      (elim e.branch [
+          inl w ↦ inl (w.if-start-none.is, w.if-start-first.is, w.first-is, w.last-is)
+        | inr w ↦ inr ((elim w.not-then-start-none.branch [ inl v ↦ inl v.if-start-none.is | inr v ↦ inr v.if-start-first.is ]), w.first-is, w.last-is) ]) in
+  let (_, best, _) = round small bytes pattern is in
+  let nothing : e.first ≡ none = elim known.not-then-first-none.branch [ inl w ↦ w.if-first-none-2.is | inr w ↦ absurd (let x = w.if-ends.is in let y = known.if-ends-2.is in grind only (x, y)) ] in
+  search_nothing none text small bytes pattern known.args.from e.first e.last j a b (let q = sym known.ends.is ∙ known.if-ends-2.is in let v = known.len-5.ensures.value in let h : j ≡ known.len-5.result = grind only (q) in omega only (h, v)) nothing best found
+
+pub regex_code-search-loop-first-preserved {𝓁} : needs.regex_code-search-loop-first-preserved-goal {𝓁}
+regex_code-search-loop-first-preserved known =
+  let text = known.args.text.now in let l = known.loop-first in let inv = l.invariant in let e = known.after-if-start-none in let none : ℕ = 18446744073709551615 in let j = l.j in
+  let small : length text < none = let r = known.ranges.text-length in let w = known.wide_words.address_space in omega only (r, w) in
+  let bytes = λ (i c : ℕ) (at : get_elem? text i ≡ Some c). (let r = known.ranges.text-items i c at in let b : c < 256 = omega only (r) in b) in
+  let cells' = known.borrow-as_mut_slice.new in let now = known.step-start.result in let c = known.if-j-len.c in
+  let round = λ (small : length text < none) (bytes : (i c : ℕ) → get_elem? text i ≡ Some c → c < 256) (pattern : Pattern) (is : known.args.ops.now ≡ code pattern).
+    search_round none text small bytes pattern known.args.from l.cells cells' l.first l.last j c known.if-first-none.new now (eqb j 0) known.ends.result (eqb (j + 1) known.len-6.result) e.first e.last
+      inv.0 inv.1 (inv.3 small bytes pattern is)
+      (λ less. elim known.if-j-len.branch [ inl w ↦ w.element-text.is ∙ ap Some (sym w.c-is) | inr w ↦ absurd (omega only (less, w.if-j-len.is, known.len-4.ensures.value)) ])
+      refl (known.ends.is ∙ ap (eqb j) known.len-5.ensures.value) ((λ i. eqb (j + 1) (known.len-6.ensures.value i)) ∙ ap (λ n. eqb n (length text)) {x = j + 1} {y = suc j} omega)
+      (elim known.if-first-none.branch [ inl w ↦ inl (w.if-first-none.is, w.new-is) | inr w ↦ inr (w.if-first-none.is, w.new-is) ])
+      (ap (λ l. (l, now)) (known.as_mut_slice.ensures.after ∙ known.end-value) ∙ known.step-start.ensures.value
+        ∙ (λ i. run none c (eqb j 0) known.ends.result (eqb (j + 1) known.len-6.result) (is i) (known.as_mut_slice.ensures.before i) known.if-first-none.new none []))
+      (elim e.branch [
+          inl w ↦ inl (w.if-start-none.is, w.if-start-first.is, w.first-is, w.last-is)
+        | inr w ↦ inr ((elim w.not-then-start-none.branch [ inl v ↦ inl v.if-start-none.is | inr v ↦ inr v.if-start-first.is ]), w.first-is, w.last-is) ]) in
+  let before : j < length text = (let q = sym known.ends.is ∙ known.if-ends-2.is in let v = known.len-5.ensures.value in let h : j ≢ known.len-5.result = grind only (q) in let i = inv.1 in omega only (h, v, i)) in
+  let next = known.j.is in
+  (omega only (next, inv.0), omega only (next, before), ap length (known.as_mut_slice.ensures.after ∙ known.end-value) ∙ known.borrow.length ∙ ap length known.as_mut_slice.ensures.before ∙ inv.2,
+    λ small bytes pattern is. let (told, best, less) = round small bytes pattern is in
+      subst (State none text small bytes pattern known.args.from cells' e.first e.last) (sym (next ∙ omega))
+        ((let W = search_program none text small bytes pattern known.args.from in W.weaker (suc j) (Comes none text small bytes pattern known.args.from) (suc l.first) (suc e.first) cells' (omega only (less)) (told.1 before)), best))

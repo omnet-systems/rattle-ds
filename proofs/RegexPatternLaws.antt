@@ -1,0 +1,112 @@
+-- The program of a pattern spans what the pattern does.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ⊤, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.crate.proofs.HtmlEscapeLaws use either
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or, same_or, same_some
+from Rattle.rattle_ds.crate.proofs.RegexSpanLaws use
+    Least, Plus, Rel, Star, Then_by, Works, times_add, times_cut, times_front, times_map, times_split, works_byte, works_looped, works_nothing, works_optional, works_or, works_place, works_same, works_then
+from Rattle.rattle_ds.specs.Regex use Allows, Byte, End, Found, Group, IsFirst, Nothing, OneOf, Or, Pattern, Repeat, Spans, Start, Then, Times, is_one_of
+from Rattle.rattle_ds.specs.RegexCode use AllFrom, Code, code, copies, looped, optional, repeated, table
+from Rattle.rattle_ds.types use AtEnd, AtStart, Exactly, Within, regex_code-Op
+from native.List use get_elem?, get_or, length-append
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- tables
+
+table_length : (negated : Bool) (ranges : List (ℕ × ℕ)) (count : ℕ) → length (table negated ranges count) ≡ count
+table_length negated ranges zero = refl
+table_length negated ranges (suc count) = length-append (table negated ranges count) [ is_one_of negated ranges count ]
+  ∙ ap (λ n. n + 1) (table_length negated ranges count) ∙ omega
+
+or_front : (a b : List Bool) (i : ℕ) (other : Bool) → i < length a → get_or (a ++ b) i other ≡ get_or a i other
+or_front [] b i other less = absurd (omega only (less))
+or_front (x ∷ a) b zero other less = refl
+or_front (x ∷ a) b (suc i) other less = or_front a b i other (omega only (less))
+
+or_end : (a : List Bool) (x other : Bool) (i : ℕ) → i ≡ length a → get_or (a ++ [ x ]) i other ≡ x
+or_end [] x other zero is = refl
+or_end [] x other (suc i) is = absurd (omega only (is))
+or_end (y ∷ a) x other zero is = absurd (omega only (is))
+or_end (y ∷ a) x other (suc i) is = or_end a x other i (omega only (is))
+
+pub table_at : (negated : Bool) (ranges : List (ℕ × ℕ)) (count c : ℕ) → c < count → get_or (table negated ranges count) c false ≡ is_one_of negated ranges c
+table_at negated ranges zero c less = absurd (omega only (less))
+table_at negated ranges (suc count) c less =
+  let front = table negated ranges count in let one = is_one_of negated ranges count in let long = table_length negated ranges count in
+  elim (below_or c count) [
+      inl small ↦ or_front front [ one ] c false (omega only (small, long)) ∙ table_at negated ranges count c small
+    | inr big ↦ let e : c ≡ count = omega only (less, big) in or_end front one false c (e ∙ sym long) ∙ ap (is_one_of negated ranges) (sym e) ]
+
+-- ---- counted repetition
+
+-- Some of `n` that may each be nothing.
+some_of : (S : Rel) (n i j : ℕ) → Times (λ i j. S i j ⊎ (i ≡ j)) n i j → (k : ℕ) × (k ≤ n) × Times S k i j
+some_of S zero i j is = (0, omega, is)
+some_of S (suc n) i j (m, more, one) = let (k, less, all) = some_of S n i m more in elim one [
+    inl s ↦ (suc k, omega only (less), (m, all, s))
+  | inr e ↦ (k, omega only (less), subst (Times S k i) e all) ]
+
+all_of : (S : Rel) (n k i j : ℕ) → k ≤ n → Times S k i j → Times (λ i j. S i j ⊎ (i ≡ j)) n i j
+all_of S zero zero i j _ is = is
+all_of S zero (suc k) i j less all = absurd (omega only (less))
+all_of S (suc n) zero i j _ is = (j, all_of S n zero i j omega is, inr refl)
+all_of S (suc n) (suc k) i j less (m, more, one) = (m, all_of S n k i m (omega only (less)) more, inl one)
+
+mod _ (none : ℕ) (text : List ℕ) where
+  works_copies : (one : Code) (S : Rel) → Works none text one S → (n : ℕ) → Works none text (copies n one) (Times S n)
+  works_copies one S W zero = works_nothing none text
+  works_copies one S W (suc n) = works_same none text (one ++ copies n one) (Then_by S (Times S n)) (Times S (suc n))
+    (λ i j (m, s, more). times_front S n i m j s more) (λ i j all. times_split S n i j all) (works_then none text one (copies n one) S (Times S n) W (works_copies one S W n))
+
+  works_repeated : (least : ℕ) (extra : Option ℕ) (one : Code) (S : Rel) → Works none text one S
+      → Works none text (repeated least extra one) (λ i j. (count : ℕ) × Allows least extra count × Times S count i j)
+  works_repeated zero None one S W =
+    works_same none text (optional (looped one)) (λ i j. Plus S i j ⊎ (i ≡ j)) (λ i j. (count : ℕ) × (0 ≤ count) × Times S count i j)
+      (λ i j o. elim o [ inl (n, all) ↦ (suc n, omega, all) | inr e ↦ (0, omega, e) ]) back (works_optional none text (looped one) (Plus S) (works_looped none text one S W))
+    where
+      back : (i j : ℕ) → (count : ℕ) × (0 ≤ count) × Times S count i j → Plus S i j ⊎ (i ≡ j)
+      back i j (zero, _, e) = inr e
+      back i j (suc n, _, all) = inl (n, all)
+  works_repeated (suc least) None one S W =
+    works_same none text (copies least one ++ looped one) (Then_by (Times S least) (Plus S)) (λ i j. (count : ℕ) × (suc least ≤ count) × Times S count i j)
+      (λ i j (m, before, (n, all)). (least + suc n, omega, times_add S least (suc n) i m j before all))
+      (λ i j (count, less, all). let n = count - suc least in let (m, before, after) = times_cut S least (suc n) i j (subst (λ c. Times S c i j) {x = count} {y = least + suc n} (omega only (less)) all) in
+        (m, before, (n, after)))
+      (works_then none text (copies least one) (looped one) (Times S least) (Plus S) (works_copies one S W least) (works_looped none text one S W))
+  works_repeated least (Some extra) one S W =
+    let O = λ (i j : ℕ). S i j ⊎ (i ≡ j) in
+    works_same none text (copies least one ++ copies extra (optional one)) (Then_by (Times S least) (Times O extra)) (λ i j. (count : ℕ) × ((least ≤ count) × (count ≤ least + extra)) × Times S count i j)
+      (λ i j (m, before, all). let (k, less, after) = some_of S extra m j all in (least + k, (omega, omega only (less)), times_add S least k i m j before after))
+      (λ i j (count, (low, high), all). let k = count - least in let (m, before, after) = times_cut S least k i j (subst (λ c. Times S c i j) {x = count} {y = least + k} (omega only (low)) all) in
+        (m, before, all_of S extra k m j (omega only (low, high)) after))
+      (works_then none text (copies least one) (copies extra (optional one)) (Times S least) (Times O extra) (works_copies one S W least)
+        (works_copies (optional one) O (works_optional none text one S W) extra))
+
+  pub works_pattern : ((i c : ℕ) → get_elem? text i ≡ Some c → c < 256) → (pattern : Pattern) → Works none text (code pattern) (Spans text pattern)
+  works_pattern bytes (Byte byte) = works_byte none text (Exactly byte) (λ c. eqb byte c) (Spans text (Byte byte))
+    (λ c first last next_last rest cell others now next saved. refl) (λ i j (at, e). (byte, at, (let h : eqb byte byte ≡ true = grind in h), e))
+    (λ i c at hits. (at ∙ ap Some (let e : c ≡ byte = grind only (hits) in e), refl))
+  works_pattern bytes (OneOf negated ranges) = works_byte none text (Within (table negated ranges 256)) (λ c. get_or (table negated ranges 256) c false) (Spans text (OneOf negated ranges))
+    (λ c first last next_last rest cell others now next saved. refl)
+    (λ i j (c, at, is, e). (c, at, table_at negated ranges 256 c (bytes i c at) ∙ is, e))
+    (λ i c at hits. (c, at, sym (table_at negated ranges 256 c (bytes i c at)) ∙ hits, refl))
+  works_pattern bytes Start = works_place none text AtStart (Spans text Start) (λ first last next_last. first) (λ first last next_last. false)
+    (λ c first last next_last rest cell others now next saved. refl) (λ i j (_, e). e)
+    (λ j first last next_last here. elim (same_or j 0) [
+        inl e ↦ inl (here.0 ∙ (let h : eqb j 0 ≡ true = grind only (e) in h), (e, refl))
+      | inr n ↦ inr (here.0 ∙ (let h : eqb j 0 ≡ false = grind only (n) in h), λ s. n s.0) ])
+    (λ j first last next_last here. inr (refl, λ s. let e = s.0 in omega only (e)))
+  works_pattern bytes End = works_place none text AtEnd (Spans text End) (λ first last next_last. last) (λ first last next_last. next_last)
+    (λ c first last next_last rest cell others now next saved. refl) (λ i j (_, e). e)
+    (λ j first last next_last here. at_end j last here.1) (λ j first last next_last here. at_end (suc j) next_last here.2)
+    where
+      at_end : (j : ℕ) (b : Bool) → b ≡ eqb j (length text) → ((b ≡ true) × Spans text End j j) ⊎ ((b ≡ false) × (Spans text End j j → ⊥))
+      at_end j b is = elim (same_or j (length text)) [
+          inl e ↦ inl (is ∙ (let h : eqb j (length text) ≡ true = grind only (e) in h), (e, refl))
+        | inr n ↦ inr (is ∙ (let h : eqb j (length text) ≡ false = grind only (n) in h), λ s. n s.0) ]
+  works_pattern bytes Nothing = works_nothing none text
+  works_pattern bytes (Then first rest) = works_then none text (code first) (code rest) (Spans text first) (Spans text rest) (works_pattern bytes first) (works_pattern bytes rest)
+  works_pattern bytes (Or one other) = works_or none text (code one) (code other) (Spans text one) (Spans text other) (works_pattern bytes one) (works_pattern bytes other)
+  works_pattern bytes (Group inner) = works_pattern bytes inner
+  works_pattern bytes (Repeat least extra inner) = works_repeated least extra (code inner) (Spans text inner) (works_pattern bytes inner)

@@ -1,0 +1,212 @@
+-- The parts of a pattern's text that have no patterns in them, and what they depend on.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, inl, inr, leb, length, ltb, refl, true, false, ℕ, ◌&&◌, ◌||◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.crate.proofs.HtmlEscapeLaws use either
+from Rattle.rattle_ds.crate.proofs.JsonNumberLaws use char_dropped, char_inside, front_dropped
+from Rattle.rattle_ds.crate.proofs.Lz77Laws use length_drop
+from Rattle.rattle_ds.specs.JsonNumber use char
+from Rattle.rattle_ds.specs.RegexText use Bracket, Members, Ranges, after_slash, class, count_from, escaped, from_byte, hex_value, is_mark, is_special, literal, literal_inside, member, named, quantifier, shorthand, up_to
+from native.List use drop, drop-drop, drop_of_length-le, length-append
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub literal_at : (text : List ℕ) (at : ℕ) → at < length text → literal (drop at text)
+    ≡ cond (eqb (char text at) 92) (after_slash (escaped (drop (at + 1) text))) (cond (is_special (char text at)) None (Some (char text at, 1)))
+literal_at [] at less = absurd (omega only (less))
+literal_at (c ∷ text) zero less = refl
+literal_at (c ∷ text) (suc at) less = literal_at text at (omega only (less))
+  ∙ ap (λ n. cond (eqb (char text at) 92) (after_slash (escaped (drop n (c ∷ text)))) (cond (is_special (char text at)) None (Some (char text at, 1)))) {x = suc (at + 1)} {y = suc at + 1} omega
+
+pub inside_at : (text : List ℕ) (at : ℕ) → at < length text → literal_inside (drop at text)
+    ≡ cond (eqb (char text at) 92) (after_slash (escaped (drop (at + 1) text))) (cond (eqb (char text at) 91 || eqb (char text at) 93) None (Some (char text at, 1)))
+inside_at [] at less = absurd (omega only (less))
+inside_at (c ∷ text) zero less = refl
+inside_at (c ∷ text) (suc at) less = inside_at text at (omega only (less))
+  ∙ ap (λ n. cond (eqb (char text at) 92) (after_slash (escaped (drop n (c ∷ text)))) (cond (eqb (char text at) 91 || eqb (char text at) 93) None (Some (char text at, 1)))) {x = suc (at + 1)} {y = suc at + 1} omega
+
+pub member_short : (text : List ℕ) (ranges : Ranges) → char text 0 ≡ 92 → shorthand (char text 1) ≡ Some ranges → member text ≡ Some (ranges, 2)
+member_short text ranges slash is =
+  let short : cond (eqb (char text 0) 92) (shorthand (char text 1)) None ≡ Some ranges = grind only (slash, is) in
+  ap (λ (o : Option Ranges). elim o [ Some ranges ↦ Some (ranges, 2) | None ↦ from_byte text (literal_inside text) ]) short
+
+pub member_other : (text : List ℕ) → (char text 0 ≢ 92) ⊎ (shorthand (char text 1) ≡ None) → member text ≡ from_byte text (literal_inside text)
+member_other text other =
+  let short : cond (eqb (char text 0) 92) (shorthand (char text 1)) None ≡ None = elim other [ inl a ↦ grind only (a) | inr b ↦ grind only (b) ] in
+  ap (λ (o : Option Ranges). elim o [ Some ranges ↦ Some (ranges, 2) | None ↦ from_byte text (literal_inside text) ]) short
+
+pub class_slash : (text : List ℕ) → char text 0 ≡ 92 → class text
+    ≡ elim (shorthand (char text 1)) [ Some ranges ↦ Some (false, ranges) | None ↦ named true (shorthand (char text 1 + 32)) ]
+class_slash text slash = ap (λ c. cond (eqb c 46) (Some (true, [ (10, 10) ]))
+  (cond (eqb c 92) (elim (shorthand (char text 1)) [ Some ranges ↦ Some (false, ranges) | None ↦ named true (shorthand (char text 1 + 32)) ]) None)) slash
+
+pub class_short : (text : List ℕ) (ranges : Ranges) → char text 0 ≡ 92 → shorthand (char text 1) ≡ Some ranges → class text ≡ Some (false, ranges)
+class_short text ranges slash is = class_slash text slash
+  ∙ ap (λ (o : Option Ranges). elim o [ Some ranges ↦ Some (false, ranges) | None ↦ named true (shorthand (char text 1 + 32)) ]) is
+
+pub class_named : (text : List ℕ) → char text 0 ≡ 92 → shorthand (char text 1) ≡ None → class text ≡ named true (shorthand (char text 1 + 32))
+class_named text slash is = class_slash text slash
+  ∙ ap (λ (o : Option Ranges). elim o [ Some ranges ↦ Some (false, ranges) | None ↦ named true (shorthand (char text 1 + 32)) ]) is
+
+pub no_shorthand : (c : ℕ) → 200 < c → shorthand c ≡ None
+no_shorthand c more = grind only (more)
+
+-- ---- numbers
+
+pub count_at : (text : List ℕ) (at value some : ℕ) → at < length text → 48 ≤ char text at → char text at ≤ 57
+    → count_from value some (drop at text) ≡ count_from (cond (leb value 1000) (value * 10 + (char text at - 48)) value) (some + 1) (drop (at + 1) text)
+count_at [] at value some less low high = absurd (omega only (less))
+count_at (c ∷ text) zero value some less low high = let d : (leb 48 c && leb c 57) ≡ true = grind only (low, high) in
+  ap (λ b. cond b (count_from (cond (leb value 1000) (value * 10 + (c - 48)) value) (some + 1) text) (value, some)) d
+count_at (c ∷ text) (suc at) value some less low high = count_at text at value some (omega only (less)) low high
+  ∙ ap (λ n. count_from (cond (leb value 1000) (value * 10 + (char text at - 48)) value) (some + 1) (drop n (c ∷ text))) {x = suc (at + 1)} {y = suc at + 1} omega
+
+pub count_stops : (text : List ℕ) (at value some : ℕ) → (length text ≤ at) ⊎ (char text at < 48) ⊎ (57 < char text at) → count_from value some (drop at text) ≡ (value, some)
+count_stops [] zero value some over = refl
+count_stops [] (suc at) value some over = refl
+count_stops (c ∷ text) zero value some over =
+  let d : (leb 48 c && leb c 57) ≡ false = elim over [ inl a ↦ absurd (omega only (a)) | inr (inl b) ↦ grind only (b) | inr (inr b) ↦ grind only (b) ] in
+  ap (λ b. cond b (count_from (cond (leb value 1000) (value * 10 + (c - 48)) value) (some + 1) text) (value, some)) d
+count_stops (c ∷ text) (suc at) value some over =
+  count_stops text at value some (elim over [ inl a ↦ inl (omega only (a)) | inr (inl b) ↦ inr (inl b) | inr (inr b) ↦ inr (inr b) ])
+
+-- ---- sizes
+
+pub escape_size : (text : List ℕ) (byte size : ℕ) → escaped text ≡ Some (byte, size) → (1 ≤ size) × (size ≤ length text)
+escape_size text byte size is =
+  let one = char_inside text 0 in let three = char_inside text 2 in
+  let some : (char text 0 ≢ 0) × ((size ≡ 1) ⊎ ((size ≡ 3) × (char text 2 ≢ 0))) = grind only (is) in
+  elim some.1 [
+    inl a ↦ (omega only (a), (let i = one some.0 in omega only (a, i)))
+  | inr b ↦ (omega only (b.0), (let i = three b.1 in omega only (b.0, i))) ]
+
+pub inside_size : (text : List ℕ) (byte size : ℕ) → literal_inside text ≡ Some (byte, size) → (1 ≤ size) × (size ≤ length text)
+inside_size [] byte size is = absurd (grind only (is))
+inside_size (c ∷ text) byte size is = let sizes = escape_size text in sized (escaped text) sizes is where
+  sized : (found : Option (ℕ × ℕ)) → ((byte size : ℕ) → found ≡ Some (byte, size) → (1 ≤ size) × (size ≤ length text))
+      → cond (eqb c 92) (after_slash found) (cond (eqb c 91 || eqb c 93) None (Some (c, 1))) ≡ Some (byte, size) → (1 ≤ size) × (size ≤ suc (length text))
+  sized None sizes is = let e : size ≡ 1 = grind only (is) in (omega only (e), omega only (e))
+  sized (Some (b, s)) sizes is = let (low, high) = sizes b s refl in
+    let e : (size ≡ 1) ⊎ (size ≡ s + 1) = grind only (is) in
+    elim e [ inl e ↦ (omega only (e), omega only (e)) | inr e ↦ (omega only (e), omega only (e, high)) ]
+
+pub literal_size : (text : List ℕ) (byte size : ℕ) → literal text ≡ Some (byte, size) → (1 ≤ size) × (size ≤ length text)
+literal_size [] byte size is = absurd (grind only (is))
+literal_size (c ∷ text) byte size is = let sizes = escape_size text in sized (escaped text) sizes is where
+  sized : (found : Option (ℕ × ℕ)) → ((byte size : ℕ) → found ≡ Some (byte, size) → (1 ≤ size) × (size ≤ length text))
+      → cond (eqb c 92) (after_slash found) (cond (is_special c) None (Some (c, 1))) ≡ Some (byte, size) → (1 ≤ size) × (size ≤ suc (length text))
+  sized None sizes is = let e : size ≡ 1 = grind only (is) in (omega only (e), omega only (e))
+  sized (Some (b, s)) sizes is = let (low, high) = sizes b s refl in
+    let e : (size ≡ 1) ⊎ (size ≡ s + 1) = grind only (is) in
+    elim e [ inl e ↦ (omega only (e), omega only (e)) | inr e ↦ (omega only (e), omega only (e, high)) ]
+
+pub member_size : (text : List ℕ) (ranges : Ranges) (size : ℕ) → member text ≡ Some (ranges, size) → (1 ≤ size) × (size ≤ length text)
+member_size text ranges size is = sized (cond (eqb (char text 0) 92) (shorthand (char text 1)) None) refl is where
+  low_high : (low some : ℕ) (high : Option (ℕ × ℕ)) → literal_inside (drop (some + 1) text) ≡ high → up_to low some high ≡ Some (ranges, size) → some ≤ length text
+      → (1 ≤ size) × (size ≤ length text)
+  low_high low some None from is small = absurd (grind only (is))
+  low_high low some (Some (high, more)) from is small =
+    let (l, h) = inside_size (drop (some + 1) text) high more from in let len = length_drop (some + 1) text in
+    let e : size ≡ some + 1 + more = grind only (is) in (omega only (e), omega only (e, h, l, len))
+  first : (found : Option (ℕ × ℕ)) → literal_inside text ≡ found → from_byte text found ≡ Some (ranges, size) → (1 ≤ size) × (size ≤ length text)
+  first None from is = absurd (grind only (is))
+  first (Some (low, some)) from is =
+    let (l, h) = inside_size text low some from in
+    elim (either (eqb (char text some) 45 && cond (eqb (char text (some + 1)) 93) false true)) [
+      inl t ↦ low_high low some (literal_inside (drop (some + 1) text)) refl
+        (sym (ap (λ b. cond b (up_to low some (literal_inside (drop (some + 1) text))) (Some ([ (low, low) ], some))) t) ∙ is) h
+    | inr f ↦ let e : size ≡ some = grind only (is, f) in (omega only (e, l), omega only (e, h)) ]
+  sized : (short : Option Ranges) → cond (eqb (char text 0) 92) (shorthand (char text 1)) None ≡ short
+      → elim short [ Some ranges ↦ Some (ranges, 2) | None ↦ from_byte text (literal_inside text) ] ≡ Some (ranges, size) → (1 ≤ size) × (size ≤ length text)
+  sized (Some short) from is =
+    let e : size ≡ 2 = grind only (is) in let c : char text 1 ≢ 0 = grind only (from) in let i = char_inside text 1 c in (omega only (e), omega only (e, i))
+  sized None from is = first (literal_inside text) refl is
+
+-- ---- brackets, a member at a time
+
+abbrev pub Read : (text : List ℕ) (start end : ℕ) (ranges : Ranges) → Type 0
+Read text start end ranges = (end ≤ length text)
+  × ((count : ℕ) (more : Ranges) (rest : List ℕ) → Members (suc count) more (drop end text) rest
+      → (total : ℕ) × Members (suc total) (ranges ++ more) (drop start text) rest)
+  × ((total : ℕ) (all : Ranges) (rest : List ℕ) → Members (suc total) all (drop start text) rest
+      → (count : ℕ) × (more : Ranges) × (all ≡ ranges ++ more) × Members (suc count) more (drop end text) rest)
+
+pub read_starts : (text : List ℕ) (start : ℕ) → start ≤ length text → Read text start start []
+read_starts text start small = (small, (λ count more rest is. (count, is)), (λ total all rest is. (total, all, refl, is)))
+
+-- No member starts with a closing bracket.
+pub closed : (text : List ℕ) (ranges : Ranges) (size : ℕ) → char text 0 ≡ 93 → member text ≡ Some (ranges, size) → ⊥
+closed [] ranges size here is = grind only (here)
+closed (c ∷ text) ranges size here is =
+  let other = member_other (c ∷ text) (inl (grind only (here))) in
+  let none : literal_inside (c ∷ text) ≡ None = grind only (here) in
+  let all : member (c ∷ text) ≡ None = other ∙ ap (from_byte (c ∷ text)) none in grind only (all, is)
+
+same_piece : (a b : Ranges) (m n : ℕ) (found : Option (Ranges × ℕ)) → found ≡ Some (a, m) → found ≡ Some (b, n) → (a ≡ b) × (m ≡ n)
+same_piece a b m n found one other = let e = sym one ∙ other in (grind only (e), grind only (e))
+
+at_mark : (text : List ℕ) → char text 0 ≡ 93 → text ≡ 93 ∷ drop 1 text
+at_mark [] here = absurd (grind only (here))
+at_mark (c ∷ text) here = λ i. here i ∷ text
+
+pub reads_on : (text : List ℕ) (start end size next : ℕ) (ranges piece : Ranges) → member (drop end text) ≡ Some (piece, size) → next ≡ end + size
+    → char text next ≢ 93 → Read text start end ranges → Read text start next (ranges ++ piece)
+reads_on text start end size next ranges piece is next_is goes (small, right, complete) =
+  let sizes = member_size (drop end text) piece size is in let len = length_drop end text in
+  let moved : drop size (drop end text) ≡ drop next text = drop-drop size end text ∙ ap (λ n. drop n text) (sym next_is) in
+  (omega only (sizes.1, len, small, next_is),
+   (λ count more rest reads.
+     let (total, all) = right (suc count) (piece ++ more) rest (piece, more, size, is, refl, subst (λ t. Members (suc count) more t rest) (sym moved) reads) in
+     (total, subst (λ l. Members (suc total) l (drop start text) rest) (sym (append_assoc ranges piece more)) all)),
+   (λ total all rest reads.
+     let (count, more, all_is, here) = complete total all rest reads in
+     let (first, later, some, first_is, more_is, there) = here in
+     let (e, s) = same_piece piece first size some (member (drop end text)) is first_is in
+     let there' = subst (λ t. Members count later t rest) (ap (λ n. drop n (drop end text)) (sym s) ∙ moved) there in
+     go count first later more rest all all_is more_is e there')) where
+  go : (count : ℕ) (first later more : Ranges) (rest : List ℕ) (all : Ranges) → all ≡ ranges ++ more → more ≡ first ++ later → piece ≡ first → Members count later (drop next text) rest
+      → (count : ℕ) × (more : Ranges) × (all ≡ (ranges ++ piece) ++ more) × Members (suc count) more (drop next text) rest
+  go zero first later more rest all all_is more_is e (_, ends) =
+    let c : char (drop next text) 0 ≡ 93 = ap (λ t. char t 0) ends in absurd (goes (sym (front_dropped text next) ∙ c))
+  go (suc count) first later more rest all all_is more_is e there =
+    (count, later, all_is ∙ (λ i. ranges ++ more_is i) ∙ (λ i. ranges ++ (sym e i ++ later)) ∙ sym (append_assoc ranges piece later), there)
+
+pub reads_all : (text : List ℕ) (start end size next : ℕ) (ranges piece : Ranges) → member (drop end text) ≡ Some (piece, size) → next ≡ end + size
+    → char text next ≡ 93 → Read text start end ranges
+    → (end < next) × (next < length text) × ((total : ℕ) × Members (suc total) (ranges ++ piece) (drop start text) (drop (next + 1) text))
+      × ((total : ℕ) (all : Ranges) (rest : List ℕ) → Members (suc total) all (drop start text) rest → (all ≡ ranges ++ piece) × (rest ≡ drop (next + 1) text))
+reads_all text start end size next ranges piece is next_is close (small, right, complete) =
+  let sizes = member_size (drop end text) piece size is in
+  let moved : drop size (drop end text) ≡ drop next text = drop-drop size end text ∙ ap (λ n. drop n text) (sym next_is) in
+  let front : char (drop next text) 0 ≡ 93 = front_dropped text next ∙ close in
+  let ends : drop size (drop end text) ≡ 93 ∷ drop (next + 1) text = moved ∙ at_mark (drop next text) front ∙ ap (λ t. 93 ∷ t) (drop-drop 1 next text) in
+  (omega only (sizes.0, next_is), char_inside text next (grind only (close)),
+   (let (total, all) = right 0 piece (drop (next + 1) text) (piece, [], size, is, sym (append-nil piece), (refl, ends)) in (total, all)),
+   (λ total all rest reads.
+     let (count, more, all_is, here) = complete total all rest reads in
+     let (first, later, some, first_is, more_is, there) = here in
+     let (e, s) = same_piece piece first size some (member (drop end text)) is first_is in
+     let there' = subst (λ t. Members count later t rest) (ap (λ n. drop n (drop end text)) (sym s)) there in
+     go count first later more rest all all_is more_is e there')) where
+  go : (count : ℕ) (first later more : Ranges) (rest : List ℕ) (all : Ranges) → all ≡ ranges ++ more → more ≡ first ++ later → piece ≡ first
+      → Members count later (drop size (drop end text)) rest → (all ≡ ranges ++ piece) × (rest ≡ drop (next + 1) text)
+  go zero first later more rest all all_is more_is e (none, over) =
+    let ends : drop size (drop end text) ≡ 93 ∷ drop (next + 1) text = drop-drop size end text ∙ ap (λ n. drop n text) (sym next_is)
+      ∙ at_mark (drop next text) (front_dropped text next ∙ close) ∙ ap (λ t. 93 ∷ t) (drop-drop 1 next text) in
+    (all_is ∙ (λ i. ranges ++ more_is i) ∙ (λ i. ranges ++ (sym e i ++ none i)) ∙ (λ i. ranges ++ append-nil piece i),
+      ap (λ t. drop 1 t) (sym over ∙ ends))
+  go (suc count) first later more rest all all_is more_is e (a, b, s, m, _, _) =
+    absurd (closed (drop size (drop end text)) a s
+      (ap (λ t. char t 0) (drop-drop size end text ∙ ap (λ n. drop n text) (sym next_is)) ∙ front_dropped text next ∙ close) m)
+
+-- Nothing can be read where no member is.
+pub reads_none : (text : List ℕ) (start end : ℕ) (ranges : Ranges) → member (drop end text) ≡ None → Read text start end ranges
+    → (total : ℕ) (all : Ranges) (rest : List ℕ) → Members (suc total) all (drop start text) rest → ⊥
+reads_none text start end ranges none (small, right, complete) total all rest reads =
+  let (count, more, all_is, here) = complete total all rest reads in let (first, later, some, first_is, _, _) = here in
+  let e = sym none ∙ first_is in grind only (e)
+
+abbrev pub opening : (text : List ℕ) (at : ℕ) → ℕ
+opening text at = at + cond (eqb (char text (at + 1)) 94) 2 1
+
+pub bracket_text : (text : List ℕ) (at : ℕ) → drop (cond (eqb (char (drop at text) 1) 94) 2 1) (drop at text) ≡ drop (opening text at) text
+bracket_text text at = ap (λ c. drop (cond (eqb c 94) 2 1) (drop at text)) (char_dropped text at 1) ∙ drop-drop (cond (eqb (char text (at + 1)) 94) 2 1) at text

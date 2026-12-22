@@ -1,0 +1,118 @@
+//! Regular expressions that no text can make slow: patterns over bytes, and where they match.
+//!
+//! What is proved: `Regex::new` takes only what is a pattern by the grammar in `specs/RegexText.antt`, and every
+//! such pattern that stays within the limits. A pattern's text can be read in only one way. `specs/Regex.antt` says
+//! which parts of a text a pattern stands for. `is_match` is `true` just when there is such a part, and `find` gives
+//! the one that starts first, and of those that start there the longest. Nothing here panics.
+//!
+//! Patterns:
+//!
+//! - `a` is this byte, `.` any byte but a line feed, `ab` the one and then the other, `a|b` one of the two.
+//! - `a*`, `a+` and `a?` stand for any number of it, at least one, and at most one. `a{3}`, `a{3,}` and `a{3,5}` count,
+//!   up to 1000. They belong to the byte, class or group before them. To repeat what is repeated, put it in parentheses.
+//! - `(ab)` is a group. So is `(?:ab)`, which means the same, as there are no captures.
+//! - `[a-z_]` is one of these bytes and `[^a-z_]` any other. `[`, `]` and `\` need a backslash there. A `-` is
+//!   itself before the `]` and wherever the next byte, range or class would start, as in `[-a]`.
+//! - `\d` is a digit, `\w` a letter, a digit or `_`, and `\s` a blank, all of ASCII. `\D`, `\W` and `\S` are any other
+//!   byte. In brackets there are only the first three.
+//! - `^` is the start of the text and `$` its end, whatever lines it has.
+//! - `\n`, `\r`, `\t` and `\x` with two digits, as in `\x7f`, are bytes. A backslash before a mark of ASCII or a space is
+//!   that mark. Before any other letter or digit it is refused, and so is each brace, bracket or parenthesis that is not
+//!   part of one of these.
+//!
+//! What it does where other engines differ:
+//!
+//! - `find` gives the longest match. Most engines give the one that they try first: for `a|ab` in `ab` they find `a`,
+//!   and here it is `ab`. Whether there is a match doesn't depend on this.
+//! - There are no captures, no `*?`, no `\b`, no looking ahead or behind, and no references back.
+//! - Everything is about bytes. A pattern may hold any UTF-8, but `é*` repeats only the last byte of `é`. Write
+//!   `(é)*`. In brackets, too, `é` is two bytes, and each of them alone is one of the class.
+//!
+//! The pattern is made into a program with a step for each byte and class in it, and a few for each `|` and each
+//! repetition. `{m,n}` writes the steps of what is before it out that often. The program runs once from its first
+//! step to its last for each byte of the text, so the time is at most in proportion to the text's length times the
+//! program's, and the memory to the program's. `limit` bounds the number of steps, so patterns from strangers can be
+//! taken, too, and 10000 is a good choice for your own. Reading a pattern takes time at most in proportion to its
+//! length times `limit`. The contracts here say nothing of time and memory.
+//!
+//! ```text
+//! let date = Regex::new(b"\\d{4}-\\d\\d-\\d\\d", 1000).unwrap();
+//! assert!(date.is_match(b"on 2026-12-22"));
+//! assert!(date.find(b"on 2026-12-22, or later") == Some((3, 13)));
+//! assert!(Regex::new(b"(a+)+$", 1000).unwrap().find(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab") == None);
+//! ```
+
+use core::marker::Model;
+use super::regex_code::{Op, search};
+use super::regex_read::choice;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Regex use Finds, Found, depth, size };
+ghost { from Rattle.rattle_ds.specs.RegexRead use IsRead };
+ghost { from Rattle.rattle_ds.specs.RegexText use IsPattern };
+
+/// A pattern, ready to search with. Contracts see it as the pattern's text, a list of bytes.
+#[derive(Drop)]
+pub struct Regex {
+    text: Vec<u8>,
+    ops: Vec<Op>,
+    ghost right: { IsRead text ops },
+}
+
+impl Model for Regex {
+    ghost Value = { List ℕ };
+    ghost Regex = { λ text ops. text };
+}
+
+impl Regex {
+    /// Reads a pattern. It is `None` just when the text isn't a pattern, or when its program has more than `limit`
+    /// steps or its groups stand more than 100 deep in each other. `(..){0}` counts as many steps as `(..)`. No text
+    /// is two patterns.
+    pub fn new(pattern: &[u8], limit: usize) -> Option<Regex>
+        ensures right {
+            elim result [
+              Some regex ↦ (regex ≡ pattern.now) × ((p : _) × IsPattern p pattern.now × ((other : _) → IsPattern other pattern.now → other ≡ p))
+            | None ↦ ⊤
+            ]
+        }
+        ensures complete { result ≡ None → (p : _) → IsPattern p pattern.now → size p ≤ limit → depth p ≤ 100 → ⊥ }
+    {
+        let Some((ops, next)) = choice(pattern, 0, limit, 100) else { return None };
+        if next < pattern.len() {
+            return None;
+        }
+        Some(Regex { text: pattern.to_vec(), ops })
+    }
+
+    /// The pattern's text.
+    pub fn as_bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now }
+        ensures right { (p : _) × IsPattern p self.now }
+    {
+        self.text.as_slice()
+    }
+
+    /// Whether the pattern stands for some part of the text. To ask for the whole text, write `^(` and `)$` around the
+    /// pattern.
+    pub fn is_match(&self, text: &[u8]) -> bool
+        ensures { (p : _) → IsPattern p self.now → (result ≡ true) ↔ ((i j : ℕ) × Found text.now p 0 i j) }
+    {
+        search(self.ops.as_slice(), text, 0, true).is_some()
+    }
+
+    /// Where the first part of the text that the pattern stands for starts, and where the text goes on after it. Of
+    /// those that start there it is the longest. `None` is for no such part.
+    pub fn find(&self, text: &[u8]) -> Option<(usize, usize)>
+        ensures { (p : _) → IsPattern p self.now → Finds text.now p 0 result }
+    {
+        search(self.ops.as_slice(), text, 0, false)
+    }
+
+    /// As `find`, but only for parts that don't start before `from`. `^` is still the start of the whole text. To go
+    /// through all matches, go on from the end of the last one, and one further if it was empty.
+    pub fn find_at(&self, text: &[u8], from: usize) -> Option<(usize, usize)>
+        ensures { (p : _) → IsPattern p self.now → Finds text.now p «from» result }
+    {
+        search(self.ops.as_slice(), text, from, false)
+    }
+}

@@ -1,0 +1,237 @@
+//! The parts of a pattern's text that have no patterns in them: bytes, brackets, and what repeats a pattern.
+
+use super::json_number::peek;
+use std::vec::Vec;
+
+ghost { from native.List use drop };
+ghost { from Rattle.rattle_ds.specs.JsonNumber use char };
+ghost { from Rattle.rattle_ds.specs.RegexText use Bracket, class, class_size, count_from, escaped, hex_value, is_mark, is_special, literal, literal_inside, member, quantifier, shorthand };
+
+/// Whether the byte stands for itself only after a backslash.
+#[inline(always)]
+pub(crate) fn special(c: u8) -> bool
+    ensures { result ≡ is_special c }
+{
+    (c >= 40 && c <= 43) || c == 46 || c == 63 || (c >= 91 && c <= 94) || (c >= 123 && c <= 125) || c == 36
+}
+
+#[inline(always)]
+fn mark(c: u8) -> bool
+    ensures { result ≡ is_mark c }
+{
+    (c >= 32 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126)
+}
+
+/// The value of a hexadecimal digit, or 16.
+fn hex(c: u8) -> u8
+    ensures { result ≡ hex_value c }
+    ensures small { result ≤ 16 }
+{
+    if c >= 48 && c <= 57 {
+        c - 48
+    } else if c >= 97 && c <= 102 {
+        c - 87
+    } else if c >= 65 && c <= 70 {
+        c - 55
+    } else {
+        16
+    }
+}
+
+/// The byte after the backslash that stands before `at`, and its size.
+fn escape(text: &[u8], at: usize) -> Option<(u8, usize)>
+    requires { at ≤ length text.now }
+    ensures { result ≡ escaped (drop at text.now) }
+{
+    let c = peek(text, at);
+    if c == 110 {
+        return Some((10, 1));
+    }
+    if c == 114 {
+        return Some((13, 1));
+    }
+    if c == 116 {
+        return Some((9, 1));
+    }
+    if c == 120 {
+        let high = hex(peek(text, at + 1));
+        let low = hex(peek(text, at + 2));
+        return if high < 16 && low < 16 { Some((high * 16 + low, 3)) } else { None };
+    }
+    if mark(c) { Some((c, 1)) } else { None }
+}
+
+/// A byte that stands for itself, and its size.
+pub(crate) fn byte(text: &[u8], at: usize, in_bracket: bool) -> Option<(u8, usize)>
+    requires { at ≤ length text.now }
+    ensures { result ≡ cond in_bracket (literal_inside (drop at text.now)) (literal (drop at text.now)) }
+{
+    if at >= text.len() {
+        return None;
+    }
+    let c = text[at];
+    if c == 92 {
+        let Some((byte, size)) = escape(text, at + 1) else { return None };
+        return Some((byte, size + 1));
+    }
+    let refused = if in_bracket { c == 91 || c == 93 } else { special(c) };
+    if refused { None } else { Some((c, 1)) }
+}
+
+/// What `\d`, `\w` and `\s` are, by the letter.
+fn letter(c: u8) -> Option<Vec<(u8, u8)>>
+    ensures { result ≡ shorthand c }
+{
+    let mut ranges = Vec::new();
+    if c == 100 {
+        ranges.push((48, 57));
+        return Some(ranges);
+    }
+    if c == 119 {
+        ranges.push((97, 122));
+        ranges.push((65, 90));
+        ranges.push((48, 57));
+        ranges.push((95, 95));
+        return Some(ranges);
+    }
+    if c == 115 {
+        ranges.push((9, 13));
+        ranges.push((32, 32));
+        return Some(ranges);
+    }
+    None
+}
+
+/// A point, or a class with a name: whether it is negated, and its ranges.
+pub(crate) fn short(text: &[u8], at: usize) -> Option<(bool, Vec<(u8, u8)>)>
+    ensures { result ≡ class (drop at text.now) }
+    requires { at ≤ length text.now }
+{
+    let c = peek(text, at);
+    if c == 46 {
+        let mut ranges = Vec::new();
+        ranges.push((10, 10));
+        return Some((true, ranges));
+    }
+    if c != 92 {
+        return None;
+    }
+    let name = peek(text, at + 1);
+    if let Some(ranges) = letter(name) {
+        return Some((false, ranges));
+    }
+    if name > 200 {
+        return None;
+    }
+    let Some(ranges) = letter(name + 32) else { return None };
+    Some((true, ranges))
+}
+
+/// One member of a bracket.
+fn one_member(text: &[u8], at: usize) -> Option<(Vec<(u8, u8)>, usize)>
+    requires { at ≤ length text.now }
+    ensures { result ≡ member (drop at text.now) }
+{
+    if peek(text, at) == 92 {
+        if let Some(ranges) = letter(peek(text, at + 1)) {
+            return Some((ranges, 2));
+        }
+    }
+    let Some((low, size)) = byte(text, at, true) else { return None };
+    let mut ranges = Vec::new();
+    if peek(text, at + size) == 45 && peek(text, at + size + 1) != 93 {
+        let Some((high, more)) = byte(text, at + size + 1, true) else { return None };
+        if low > high {
+            return None;
+        }
+        ranges.push((low, high));
+        return Some((ranges, size + 1 + more));
+    }
+    ranges.push((low, low));
+    Some((ranges, size))
+}
+
+/// The number at `at`, and how many digits it has.
+fn count(text: &[u8], at: usize) -> (usize, usize)
+    requires { at ≤ length text.now }
+    ensures { result ≡ count_from 0 0 (drop at text.now) }
+    ensures inside { at + result.1 ≤ length text.now }
+{
+    let mut value = 0;
+    let mut end = at;
+    while end < text.len() && text[end] >= 48 && text[end] <= 57 {
+        if value <= 1000 {
+            value = value * 10 + (text[end] - 48) as usize;
+        }
+        end += 1;
+    }
+    (value, end - at)
+}
+
+/// What repeats a pattern: the least count, how many more there may be, and its size.
+pub(crate) fn repetition(text: &[u8], at: usize) -> Option<((usize, Option<usize>), usize)>
+    requires { at ≤ length text.now }
+    ensures { result ≡ quantifier (drop at text.now) }
+{
+    let c = peek(text, at);
+    if c == 42 {
+        return Some(((0, None), 1));
+    }
+    if c == 43 {
+        return Some(((1, None), 1));
+    }
+    if c == 63 {
+        return Some(((0, Some(1)), 1));
+    }
+    if c != 123 {
+        return None;
+    }
+    let (least, digits) = count(text, at + 1);
+    if digits == 0 || least > 1000 {
+        return None;
+    }
+    let end = at + 1 + digits;
+    let mark = peek(text, end);
+    if mark == 125 {
+        return Some(((least, Some(0)), digits + 2));
+    }
+    if mark != 44 {
+        return None;
+    }
+    let (most, more) = count(text, end + 1);
+    if peek(text, end + 1 + more) != 125 {
+        return None;
+    }
+    if more == 0 {
+        return Some(((least, None), digits + 2 + 1));
+    }
+    if least > most || most > 1000 {
+        return None;
+    }
+    Some(((least, Some(most - least)), digits + 2 + more + 1))
+}
+
+/// The bracket that opens at `at`: whether it is negated, its ranges, and where the text goes on after it.
+pub(crate) fn bracket(text: &[u8], at: usize) -> Option<((bool, Vec<(u8, u8)>), usize)>
+    requires { (at < length text.now) × (char (drop at text.now) 0 ≡ 91) }
+    ensures {
+        elim result [
+          Some ((negated, ranges), next) ↦ (at < next) × (next ≤ length text.now) × Bracket negated ranges (drop at text.now) (drop next text.now)
+              × ((other : Bool) (others : List (ℕ × ℕ)) (rest : List ℕ) → Bracket other others (drop at text.now) rest
+                  → (other ≡ negated) × (others ≡ ranges) × (rest ≡ drop next text.now))
+        | None ↦ (other : Bool) (others : List (ℕ × ℕ)) (rest : List ℕ) → Bracket other others (drop at text.now) rest → ⊥
+        ]
+    }
+{
+    let negated = peek(text, at + 1) == 94;
+    let mut end = if negated { at + 2 } else { at + 1 };
+    let mut ranges = Vec::new();
+    loop {
+        let Some((more, size)) = one_member(text, end) else { return None };
+        ranges.extend_from_slice(more.as_slice());
+        end += size;
+        if peek(text, end) == 93 {
+            return Some(((negated, ranges), end + 1));
+        }
+    }
+}

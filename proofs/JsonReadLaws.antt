@@ -135,22 +135,22 @@ one_more_item [] item rest = refl
 one_more_item (x ∷ items) item rest = ap (json-Json-list-cons x) (one_more_item items item rest)
 
 pub items_start : (text : List ℕ) (start depth : ℕ) → char (drop start text) 0 ≢ 93 → ReadingItems text start depth [] start
-items_start text start depth other = ((λ others rest it. right others rest it), λ all rest it within. complete all rest it within)
+items_start text start depth other = ((λ others rest it. right others rest it), λ all rest it. complete all rest it)
   where
     right : (others : json-Json-list (List ℕ)) (rest : List ℕ) → MoreThere others (drop start text) rest → Items others (drop start text) rest
     right json-Json-list-nil rest never = absurd never
     right (json-Json-list-cons item others) rest it = it
 
-    complete : (all : json-Json-list (List ℕ)) (rest : List ℕ) → Items all (drop start text) rest → AllWithin depth all
-      → (others : json-Json-list (List ℕ)) × (all ≡ others) × MoreThere others (drop start text) rest × AllWithin depth others
-    complete json-Json-list-nil rest it _ = absurd (other (ap (λ t. char t 0) it))
-    complete (json-Json-list-cons item others) rest it within = (json-Json-list-cons item others, refl, it, within)
+    complete : (all : json-Json-list (List ℕ)) (rest : List ℕ) → Items all (drop start text) rest
+      → (others : json-Json-list (List ℕ)) × (all ≡ others) × MoreThere others (drop start text) rest × (AllWithin depth all → AllWithin depth others)
+    complete json-Json-list-nil rest it = absurd (other (ap (λ t. char t 0) it))
+    complete (json-Json-list-cons item others) rest it = (json-Json-list-cons item others, refl, it, λ w. w)
 
 -- What there is to know of a value that was read: it is there, and nothing else is.
 abbrev pub OnlyValue : (text : List ℕ) (at depth : ℕ) (value : Value) (next : ℕ) → Type 0
 OnlyValue text at depth value next =
   Reads value (drop at text) (drop next text)
-    × ((other : Value) (rest : List ℕ) → Reads other (drop at text) rest → Within depth other → (value ≡ other) × (rest ≡ drop next text))
+    × ((other : Value) (rest : List ℕ) → Reads other (drop at text) rest → (value ≡ other) × (rest ≡ drop next text))
 
 pub items_next : (text : List ℕ) (start depth : ℕ) (items : List Value) (at : ℕ) (item : Value) (next end to : ℕ)
     → ReadingItems text start depth items at → OnlyValue text at depth item next → drop end text ≡ trim (drop next text) → char (drop end text) 0 ≡ 44
@@ -158,58 +158,60 @@ pub items_next : (text : List ℕ) (start depth : ℕ) (items : List Value) (at 
 items_next text start depth items at item next end to (right, complete) (there, only) end_is mark to_is =
   ((λ others rest it. subst (λ l. Items l (drop start text) rest) (sym (one_more_item items item others))
       (right (json-Json-list-cons item others) rest (drop next text, there, subst (λ t. MoreItems others t rest) end_is (more others rest it)))),
-    λ all rest it within. let (others, all_is, there, inner) = complete all rest it within in go others all rest all_is there inner)
+    λ all rest it. let (others, all_is, there, inner) = complete all rest it in go others all rest all_is there inner)
   where
     more : (others : json-Json-list (List ℕ)) (rest : List ℕ) → MoreThere others (drop to text) rest → MoreItems others (drop end text) rest
     more json-Json-list-nil rest never = absurd never
     more (json-Json-list-cons x others) rest (after, reads, later) = (mark, (after, subst (λ t. Reads x t after) to_is reads, later))
 
-    go : (others all : json-Json-list (List ℕ)) (rest : List ℕ) → all ≡ then_items items others → MoreThere others (drop at text) rest → AllWithin depth others
-      → (others : json-Json-list (List ℕ)) × (all ≡ then_items (items ++ [ item ]) others) × MoreThere others (drop to text) rest × AllWithin depth others
+    go : (others all : json-Json-list (List ℕ)) (rest : List ℕ) → all ≡ then_items items others → MoreThere others (drop at text) rest → (AllWithin depth all → AllWithin depth others)
+      → (others : json-Json-list (List ℕ)) × (all ≡ then_items (items ++ [ item ]) others) × MoreThere others (drop to text) rest × (AllWithin depth all → AllWithin depth others)
     go json-Json-list-nil all rest _ never _ = absurd never
-    go (json-Json-list-cons x json-Json-list-nil) all rest _ (after, reads, later) (small, _) =
-      let (_, after_is) = only x after reads small in
+    go (json-Json-list-cons x json-Json-list-nil) all rest _ (after, reads, later) _ =
+      let (_, after_is) = only x after reads in
       absurd (let e = ap (λ t. char t 0) (end_is ∙ ap trim (sym after_is) ∙ later) in omega only (e, mark))
-    go (json-Json-list-cons x (json-Json-list-cons y others)) all rest all_is (after, reads, later) (small, inner) =
-      let (same, after_is) = only x after reads small in
+    go (json-Json-list-cons x (json-Json-list-cons y others)) all rest all_is (after, reads, later) inner =
+      let (same, after_is) = only x after reads in
       let (_, (last, reads', later')) = subst (λ t. MoreItems (json-Json-list-cons y others) t rest) (ap trim after_is ∙ sym end_is) later in
       (json-Json-list-cons y others,
         all_is ∙ ap (λ x. then_items items (json-Json-list-cons x (json-Json-list-cons y others))) (sym same) ∙ sym (one_more_item items item (json-Json-list-cons y others)),
-        (last, subst (λ t. Reads y t last) (sym to_is) reads', later'), inner)
+        (last, subst (λ t. Reads y t last) (sym to_is) reads', later'), λ w. (inner w).1)
 
 pub items_done : (text : List ℕ) (start depth : ℕ) (items : List Value) (at : ℕ) (item : Value) (next end : ℕ)
     → ReadingItems text start depth items at → OnlyValue text at depth item next → drop end text ≡ trim (drop next text) → drop end text ≡ 93 ∷ drop (end + 1) text
     → Items (items_of (items ++ [ item ])) (drop start text) (drop (end + 1) text)
-      × ((all : json-Json-list (List ℕ)) (rest : List ℕ) → Items all (drop start text) rest → AllWithin depth all
+      × ((all : json-Json-list (List ℕ)) (rest : List ℕ) → Items all (drop start text) rest
           → (items_of (items ++ [ item ]) ≡ all) × (rest ≡ drop (end + 1) text))
 items_done text start depth items at item next end (right, complete) (there, only) end_is mark =
   (subst (λ l. Items l (drop start text) (drop (end + 1) text)) whole
       (right (json-Json-list-cons item json-Json-list-nil) (drop (end + 1) text) (drop next text, there, sym end_is ∙ mark)),
-    λ all rest it within. let (others, all_is, there, inner) = complete all rest it within in go others all rest all_is there inner)
+    λ all rest it. let (others, all_is, there, inner) = complete all rest it in go others all rest all_is there inner)
   where
     whole : then_items items (json-Json-list-cons item json-Json-list-nil) ≡ items_of (items ++ [ item ])
     whole = sym (one_more_item items item json-Json-list-nil) ∙ all_items (items ++ [ item ])
 
-    go : (others all : json-Json-list (List ℕ)) (rest : List ℕ) → all ≡ then_items items others → MoreThere others (drop at text) rest → AllWithin depth others
+    go : (others all : json-Json-list (List ℕ)) (rest : List ℕ) → all ≡ then_items items others → MoreThere others (drop at text) rest → (AllWithin depth all → AllWithin depth others)
       → (items_of (items ++ [ item ]) ≡ all) × (rest ≡ drop (end + 1) text)
     go json-Json-list-nil all rest _ never _ = absurd never
-    go (json-Json-list-cons x json-Json-list-nil) all rest all_is (after, reads, later) (small, _) =
-      let (same, after_is) = only x after reads small in
+    go (json-Json-list-cons x json-Json-list-nil) all rest all_is (after, reads, later) _ =
+      let (same, after_is) = only x after reads in
       (sym whole ∙ ap (λ x. then_items items (json-Json-list-cons x json-Json-list-nil)) same ∙ sym all_is,
         ap (drop 1) (sym later ∙ ap trim after_is ∙ sym end_is ∙ mark))
-    go (json-Json-list-cons x (json-Json-list-cons y others)) all rest _ (after, reads, later) (small, _) =
-      let (_, after_is) = only x after reads small in
+    go (json-Json-list-cons x (json-Json-list-cons y others)) all rest _ (after, reads, later) _ =
+      let (_, after_is) = only x after reads in
       absurd (let e = ap (λ t. char t 0) (sym mark ∙ end_is ∙ ap trim (sym after_is)) in let f = later.0 in omega only (e, f))
 
-pub items_stuck : (text : List ℕ) (start depth : ℕ) (items : List Value) (at : ℕ) → ReadingItems text start depth items at
-    → ((item : Value) (after : List ℕ) → Reads item (drop at text) after → Within depth item → (char (trim after) 0 ≡ 93) ⊎ (char (trim after) 0 ≡ 44) → ⊥)
-    → (all : json-Json-list (List ℕ)) (rest : List ℕ) → Items all (drop start text) rest → AllWithin depth all → ⊥
-items_stuck text start depth items at (_, complete) none all rest it within = let (others, _, there, inner) = complete all rest it within in go others there inner
+-- In any array that the text might hold, there is an item where the next one has to be, and it is no deeper than allowed if the array isn't.
+pub items_there : (text : List ℕ) (start depth : ℕ) (items : List Value) (at : ℕ) → ReadingItems text start depth items at
+    → (all : json-Json-list (List ℕ)) (rest : List ℕ) → Items all (drop start text) rest
+    → (item : Value) × (after : List ℕ) × Reads item (drop at text) after × ((char (trim after) 0 ≡ 93) ⊎ (char (trim after) 0 ≡ 44)) × (AllWithin depth all → Within depth item)
+items_there text start depth items at (_, complete) all rest it = let (others, _, there, inner) = complete all rest it in go others there inner
   where
-    go : (others : json-Json-list (List ℕ)) → MoreThere others (drop at text) rest → AllWithin depth others → ⊥
-    go json-Json-list-nil never _ = never
-    go (json-Json-list-cons x json-Json-list-nil) (after, reads, later) (small, _) = none x after reads small (inl (ap (λ t. char t 0) later))
-    go (json-Json-list-cons x (json-Json-list-cons y others)) (after, reads, later) (small, _) = none x after reads small (inr later.0)
+    go : (others : json-Json-list (List ℕ)) → MoreThere others (drop at text) rest → (AllWithin depth all → AllWithin depth others)
+      → (item : Value) × (after : List ℕ) × Reads item (drop at text) after × ((char (trim after) 0 ≡ 93) ⊎ (char (trim after) 0 ≡ 44)) × (AllWithin depth all → Within depth item)
+    go json-Json-list-nil never _ = absurd never
+    go (json-Json-list-cons x json-Json-list-nil) (after, reads, later) inner = (x, after, reads, inl (ap (λ t. char t 0) later), λ w. (inner w).0)
+    go (json-Json-list-cons x (json-Json-list-cons y others)) (after, reads, later) inner = (x, after, reads, inr later.0, λ w. (inner w).0)
 
 -- ---- members
 
@@ -234,21 +236,21 @@ One name value text after =
   (colon : List ℕ) × Quoted name text colon × (char (trim colon) 0 ≡ 58) × Reads value (trim (drop 1 (trim colon))) after
 
 pub members_start : (text : List ℕ) (start depth : ℕ) → char (drop start text) 0 ≢ 125 → ReadingMembers text start depth [] start
-members_start text start depth other = ((λ others rest it. right others rest it), λ all rest it within. complete all rest it within)
+members_start text start depth other = ((λ others rest it. right others rest it), λ all rest it. complete all rest it)
   where
     right : (others : Json-members) (rest : List ℕ) → MembersThere others (drop start text) rest → Members others (drop start text) rest
     right json-Json-Object-pair-list-nil rest never = absurd never
     right (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) others) rest it = it
 
-    complete : (all : Json-members) (rest : List ℕ) → Members all (drop start text) rest → MembersWithin depth all
-      → (others : Json-members) × (all ≡ others) × MembersThere others (drop start text) rest × MembersWithin depth others
-    complete json-Json-Object-pair-list-nil rest it _ = absurd (other (ap (λ t. char t 0) it))
-    complete (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) others) rest it within = (member_then n x others, refl, it, within)
+    complete : (all : Json-members) (rest : List ℕ) → Members all (drop start text) rest
+      → (others : Json-members) × (all ≡ others) × MembersThere others (drop start text) rest × (MembersWithin depth all → MembersWithin depth others)
+    complete json-Json-Object-pair-list-nil rest it = absurd (other (ap (λ t. char t 0) it))
+    complete (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) others) rest it = (member_then n x others, refl, it, λ w. w)
 
 abbrev pub OnlyMember : (text : List ℕ) (at depth : ℕ) (name : List ℕ) (value : Value) (next : ℕ) → Type 0
 OnlyMember text at depth name value next =
   One name value (drop at text) (drop next text)
-    × ((n : List ℕ) (x : Value) (rest : List ℕ) → One n x (drop at text) rest → Within depth x → (name ≡ n) × (value ≡ x) × (rest ≡ drop next text))
+    × ((n : List ℕ) (x : Value) (rest : List ℕ) → One n x (drop at text) rest → (name ≡ n) × (value ≡ x) × (rest ≡ drop next text))
 
 pub members_next : (text : List ℕ) (start depth : ℕ) (members : List (List ℕ × Value)) (at : ℕ) (name : List ℕ) (value : Value) (next end to : ℕ)
     → ReadingMembers text start depth members at → OnlyMember text at depth name value next → drop end text ≡ trim (drop next text) → char (drop end text) 0 ≡ 44
@@ -256,62 +258,63 @@ pub members_next : (text : List ℕ) (start depth : ℕ) (members : List (List �
 members_next text start depth members at name value next end to (right, complete) ((colon, quoted, mid, there), only) end_is mark to_is =
   ((λ others rest it. subst (λ l. Members l (drop start text) rest) (sym (one_more_member members name value others))
       (right (member_then name value others) rest (colon, quoted, mid, (drop next text, there, subst (λ t. MoreMembers others t rest) end_is (more others rest it))))),
-    λ all rest it within. let (others, all_is, there, inner) = complete all rest it within in go others all rest all_is there inner)
+    λ all rest it. let (others, all_is, there, inner) = complete all rest it in go others all rest all_is there inner)
   where
     more : (others : Json-members) (rest : List ℕ) → MembersThere others (drop to text) rest → MoreMembers others (drop end text) rest
     more json-Json-Object-pair-list-nil rest never = absurd never
     more (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) others) rest (c, q, m, later) = (mark, (c, subst (λ t. Quoted n t c) to_is q, m, later))
 
-    go : (others all : Json-members) (rest : List ℕ) → all ≡ then_members members others → MembersThere others (drop at text) rest → MembersWithin depth others
-      → (others : Json-members) × (all ≡ then_members (members ++ [ (name, value) ]) others) × MembersThere others (drop to text) rest × MembersWithin depth others
+    go : (others all : Json-members) (rest : List ℕ) → all ≡ then_members members others → MembersThere others (drop at text) rest → (MembersWithin depth all → MembersWithin depth others)
+      → (others : Json-members) × (all ≡ then_members (members ++ [ (name, value) ]) others) × MembersThere others (drop to text) rest × (MembersWithin depth all → MembersWithin depth others)
     go json-Json-Object-pair-list-nil all rest _ never _ = absurd never
-    go (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) json-Json-Object-pair-list-nil) all rest _ (c, q, m, (after, reads, later)) (small, _) =
-      let (_, _, after_is) = only n x after (c, q, m, reads) small in
+    go (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) json-Json-Object-pair-list-nil) all rest _ (c, q, m, (after, reads, later)) _ =
+      let (_, _, after_is) = only n x after (c, q, m, reads) in
       absurd (let e = ap (λ t. char t 0) (end_is ∙ ap trim (sym after_is) ∙ later) in omega only (e, mark))
     go (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n' y) others)) all rest all_is
-        (c, q, m, (after, reads, later)) (small, inner) =
-      let (same_name, same, after_is) = only n x after (c, q, m, reads) small in
+        (c, q, m, (after, reads, later)) inner =
+      let (same_name, same, after_is) = only n x after (c, q, m, reads) in
       let tail = member_then n' y others in
       let (_, (c', q', m', later')) = subst (λ t. MoreMembers tail t rest) (ap trim after_is ∙ sym end_is) later in
       (tail, all_is ∙ sym (λ i. then_members members (member_then (same_name i) (same i) tail)) ∙ sym (one_more_member members name value tail),
-        (c', subst (λ t. Quoted n' t c') (sym to_is) q', m', later'), inner)
+        (c', subst (λ t. Quoted n' t c') (sym to_is) q', m', later'), λ w. (inner w).1)
 
 pub members_done : (text : List ℕ) (start depth : ℕ) (members : List (List ℕ × Value)) (at : ℕ) (name : List ℕ) (value : Value) (next end : ℕ)
     → ReadingMembers text start depth members at → OnlyMember text at depth name value next → drop end text ≡ trim (drop next text) → drop end text ≡ 125 ∷ drop (end + 1) text
     → Members (members_of (members ++ [ (name, value) ])) (drop start text) (drop (end + 1) text)
-      × ((all : Json-members) (rest : List ℕ) → Members all (drop start text) rest → MembersWithin depth all
+      × ((all : Json-members) (rest : List ℕ) → Members all (drop start text) rest
           → (members_of (members ++ [ (name, value) ]) ≡ all) × (rest ≡ drop (end + 1) text))
 members_done text start depth members at name value next end (right, complete) ((colon, quoted, mid, there), only) end_is mark =
   (subst (λ l. Members l (drop start text) (drop (end + 1) text)) whole
       (right (member_then name value json-Json-Object-pair-list-nil) (drop (end + 1) text) (colon, quoted, mid, (drop next text, there, sym end_is ∙ mark))),
-    λ all rest it within. let (others, all_is, there, inner) = complete all rest it within in go others all rest all_is there inner)
+    λ all rest it. let (others, all_is, there, inner) = complete all rest it in go others all rest all_is there inner)
   where
     whole : then_members members (member_then name value json-Json-Object-pair-list-nil) ≡ members_of (members ++ [ (name, value) ])
     whole = sym (one_more_member members name value json-Json-Object-pair-list-nil) ∙ all_members (members ++ [ (name, value) ])
 
-    go : (others all : Json-members) (rest : List ℕ) → all ≡ then_members members others → MembersThere others (drop at text) rest → MembersWithin depth others
+    go : (others all : Json-members) (rest : List ℕ) → all ≡ then_members members others → MembersThere others (drop at text) rest → (MembersWithin depth all → MembersWithin depth others)
       → (members_of (members ++ [ (name, value) ]) ≡ all) × (rest ≡ drop (end + 1) text)
     go json-Json-Object-pair-list-nil all rest _ never _ = absurd never
-    go (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) json-Json-Object-pair-list-nil) all rest all_is (c, q, m, (after, reads, later)) (small, _) =
-      let (same_name, same, after_is) = only n x after (c, q, m, reads) small in
+    go (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) json-Json-Object-pair-list-nil) all rest all_is (c, q, m, (after, reads, later)) _ =
+      let (same_name, same, after_is) = only n x after (c, q, m, reads) in
       (sym whole ∙ (λ i. then_members members (member_then (same_name i) (same i) json-Json-Object-pair-list-nil)) ∙ sym all_is,
         ap (drop 1) (sym later ∙ ap trim after_is ∙ sym end_is ∙ mark))
     go (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n' y) others)) all rest _
-        (c, q, m, (after, reads, later)) (small, _) =
-      let (_, _, after_is) = only n x after (c, q, m, reads) small in
+        (c, q, m, (after, reads, later)) _ =
+      let (_, _, after_is) = only n x after (c, q, m, reads) in
       absurd (let e = ap (λ t. char t 0) (sym mark ∙ end_is ∙ ap trim (sym after_is)) in let f = later.0 in omega only (e, f))
 
-pub members_stuck : (text : List ℕ) (start depth : ℕ) (members : List (List ℕ × Value)) (at : ℕ) → ReadingMembers text start depth members at
-    → ((n : List ℕ) (x : Value) (after : List ℕ) → One n x (drop at text) after → Within depth x → (char (trim after) 0 ≡ 125) ⊎ (char (trim after) 0 ≡ 44) → ⊥)
-    → (all : Json-members) (rest : List ℕ) → Members all (drop start text) rest → MembersWithin depth all → ⊥
-members_stuck text start depth members at (_, complete) none all rest it within = let (others, _, there, inner) = complete all rest it within in go others there inner
+pub members_there : (text : List ℕ) (start depth : ℕ) (members : List (List ℕ × Value)) (at : ℕ) → ReadingMembers text start depth members at
+    → (all : Json-members) (rest : List ℕ) → Members all (drop start text) rest
+    → (n : List ℕ) × (x : Value) × (after : List ℕ) × One n x (drop at text) after × ((char (trim after) 0 ≡ 125) ⊎ (char (trim after) 0 ≡ 44)) × (MembersWithin depth all → Within depth x)
+members_there text start depth members at (_, complete) all rest it = let (others, _, there, inner) = complete all rest it in go others there inner
   where
-    go : (others : Json-members) → MembersThere others (drop at text) rest → MembersWithin depth others → ⊥
-    go json-Json-Object-pair-list-nil never _ = never
-    go (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) json-Json-Object-pair-list-nil) (c, q, m, (after, reads, later)) (small, _) =
-      none n x after (c, q, m, reads) small (inl (ap (λ t. char t 0) later))
-    go (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n' y) others)) (c, q, m, (after, reads, later)) (small, _) =
-      none n x after (c, q, m, reads) small (inr later.0)
+    go : (others : Json-members) → MembersThere others (drop at text) rest → (MembersWithin depth all → MembersWithin depth others)
+      → (n : List ℕ) × (x : Value) × (after : List ℕ) × One n x (drop at text) after × ((char (trim after) 0 ≡ 125) ⊎ (char (trim after) 0 ≡ 44)) × (MembersWithin depth all → Within depth x)
+    go json-Json-Object-pair-list-nil never _ = absurd never
+    go (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) json-Json-Object-pair-list-nil) (c, q, m, (after, reads, later)) inner =
+      (n, x, after, (c, q, m, reads), inl (ap (λ t. char t 0) later), λ w. (inner w).0)
+    go (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n' y) others)) (c, q, m, (after, reads, later)) inner =
+      (n, x, after, (c, q, m, reads), inr later.0, λ w. (inner w).0)
 
 -- ---- a word
 
@@ -352,7 +355,7 @@ only_member text at depth name value after colon place next quote utf8 (count, p
   ((drop after text, (quote, utf8, (count, subst (λ t. Pieces count t name (drop after text)) (sym (drop-drop 1 at text)) pieces)),
       ap (λ t. char t 0) (sym colon_is) ∙ mark,
       subst (λ t. Reads value t (drop next text)) (sym (value_at text colon place (drop after text) (sym colon_is) place_is)) there),
-    λ n x rest (c, quoted, _, reads) small.
+    λ n x rest (c, quoted, _, reads).
       let (same_name, c_is) = name_only text at name after colon string colon_is n c quoted in
-      let (same, rest_is) = only x rest (subst (λ t. Reads x t rest) (value_at text colon place c c_is place_is) reads) small in
+      let (same, rest_is) = only x rest (subst (λ t. Reads x t rest) (value_at text colon place c c_is place_is) reads) in
       (same_name, same, rest_is))
