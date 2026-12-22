@@ -2225,6 +2225,70 @@ IntervalSet: pub fn remove(&mut self, from: u64, to: u64)
 Takes away every number at `from` and after it but before `to`.
     ensures { (x : ℕ) → has self.new x ≡ (not (within from to x) && has self.old x) }
 
+## rattle_ds::combine
+
+Ways to combine two values into one, for the structures that answer questions about ranges.
+
+`segment_tree`, `lazy_segment_tree` and `sparse_table` work for any type that implements `Combine`.
+`Sum`, `Min`, `Max` and `Total` are ready to use. To make your own, say what combining two values gives, and prove
+that grouping makes no difference:
+
+```text
+#[derive(Clone, Copy)]
+pub struct Xor(pub u64);
+
+impl Combine for Xor {
+    ghost join = { λ a b. record { field-0 = bit_xor a.field-0 b.field-0 } };
+    ghost regroup = { specs.xor_regroup };
+
+    fn combine(&self, other: &Xor) -> Xor {
+        Xor(self.0 ^ other.0)
+    }
+}
+```
+
+The order may matter: `combine` always gets the earlier value first. So products of matrices are fine.
+
+pub trait Combine: Copy
+Two values make one, and `(a, b), c` makes the same as `a, (b, c)`.
+
+pub trait Repeats: Combine
+Combining a value with itself changes nothing, as with `Min` and `Max`. So ranges that overlap may be combined.
+
+pub struct Sum
+Combines by adding, modulo 2^64.
+
+pub struct Min<T>
+Combines by taking the least, and the first of those that are equal. So `Min<(u64, usize)>` can also say where the least is.
+
+pub struct Max<T>
+Combines by taking the greatest, and the last of those that are equal.
+
+pub struct Total
+Combines by adding, modulo 2^64, and keeps how many items there are, also modulo 2^64. With that, `lazy_segment_tree` can add to a whole range of items, or replace them all. Start from `Total::one`.
+
+Total: pub fn one(value: u64) -> Total
+The total of a single item.
+    ensures sum { result.sum ≡ value }
+    ensures count { result.count ≡ 1 }
+
+## rattle_ds::act
+
+Changes that apply to a whole range at once, for `lazy_segment_tree`.
+
+`Add` and `Assign` are ready to use. On `Total` they are `Add(5)` and `Assign(5)`. On `Min` and `Max`
+they are `Add(5)` and `Assign(Min(5))`. To make your own, say what a change does to a value and which
+change does the work of two, and prove the two laws below.
+
+pub trait Act<V: Combine>: Copy
+A change to values of type `V`.
+
+pub struct Add
+Adds to each item.
+
+pub struct Assign<T>
+Replaces each item.
+
 # Trees
 
 ## rattle_ds::tree_map
@@ -2904,6 +2968,65 @@ pub fn maximum_matching(graph: &Graph) -> Vec<Option<usize>>
 For each number of the first group the one it is paired with, if any. Proved: only an arc makes a pair, no two pairs share a number, and no other such set has more pairs.
     ensures pairs { IsMatching graph.now result }
     ensures largest { (other : List (Option ℕ)) → IsMatching graph.now other → matched other ≤ matched result }
+
+## rattle_ds::assignment
+
+The cheapest way to give everyone a different task: a one-to-one assignment of least total cost.
+
+Use it to match drivers with orders, workers with shifts, or measurements with the objects that they come from.
+
+```text
+// How long each of 2 drivers would take to each of 3 customers.
+let costs = Grid::from_vec(2, 3, vec![4, 1, 3, 2, 0, 5]).unwrap();
+assignment(&costs)             // Some((3, [1, 0])): the first goes to customer 1, the second to 0
+```
+
+This is the Hungarian method. With `n` rows and `m` columns it takes time proportional to `n * n * m`, which is not
+part of what is proved. If only some pairs are possible and all cost the same, use `matching`.
+
+pub fn assignment(costs: &Grid<u64>) -> Option<(u128, Vec<usize>)>
+The least total cost, and for each row of `costs` the column that it gets. Proved: every row gets a column, no two get the same, the total is the sum of the costs in those cells, and no other such choice costs less. It is `None` just if there are fewer columns than rows.
+    ensures real {
+        (total : ℕ) (jobs : List ℕ) → result ≡ Some (total, jobs)
+        → IsAssignment costs.now.height costs.now.width jobs × (total ≡ paid (price costs.now) 0 jobs)
+    }
+    ensures least {
+        (total : ℕ) (jobs other : List ℕ) → result ≡ Some (total, jobs) → IsAssignment costs.now.height costs.now.width other
+        → total ≤ paid (price costs.now) 0 other
+    }
+    ensures none { result ≡ None → costs.now.width < costs.now.height }
+    ensures some { costs.now.width < costs.now.height → result ≡ None }
+
+## rattle_ds::a_star
+
+The least-cost path between two nodes, found sooner with the help of estimates, by the A* algorithm.
+
+For each node, give a guess of what the rest of the way costs, such as the distance as the crow flies. The search
+then tries first what looks best for the whole way, and often sees only a small part of the graph. If no estimate is
+too high, the path has the least cost. If one is, the path is still a real one with the cost that is given,
+but it may not be the best.
+
+```text
+let roads = Graph::from_edges(4, &[(0, 1, 4), (0, 2, 1), (2, 1, 2), (1, 3, 5)]);
+a_star(&roads, 0, 3, &[7, 4, 6, 0])    // Some((8, [0, 2, 1, 3]))
+```
+
+If the estimates never drop by more than an arc costs, each node is done once, and it takes at most time proportional
+to `n + m log m`, as `dijkstra` does. Otherwise nodes may be done again, which can take much longer. No running
+time is proved. With all estimates 0 it is Dijkstra's algorithm. Paths that cost `2^64` or more count as none.
+
+pub fn a_star(graph: &Graph, from: usize, to: usize, estimates: &[u64]) -> Option<(u64, Vec<usize>)>
+A path from `from` to `to`, as its cost and the nodes it visits, both ends included. `estimates` has a guess for each node of what the way from there to `to` costs. A guess that is missing counts as 0.  Proved: the path is real and has that cost. If no path from any node to `to` costs less than that node's guess, no path from `from` to `to` costs less than this one. `None` means that no path costs less than `2^64`, whatever the guesses, or that `from` or `to` isn't a node.
+    ensures path {
+        (total : ℕ) (nodes : List ℕ) → result ≡ Some (total, nodes)
+        → (path : List (ℕ × ℕ)) × Leads graph.now from path to × (cost_of path ≡ total) × (nodes ≡ from ∷ stops path)
+    }
+    ensures least {
+        (total : ℕ) (nodes : List ℕ) → result ≡ Some (total, nodes) → Fair graph.now to estimates.now
+        → (path : List (ℕ × ℕ)) → Leads graph.now from path to → total ≤ cost_of path
+    }
+    ensures none { result ≡ None → from < graph.now.size → to < graph.now.size → Costly (2 ^ 64) graph.now from to }
+    ensures outside { (graph.now.size ≤ from) ⊎ (graph.now.size ≤ to) → result ≡ None }
 
 # Text
 
@@ -3908,6 +4031,29 @@ The `count` symbols whose words `bits` starts with, and the number of bits in th
         → bits.now ≡ word ++ rest → result ≡ Some (symbols, length word)
     }
 
+## rattle_ds::bits
+
+Bits packed into bytes, eight to each, to store or send what a [`crate::huffman`] code gives.
+
+The first bit is the highest one of the first byte. Both ways take time proportional to the number of bits.
+
+```text
+pack(&[true, false, true])         // [0b1010_0000]
+unpack(&[0b1010_0000], 3)          // Some([true, false, true])
+unpack(&[0b1010_0000], 9)          // None: there are only 8
+```
+
+pub fn pack(bits: &[bool]) -> Vec<u8>
+The bits in as few bytes as hold them. What is left of the last byte is 0. The number of bits isn't kept: store it too, as [`unpack`] needs it. With it, unpacking is proved to give these bits back.
+    ensures size { length result ≡ (length bits.now + 7) / 8 }
+    ensures back { bits_from result 0 (length bits.now) ≡ bits.now }
+    ensures rest { (i : ℕ) → length bits.now ≤ i → bit_at result i ≡ false }
+
+pub fn unpack(bytes: &[u8], count: usize) -> Option<Vec<bool>>
+The first `count` bits of the bytes, or `None` if there aren't that many.
+    ensures some { count ≤ 8 * length bytes.now → result ≡ Some (bits_from bytes.now 0 count) }
+    ensures none { 8 * length bytes.now < count → result ≡ None }
+
 ## rattle_ds::lz77
 
 Compression by pointing back at what came before (LZ77), the idea behind gzip, LZ4 and Zstandard. For text,
@@ -4174,277 +4320,7 @@ pub fn binomial(n: u64, k: u64) -> Option<u64>
 The number of ways to choose `k` of `n`, or `None` if it is 2^64 or more. It is 0 if `k` is over `n`.  Proved: the number is that of Pascal's triangle, and `None` is only for numbers that don't fit.
     ensures value { elim result [ Some number ↦ number ≡ choose n k | None ↦ 2 ^ 64 ≤ choose n k ] }
 
-# Best choices
-
-## rattle_ds::max_subarray
-
-The run of neighbouring items with the largest sum, by Kadane's algorithm.
-
-It takes O(n) steps and no memory. Sums are `i128`, so nothing overflows.
-
-```text
-use rattle_ds::max_subarray::max_subarray;
-
-max_subarray(&[-2, 1, -3, 4, -1, 2, 1, -5, 4])   // Some((3, 7, 6)), as 4 - 1 + 2 + 1 is 6
-max_subarray(&[-3, -1, -2])                      // Some((1, 2, -1))
-max_subarray(&[])                                // None
-```
-
-pub fn max_subarray(items: &[i64]) -> Option<(usize, usize, i128)>
-Where a run with the largest sum starts, where it ends (just past its last item), and its sum. Runs have at least one item, so the answer is `None` just when there are no items.  Proved: the sum is that of the run, and no other run has a larger one.
-    ensures most {
-        elim result [
-        Some run ↦ IsMost items.now run.0 run.1 run.2
-        | None ↦ length items.now ≡ 0
-        ]
-    }
-
-## rattle_ds::increasing
-
-A longest increasing subsequence: the most items that increase from each to the next, in the order they
-stand in, though not always next to each other.
-
-It takes O(n log n) comparisons, and memory for 2 n indices.
-
-```text
-use rattle_ds::increasing::longest_increasing;
-
-longest_increasing(&[5u64, 2, 8, 6, 3, 6, 9, 7])    // [1, 4, 5, 6], the indices of 2, 3, 6 and 9
-```
-
-pub fn longest_increasing<T: Ord>(items: &[T]) -> Vec<usize>
-The indices of a longest increasing subsequence, in ascending order.  Proved: the indices ascend and the items at them strictly increase, and no list of indices for which that holds is longer.
-    ensures rising { IsRising T-Ord.cmp items.now result }
-    ensures longest { (other : List ℕ) → IsRising T-Ord.cmp items.now other → length other ≤ length result }
-
-## rattle_ds::knapsack
-
-The 0/1 knapsack: which items, each a weight and a value, are worth the most within a total weight.
-
-Both functions take O(n c) steps for n items and a capacity of c. `best_value` needs memory for
-c + 1 numbers, and `best_items` for n rows of that size. Values add up in `u128`, so nothing overflows.
-
-```text
-use rattle_ds::knapsack::{best_items, best_value};
-
-let items = [(12, 4), (2, 2), (1, 1), (4, 10), (1, 2)];    // (weight, value)
-best_value(&items, 15)    // 15
-best_items(&items, 15)    // [false, true, true, true, true]
-```
-
-pub fn best_value(items: &[(usize, u64)], capacity: usize) -> u128
-The most that items of at most `capacity` in total weight can be worth.  Proved: some subset of the items weighs no more than that and is worth it, and no subset that weighs no more is worth more.
-    ensures best { IsBest items.now capacity result }
-
-pub fn best_items(items: &[(usize, u64)], capacity: usize) -> Vec<bool>
-For each item, whether it is in a subset that is worth the most within `capacity`.  Proved: there is an answer for each item, those that are taken weigh at most `capacity` in total, and no subset that weighs no more is worth more.
-    ensures size { length result ≡ length items.now }
-    ensures fits { weight_of items.now result ≤ capacity }
-    ensures best { (other : List Bool) → weight_of items.now other ≤ capacity → value_of items.now other ≤ value_of items.now result }
-
-## rattle_ds::coin_change
-
-Pays an amount in the fewest coins, when there are as many of each coin as needed.
-
-It takes O(n a) steps for n kinds of coin and an amount of a, and memory for 2 a numbers.
-
-```text
-use rattle_ds::coin_change::fewest_coins;
-
-fewest_coins(&[1, 5, 12], 15)    // Some([5, 5, 5]), where taking the largest first needs four
-fewest_coins(&[4, 6], 7)         // None
-```
-
-pub fn fewest_coins(coins: &[usize], amount: usize) -> Option<Vec<usize>>
-The fewest coins that add up to `amount`, or `None` if none do. A coin of 0 is never used.  Proved: each is one of the coins, they add up to the amount, and no other payment has fewer. With `None`, no payment adds up to it.
-    ensures fewest {
-        elim result [
-        Some paid ↦ IsPayment coins.now amount paid
-        × ((other : List ℕ) → IsPayment coins.now amount other → length paid ≤ length other)
-        | None ↦ (other : List ℕ) → IsPayment coins.now amount other → ⊥
-        ]
-    }
-
-## rattle_ds::scheduling
-
-Interval scheduling: the most intervals that don't overlap, such as the most talks that one can hear.
-
-It takes O(n log n) steps: it goes through the intervals by when they end, and takes each that starts no
-earlier than the last one taken ends.
-
-```text
-use rattle_ds::scheduling::most_intervals;
-
-most_intervals(&[(0, 6), (1, 4), (3, 5), (5, 7), (7, 9)])    // [1, 3, 4]
-```
-
-pub fn most_intervals(intervals: &[(u64, u64)]) -> Vec<usize>
-The indices of the most intervals, each a start and an end, of which none starts before the one before it ends. They are in the order of time. An interval that doesn't end after it starts is never taken.  Proved: the intervals follow one another without overlap, and no other choice of that kind has more.
-    ensures schedule { IsSchedule intervals.now 0 result }
-    ensures most { (other : List ℕ) → IsSchedule intervals.now 0 other → length other ≤ length result }
-
-# More
-
-## rattle_ds::a_star
-
-The least-cost path between two nodes, found sooner with the help of estimates, by the A* algorithm.
-
-For each node, give a guess of what the rest of the way costs, such as the distance as the crow flies. The search
-then tries first what looks best for the whole way, and often sees only a small part of the graph. If no estimate is
-too high, the path has the least cost. If one is, the path is still a real one with the cost that is given,
-but it may not be the best.
-
-```text
-let roads = Graph::from_edges(4, &[(0, 1, 4), (0, 2, 1), (2, 1, 2), (1, 3, 5)]);
-a_star(&roads, 0, 3, &[7, 4, 6, 0])    // Some((8, [0, 2, 1, 3]))
-```
-
-If the estimates never drop by more than an arc costs, each node is done once, and it takes at most time proportional
-to `n + m log m`, as `dijkstra` does. Otherwise nodes may be done again, which can take much longer. No running
-time is proved. With all estimates 0 it is Dijkstra's algorithm. Paths that cost `2^64` or more count as none.
-
-pub fn a_star(graph: &Graph, from: usize, to: usize, estimates: &[u64]) -> Option<(u64, Vec<usize>)>
-A path from `from` to `to`, as its cost and the nodes it visits, both ends included. `estimates` has a guess for each node of what the way from there to `to` costs. A guess that is missing counts as 0.  Proved: the path is real and has that cost. If no path from any node to `to` costs less than that node's guess, no path from `from` to `to` costs less than this one. `None` means that no path costs less than `2^64`, whatever the guesses, or that `from` or `to` isn't a node.
-    ensures path {
-        (total : ℕ) (nodes : List ℕ) → result ≡ Some (total, nodes)
-        → (path : List (ℕ × ℕ)) × Leads graph.now from path to × (cost_of path ≡ total) × (nodes ≡ from ∷ stops path)
-    }
-    ensures least {
-        (total : ℕ) (nodes : List ℕ) → result ≡ Some (total, nodes) → Fair graph.now to estimates.now
-        → (path : List (ℕ × ℕ)) → Leads graph.now from path to → total ≤ cost_of path
-    }
-    ensures none { result ≡ None → from < graph.now.size → to < graph.now.size → Costly (2 ^ 64) graph.now from to }
-    ensures outside { (graph.now.size ≤ from) ⊎ (graph.now.size ≤ to) → result ≡ None }
-
-## rattle_ds::act
-
-Changes that apply to a whole range at once, for `lazy_segment_tree`.
-
-`Add` and `Assign` are ready to use. On `Total` they are `Add(5)` and `Assign(5)`. On `Min` and `Max`
-they are `Add(5)` and `Assign(Min(5))`. To make your own, say what a change does to a value and which
-change does the work of two, and prove the two laws below.
-
-pub trait Act<V: Combine>: Copy
-A change to values of type `V`.
-
-pub struct Add
-Adds to each item.
-
-pub struct Assign<T>
-Replaces each item.
-
-## rattle_ds::assignment
-
-The cheapest way to give everyone a different task: a one-to-one assignment of least total cost.
-
-Use it to match drivers with orders, workers with shifts, or measurements with the objects that they come from.
-
-```text
-// How long each of 2 drivers would take to each of 3 customers.
-let costs = Grid::from_vec(2, 3, vec![4, 1, 3, 2, 0, 5]).unwrap();
-assignment(&costs)             // Some((3, [1, 0])): the first goes to customer 1, the second to 0
-```
-
-This is the Hungarian method. With `n` rows and `m` columns it takes time proportional to `n * n * m`, which is not
-part of what is proved. If only some pairs are possible and all cost the same, use `matching`.
-
-pub fn assignment(costs: &Grid<u64>) -> Option<(u128, Vec<usize>)>
-The least total cost, and for each row of `costs` the column that it gets. Proved: every row gets a column, no two get the same, the total is the sum of the costs in those cells, and no other such choice costs less. It is `None` just if there are fewer columns than rows.
-    ensures real {
-        (total : ℕ) (jobs : List ℕ) → result ≡ Some (total, jobs)
-        → IsAssignment costs.now.height costs.now.width jobs × (total ≡ paid (price costs.now) 0 jobs)
-    }
-    ensures least {
-        (total : ℕ) (jobs other : List ℕ) → result ≡ Some (total, jobs) → IsAssignment costs.now.height costs.now.width other
-        → total ≤ paid (price costs.now) 0 other
-    }
-    ensures none { result ≡ None → costs.now.width < costs.now.height }
-    ensures some { costs.now.width < costs.now.height → result ≡ None }
-
-## rattle_ds::big_int
-
-Whole numbers of any size that may be negative.
-
-The cost is that of `big_uint`, which holds the size: O(n) to add, subtract and compare, O(n^1.6) to
-multiply, and O(n²) to divide or to go from and to text.
-
-```
-let a = BigInt::parse(b"-123456789012345678901234567890").unwrap();
-let b = BigInt::from_i64(1000);
-a.div_rem(&b);              // -123456789012345678901234567 and -890, as Rust's `/` and `%` do
-a.div_rem_euclid(&b);       // -123456789012345678901234568 and 110
-(&a + &b).to_text();        // b"-123456789012345678901234566890"
-```
-
-pub struct BigInt
-Contracts see it as the number itself.
-
-BigInt: pub fn new(negative: bool, size: BigUint) -> BigInt
-The number of this size, or that number below zero. For a size of 0 it is 0 either way.
-    ensures { result ≡ signed negative size }
-
-BigInt: pub fn zero() -> BigInt
-The number 0.
-    ensures { result ≡ pos 0 }
-
-BigInt: pub fn from_i64(value: i64) -> BigInt
-The number that an `i64` holds.
-    ensures { result ≡ value }
-
-BigInt: pub fn to_i64(&self) -> Option<i64>
-The number as an `i64`, or `None` if it doesn't fit.
-    ensures { elim result [ Some value ↦ value ≡ self.now | None ↦ (self.now <ℤ pos 0 -ℤ pos (2 ^ 63)) ⊎ (pos (2 ^ 63) ≤ℤ self.now) ] }
-
-BigInt: pub fn is_zero(&self) -> bool
-Whether it is 0.
-    ensures { (result ≡ true) ↔ (self.now ≡ pos 0) }
-
-BigInt: pub fn is_negative(&self) -> bool
-Whether it is less than 0.
-    ensures { (result ≡ true) ↔ (self.now <ℤ pos 0) }
-
-BigInt: pub fn size(&self) -> &BigUint
-How far it is from 0.
-    ensures { result.now ≡ magnitude self.now }
-
-BigInt: pub fn add(&self, other: &BigInt) -> BigInt
-The sum, as `&a + &b` also gives.
-    ensures { result ≡ self.now +ℤ other.now }
-
-BigInt: pub fn sub(&self, other: &BigInt) -> BigInt
-The difference, as `&a - &b` also gives.
-    ensures { result ≡ self.now -ℤ other.now }
-
-BigInt: pub fn neg(&self) -> BigInt
-The number on the other side of 0, as `-&a` also gives.
-    ensures { result ≡ pos 0 -ℤ self.now }
-
-BigInt: pub fn mul(&self, other: &BigInt) -> BigInt
-The product, as `&a * &b` also gives.
-    ensures { result ≡ self.now *ℤ other.now }
-
-BigInt: pub fn div_rem(&self, by: &BigInt) -> Option<(BigInt, BigInt)>
-The quotient, rounded toward 0, and the remainder, which has the sign of `self`, as Rust's `/` and `%` have them. It is `None` if `by` is 0.
-    ensures value { (it : ℤ × ℤ) → result ≡ Some it → (it.0 ≡ self.now /ℤ by.now) × (it.1 ≡ self.now %ℤ by.now) }
-    ensures zero { (result ≡ None) ↔ (by.now ≡ pos 0) }
-
-BigInt: pub fn div_rem_euclid(&self, by: &BigInt) -> Option<(BigInt, BigUint)>
-The quotient and the remainder of which the remainder is never negative. It is `None` if `by` is 0.
-    ensures value { (it : ℤ × ℕ) → result ≡ Some it → (self.now ≡ it.0 *ℤ by.now +ℤ pos it.1) × (it.1 < magnitude by.now) }
-    ensures zero { (result ≡ None) ↔ (by.now ≡ pos 0) }
-
-BigInt: pub fn pow(&self, exponent: u32) -> BigInt
-The number to the power `exponent`. Anything to the power 0 is 1.
-    ensures { result ≡ power self.now exponent }
-
-BigInt: pub fn parse(text: &[u8]) -> Option<BigInt>
-The number that a text stands for: decimal digits, after a `-` if it is less than 0. It is `None` for every other text, even one with a `+` or a space. Zeros at the start do no harm, and `-0` is 0.
-    ensures { elim result [ Some value ↦ Reads text.now value | None ↦ (value : ℤ) → ¬ (Reads text.now value) ] }
-
-BigInt: pub fn to_text(&self) -> Vec<u8>
-The number in decimal digits with no zeros at the start, after a `-` if it is less than 0.
-    ensures value { Reads result self.now }
-    ensures shortest { (get_elem? result 0 ≡ Some 48 → self.now ≡ pos 0) × (get_elem? result 0 ≡ Some 45 → get_elem? result 1 ≢ Some 48) }
+# Exact arithmetic
 
 ## rattle_ds::big_uint
 
@@ -4558,115 +4434,90 @@ The number in decimal digits, with no zeros at the start: `b"0"` for 0.
     ensures shortest { get_elem? result 0 ≡ Some 48 → self.now ≡ 0 }
     ensures zero { self.now ≡ 0 → result ≡ [ 48 ] }
 
-## rattle_ds::bits
+## rattle_ds::big_int
 
-Bits packed into bytes, eight to each, to store or send what a [`crate::huffman`] code gives.
+Whole numbers of any size that may be negative.
 
-The first bit is the highest one of the first byte. Both ways take time proportional to the number of bits.
-
-```text
-pack(&[true, false, true])         // [0b1010_0000]
-unpack(&[0b1010_0000], 3)          // Some([true, false, true])
-unpack(&[0b1010_0000], 9)          // None: there are only 8
-```
-
-pub fn pack(bits: &[bool]) -> Vec<u8>
-The bits in as few bytes as hold them. What is left of the last byte is 0. The number of bits isn't kept: store it too, as [`unpack`] needs it. With it, unpacking is proved to give these bits back.
-    ensures size { length result ≡ (length bits.now + 7) / 8 }
-    ensures back { bits_from result 0 (length bits.now) ≡ bits.now }
-    ensures rest { (i : ℕ) → length bits.now ≤ i → bit_at result i ≡ false }
-
-pub fn unpack(bytes: &[u8], count: usize) -> Option<Vec<bool>>
-The first `count` bits of the bytes, or `None` if there aren't that many.
-    ensures some { count ≤ 8 * length bytes.now → result ≡ Some (bits_from bytes.now 0 count) }
-    ensures none { 8 * length bytes.now < count → result ≡ None }
-
-## rattle_ds::combine
-
-Ways to combine two values into one, for the structures that answer questions about ranges.
-
-`segment_tree`, `lazy_segment_tree` and `sparse_table` work for any type that implements `Combine`.
-`Sum`, `Min`, `Max` and `Total` are ready to use. To make your own, say what combining two values gives, and prove
-that grouping makes no difference:
-
-```text
-#[derive(Clone, Copy)]
-pub struct Xor(pub u64);
-
-impl Combine for Xor {
-    ghost join = { λ a b. record { field-0 = bit_xor a.field-0 b.field-0 } };
-    ghost regroup = { specs.xor_regroup };
-
-    fn combine(&self, other: &Xor) -> Xor {
-        Xor(self.0 ^ other.0)
-    }
-}
-```
-
-The order may matter: `combine` always gets the earlier value first. So products of matrices are fine.
-
-pub trait Combine: Copy
-Two values make one, and `(a, b), c` makes the same as `a, (b, c)`.
-
-pub trait Repeats: Combine
-Combining a value with itself changes nothing, as with `Min` and `Max`. So ranges that overlap may be combined.
-
-pub struct Sum
-Combines by adding, modulo 2^64.
-
-pub struct Min<T>
-Combines by taking the least, and the first of those that are equal. So `Min<(u64, usize)>` can also say where the least is.
-
-pub struct Max<T>
-Combines by taking the greatest, and the last of those that are equal.
-
-pub struct Total
-Combines by adding, modulo 2^64, and keeps how many items there are, also modulo 2^64. With that, `lazy_segment_tree` can add to a whole range of items, or replace them all. Start from `Total::one`.
-
-Total: pub fn one(value: u64) -> Total
-The total of a single item.
-    ensures sum { result.sum ≡ value }
-    ensures count { result.count ≡ 1 }
-
-## rattle_ds::extended_gcd
-
-Bézout's identity, inverses modulo a number, and the Chinese remainder theorem.
-
-Each takes O(log n) divisions, those of Euclid's algorithm.
+The cost is that of `big_uint`, which holds the size: O(n) to add, subtract and compare, O(n^1.6) to
+multiply, and O(n²) to divide or to go from and to text.
 
 ```
-extended_gcd(240, 46)              // (2, -9, 47), since 240 * -9 + 46 * 47 is 2
-mod_inverse(3, 11)                 // Some(4), since 3 * 4 is 12
-mod_inverse(4, 6)                  // None: both are even
-chinese_remainder(2, 3, 3, 5)      // Some(8): the least number that is 2 modulo 3 and 3 modulo 5
+let a = BigInt::parse(b"-123456789012345678901234567890").unwrap();
+let b = BigInt::from_i64(1000);
+a.div_rem(&b);              // -123456789012345678901234567 and -890, as Rust's `/` and `%` do
+a.div_rem_euclid(&b);       // -123456789012345678901234568 and 110
+(&a + &b).to_text();        // b"-123456789012345678901234566890"
 ```
 
-pub fn extended_gcd(a: u64, b: u64) -> (u64, i128, i128)
-The greatest common divisor `g` and two numbers `x` and `y` such that `a * x + b * y` is `g`.  Proved: that equation, that `g` divides both, and that every number that divides both divides `g`.
-    ensures left { Divides result.0 a }
-    ensures right { Divides result.0 b }
-    ensures greatest { (d : ℕ) → Divides d a → Divides d b → Divides d result.0 }
-    ensures sum { pos a *ℤ result.1 +ℤ pos b *ℤ result.2 ≡ pos result.0 }
+pub struct BigInt
+Contracts see it as the number itself.
 
-pub fn mod_inverse(a: u64, modulus: u64) -> Option<u64>
-The number less than `modulus` that times `a` is 1 modulo `modulus`, or `None` if there is none or the modulus is 0. Modulo 1 all numbers are the same, and the answer is 0.  Proved: a `Some` is that inverse, there is one exactly if no number but 1 divides both, and a `None` means that no number at all is one.
-    ensures value { elim result [ Some x ↦ (x < modulus) × (a * x % modulus ≡ 1 % modulus) | None ↦ 0 < modulus → (x : ℕ) → a * x % modulus ≢ 1 % modulus ] }
-    ensures coprime { 0 < modulus → (result ≢ None) ↔ ((d : ℕ) → Divides d a → Divides d modulus → d ≡ 1) }
+BigInt: pub fn new(negative: bool, size: BigUint) -> BigInt
+The number of this size, or that number below zero. For a size of 0 it is 0 either way.
+    ensures { result ≡ signed negative size }
 
-pub fn chinese_remainder(a: u64, m: u64, b: u64, n: u64) -> Option<u128>
-The least number that is the same as `a` modulo `m` and the same as `b` modulo `n`. It is `None` if there is no such number, or `m` or `n` is 0. The moduli may have common divisors.  Proved: a `Some` is such a number and no other is less, and a `None` means that there is none.
-    ensures {
-        0 < m → 0 < n → elim result [
-        Some x ↦ Solves a m b n x × ((y : ℕ) → Solves a m b n y → x ≤ y)
-        | None ↦ (y : ℕ) → ¬ (Solves a m b n y) ]
-    }
-    ensures zero { (m ≡ 0) ⊎ (n ≡ 0) → result ≡ None }
+BigInt: pub fn zero() -> BigInt
+The number 0.
+    ensures { result ≡ pos 0 }
 
-## rattle_ds::linear
+BigInt: pub fn from_i64(value: i64) -> BigInt
+The number that an `i64` holds.
+    ensures { result ≡ value }
 
-Sums of rows of numbers modulo a number.
+BigInt: pub fn to_i64(&self) -> Option<i64>
+The number as an `i64`, or `None` if it doesn't fit.
+    ensures { elim result [ Some value ↦ value ≡ self.now | None ↦ (self.now <ℤ pos 0 -ℤ pos (2 ^ 63)) ⊎ (pos (2 ^ 63) ≤ℤ self.now) ] }
 
-It is what `matrix`, `recurrence` and `convolution` are made of, and only for use within the library.
+BigInt: pub fn is_zero(&self) -> bool
+Whether it is 0.
+    ensures { (result ≡ true) ↔ (self.now ≡ pos 0) }
+
+BigInt: pub fn is_negative(&self) -> bool
+Whether it is less than 0.
+    ensures { (result ≡ true) ↔ (self.now <ℤ pos 0) }
+
+BigInt: pub fn size(&self) -> &BigUint
+How far it is from 0.
+    ensures { result.now ≡ magnitude self.now }
+
+BigInt: pub fn add(&self, other: &BigInt) -> BigInt
+The sum, as `&a + &b` also gives.
+    ensures { result ≡ self.now +ℤ other.now }
+
+BigInt: pub fn sub(&self, other: &BigInt) -> BigInt
+The difference, as `&a - &b` also gives.
+    ensures { result ≡ self.now -ℤ other.now }
+
+BigInt: pub fn neg(&self) -> BigInt
+The number on the other side of 0, as `-&a` also gives.
+    ensures { result ≡ pos 0 -ℤ self.now }
+
+BigInt: pub fn mul(&self, other: &BigInt) -> BigInt
+The product, as `&a * &b` also gives.
+    ensures { result ≡ self.now *ℤ other.now }
+
+BigInt: pub fn div_rem(&self, by: &BigInt) -> Option<(BigInt, BigInt)>
+The quotient, rounded toward 0, and the remainder, which has the sign of `self`, as Rust's `/` and `%` have them. It is `None` if `by` is 0.
+    ensures value { (it : ℤ × ℤ) → result ≡ Some it → (it.0 ≡ self.now /ℤ by.now) × (it.1 ≡ self.now %ℤ by.now) }
+    ensures zero { (result ≡ None) ↔ (by.now ≡ pos 0) }
+
+BigInt: pub fn div_rem_euclid(&self, by: &BigInt) -> Option<(BigInt, BigUint)>
+The quotient and the remainder of which the remainder is never negative. It is `None` if `by` is 0.
+    ensures value { (it : ℤ × ℕ) → result ≡ Some it → (self.now ≡ it.0 *ℤ by.now +ℤ pos it.1) × (it.1 < magnitude by.now) }
+    ensures zero { (result ≡ None) ↔ (by.now ≡ pos 0) }
+
+BigInt: pub fn pow(&self, exponent: u32) -> BigInt
+The number to the power `exponent`. Anything to the power 0 is 1.
+    ensures { result ≡ power self.now exponent }
+
+BigInt: pub fn parse(text: &[u8]) -> Option<BigInt>
+The number that a text stands for: decimal digits, after a `-` if it is less than 0. It is `None` for every other text, even one with a `+` or a space. Zeros at the start do no harm, and `-0` is 0.
+    ensures { elim result [ Some value ↦ Reads text.now value | None ↦ (value : ℤ) → ¬ (Reads text.now value) ] }
+
+BigInt: pub fn to_text(&self) -> Vec<u8>
+The number in decimal digits with no zeros at the start, after a `-` if it is less than 0.
+    ensures value { Reads result self.now }
+    ensures shortest { (get_elem? result 0 ≡ Some 48 → self.now ≡ pos 0) × (get_elem? result 0 ≡ Some 45 → get_elem? result 1 ≢ Some 48) }
 
 ## rattle_ds::rational
 
@@ -4731,6 +4582,163 @@ Rational: pub fn floor(&self) -> BigInt
 The greatest whole number that isn't more.
     ensures { to_int result ≡ floor self.now }
 
+## rattle_ds::words
+
+Arithmetic on numbers of any size, as slices of words of 64 bits with the lowest first.
+
+It is what `big_uint` is made of, and only for use within the library.
+
+## rattle_ds::extended_gcd
+
+Bézout's identity, inverses modulo a number, and the Chinese remainder theorem.
+
+Each takes O(log n) divisions, those of Euclid's algorithm.
+
+```
+extended_gcd(240, 46)              // (2, -9, 47), since 240 * -9 + 46 * 47 is 2
+mod_inverse(3, 11)                 // Some(4), since 3 * 4 is 12
+mod_inverse(4, 6)                  // None: both are even
+chinese_remainder(2, 3, 3, 5)      // Some(8): the least number that is 2 modulo 3 and 3 modulo 5
+```
+
+pub fn extended_gcd(a: u64, b: u64) -> (u64, i128, i128)
+The greatest common divisor `g` and two numbers `x` and `y` such that `a * x + b * y` is `g`.  Proved: that equation, that `g` divides both, and that every number that divides both divides `g`.
+    ensures left { Divides result.0 a }
+    ensures right { Divides result.0 b }
+    ensures greatest { (d : ℕ) → Divides d a → Divides d b → Divides d result.0 }
+    ensures sum { pos a *ℤ result.1 +ℤ pos b *ℤ result.2 ≡ pos result.0 }
+
+pub fn mod_inverse(a: u64, modulus: u64) -> Option<u64>
+The number less than `modulus` that times `a` is 1 modulo `modulus`, or `None` if there is none or the modulus is 0. Modulo 1 all numbers are the same, and the answer is 0.  Proved: a `Some` is that inverse, there is one exactly if no number but 1 divides both, and a `None` means that no number at all is one.
+    ensures value { elim result [ Some x ↦ (x < modulus) × (a * x % modulus ≡ 1 % modulus) | None ↦ 0 < modulus → (x : ℕ) → a * x % modulus ≢ 1 % modulus ] }
+    ensures coprime { 0 < modulus → (result ≢ None) ↔ ((d : ℕ) → Divides d a → Divides d modulus → d ≡ 1) }
+
+pub fn chinese_remainder(a: u64, m: u64, b: u64, n: u64) -> Option<u128>
+The least number that is the same as `a` modulo `m` and the same as `b` modulo `n`. It is `None` if there is no such number, or `m` or `n` is 0. The moduli may have common divisors.  Proved: a `Some` is such a number and no other is less, and a `None` means that there is none.
+    ensures {
+        0 < m → 0 < n → elim result [
+        Some x ↦ Solves a m b n x × ((y : ℕ) → Solves a m b n y → x ≤ y)
+        | None ↦ (y : ℕ) → ¬ (Solves a m b n y) ]
+    }
+    ensures zero { (m ≡ 0) ⊎ (n ≡ 0) → result ≡ None }
+
+# Best choices
+
+## rattle_ds::max_subarray
+
+The run of neighbouring items with the largest sum, by Kadane's algorithm.
+
+It takes O(n) steps and no memory. Sums are `i128`, so nothing overflows.
+
+```text
+use rattle_ds::max_subarray::max_subarray;
+
+max_subarray(&[-2, 1, -3, 4, -1, 2, 1, -5, 4])   // Some((3, 7, 6)), as 4 - 1 + 2 + 1 is 6
+max_subarray(&[-3, -1, -2])                      // Some((1, 2, -1))
+max_subarray(&[])                                // None
+```
+
+pub fn max_subarray(items: &[i64]) -> Option<(usize, usize, i128)>
+Where a run with the largest sum starts, where it ends (just past its last item), and its sum. Runs have at least one item, so the answer is `None` just when there are no items.  Proved: the sum is that of the run, and no other run has a larger one.
+    ensures most {
+        elim result [
+        Some run ↦ IsMost items.now run.0 run.1 run.2
+        | None ↦ length items.now ≡ 0
+        ]
+    }
+
+## rattle_ds::increasing
+
+A longest increasing subsequence: the most items that increase from each to the next, in the order they
+stand in, though not always next to each other.
+
+It takes O(n log n) comparisons, and memory for 2 n indices.
+
+```text
+use rattle_ds::increasing::longest_increasing;
+
+longest_increasing(&[5u64, 2, 8, 6, 3, 6, 9, 7])    // [1, 4, 5, 6], the indices of 2, 3, 6 and 9
+```
+
+pub fn longest_increasing<T: Ord>(items: &[T]) -> Vec<usize>
+The indices of a longest increasing subsequence, in ascending order.  Proved: the indices ascend and the items at them strictly increase, and no list of indices for which that holds is longer.
+    ensures rising { IsRising T-Ord.cmp items.now result }
+    ensures longest { (other : List ℕ) → IsRising T-Ord.cmp items.now other → length other ≤ length result }
+
+## rattle_ds::knapsack
+
+The 0/1 knapsack: which items, each a weight and a value, are worth the most within a total weight.
+
+Both functions take O(n c) steps for n items and a capacity of c. `best_value` needs memory for
+c + 1 numbers, and `best_items` for n rows of that size. Values add up in `u128`, so nothing overflows.
+
+```text
+use rattle_ds::knapsack::{best_items, best_value};
+
+let items = [(12, 4), (2, 2), (1, 1), (4, 10), (1, 2)];    // (weight, value)
+best_value(&items, 15)    // 15
+best_items(&items, 15)    // [false, true, true, true, true]
+```
+
+pub fn best_value(items: &[(usize, u64)], capacity: usize) -> u128
+The most that items of at most `capacity` in total weight can be worth.  Proved: some subset of the items weighs no more than that and is worth it, and no subset that weighs no more is worth more.
+    ensures best { IsBest items.now capacity result }
+
+pub fn best_items(items: &[(usize, u64)], capacity: usize) -> Vec<bool>
+For each item, whether it is in a subset that is worth the most within `capacity`.  Proved: there is an answer for each item, those that are taken weigh at most `capacity` in total, and no subset that weighs no more is worth more.
+    ensures size { length result ≡ length items.now }
+    ensures fits { weight_of items.now result ≤ capacity }
+    ensures best { (other : List Bool) → weight_of items.now other ≤ capacity → value_of items.now other ≤ value_of items.now result }
+
+## rattle_ds::coin_change
+
+Pays an amount in the fewest coins, when there are as many of each coin as needed.
+
+It takes O(n a) steps for n kinds of coin and an amount of a, and memory for 2 a numbers.
+
+```text
+use rattle_ds::coin_change::fewest_coins;
+
+fewest_coins(&[1, 5, 12], 15)    // Some([5, 5, 5]), where taking the largest first needs four
+fewest_coins(&[4, 6], 7)         // None
+```
+
+pub fn fewest_coins(coins: &[usize], amount: usize) -> Option<Vec<usize>>
+The fewest coins that add up to `amount`, or `None` if none do. A coin of 0 is never used.  Proved: each is one of the coins, they add up to the amount, and no other payment has fewer. With `None`, no payment adds up to it.
+    ensures fewest {
+        elim result [
+        Some paid ↦ IsPayment coins.now amount paid
+        × ((other : List ℕ) → IsPayment coins.now amount other → length paid ≤ length other)
+        | None ↦ (other : List ℕ) → IsPayment coins.now amount other → ⊥
+        ]
+    }
+
+## rattle_ds::scheduling
+
+Interval scheduling: the most intervals that don't overlap, such as the most talks that one can hear.
+
+It takes O(n log n) steps: it goes through the intervals by when they end, and takes each that starts no
+earlier than the last one taken ends.
+
+```text
+use rattle_ds::scheduling::most_intervals;
+
+most_intervals(&[(0, 6), (1, 4), (3, 5), (5, 7), (7, 9)])    // [1, 3, 4]
+```
+
+pub fn most_intervals(intervals: &[(u64, u64)]) -> Vec<usize>
+The indices of the most intervals, each a start and an end, of which none starts before the one before it ends. They are in the order of time. An interval that doesn't end after it starts is never taken.  Proved: the intervals follow one another without overlap, and no other choice of that kind has more.
+    ensures schedule { IsSchedule intervals.now 0 result }
+    ensures most { (other : List ℕ) → IsSchedule intervals.now 0 other → length other ≤ length result }
+
+# More
+
+## rattle_ds::linear
+
+Sums of rows of numbers modulo a number.
+
+It is what `matrix`, `recurrence` and `convolution` are made of, and only for use within the library.
+
 ## rattle_ds::recurrence
 
 Far terms of sequences like Fibonacci's, in which each term is a sum of the terms before it, each times a
@@ -4753,9 +4761,3 @@ The term with number `n`, counted from 0, modulo `modulus`. The first terms are 
 pub fn fibonacci(n: u64, modulus: u64) -> Option<u64>
 Fibonacci's number `n`, modulo `modulus`: 0, 1, 1, 2, 3, 5, 8, and so on. It is `None` if the modulus is 0.  Proved: the result is the remainder of that number, however large it is.
     ensures { elim result [ Some it ↦ it ≡ fib n % modulus | None ↦ modulus ≡ 0 ] }
-
-## rattle_ds::words
-
-Arithmetic on numbers of any size, as slices of words of 64 bits with the lowest first.
-
-It is what `big_uint` is made of, and only for use within the library.

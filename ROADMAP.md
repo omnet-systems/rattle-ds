@@ -61,7 +61,8 @@ Rattle's standard library already has a proved hash map, B-tree map, double-ende
 | `topological_sort`, `strong_components`, `bridges` | The structure of a graph |
 | `dijkstra`, `bellman_ford`, `floyd_warshall` | Shortest paths |
 | `union_find`, `spanning_tree` | Joining things cheaply |
-| `max_flow`, `matching`, `ancestors` | Flows, pairs, trees |
+| `max_flow`, `min_cost_flow`, `matching`, `assignment` | Flows and pairs |
+| `a_star`, `articulation`, `euler_path`, `ancestry` | Guided search, weak points, a walk over every arc, trees |
 
 ## Run a service
 
@@ -91,6 +92,14 @@ Rattle's standard library already has a proved hash map, B-tree map, double-ende
 | `orientation` | Which way three points turn, and whether segments cross |
 | `convex_hull`, `closest_pair` | The outline of many points, and the nearest two |
 | `polygon`, `rectangles` | Areas, and what is inside |
+
+## Exact arithmetic
+
+| Module | What it is |
+|---|---|
+| `big_uint`, `big_int`, `rational` | Numbers and fractions of any size |
+| `extended_gcd`, `chinese_remainder` | Inverses, and numbers from their remainders |
+| `matrix_power`, `convolution` | Recurrences, and fast products of polynomials |
 
 ## Numbers and choices
 

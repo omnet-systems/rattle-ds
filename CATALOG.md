@@ -54,6 +54,8 @@
 | [`lazy_segment_tree`](src/lazy_segment_tree.rt) | Changes whole ranges of a list, and combines any range of it: add to a range, then ask for its least. | `new`, `len`, `is_empty`, `get`, `set`, `apply`, `query`, `query_all` |
 | [`sparse_table`](src/sparse_table.rt) | The least or the greatest of any range of a list that doesn't change, in constant time. | `new`, `len`, `is_empty`, `get`, `query` |
 | [`interval_set`](src/interval_set.rt) | A set of numbers kept as ranges: bookings, free memory, or lines that were covered. | `new`, `ranges`, `is_empty`, `contains`, `find`, `first_free`, `covers`, `overlaps`, `insert`, `remove` |
+| [`combine`](src/combine.rt) | Ways to combine two values into one, for the structures that answer questions about ranges. | `one` |
+| [`act`](src/act.rt) | Changes that apply to a whole range at once, for `lazy_segment_tree`. |  |
 
 ## Trees
 
@@ -83,6 +85,8 @@
 | [`spanning_tree`](src/spanning_tree.rt) | The lightest set of edges that keeps everything connected that can be, by Kruskal's algorithm. | `spanning_tree` |
 | [`max_flow`](src/max_flow.rt) | The most that can flow through a network from one node to another, and the cheapest way to cut the two apart. | `max_flow`, `min_cut` |
 | [`matching`](src/matching.rt) | The largest set of pairs between two groups, as for workers and tasks: a maximum matching in a bipartite graph. | `maximum_matching` |
+| [`assignment`](src/assignment.rt) | The cheapest way to give everyone a different task: a one-to-one assignment of least total cost. | `assignment` |
+| [`a_star`](src/a_star.rt) | The least-cost path between two nodes, found sooner with the help of estimates, by the A* algorithm. | `a_star` |
 
 ## Text
 
@@ -120,6 +124,7 @@
 | [`adler32`](src/adler32.rt) | The Adler-32 checksum of zlib streams, to notice bytes that were damaged by accident. | `adler32`, `extend` |
 | [`run_length`](src/run_length.rt) | Run-length encoding: a list as its runs of equal items, each with its length. | `encode`, `decode` |
 | [`huffman`](src/huffman.rt) | Huffman codes: words of bits for symbols, short for the frequent ones, to make data smaller. | `new`, `len`, `is_empty`, `word`, `encode`, `decode` |
+| [`bits`](src/bits.rt) | Bits packed into bytes, eight to each, to store or send what a [`crate::huffman`] code gives. | `pack`, `unpack` |
 | [`lz77`](src/lz77.rt) | Compression by pointing back at what came before (LZ77), the idea behind gzip, LZ4 and Zstandard. | `compress`, `decompress` |
 | [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter`, `count_min` and `hyper_log_log`. | `hash_number`, `hash_bytes`, `place` |
 
@@ -141,6 +146,16 @@
 | [`primality`](src/primality.rt) | Whether a number is prime, and its prime factors, by trial division. | `is_prime`, `least_factor`, `factor` |
 | [`binomial`](src/binomial.rt) | Binomial coefficients: in how many ways `k` of `n` things can be chosen. | `binomial` |
 
+## Exact arithmetic
+
+| Module | What it does | Functions |
+|---|---|---|
+| [`big_uint`](src/big_uint.rt) | Whole numbers of any size: they never overflow, and use only as much memory as they need. | `zero`, `from_u64`, `from_words`, `as_words`, `to_u64`, `is_zero`, `add`, `checked_sub`, `mul`, `mul_word`, `div_rem`, `div_rem_word`, `shl`, `shr`, `is_even`, `pow`, `mod_pow`, `gcd`, `parse`, `to_text` |
+| [`big_int`](src/big_int.rt) | Whole numbers of any size that may be negative. | `new`, `zero`, `from_i64`, `to_i64`, `is_zero`, `is_negative`, `size`, `add`, `sub`, `neg`, `mul`, `div_rem`, `div_rem_euclid`, `pow`, `parse`, `to_text` |
+| [`rational`](src/rational.rt) | Exact fractions, which never round: a third times three is one. | `new`, `from_int`, `top`, `bottom`, `add`, `sub`, `mul`, `neg`, `div`, `floor` |
+| [`words`](src/words.rt) | Arithmetic on numbers of any size, as slices of words of 64 bits with the lowest first. |  |
+| [`extended_gcd`](src/extended_gcd.rt) | Bézout's identity, inverses modulo a number, and the Chinese remainder theorem. | `extended_gcd`, `mod_inverse`, `chinese_remainder` |
+
 ## Best choices
 
 | Module | What it does | Functions |
@@ -155,15 +170,5 @@
 
 | Module | What it does | Functions |
 |---|---|---|
-| [`a_star`](src/a_star.rt) | The least-cost path between two nodes, found sooner with the help of estimates, by the A* algorithm. | `a_star` |
-| [`act`](src/act.rt) | Changes that apply to a whole range at once, for `lazy_segment_tree`. |  |
-| [`assignment`](src/assignment.rt) | The cheapest way to give everyone a different task: a one-to-one assignment of least total cost. | `assignment` |
-| [`big_int`](src/big_int.rt) | Whole numbers of any size that may be negative. | `new`, `zero`, `from_i64`, `to_i64`, `is_zero`, `is_negative`, `size`, `add`, `sub`, `neg`, `mul`, `div_rem`, `div_rem_euclid`, `pow`, `parse`, `to_text` |
-| [`big_uint`](src/big_uint.rt) | Whole numbers of any size: they never overflow, and use only as much memory as they need. | `zero`, `from_u64`, `from_words`, `as_words`, `to_u64`, `is_zero`, `add`, `checked_sub`, `mul`, `mul_word`, `div_rem`, `div_rem_word`, `shl`, `shr`, `is_even`, `pow`, `mod_pow`, `gcd`, `parse`, `to_text` |
-| [`bits`](src/bits.rt) | Bits packed into bytes, eight to each, to store or send what a [`crate::huffman`] code gives. | `pack`, `unpack` |
-| [`combine`](src/combine.rt) | Ways to combine two values into one, for the structures that answer questions about ranges. | `one` |
-| [`extended_gcd`](src/extended_gcd.rt) | Bézout's identity, inverses modulo a number, and the Chinese remainder theorem. | `extended_gcd`, `mod_inverse`, `chinese_remainder` |
 | [`linear`](src/linear.rt) | Sums of rows of numbers modulo a number. |  |
-| [`rational`](src/rational.rt) | Exact fractions, which never round: a third times three is one. | `new`, `from_int`, `top`, `bottom`, `add`, `sub`, `mul`, `neg`, `div`, `floor` |
 | [`recurrence`](src/recurrence.rt) | Far terms of sequences like Fibonacci's, in which each term is a sum of the terms before it, each times a constant. | `nth_term`, `fibonacci` |
-| [`words`](src/words.rt) | Arithmetic on numbers of any size, as slices of words of 64 bits with the lowest first. |  |
