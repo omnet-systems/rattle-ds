@@ -1,0 +1,124 @@
+from RattleGenerated.Prelude use ThisTarget
+mod TreeList ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.contracts use option-Option-read
+from Rattle.rattle_ds.contracts use tree_list-Node-Value, tree_list-Node-read
+from RattleGenerated.Logic.Types.Forms use read_code
+from RattleOwnership.Ends use Ends
+from RattleOwnership.Model use Model, left_of, number, pair, right_of, unlisted
+from RattleGenerated.Prelude use ℕ, List, [], ◌∷◌, ◌++◌, Option, None, Some, length, refl, ◌≡◌, ◌≢◌, ◌+◌
+from native.List use get_or, length-append
+from std.List use map
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.rattle_ds.specs.TreeList use Away, Distinct, Near, Tree, Valid, empty, node
+from Rattle.rattle_ds.crate.given use tree_list-TreeList-is_parametric-goal, tree_list-find-size-type, tree_list-link-size-type, tree_list-unlink-size-type
+
+abbrev pub tree_list-find-size {𝓁} : tree_list-find-size-type {𝓁}
+tree_list-find-size T nodes root count index = count
+
+abbrev pub tree_list-link-size {𝓁} : tree_list-link-size-type {𝓁}
+tree_list-link-size T nodes root count index key = count
+
+abbrev pub tree_list-unlink-size {𝓁} : tree_list-unlink-size-type {𝓁}
+tree_list-unlink-size T nodes root count index = count
+
+-- The numbers in a node, without its item.
+pub shape : {A : Type 0} → Option (A × (ℕ × (ℕ × ℕ))) → Option (ℕ × (ℕ × ℕ))
+shape None = None
+shape (Some n) = Some n.1
+
+mod _ {A B : Type 0} where
+  Alike : List (ℕ × A) → List (ℕ × B) → Type 0
+  Alike [] [] = Unit
+  Alike [] (_ ∷ _) = ⊥
+  Alike (_ ∷ _) [] = ⊥
+  Alike (x ∷ l) (y ∷ r) = (x.0 ≡ y.0) × Alike l r
+
+  alike_both : (a : List (ℕ × A)) (c : List (ℕ × B)) (b : List (ℕ × A)) (d : List (ℕ × B)) → Alike a c → Alike b d → Alike (a ++ b) (c ++ d)
+  unfolding Alike
+  alike_both [] [] b d x y = y
+  alike_both [] (_ ∷ _) b d x y = absurd x
+  alike_both (_ ∷ _) [] b d x y = absurd x
+  alike_both (_ ∷ a) (_ ∷ c) b d x y = (x.0, alike_both a c b d x.1 y)
+
+  alike_size : (a : List (ℕ × A)) (c : List (ℕ × B)) → Alike a c → length c ≡ length a
+  unfolding Alike
+  alike_size [] [] x = refl
+  alike_size [] (_ ∷ _) x = absurd x
+  alike_size (_ ∷ _) [] x = absurd x
+  alike_size (_ ∷ a) (_ ∷ c) x = ap suc (alike_size a c x.1)
+
+  alike_away : (k : ℕ) (a : List (ℕ × A)) (c : List (ℕ × B)) → Alike a c → Away k a → Away k c
+  unfolding Alike
+  alike_away k [] [] x away = tt
+  alike_away k [] (_ ∷ _) x away = absurd x
+  alike_away k (_ ∷ _) [] x away = absurd x
+  alike_away k (_ ∷ a) (_ ∷ c) x away = ((λ same. away.0 (same ∙ sym x.0)), alike_away k a c x.1 away.1)
+
+  alike_distinct : (a : List (ℕ × A)) (c : List (ℕ × B)) → Alike a c → Distinct a → Distinct c
+  unfolding Alike
+  alike_distinct [] [] x all = tt
+  alike_distinct [] (_ ∷ _) x all = absurd x
+  alike_distinct (_ ∷ _) [] x all = absurd x
+  alike_distinct (e ∷ a) (_ ∷ c) x all = (subst (λ k. Away k c) x.0 (alike_away e.0 a c x.1 all.0), alike_distinct a c x.1 all.1)
+
+  shape_back : (s : ℕ × (ℕ × ℕ)) (o : Option (B × (ℕ × (ℕ × ℕ)))) → shape o ≡ Some s → (y : B) × (o ≡ Some (y, s))
+  unfolding shape
+  shape_back s None is = absurd (grind_qf only (is))
+  shape_back s (Some n) is = (n.0, ap (λ s. Some (n.0, s)) (grind_qf only (is)))
+
+  -- The same tree with other items.
+  record Other (h : ℕ → Option (B × (ℕ × (ℕ × ℕ)))) (i : ℕ) (l : List (ℕ × A)) : Type 0 where
+    r : List (ℕ × B)
+    tree : Tree h i r
+    alike : Alike l r
+
+  other : {h : ℕ → Option (A × (ℕ × (ℕ × ℕ)))} {h' : ℕ → Option (B × (ℕ × (ℕ × ℕ)))} {i : ℕ} {l : List (ℕ × A)}
+      → ((k : ℕ) → shape (h' k) ≡ shape (h k)) → Tree h i l → Other h' i l
+  unfolding Alike shape
+  other same empty = record { r = []; tree = empty; alike = tt; }
+  other {h' = h'} same (node i x left right a b some at on_left on_right near) =
+    let p = other same on_left in let q = other same on_right in
+    let m = alike_size a p.r p.alike in let n = alike_size b q.r q.alike in
+    let here = shape_back (left, (right, length a + length b + 1)) (h' i) (same i ∙ ap shape at) in
+    record {
+      r = p.r ++ ((i, here.0) ∷ q.r);
+      tree = node i here.0 left right p.r q.r some
+        (here.1 ∙ ap (λ (s : ℕ). Some (here.0, (left, (right, s)))) (let e : length a + length b + 1 ≡ length p.r + length q.r + 1 = omega only (m, n) in e))
+        p.tree q.tree (let u = near.0 in let v = near.1 in (omega only (m, n, u), omega only (m, n, v)));
+      alike = alike_both a p.r ((i, x) ∷ b) ((i, here.0) ∷ q.r) p.alike (refl, q.alike);
+    }
+
+  pub other_valid : {h : ℕ → Option (A × (ℕ × (ℕ × ℕ)))} {h' : ℕ → Option (B × (ℕ × (ℕ × ℕ)))} {root len : ℕ}
+      → ((k : ℕ) → shape (h' k) ≡ shape (h k)) → Valid h root len → Valid h' root len
+  other_valid same it = let o = other same it.tree in
+    record { l = o.r; tree = o.tree; size = alike_size it.l o.r o.alike ∙ it.size; distinct = alike_distinct it.l o.r o.alike it.distinct; }
+
+  pub slots_alike : {M : Type 0} (one : M → Option (A × (ℕ × (ℕ × ℕ)))) (two : M → Option (B × (ℕ × (ℕ × ℕ)))) → ((m : M) → shape (two m) ≡ shape (one m))
+      → (models : List M) (k : ℕ) → shape (get_or (map two models) k None) ≡ shape (get_or (map one models) k None)
+  unfolding shape
+  slots_alike one two same [] k = refl
+  slots_alike one two same (m ∷ rest) zero = same m
+  slots_alike one two same (m ∷ rest) (suc k) = slots_alike one two same rest k
+
+-- How an item is read makes no difference to the numbers with it.
+pub node_alike {𝓁} : (D : _) (A B : Type 0) (ends : Ends) (one : _) (two : _) (m : Model)
+    → shape (option-Option-read {𝓁} D (tree_list-Node-Value B) ends (tree_list-Node-read {𝓁} D B ends two) m)
+      ≡ shape (option-Option-read {𝓁} D (tree_list-Node-Value A) ends (tree_list-Node-read {𝓁} D A ends one) m)
+unfolding shape
+node_alike D A B ends one two (pair (number zero) _) = refl
+node_alike D A B ends one two (pair (number (suc _)) _) = refl
+node_alike D A B ends one two (pair (pair _ _) _) = refl
+node_alike D A B ends one two (number _) = refl
+
+abbrev pub tree_list-TreeList-is_parametric {𝓁} : tree_list-TreeList-is_parametric-goal {𝓁}
+tree_list-TreeList-is_parametric D T ends read m =
+  (λ it. record { lower = record { valid = other_valid (slots_alike
+      (option-Option-read {𝓁} D (tree_list-Node-Value Model) ends (tree_list-Node-read {𝓁} D Model ends (read_code {𝓁})))
+      (option-Option-read {𝓁} D (tree_list-Node-Value T) ends (tree_list-Node-read {𝓁} D T ends read))
+      (node_alike {𝓁} D Model T ends (read_code {𝓁}) read) (unlisted (left_of (right_of (left_of (right_of m)))))) it.lower.valid } },
+   λ it. record { lower = record { valid = other_valid (slots_alike
+      (option-Option-read {𝓁} D (tree_list-Node-Value T) ends (tree_list-Node-read {𝓁} D T ends read))
+      (option-Option-read {𝓁} D (tree_list-Node-Value Model) ends (tree_list-Node-read {𝓁} D Model ends (read_code {𝓁})))
+      (node_alike {𝓁} D T Model ends read (read_code {𝓁})) (unlisted (left_of (right_of (left_of (right_of m)))))) it.lower.valid } })

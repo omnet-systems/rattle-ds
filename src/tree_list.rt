@@ -1,0 +1,326 @@
+//! A list in which items can be put in and taken out anywhere, all fast: for a text being edited, a
+//! playlist, or a queue in which some may jump ahead.
+//!
+//! `get`, `insert` and `remove` each take O(log n) steps at any index. A `Vec` finds items faster, but it
+//! moves all the later ones to make room. If the changes are all near one place, use `gap_buffer`.
+//!
+//! ```
+//! let mut songs = TreeList::new();
+//! songs.push("intro");            // true
+//! songs.push("finale");           // true
+//! songs.insert(1, "bridge");      // true
+//! songs.get(1);                   // Some(&"bridge")
+//! songs.remove(0);                // Some("intro")
+//! songs.insert(7, "encore");      // false, since there is no such place
+//! ```
+//!
+//! It is a balanced tree whose nodes share one block of memory. The balance is proved too: neither side of
+//! a node has more than three times what the other has, but for a few.
+
+use core::marker::Model;
+use core::option::Option::{self, None, Some};
+use crate::slab::Slab;
+
+ghost { from Rattle.rattle_ds.specs.Reads use Reads };
+ghost { from Rattle.rattle_ds.specs.Slab use held };
+ghost { from Rattle.rattle_ds.specs.TreeList use Balances, Distinct, Done, Item, Joined, LendsAt, Taken, Tree, Valid, Whole, items, nil };
+ghost { from native.List use get_elem?, take, drop };
+
+/// Stands for no node.
+const NONE: usize = usize::MAX;
+
+/// `size` counts this node and all those below it.
+#[derive(Drop)]
+pub(crate) struct Node<T> {
+    pub(crate) item: T,
+    pub(crate) left: usize,
+    pub(crate) right: usize,
+    size: usize,
+}
+
+impl<T> Model for Node<T> {
+    ghost Value = { T × (ℕ × (ℕ × ℕ)) };
+    ghost Node = { λ item left right size. (item, (left, (right, size))) };
+}
+
+/// Contracts see it as the plain list of its items.
+#[derive(Drop)]
+pub struct TreeList<T> {
+    pub(crate) nodes: Slab<Node<T>>,
+    pub(crate) root: usize,
+    len: usize,
+    ghost valid: { Valid (held nodes) root len },
+}
+
+impl<T> Model for TreeList<T> {
+    ghost Value = { List T };
+    ghost TreeList = { λ nodes root len. items (held nodes) len root };
+}
+
+impl<T> TreeList<T> {
+    /// A list of nothing.
+    pub fn new() -> TreeList<T>
+        ensures { result ≡ [] }
+    {
+        TreeList { nodes: Slab::new(), root: NONE, len: 0 }
+    }
+
+    /// How many items there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.len
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.len == 0
+    }
+
+    /// The item at `index`.
+    pub fn get(&self, index: usize) -> Option<&T>
+        ensures { Reads self.now index result }
+    {
+        if index >= self.len {
+            return None;
+        }
+        let key = find(&self.nodes, self.root, self.len, index);
+        match self.nodes.get(key) {
+            Some(node) => return Some(&node.item),
+            None => return None,
+        }
+    }
+
+    /// The item at `index`, to change in place.
+    pub fn get_mut(&mut self, index: usize) -> Option<&mut T>
+        ensures { LendsAt self.old self.new index result }
+    {
+        if index >= self.len {
+            return None;
+        }
+        let key = find(&self.nodes, self.root, self.len, index);
+        match self.nodes.get_mut(key) {
+            Some(node) => return Some(&mut node.item),
+            None => return None,
+        }
+    }
+
+    /// Puts `item` in before the one at `index`, or at the end if `index` is the length. Past that it is
+    /// false, and nothing changes.
+    pub fn insert(&mut self, index: usize, item: T) -> bool
+    where
+        T: Drop,
+        ensures done { result ≡ leb index (length self.old) }
+        ensures inside { index ≤ length self.old → self.new ≡ take index self.old ++ (item ∷ drop index self.old) }
+        ensures outside { length self.old < index → self.new ≡ self.old }
+    {
+        if index > self.len {
+            return false;
+        }
+        let key = self.nodes.insert(Node { item, left: NONE, right: NONE, size: 1 });
+        // There are fewer slots than addresses, so this shows that neither a key nor the length is too great.
+        let _slots = self.nodes.slots();
+        self.root = link(&mut self.nodes, self.root, self.len, index, key);
+        self.len += 1;
+        true
+    }
+
+    /// Puts `item` in at the end.
+    pub fn push(&mut self, item: T)
+    where
+        T: Drop,
+        ensures { self.new ≡ self.old ++ [ item ] }
+    {
+        self.insert(self.len, item);
+    }
+
+    /// Takes out the item at `index`, if there is one.
+    pub fn remove(&mut self, index: usize) -> Option<T>
+        ensures item { result ≡ get_elem? self.old index }
+        ensures rest { self.new ≡ take index self.old ++ drop (index + 1) self.old }
+    {
+        if index >= self.len {
+            return None;
+        }
+        let (root, key) = unlink(&mut self.nodes, self.root, self.len, index);
+        self.root = root;
+        self.len -= 1;
+        match self.nodes.remove(key) {
+            Some(node) => return Some(node.item),
+            None => return None,
+        }
+    }
+
+    /// Takes everything out.
+    pub fn clear(&mut self)
+    where
+        T: Drop,
+        ensures { self.new ≡ [] }
+    {
+        self.nodes.clear();
+        self.root = NONE;
+        self.len = 0;
+    }
+}
+
+/// How many nodes there are from `at` down.
+#[inline]
+fn size<T>(nodes: &Slab<Node<T>>, at: usize) -> usize
+    ensures { (l : List (ℕ × T)) → Tree (held nodes.now) at l → result ≡ length l }
+{
+    if at == NONE {
+        return 0;
+    }
+    match nodes.get(at) {
+        Some(node) => node.size,
+        None => 0,
+    }
+}
+
+/// What is to the left and to the right of `at`.
+#[inline]
+pub(crate) fn sides<T>(nodes: &Slab<Node<T>>, at: usize) -> (usize, usize)
+    ensures { (n : T × (ℕ × (ℕ × ℕ))) → held nodes.now at ≡ Some n → (result.0 ≡ n.1.0) × (result.1 ≡ n.1.1.0) }
+{
+    match nodes.get(at) {
+        Some(node) => (node.left, node.right),
+        None => (NONE, NONE),
+    }
+}
+
+/// Puts these two sides on `at`, which are balanced.
+#[inline]
+fn join<T>(nodes: &mut Slab<Node<T>>, at: usize, left: usize, right: usize)
+    ensures { Joined (held nodes.old) (held nodes.new) at left right (2 ^ usize_bits) }
+{
+    let size = size(nodes, left).wrapping_add(size(nodes, right)).wrapping_add(1);
+    match nodes.get_mut(at) {
+        Some(node) => {
+            node.left = left;
+            node.right = right;
+            node.size = size;
+        }
+        None => {}
+    }
+}
+
+/// Puts these two sides on `at`, and then turns the tree if one of them has too many. The new root is given.
+fn balanced<T>(nodes: &mut Slab<Node<T>>, at: usize, left: usize, right: usize) -> usize
+    ensures { Balances (held nodes.old) (held nodes.new) at left right result (2 ^ usize_bits) }
+{
+    let before = size(nodes, left);
+    let after = size(nodes, right);
+    if after / 3 > before {
+        let (inner, outer) = sides(nodes, right);
+        let middle = size(nodes, inner);
+        if middle - middle / 2 <= size(nodes, outer) {
+            join(nodes, at, left, inner);
+            join(nodes, right, at, outer);
+            return right;
+        }
+        let (first, second) = sides(nodes, inner);
+        join(nodes, at, left, first);
+        join(nodes, right, second, outer);
+        join(nodes, inner, at, right);
+        return inner;
+    }
+    if before / 3 > after {
+        let (outer, inner) = sides(nodes, left);
+        let middle = size(nodes, inner);
+        if middle - middle / 2 <= size(nodes, outer) {
+            join(nodes, at, inner, right);
+            join(nodes, left, outer, at);
+            return left;
+        }
+        let (first, second) = sides(nodes, inner);
+        join(nodes, left, outer, first);
+        join(nodes, at, second, right);
+        join(nodes, inner, left, at);
+        return inner;
+    }
+    join(nodes, at, left, right);
+    at
+}
+
+/// Puts the node `key` in at `index` of the tree at `root`, which has `count` nodes. The new root is given.
+fn link<T>(nodes: &mut Slab<Node<T>>, root: usize, count: usize, index: usize, key: usize) -> usize
+    requires { Whole (held nodes.old) root count }
+    ensures {
+        (x : T) (l : List (ℕ × T)) → Tree (held nodes.old) root l → Item (held nodes.old) key x → key ≢ nil
+        → Distinct (take index l ++ ((key, x) ∷ drop index l)) → length l + 1 < 2 ^ usize_bits → index ≤ length l
+        → Done (held nodes.old) (held nodes.new) result (take index l ++ ((key, x) ∷ drop index l))
+    }
+{
+    if root == NONE {
+        join(nodes, key, NONE, NONE);
+        return key;
+    }
+    let (left, right) = sides(nodes, root);
+    let before = size(nodes, left);
+    if index <= before {
+        let left = link(nodes, left, before, index, key);
+        return balanced(nodes, root, left, right);
+    }
+    let after = size(nodes, right);
+    let right = link(nodes, right, after, index - before - 1, key);
+    balanced(nodes, root, left, right)
+}
+
+/// Takes the node at `index` out of the tree at `root`, which has `count` nodes. It gives the new root, and
+/// the node that is out.
+fn unlink<T>(nodes: &mut Slab<Node<T>>, root: usize, count: usize, index: usize) -> (usize, usize)
+    requires { Whole (held nodes.old) root count }
+    ensures {
+        (l : List (ℕ × T)) → Tree (held nodes.old) root l → Distinct l → length l < 2 ^ usize_bits → index < length l
+        → Taken (held nodes.old) (held nodes.new) result.0 result.1 index l
+    }
+{
+    if root == NONE {
+        return (NONE, NONE);
+    }
+    let (left, right) = sides(nodes, root);
+    let before = size(nodes, left);
+    let after = size(nodes, right);
+    if index < before {
+        let (left, key) = unlink(nodes, left, before, index);
+        return (balanced(nodes, root, left, right), key);
+    }
+    if index > before {
+        let (right, key) = unlink(nodes, right, after, index - before - 1);
+        return (balanced(nodes, root, left, right), key);
+    }
+    // The root itself is to go, so its neighbor on the greater side takes its place.
+    if before > after {
+        let (left, key) = unlink(nodes, left, before, before - 1);
+        return (balanced(nodes, key, left, right), root);
+    }
+    if after > 0 {
+        let (right, key) = unlink(nodes, right, after, 0);
+        return (balanced(nodes, key, left, right), root);
+    }
+    (NONE, root)
+}
+
+/// The node at `index` of the tree at `root`, which has `count` nodes.
+pub(crate) fn find<T>(nodes: &Slab<Node<T>>, root: usize, count: usize, index: usize) -> usize
+    requires { Whole (held nodes.now) root count }
+    ensures {
+        (l : List (ℕ × T)) → Tree (held nodes.now) root l → index < length l
+        → (x : T) × (get_elem? l index ≡ Some (result, x))
+    }
+{
+    if root == NONE {
+        return NONE;
+    }
+    let (left, right) = sides(nodes, root);
+    let before = size(nodes, left);
+    if index < before {
+        return find(nodes, left, before, index);
+    }
+    if index > before {
+        return find(nodes, right, size(nodes, right), index - before - 1);
+    }
+    root
+}

@@ -1,0 +1,551 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, None, Option, Some, Bool, true, false, cond, eqb, length, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr, refl
+from Rattle.rattle_ds.specs.TreeList use Away, Balances, Between, Distinct, Done, Item, Joined, Near, Taken, Tree, empty, items, nil, node, reads
+from Rattle.rattle_ds.crate.proofs.LazySegmentTreeLaws use at_past, regrouped
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_front
+from native.List use drop, drop_of_length-le, get_elem?, length-append, set, take, take-append-drop
+from std.List use map
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Lists of numbered nodes
+
+mod _ {A : Type 0} where
+  pub away_left : (k : ℕ) (l r : List (ℕ × A)) → Away k (l ++ r) → Away k l
+  away_left k [] r away = tt
+  away_left k (e ∷ l) r away = (away.0, away_left k l r away.1)
+
+  pub away_right : (k : ℕ) (l r : List (ℕ × A)) → Away k (l ++ r) → Away k r
+  away_right k [] r away = away
+  away_right k (e ∷ l) r away = away_right k l r away.1
+
+  pub away_both : (k : ℕ) (l r : List (ℕ × A)) → Away k l → Away k r → Away k (l ++ r)
+  away_both k [] r x y = y
+  away_both k (e ∷ l) r x y = (x.0, away_both k l r x.1 y)
+
+  -- That no node is in both.
+  abbrev pub Disjoint : List (ℕ × A) → List (ℕ × A) → Type 0
+  Disjoint [] c = Unit
+  Disjoint (e ∷ l) c = Away e.0 c × Disjoint l c
+
+  pub flip : {i j : ℕ} → i ≢ j → j ≢ i
+  flip not same = not (sym same)
+
+  pub disjoint_front : (r l : List (ℕ × A)) (e : ℕ × A) → Disjoint r l → Away e.0 r → Disjoint r (e ∷ l)
+  disjoint_front [] l e x away = tt
+  disjoint_front (q ∷ r) l e x away = ((flip away.0, x.0), disjoint_front r l e x.1 away.1)
+
+  disjoint_none : (r : List (ℕ × A)) → Disjoint r []
+  disjoint_none [] = tt
+  disjoint_none (e ∷ r) = (tt, disjoint_none r)
+
+  pub disjoint_flip : (l r : List (ℕ × A)) → Disjoint l r → Disjoint r l
+  disjoint_flip [] r x = disjoint_none r
+  disjoint_flip (e ∷ l) r x = disjoint_front r l e (disjoint_flip l r x.1) x.0
+
+  pub split : (l r : List (ℕ × A)) → Distinct (l ++ r) → Distinct l × Distinct r × Disjoint l r
+  split [] r all = (tt, all, tt)
+  split (e ∷ l) r all = let z = split l r all.1 in ((away_left e.0 l r all.0, z.0), z.1, (away_right e.0 l r all.0, z.2))
+
+  pub union : (l r : List (ℕ × A)) → Distinct l → Distinct r → Disjoint l r → Distinct (l ++ r)
+  union [] r x y z = y
+  union (e ∷ l) r x y z = (away_both e.0 l r x.0 z.0, union l r x.1 y z.1)
+
+  -- What is so of `a` and `b` where a node is between them.
+  pub record Around (a b : List (ℕ × A)) (i : ℕ) : Type 0 where
+    pub on_left : Distinct a
+    pub on_right : Distinct b
+    pub away_a : Away i a
+    pub away_b : Away i b
+    pub a_b : Disjoint a b
+    pub b_a : Disjoint b a
+
+  disjoint_rest : (l r : List (ℕ × A)) (e : ℕ × A) → Disjoint l (e ∷ r) → Disjoint l r × Away e.0 l
+  disjoint_rest [] r e x = (tt, tt)
+  disjoint_rest (q ∷ l) r e x = let z = disjoint_rest l r e x.1 in ((x.0.1, z.0), (flip x.0.0, z.1))
+
+  pub around : (a b : List (ℕ × A)) (e : ℕ × A) → Distinct (a ++ (e ∷ b)) → Around a b e.0
+  around a b e all = let z = split a (e ∷ b) all in let d = disjoint_rest a b e z.2 in record {
+    on_left = z.0; on_right = z.1.1; away_a = d.1; away_b = z.1.0; a_b = d.0; b_a = disjoint_flip a b d.0; }
+
+  disjoint_at : (u v w : List (ℕ × A)) (e : ℕ × A) → Disjoint (u ++ (e ∷ v)) w → Away e.0 w
+  disjoint_at [] v w e x = x.0
+  disjoint_at (q ∷ u) v w e x = disjoint_at u v w e x.1
+
+  -- ---- Trees in a changed memory
+
+  abbrev pub Memory : Type 0
+  Memory = ℕ → Option (A × (ℕ × (ℕ × ℕ)))
+
+  abbrev pub Same : (h h' : Memory) → List (ℕ × A) → Type 0
+  Same h h' [] = Unit
+  Same h h' (e ∷ l) = (h' e.0 ≡ h e.0) × Same h h' l
+
+  same_left : {h h' : Memory} (l r : List (ℕ × A)) → Same h h' (l ++ r) → Same h h' l
+  same_left [] r same = tt
+  same_left (e ∷ l) r same = (same.0, same_left l r same.1)
+
+  same_right : {h h' : Memory} (l r : List (ℕ × A)) → Same h h' (l ++ r) → Same h h' r
+  same_right [] r same = same
+  same_right (e ∷ l) r same = same_right l r same.1
+
+  pub kept_tree : {h h' : Memory} {i : ℕ} {l : List (ℕ × A)} → Tree h i l → Same h h' l → Tree h' i l
+  kept_tree empty same = empty
+  kept_tree (node i x left right a b some at on_left on_right near) same =
+    let after = same_right a ((i, x) ∷ b) same in
+    node i x left right a b some (after.0 ∙ at) (kept_tree on_left (same_left a ((i, x) ∷ b) same)) (kept_tree on_right after.1) near
+
+  pub same_but : {h h' : Memory} (at : ℕ) (l : List (ℕ × A)) → Away at l → ((k : ℕ) → k ≢ at → h' k ≡ h k) → Same h h' l
+  same_but at [] away kept = tt
+  same_but at (e ∷ l) away kept = (kept e.0 (flip away.0), same_but at l away.1 kept)
+
+  pub same_off : {h h' : Memory} (l c : List (ℕ × A)) → Disjoint l c → ((k : ℕ) → Away k c → h' k ≡ h k) → Same h h' l
+  same_off [] c off kept = tt
+  same_off (e ∷ l) c off kept = (kept e.0 off.0, same_off l c off.1 kept)
+
+  -- What the node at the root says.
+  pub record Parts (h : Memory) (i : ℕ) (l : List (ℕ × A)) : Type 0 where
+    pub x : A
+    pub left : ℕ
+    pub right : ℕ
+    pub a : List (ℕ × A)
+    pub b : List (ℕ × A)
+    pub at : h i ≡ Some (x, (left, (right, length a + length b + 1)))
+    pub on_left : Tree h left a
+    pub on_right : Tree h right b
+    pub near : Near (length a) (length b) 2
+    pub is : l ≡ a ++ ((i, x) ∷ b)
+
+  pub parts : {h : Memory} {i : ℕ} {l : List (ℕ × A)} → Tree h i l → i ≢ nil → Parts h i l
+  parts empty some = absurd (some refl)
+  parts (node i x left right a b some at on_left on_right near) _ = record {
+    x = x; left = left; right = right; a = a; b = b; at = at; on_left = on_left; on_right = on_right; near = near; is = refl; }
+
+  pub none_there : {h : Memory} {i : ℕ} {l : List (ℕ × A)} → Tree h i l → i ≡ nil → l ≡ []
+  none_there empty is = refl
+  none_there (node i x left right a b some at on_left on_right near) is = absurd (some is)
+
+  pub some_there : {h : Memory} {i : ℕ} {l : List (ℕ × A)} → Tree h i l → 0 < length l → i ≢ nil
+  some_there empty some = absurd (omega only (some))
+  some_there (node i x left right a b not_nil at on_left on_right near) some = not_nil
+
+  pub item_kept : {h h' : Memory} {k : ℕ} {x : A} → Item h k x → h' k ≡ h k → Item h' k x
+  item_kept item same = record { sides = item.sides; at = same ∙ item.at; }
+
+  -- ---- Turning
+
+  pub size_of : (a b : List (ℕ × A)) (e : ℕ × A) → length (a ++ (e ∷ b)) ≡ length a + length b + 1
+  size_of a b e = let n = length-append a (e ∷ b) in omega only (n)
+
+  pub single_left : {h h1 h2 : Memory} {limit p q pl pr qr : ℕ} {xp xq : A} {u v w : List (ℕ × A)}
+      → Joined h h1 p pl pr limit → Joined h1 h2 q p qr limit → Item h p xp → Item h q xq → p ≢ nil → q ≢ nil
+      → Tree h pl u → Tree h pr v → Tree h qr w → Distinct ((u ++ ((p, xp) ∷ v)) ++ ((q, xq) ∷ w)) → length ((u ++ ((p, xp) ∷ v)) ++ ((q, xq) ∷ w)) < limit
+      → Near (length u) (length v) 2 → Near (length u + length v + 1) (length w) 2 → Done h h2 q ((u ++ ((p, xp) ∷ v)) ++ ((q, xq) ∷ w))
+  single_left {h} {h1} {h2} {limit} {p} {q} {pl} {pr} {qr} {xp} {xq} {u} {v} {w} j1 j2 item_p item_q some_p some_q tu tv tw all fits near1 near2 =
+    let m = u ++ ((p, xp) ∷ v) in
+    let outer = around m w (q, xq) all in let inner = around u v (p, xp) outer.on_left in
+    let n1 = size_of u v (p, xp) in let n2 = size_of m w (q, xq) in
+    let q_p : q ≢ p = (away_right q u ((p, xp) ∷ v) outer.away_a).0 in
+    let t1 = j1.tree xp u v (record { item = item_p; some = some_p; on_left = tu; on_right = tv; distinct = outer.on_left; fits = omega only (n1, n2, fits); }) near1 in
+    let p_w : Away p w = disjoint_at u v w (p, xp) outer.a_b in
+    let t2 = j2.tree xq m w (record { item = item_kept item_q (j1.kept q q_p); some = some_q; on_left = t1;
+          on_right = kept_tree tw (same_but p w p_w j1.kept); distinct = all; fits = omega only (n2, fits); })
+        (subst (λ n. Near n (length w) 2) (sym n1) near2) in
+    record { tree = t2;
+      kept = λ k away. let in_m = away_left k m ((q, xq) ∷ w) away in let k_q = (away_right k m ((q, xq) ∷ w) away).0 in
+        let k_p = (away_right k u ((p, xp) ∷ v) in_m).0 in j2.kept k k_q ∙ j1.kept k k_p; }
+
+  pub single_right : {h h1 h2 : Memory} {limit p q pl pr ql : ℕ} {xp xq : A} {u v w : List (ℕ × A)}
+      → Joined h h1 p pl pr limit → Joined h1 h2 q ql p limit → Item h p xp → Item h q xq → p ≢ nil → q ≢ nil
+      → Tree h ql u → Tree h pl v → Tree h pr w → Distinct (u ++ ((q, xq) ∷ (v ++ ((p, xp) ∷ w)))) → length (u ++ ((q, xq) ∷ (v ++ ((p, xp) ∷ w)))) < limit
+      → Near (length v) (length w) 2 → Near (length u) (length v + length w + 1) 2 → Done h h2 q (u ++ ((q, xq) ∷ (v ++ ((p, xp) ∷ w))))
+  single_right {h} {h1} {h2} {limit} {p} {q} {pl} {pr} {ql} {xp} {xq} {u} {v} {w} j1 j2 item_p item_q some_p some_q tu tv tw all fits near1 near2 =
+    let m = v ++ ((p, xp) ∷ w) in
+    let outer = around u m (q, xq) all in let inner = around v w (p, xp) outer.on_right in
+    let n1 = size_of v w (p, xp) in let n2 = size_of u m (q, xq) in
+    let q_p : q ≢ p = (away_right q v ((p, xp) ∷ w) outer.away_b).0 in
+    let t1 = j1.tree xp v w (record { item = item_p; some = some_p; on_left = tv; on_right = tw; distinct = outer.on_right; fits = omega only (n1, n2, fits); }) near1 in
+    let p_u : Away p u = disjoint_at v w u (p, xp) outer.b_a in
+    let t2 = j2.tree xq u m (record { item = item_kept item_q (j1.kept q q_p); some = some_q; on_left = kept_tree tu (same_but p u p_u j1.kept);
+          on_right = t1; distinct = all; fits = omega only (n2, fits); })
+        (subst (λ n. Near (length u) n 2) (sym n1) near2) in
+    record { tree = t2;
+      kept = λ k away. let out = away_right k u ((q, xq) ∷ m) away in let k_q = out.0 in
+        let k_p = (away_right k v ((p, xp) ∷ w) out.1).0 in j2.kept k k_q ∙ j1.kept k k_p; }
+
+  pub double : {h h1 h2 h3 : Memory} {limit p q m pl pr ql qr : ℕ} {xp xq xm : A} {u v w z : List (ℕ × A)}
+      → Joined h h1 p pl pr limit → Joined h1 h2 q ql qr limit → Joined h2 h3 m p q limit
+      → Item h p xp → Item h q xq → Item h m xm → p ≢ nil → q ≢ nil → m ≢ nil
+      → Tree h pl u → Tree h pr v → Tree h ql w → Tree h qr z
+      → Distinct ((u ++ ((p, xp) ∷ v)) ++ ((m, xm) ∷ (w ++ ((q, xq) ∷ z)))) → length ((u ++ ((p, xp) ∷ v)) ++ ((m, xm) ∷ (w ++ ((q, xq) ∷ z)))) < limit
+      → Near (length u) (length v) 2 → Near (length w) (length z) 2 → Near (length u + length v + 1) (length w + length z + 1) 2
+      → Done h h3 m ((u ++ ((p, xp) ∷ v)) ++ ((m, xm) ∷ (w ++ ((q, xq) ∷ z))))
+  double {h} {h1} {h2} {h3} {limit} {p} {q} {m} {pl} {pr} {ql} {qr} {xp} {xq} {xm} {u} {v} {w} {z}
+      j1 j2 j3 item_p item_q item_m some_p some_q some_m tu tv tw tz all fits near1 near2 near3 =
+    let c = u ++ ((p, xp) ∷ v) in let d = w ++ ((q, xq) ∷ z) in
+    let outer = around c d (m, xm) all in let one = around u v (p, xp) outer.on_left in let two = around w z (q, xq) outer.on_right in
+    let n1 = size_of u v (p, xp) in let n2 = size_of w z (q, xq) in let n3 = size_of c d (m, xm) in
+    let m_p : m ≢ p = (away_right m u ((p, xp) ∷ v) outer.away_a).0 in
+    let m_q : m ≢ q = (away_right m w ((q, xq) ∷ z) outer.away_b).0 in
+    let p_d : Away p d = disjoint_at u v d (p, xp) outer.a_b in
+    let q_c : Away q c = disjoint_at w z c (q, xq) outer.b_a in
+    let q_p : q ≢ p = flip (away_right p w ((q, xq) ∷ z) p_d).0 in
+    let t1 = j1.tree xp u v (record { item = item_p; some = some_p; on_left = tu; on_right = tv; distinct = outer.on_left; fits = omega only (n1, n3, fits); }) near1 in
+    let t2 = j2.tree xq w z (record { item = item_kept item_q (j1.kept q q_p); some = some_q;
+          on_left = kept_tree tw (same_but p w (away_left p w ((q, xq) ∷ z) p_d) j1.kept);
+          on_right = kept_tree tz (same_but p z (away_right p w ((q, xq) ∷ z) p_d).1 j1.kept);
+          distinct = outer.on_right; fits = omega only (n2, n3, fits); }) near2 in
+    let t3 = j3.tree xm c d (record { item = item_kept {h = h1} (item_kept item_m (j1.kept m m_p)) (j2.kept m m_q); some = some_m;
+          on_left = kept_tree t1 (same_but q c q_c j2.kept); on_right = t2; distinct = all; fits = omega only (n3, fits); })
+        (subst (λ n. Near n (length d) 2) (sym n1) (subst (λ n. Near (length u + length v + 1) n 2) (sym n2) near3)) in
+    record { tree = t3;
+      kept = λ k away. let in_c = away_left k c ((m, xm) ∷ d) away in let out = away_right k c ((m, xm) ∷ d) away in
+        j3.kept k out.0 ∙ j2.kept k (away_right k w ((q, xq) ∷ z) out.1).0 ∙ j1.kept k (away_right k u ((p, xp) ∷ v) in_c).0; }
+
+  -- ---- After a change below
+
+  pub fixed_left : {h h1 h2 : Memory} {limit i left right res : ℕ} {x : A} {a b c : List (ℕ × A)}
+      → Balances h1 h2 i left right res limit → Tree h1 left a → ((k : ℕ) → Away k c → h1 k ≡ h k) → Item h1 i x → i ≢ nil
+      → Tree h right b → Disjoint b c → Distinct (a ++ ((i, x) ∷ b)) → length (a ++ ((i, x) ∷ b)) < limit → Near (length a) (length b) 5
+      → Done h1 h2 res (a ++ ((i, x) ∷ b))
+  fixed_left {i = i} {x = x} {a} {b} {c} balance ta kept item some tb off all fits near =
+    balance.done x a b (record { item = item; some = some; on_left = ta; on_right = kept_tree tb (same_off b c off kept); distinct = all;
+      fits = let n = size_of a b (i, x) in omega only (n, fits); }) near
+
+  pub fixed_right : {h h1 h2 : Memory} {limit i left right res : ℕ} {x : A} {a b c : List (ℕ × A)}
+      → Balances h1 h2 i left right res limit → Tree h1 right b → ((k : ℕ) → Away k c → h1 k ≡ h k) → Item h1 i x → i ≢ nil
+      → Tree h left a → Disjoint a c → Distinct (a ++ ((i, x) ∷ b)) → length (a ++ ((i, x) ∷ b)) < limit → Near (length a) (length b) 5
+      → Done h1 h2 res (a ++ ((i, x) ∷ b))
+  fixed_right {i = i} {x = x} {a} {b} {c} balance tb kept item some ta off all fits near =
+    balance.done x a b (record { item = item; some = some; on_left = kept_tree ta (same_off a c off kept); on_right = tb; distinct = all;
+      fits = let n = size_of a b (i, x) in omega only (n, fits); }) near
+
+  -- ---- Where things are in the list
+
+  pub put_left : (a b : List (ℕ × A)) (e n : ℕ × A) (i : ℕ) → i ≤ length a
+      → take i (a ++ (e ∷ b)) ++ (n ∷ drop i (a ++ (e ∷ b))) ≡ (take i a ++ (n ∷ drop i a)) ++ (e ∷ b)
+  put_left a b e n zero le = refl
+  put_left [] b e n (suc i) le = absurd omega
+  put_left (q ∷ a) b e n (suc i) le = ap (λ t. q ∷ t) (put_left a b e n i omega)
+
+  pub put_right : (a b : List (ℕ × A)) (e n : ℕ × A) (i : ℕ) → length a < i
+      → take i (a ++ (e ∷ b)) ++ (n ∷ drop i (a ++ (e ∷ b))) ≡ a ++ (e ∷ (take (i - length a - 1) b ++ (n ∷ drop (i - length a - 1) b)))
+  put_right a b e n zero less = absurd omega
+  put_right [] b e n (suc i) less = ap (λ k. e ∷ (take k b ++ (n ∷ drop k b))) (let q : i ≡ suc i - 0 - 1 = omega in q)
+  put_right (q ∷ a) b e n (suc i) less = ap (λ t. q ∷ t) (put_right a b e n i omega
+    ∙ ap (λ k. a ++ (e ∷ (take k b ++ (n ∷ drop k b)))) (let q : i - length a - 1 ≡ suc i - suc (length a) - 1 = omega in q))
+
+  pub out_left : (a b : List (ℕ × A)) (e : ℕ × A) (i : ℕ) → i < length a
+      → take i (a ++ (e ∷ b)) ++ drop (i + 1) (a ++ (e ∷ b)) ≡ (take i a ++ drop (i + 1) a) ++ (e ∷ b)
+  out_left [] b e i less = absurd omega
+  out_left (q ∷ a) b e zero less = refl
+  out_left (q ∷ a) b e (suc i) less = ap (λ k. q ∷ (take i (a ++ (e ∷ b)) ++ drop k (q ∷ (a ++ (e ∷ b))))) (let s : suc i + 1 ≡ suc (i + 1) = omega in s)
+    ∙ ap (λ t. q ∷ t) (out_left a b e i omega)
+    ∙ ap (λ k. q ∷ ((take i a ++ drop k (q ∷ a)) ++ (e ∷ b))) (let s : suc (i + 1) ≡ suc i + 1 = omega in s)
+
+  pub out_right : (a b : List (ℕ × A)) (e : ℕ × A) (i : ℕ) → length a < i
+      → take i (a ++ (e ∷ b)) ++ drop (i + 1) (a ++ (e ∷ b)) ≡ a ++ (e ∷ (take (i - length a - 1) b ++ drop (i - length a - 1 + 1) b))
+  out_right a b e zero less = absurd omega
+  out_right [] b e (suc i) less = ap (λ k. e ∷ (take i b ++ drop k (e ∷ b))) (let s : suc i + 1 ≡ suc (i + 1) = omega in s)
+    ∙ ap (λ k. e ∷ (take k b ++ drop (k + 1) b)) (let q : i ≡ suc i - 0 - 1 = omega in q)
+  out_right (q ∷ a) b e (suc i) less = ap (λ k. q ∷ (take i (a ++ (e ∷ b)) ++ drop k (q ∷ (a ++ (e ∷ b))))) (let s : suc i + 1 ≡ suc (i + 1) = omega in s)
+    ∙ ap (λ t. q ∷ t) (out_right a b e i omega
+      ∙ ap (λ k. a ++ (e ∷ (take k b ++ drop (k + 1) b))) (let q : i - length a - 1 ≡ suc i - suc (length a) - 1 = omega in q))
+
+  pub out_middle : (a b : List (ℕ × A)) (e : ℕ × A) (i : ℕ) → i ≡ length a → take i (a ++ (e ∷ b)) ++ drop (i + 1) (a ++ (e ∷ b)) ≡ a ++ b
+  out_middle [] b e zero is = refl
+  out_middle [] b e (suc i) is = absurd omega
+  out_middle (q ∷ a) b e zero is = absurd omega
+  out_middle (q ∷ a) b e (suc i) is = ap (λ k. q ∷ (take i (a ++ (e ∷ b)) ++ drop k (q ∷ (a ++ (e ∷ b))))) (let s : suc i + 1 ≡ suc (i + 1) = omega in s)
+    ∙ ap (λ t. q ∷ t) (out_middle a b e i omega)
+
+  pub whole_at : (l : List (ℕ × A)) (i : ℕ) (e : ℕ × A) → get_elem? l i ≡ Some e → l ≡ take i l ++ (e ∷ drop (i + 1) l)
+  whole_at [] i e at = absurd (grind_qf only (at))
+  whole_at (q ∷ l) zero e at = ap (λ q. q ∷ l) (first_same q e at)
+    where
+      or_first : Option (ℕ × A) → ℕ × A → ℕ × A
+      or_first None d = d
+      or_first (Some x) d = x
+      first_same : (q e : ℕ × A) → Some q ≡ Some e → q ≡ e
+      first_same q e at = ap (λ o. or_first o q) at
+  whole_at (q ∷ l) (suc i) e at = ap (λ t. q ∷ t) (whole_at l i e at)
+    ∙ ap (λ k. q ∷ (take i l ++ (e ∷ drop k (q ∷ l)))) (let s : suc (i + 1) ≡ suc i + 1 = omega in s)
+
+  -- Without one of its nodes, a list has the others still.
+  pub gone : (l : List (ℕ × A)) (i : ℕ) (e : ℕ × A) → get_elem? l i ≡ Some e → Distinct l
+      → Distinct (take i l ++ drop (i + 1) l) × Away e.0 (take i l ++ drop (i + 1) l)
+        × ((k : ℕ) → Away k l → Away k (take i l ++ drop (i + 1) l) × (k ≢ e.0))
+        × (length l ≡ length (take i l ++ drop (i + 1) l) + 1)
+  gone l i e at all =
+    let is = whole_at l i e at in let a = take i l in let b = drop (i + 1) l in
+    let r = around a b e (subst Distinct is all) in
+    (union a b r.on_left r.on_right r.a_b, away_both e.0 a b r.away_a r.away_b,
+     (λ k away. let w = subst (Away k) is away in let out = away_right k a (e ∷ b) w in (away_both k a b (away_left k a (e ∷ b) w) out.1, out.0)),
+     (let n = ap length is in let m = size_of a b e in let o = length-append a b in omega only (n, m, o)))
+
+  -- ---- Counting
+
+  -- That every number in the list is less than `n`.
+  abbrev pub Under : ℕ → List (ℕ × A) → Type 0
+  Under n [] = Unit
+  Under n (e ∷ l) = (e.0 < n) × Under n l
+
+  abbrev without : ℕ → List (ℕ × A) → List (ℕ × A)
+  without n [] = []
+  without n (e ∷ l) = cond (eqb e.0 n) (without n l) (e ∷ without n l)
+
+  pub is_it : (a b : ℕ) → (a ≡ b × (eqb a b ≡ true)) ⊎ ((a ≢ b) × (eqb a b ≡ false))
+  is_it a b = elim (let c : (a ≡ b) ⊎ ((a < b) ⊎ (b < a)) = omega in c) [
+      inl same ↦ inl (same, grind only (same))
+    | inr (inl less) ↦ inr ((λ same. omega only (same, less)), grind only (less))
+    | inr (inr less) ↦ inr ((λ same. omega only (same, less)), grind only (less)) ]
+
+  without_away : (n k : ℕ) (l : List (ℕ × A)) → Away k l → Away k (without n l)
+  without_away n k [] away = tt
+  without_away n k (e ∷ l) away = elim (is_it e.0 n) [
+      inl z ↦ subst (λ c. Away k (cond c (without n l) (e ∷ without n l))) (sym z.1) (without_away n k l away.1)
+    | inr z ↦ subst (λ c. Away k (cond c (without n l) (e ∷ without n l))) (sym z.1) (away.0, without_away n k l away.1) ]
+
+  without_distinct : (n : ℕ) (l : List (ℕ × A)) → Distinct l → Distinct (without n l)
+  without_distinct n [] all = tt
+  without_distinct n (e ∷ l) all = elim (is_it e.0 n) [
+      inl z ↦ subst (λ c. Distinct (cond c (without n l) (e ∷ without n l))) (sym z.1) (without_distinct n l all.1)
+    | inr z ↦ subst (λ c. Distinct (cond c (without n l) (e ∷ without n l))) (sym z.1) (without_away n e.0 l all.0, without_distinct n l all.1) ]
+
+  without_under : (n : ℕ) (l : List (ℕ × A)) → Under (suc n) l → Under n (without n l)
+  without_under n [] all = tt
+  without_under n (e ∷ l) all = elim (is_it e.0 n) [
+      inl z ↦ subst (λ c. Under n (cond c (without n l) (e ∷ without n l))) (sym z.1) (without_under n l all.1)
+    | inr z ↦ subst (λ c. Under n (cond c (without n l) (e ∷ without n l))) (sym z.1)
+        ((let a = all.0 in elim (let c : (e.0 < n) ⊎ (e.0 ≡ n) = omega only (a) in c) [ inl b ↦ b | inr b ↦ absurd (z.0 b) ]), without_under n l all.1) ]
+
+  without_none : (n : ℕ) (l : List (ℕ × A)) → Away n l → length (without n l) ≡ length l
+  without_none n [] away = refl
+  without_none n (e ∷ l) away = elim (is_it e.0 n) [
+      inl z ↦ absurd (away.0 (sym z.0))
+    | inr z ↦ ap (λ c. length (cond c (without n l) (e ∷ without n l))) z.1 ∙ ap suc (without_none n l away.1) ]
+
+  without_most : (n : ℕ) (l : List (ℕ × A)) → Distinct l → length l ≤ length (without n l) + 1
+  without_most n [] all = omega
+  without_most n (e ∷ l) all = elim (is_it e.0 n) [
+      inl z ↦ (let a = ap (λ c. length (cond c (without n l) (e ∷ without n l))) z.1 in let b = without_none n l (subst (λ k. Away k l) z.0 all.0) in omega only (a, b))
+    | inr z ↦ (let a = ap (λ c. length (cond c (without n l) (e ∷ without n l))) z.1 in let b = without_most n l all.1 in omega only (a, b)) ]
+
+  -- There are no more different numbers under `n` than `n`.
+  pub few : (n : ℕ) (l : List (ℕ × A)) → Distinct l → Under n l → length l ≤ n
+  few zero [] all under = omega
+  few zero (e ∷ l) all under = absurd (let u = under.0 in omega only (u))
+  few (suc n) l all under = let a = few n (without n l) (without_distinct n l all) (without_under n l under) in
+    let b = without_most n l all in omega only (a, b)
+
+  under_both : (n : ℕ) (l r : List (ℕ × A)) → Under n l → Under n r → Under n (l ++ r)
+  under_both n [] r x y = y
+  under_both n (e ∷ l) r x y = (x.0, under_both n l r x.1 y)
+
+  -- Whatever holds of the number of each node that memory has, holds of those of a tree.
+  pub tree_under : {h : Memory} {i : ℕ} {l : List (ℕ × A)} → Tree h i l → (n : ℕ)
+      → ((k : ℕ) (v : A × (ℕ × (ℕ × ℕ))) → h k ≡ Some v → k < n) → Under n l
+  tree_under empty n small = tt
+  tree_under (node i x left right a b some at on_left on_right near) n small =
+    under_both n a ((i, x) ∷ b) (tree_under on_left n small) (small i _ at, tree_under on_right n small)
+
+  pub tree_away : {h : Memory} {i : ℕ} {l : List (ℕ × A)} → Tree h i l → (k : ℕ) → h k ≡ None → Away k l
+  tree_away empty k free = tt
+  tree_away {h} (node i x left right a b some at on_left on_right near) k free =
+    away_both k a ((i, x) ∷ b) (tree_away on_left k free)
+      ((λ same. none_some (sym free ∙ ap h same ∙ at)), tree_away on_right k free)
+    where
+      none_some : {v : A × (ℕ × (ℕ × ℕ))} → None ≡ Some v → ⊥
+      none_some e = grind_qf only (e)
+
+  -- ---- Reading
+
+  pub read_back : {h : Memory} {i : ℕ} {l : List (ℕ × A)} → Tree h i l → (fuel : ℕ) → length l ≤ fuel → reads h fuel i ≡ l
+  read_back empty zero enough = refl
+  read_back empty (suc fuel) enough = refl
+  read_back (node i x left right a b some at on_left on_right near) zero enough = absurd (let n = size_of a b (i, x) in omega only (n, enough))
+  read_back {h} (node i x left right a b some at on_left on_right near) (suc fuel) enough =
+    let n = size_of a b (i, x) in
+    let not_nil : eqb i nil ≡ false = elim (is_it i nil) [ inl z ↦ absurd (some z.0) | inr z ↦ z.1 ] in
+    ap (λ c. cond c [] (elim (h i) [ None ↦ [] | Some n ↦ reads h fuel n.1.0 ++ ((i, n.0) ∷ reads h fuel n.1.1.0) ])) not_nil
+      ∙ ap (λ (o : Option (A × (ℕ × (ℕ × ℕ)))). elim o [ None ↦ [] | Some n ↦ reads h fuel n.1.0 ++ ((i, n.0) ∷ reads h fuel n.1.1.0) ]) at
+      ∙ ap (λ t. t ++ ((i, x) ∷ reads h fuel right)) (read_back on_left fuel (omega only (n, enough)))
+      ∙ ap (λ t. a ++ ((i, x) ∷ t)) (read_back on_right fuel (omega only (n, enough)))
+
+  -- ---- Nodes with their sides
+
+  pub record Sided (h : Memory) (i : ℕ) (l : List (ℕ × A)) (r : ℕ × ℕ) : Type 0 where
+    pub x : A
+    pub a : List (ℕ × A)
+    pub b : List (ℕ × A)
+    pub item : Item h i x
+    pub on_left : Tree h r.0 a
+    pub on_right : Tree h r.1 b
+    pub near : Near (length a) (length b) 2
+    pub is : l ≡ a ++ ((i, x) ∷ b)
+    pub size : length l ≡ length a + length b + 1
+
+  pub sided : {h : Memory} {i : ℕ} {l : List (ℕ × A)} → Tree h i l → i ≢ nil → (r : ℕ × ℕ)
+      → ((n : A × (ℕ × (ℕ × ℕ))) → h i ≡ Some n → (r.0 ≡ n.1.0) × (r.1 ≡ n.1.1.0)) → Sided h i l r
+  sided {h} {i} tree some r says = let p = parts tree some in let s = says (p.x, (p.left, (p.right, length p.a + length p.b + 1))) p.at in record {
+    x = p.x; a = p.a; b = p.b; item = record { sides = (p.left, (p.right, length p.a + length p.b + 1)); at = p.at; };
+    on_left = subst (λ j. Tree h j p.a) (sym s.0) p.on_left; on_right = subst (λ j. Tree h j p.b) (sym s.1) p.on_right;
+    near = p.near; is = p.is; size = ap length p.is ∙ size_of p.a p.b (i, p.x); }
+
+  pub no_nil : {h : Memory} {i : ℕ} {l : List (ℕ × A)} → Tree h i l → Away nil l
+  no_nil empty = tt
+  no_nil (node i x left right a b some at on_left on_right near) = away_both nil a ((i, x) ∷ b) (no_nil on_left) (flip some, no_nil on_right)
+
+  pub nothing_in : (i : ℕ) (e : ℕ × A) → [ e ] ≡ take i [] ++ (e ∷ drop i [])
+  nothing_in zero e = refl
+  nothing_in (suc i) e = refl
+
+  pub put_size : (l : List (ℕ × A)) (i : ℕ) (e : ℕ × A) → length (take i l ++ (e ∷ drop i l)) ≡ length l + 1
+  put_size l i e = let a = size_of (take i l) (drop i l) e in let b = length-append (take i l) (drop i l) in let c = ap length (take-append-drop i l) in
+    omega only (a, b, c)
+
+  pub last_out : (a b : List (ℕ × A)) (n : ℕ) (e : ℕ × A) → n ≡ length a → 0 < n → get_elem? a (n - 1) ≡ Some e
+      → a ++ b ≡ (take (n - 1) a ++ drop (n - 1 + 1) a) ++ (e ∷ b)
+  last_out a b n e is some at =
+    let none : drop (n - 1 + 1) a ≡ [] = drop_of_length-le a (omega only (is, some)) in
+    let front : (take (n - 1) a ++ drop (n - 1 + 1) a) ≡ take (n - 1) a = ap (λ t. take (n - 1) a ++ t) none ∙ no_more (take (n - 1) a) in
+    ap (λ t. t ++ b) (whole_at a (n - 1) e at ∙ ap (λ t. take (n - 1) a ++ (e ∷ t)) none)
+      ∙ regrouped (take (n - 1) a) [ e ] b ∙ ap (λ t. t ++ (e ∷ b)) (sym front)
+    where
+      no_more : (l : List (ℕ × A)) → l ++ [] ≡ l
+      no_more [] = refl
+      no_more (x ∷ l) = ap (λ t. x ∷ t) (no_more l)
+
+  pub at_middle : (a b : List (ℕ × A)) (e : ℕ × A) (i : ℕ) → i ≡ length a → get_elem? (a ++ (e ∷ b)) i ≡ Some e
+  at_middle a b e i is = ap (get_elem? (a ++ (e ∷ b))) (let s : i ≡ length a + 0 = omega only (is) in s) ∙ at_past a (e ∷ b) 0
+
+  pub at_after : (a b : List (ℕ × A)) (e : ℕ × A) (i : ℕ) → length a < i → get_elem? (a ++ (e ∷ b)) i ≡ get_elem? b (i - length a - 1)
+  at_after a b e i less = ap (get_elem? (a ++ (e ∷ b))) (let s : i ≡ length a + suc (i - length a - 1) = omega only (less) in s) ∙ at_past a (e ∷ b) (suc (i - length a - 1))
+
+  -- ---- The items
+
+  pub tree_item : {h : Memory} {i : ℕ} {l : List (ℕ × A)} → Tree h i l → (j : ℕ) (e : ℕ × A) → get_elem? l j ≡ Some e → Item h e.0 e.1
+  tree_item empty j e at = absurd (grind_qf only (at))
+  tree_item {h} (node i x left right a b some here on_left on_right near) j e at =
+    elim (let c : (j < length a) ⊎ ((j ≡ length a) ⊎ (length a < j)) = omega in c) [
+        inl less ↦ tree_item on_left j e (sym (at_front a ((i, x) ∷ b) j less) ∙ at)
+      | inr (inl same) ↦ (let q : (i, x) ≡ e = some_same (sym (at_middle a b (i, x) j same) ∙ at) in
+          subst (λ (e : ℕ × A). Item h e.0 e.1) q (record { sides = (left, (right, length a + length b + 1)); at = here; }))
+      | inr (inr more) ↦ tree_item on_right (j - length a - 1) e (sym (at_after a b (i, x) j more) ∙ at) ]
+    where
+      or_else : Option (ℕ × A) → ℕ × A → ℕ × A
+      or_else None d = d
+      or_else (Some x) d = x
+      some_same : {x y : ℕ × A} → Some x ≡ Some y → x ≡ y
+      some_same {x} e = ap (λ o. or_else o x) e
+
+  pub map_at : (l : List (ℕ × A)) (j : ℕ) (e : ℕ × A) → get_elem? l j ≡ Some e → get_elem? (map (λ (e : ℕ × A). e.1) l) j ≡ Some e.1
+  map_at [] j e at = absurd (grind_qf only (at))
+  map_at (q ∷ l) zero e at = ap (λ o. second_of o) at
+    where
+      second_of : Option (ℕ × A) → Option A
+      second_of None = None
+      second_of (Some x) = Some x.1
+  map_at (q ∷ l) (suc j) e at = map_at l j e at
+
+  pub map_set : (l : List (ℕ × A)) (j : ℕ) (e : ℕ × A) → map (λ (e : ℕ × A). e.1) (set l j e) ≡ set (map (λ (e : ℕ × A). e.1) l) j e.1
+  map_set [] j e = refl
+  map_set (q ∷ l) zero e = refl
+  map_set (q ∷ l) (suc j) e = ap (λ t. q.1 ∷ t) (map_set l j e)
+
+  pub map_size : (l : List (ℕ × A)) → length (map (λ (e : ℕ × A). e.1) l) ≡ length l
+  map_size [] = refl
+  map_size (q ∷ l) = ap suc (map_size l)
+
+  pub map_put : (l : List (ℕ × A)) (j : ℕ) (e : ℕ × A)
+      → map (λ (e : ℕ × A). e.1) (take j l ++ (e ∷ drop j l)) ≡ take j (map (λ (e : ℕ × A). e.1) l) ++ (e.1 ∷ drop j (map (λ (e : ℕ × A). e.1) l))
+  map_put l zero e = refl
+  map_put [] (suc j) e = refl
+  map_put (q ∷ l) (suc j) e = ap (λ t. q.1 ∷ t) (map_put l j e)
+
+  pub map_out : (l : List (ℕ × A)) (j : ℕ)
+      → map (λ (e : ℕ × A). e.1) (take j l ++ drop (j + 1) l) ≡ take j (map (λ (e : ℕ × A). e.1) l) ++ drop (j + 1) (map (λ (e : ℕ × A). e.1) l)
+  map_out [] zero = refl
+  map_out (q ∷ l) zero = refl
+  map_out [] (suc j) = ap (λ n. map (λ (e : ℕ × A). e.1) (drop n [])) (let s : suc j + 1 ≡ suc (j + 1) = omega in s)
+    ∙ ap (λ n. drop n []) (let s : suc (j + 1) ≡ suc j + 1 = omega in s)
+  map_out (q ∷ l) (suc j) = ap (λ n. q.1 ∷ map (λ (e : ℕ × A). e.1) (take j l ++ drop n (q ∷ l))) (let s : suc j + 1 ≡ suc (j + 1) = omega in s)
+    ∙ ap (λ t. q.1 ∷ t) (map_out l j)
+    ∙ ap (λ n. q.1 ∷ (take j (map (λ (e : ℕ × A). e.1) l) ++ drop n (q.1 ∷ map (λ (e : ℕ × A). e.1) l))) (let s : suc (j + 1) ≡ suc j + 1 = omega in s)
+
+  -- ---- Changing an item
+
+  set_left : (a b : List (ℕ × A)) (j : ℕ) (e : ℕ × A) → j < length a → set (a ++ b) j e ≡ set a j e ++ b
+  set_left [] b j e less = absurd omega
+  set_left (q ∷ a) b zero e less = refl
+  set_left (q ∷ a) b (suc j) e less = ap (λ t. q ∷ t) (set_left a b j e omega)
+
+  set_right : (a b : List (ℕ × A)) (j : ℕ) (e : ℕ × A) → set (a ++ b) (length a + j) e ≡ a ++ set b j e
+  set_right [] b j e = ap (λ j. set b j e) (let s : 0 + j ≡ j = omega in s)
+  set_right (q ∷ a) b j e = ap (λ j. set (q ∷ (a ++ b)) j e) (let s : suc (length a) + j ≡ suc (length a + j) = omega in s) ∙ ap (λ t. q ∷ t) (set_right a b j e)
+
+  pub size_set : (a : List (ℕ × A)) (j : ℕ) (e : ℕ × A) → length (set a j e) ≡ length a
+  size_set [] j e = refl
+  size_set (q ∷ a) zero e = refl
+  size_set (q ∷ a) (suc j) e = ap suc (size_set a j e)
+
+  away_at : (l : List (ℕ × A)) (k j : ℕ) (e : ℕ × A) → get_elem? l j ≡ Some e → Away k l → k ≢ e.0
+  away_at l k j e at away = (away_right k (take j l) (e ∷ drop (j + 1) l) (subst (Away k) (whole_at l j e at) away)).0
+
+  pub tree_set : {h h' : Memory} {i : ℕ} {l : List (ℕ × A)} → Tree h i l → Distinct l → (j k : ℕ) (x y : A) (s : ℕ × (ℕ × ℕ))
+      → get_elem? l j ≡ Some (k, x) → h k ≡ Some (x, s) → ((o : ℕ) → o ≢ k → h' o ≡ h o) → h' k ≡ Some (y, s) → Tree h' i (set l j (k, y))
+  tree_set empty all j k x y s at old kept new = absurd (grind_qf only (at))
+  tree_set {h} {h'} (node i z left right a b some here on_left on_right near) all j k x y s at old kept new =
+    let r = around a b (i, z) all in
+    elim (let c : (j < length a) ⊎ ((j ≡ length a) ⊎ (length a < j)) = omega in c) [
+        inl less ↦ (let at_a = sym (at_front a ((i, z) ∷ b) j less) ∙ at in let n = size_set a j (k, y) in
+          let i_k : i ≢ k = away_at a i j (k, x) at_a r.away_a in
+          let k_b : Away k b = disjoint_of a b j (k, x) at_a r.a_b in
+          subst (Tree h' i) (sym (set_left a ((i, z) ∷ b) j (k, y) less))
+            (node i z left right (set a j (k, y)) b some (kept i i_k ∙ here ∙ ap (λ n. Some (z, (left, (right, n + length b + 1)))) (sym n))
+              (tree_set on_left r.on_left j k x y s at_a old kept new) (kept_tree on_right (same_but k b k_b kept)) (subst (λ n. Near n (length b) 2) (sym n) near)))
+      | inr (inl same) ↦ (let e : (i, z) ≡ (k, x) = pair_same (sym (at_middle a b (i, z) j same) ∙ at) in
+          let k_i : k ≡ i = sym (ap (λ (e : ℕ × A). e.0) e) in
+          let same_sides : s ≡ (left, (right, length a + length b + 1)) = sides_same (sym old ∙ ap h k_i ∙ here) in
+          let new_i : h' i ≡ Some (y, (left, (right, length a + length b + 1))) = ap h' (sym k_i) ∙ new ∙ ap (λ s. Some (y, s)) same_sides in
+          let kept_i = λ (o : ℕ) (not_i : o ≢ i). kept o (λ is. not_i (is ∙ k_i)) in
+          subst (Tree h' i) (sym (ap (λ j. set (a ++ ((i, z) ∷ b)) j (k, y)) (let q : j ≡ length a + 0 = omega only (same) in q)
+              ∙ set_right a ((i, z) ∷ b) 0 (k, y) ∙ ap (λ k. a ++ ((k, y) ∷ b)) k_i))
+            (node i y left right a b some new_i (kept_tree on_left (same_but i a r.away_a kept_i)) (kept_tree on_right (same_but i b r.away_b kept_i)) near))
+      | inr (inr more) ↦ (let m = j - length a - 1 in let at_b = sym (at_after a b (i, z) j more) ∙ at in let n = size_set b m (k, y) in
+          let i_k : i ≢ k = away_at b i m (k, x) at_b r.away_b in
+          let k_a : Away k a = disjoint_of b a m (k, x) at_b r.b_a in
+          subst (Tree h' i) (sym (ap (λ j. set (a ++ ((i, z) ∷ b)) j (k, y)) (let q : j ≡ length a + suc m = omega only (more) in q)
+              ∙ set_right a ((i, z) ∷ b) (suc m) (k, y)))
+            (node i z left right a (set b m (k, y)) some (kept i i_k ∙ here ∙ ap (λ n. Some (z, (left, (right, length a + n + 1)))) (sym n))
+              (kept_tree on_left (same_but k a k_a kept)) (tree_set on_right r.on_right m k x y s at_b old kept new) (subst (λ n. Near (length a) n 2) (sym n) near))) ]
+    where
+      or_pair : Option (ℕ × A) → ℕ × A → ℕ × A
+      or_pair None d = d
+      or_pair (Some x) d = x
+      pair_same : {x y : ℕ × A} → Some x ≡ Some y → x ≡ y
+      pair_same {x} e = ap (λ o. or_pair o x) e
+      or_sides : Option (A × (ℕ × (ℕ × ℕ))) → ℕ × (ℕ × ℕ) → ℕ × (ℕ × ℕ)
+      or_sides None d = d
+      or_sides (Some x) d = x.1
+      sides_same : {x y : A × (ℕ × (ℕ × ℕ))} → Some x ≡ Some y → x.1 ≡ y.1
+      sides_same {x} e = ap (λ o. or_sides o x.1) e
+      disjoint_of : (l c : List (ℕ × A)) (j : ℕ) (e : ℕ × A) → get_elem? l j ≡ Some e → Disjoint l c → Away e.0 c
+      disjoint_of [] c j e at off = absurd (grind_qf only (at))
+      disjoint_of (q ∷ l) c zero e at off = subst (λ (q : ℕ × A). Away q.0 c) (pair_same at) off.0
+      disjoint_of (q ∷ l) c (suc j) e at off = disjoint_of l c j e at off.1
+
+  away_set : (l : List (ℕ × A)) (k j : ℕ) (e : ℕ × A) (y : A) → get_elem? l j ≡ Some e → Away k l → Away k (set l j (e.0, y))
+  away_set [] k j e y at away = tt
+  away_set (q ∷ l) k zero e y at away = (away_at (q ∷ l) k 0 e at away, away.1)
+  away_set (q ∷ l) k (suc j) e y at away = (away.0, away_set l k j e y at away.1)
+
+  pub distinct_set : (l : List (ℕ × A)) (j : ℕ) (e : ℕ × A) (y : A) → get_elem? l j ≡ Some e → Distinct l → Distinct (set l j (e.0, y))
+  distinct_set [] j e y at all = tt
+  distinct_set (q ∷ l) zero e y at all = (subst (λ k. Away k l) (numbers_same at) all.0, all.1)
+    where
+      or_number : Option (ℕ × A) → ℕ → ℕ
+      or_number None d = d
+      or_number (Some x) d = x.0
+      numbers_same : {x y : ℕ × A} → Some x ≡ Some y → x.0 ≡ y.0
+      numbers_same {x} e = ap (λ o. or_number o x.0) e
+  distinct_set (q ∷ l) (suc j) e y at all = (away_set l q.0 j e y at all.0, distinct_set l j e y at all.1)

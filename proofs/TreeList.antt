@@ -1,0 +1,688 @@
+from RattleGenerated.Prelude use ThisTarget
+mod TreeList ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, length, Bool, true, false, cond, eqb, ltb, leb, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, Some, None, Option, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, usize_bits, ◌++◌, ◌∷◌, [], refl
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_front
+from Rattle.rattle_ds.specs.Slab use Lends, held
+from Rattle.std.specs.Collections.BTree use seen
+from Rattle.rattle_ds.specs.TreeList use Away, Between, Distinct, Done, Item, Joined, Near, Taken, Tree, Valid, Whole, empty, items, nil, node, reads
+from Rattle.rattle_ds.crate.proofs.LazySegmentTreeLaws use at_past, regrouped
+from Rattle.rattle_ds.crate.proofs.TreeListLaws use Around, Sided, Under, around, at_after, at_middle, away_both, away_left, away_right, disjoint_front, distinct_set, double, few, fixed_left, fixed_right, flip, gone, is_it, item_kept, kept_tree, last_out, map_at, map_out, map_put, map_set, map_size, no_nil, none_there, nothing_in, out_left, out_middle, out_right, put_left, put_right, put_size, read_back, same_but, sided, single_left, single_right, size_of, size_set, some_there, split, tree_away, tree_item, tree_set, tree_under, union, whole_at
+from native.List use drop, drop-length, drop_of_length-le, get_elem?, get_elem?-eq-none, set, take, take-append-drop, take-length, take_of_length-le
+from native.Nat use mod-eq_of_lt
+from std.List use map
+from std.Path use ap, subst, sym, ◌∙◌
+
+or_else : {A : Type 0} → Option A → A → A
+or_else None d = d
+or_else (Some z) d = z
+
+some_same : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+unfolding or_else
+some_same {x = x} e = ap (λ o. or_else o x) e
+
+none_some : {A : Type 0} {x : A} → None ≡ Some x → ⊥
+none_some e = grind_qf only (e)
+
+but : {A : Type 0} (o k : ℕ) (u v : A) → o ≢ k → cond (eqb o k) u v ≡ v
+but o k u v not = elim (is_it {A = ℕ} o k) [ inl z ↦ absurd (not z.0) | inr z ↦ ap (λ c. cond c u v) z.1 ]
+
+just : {A : Type 0} (k : ℕ) (u v : A) → cond (eqb k k) u v ≡ u
+just k u v = elim (is_it {A = ℕ} k k) [ inl z ↦ ap (λ c. cond c u v) z.1 | inr z ↦ absurd (z.0 refl) ]
+
+-- ---- Turning
+
+sum_is : (m a b x y s t : ℕ) → x ≡ a → y ≡ b → s ≡ (x + y) % m → t ≡ (s + 1) % m → a + b + 1 < m → t ≡ a + b + 1
+sum_is m a b x y s t x_is y_is s_is t_is fits =
+  let s_whole : s ≡ a + b = s_is ∙ mod-eq_of_lt (omega only (x_is, y_is, fits)) ∙ (let e : x + y ≡ a + b = omega only (x_is, y_is) in e) in
+  t_is ∙ mod-eq_of_lt (omega only (s_whole, fits)) ∙ (let e : s + 1 ≡ a + b + 1 = omega only (s_whole) in e)
+
+pub tree_list-join-returns {𝓁} : needs.tree_list-join-returns-goal {𝓁}
+tree_list-join-returns g known =
+  let h = held known.args.nodes.old in let h' = held known.args.nodes.new in let at = known.args.at in
+  record {
+    kept = λ k not. elim known.match-get_mut.branch [
+        inl way ↦ (let lent = subst (Lends known.args.nodes.old known.args.nodes.new at) way.in-Some.is known.get_mut.ensures.value in
+          lent.1 k ∙ but k at (Some way.in-Some.field-0.new) (h k) not)
+      | inr way ↦ (let lent = subst (Lends known.args.nodes.old known.args.nodes.new at) way.in-None.is known.get_mut.ensures.value in
+          ap (λ s. held s k) lent.1) ];
+    tree = λ x a b ready near. elim known.match-get_mut.branch [
+        inl way ↦ (let lent = subst (Lends known.args.nodes.old known.args.nodes.new at) way.in-Some.is known.get_mut.ensures.value in
+          let f = way.fields_of-node in
+          let item_is : f.item ≡ x = ap (λ (n : g.T.Value × (ℕ × (ℕ × ℕ))). n.0) (sym f.is ∙ some_same (sym lent.0 ∙ ready.item.at)) in
+          let around_it = around a b (at, x) ready.distinct in
+          let kept = λ (k : ℕ) (not : k ≢ at). lent.1 k ∙ but k at (Some way.in-Some.field-0.new) (h k) not in
+          let size : known.wrapping_add-size.result ≡ length a + length b + 1 =
+            let s1 = known.size.ensures.value a ready.on_left in let s2 = known.size-2.ensures.value b ready.on_right in let fits = ready.fits in
+            sum_is (2 ^ usize_bits) (length a) (length b) known.size.result known.size-2.result known.wrapping_add.result known.wrapping_add-size.result
+              s1 s2 known.wrapping_add.ensures.value known.wrapping_add-size.ensures.value fits in
+          node at x known.args.left known.args.right a b ready.some
+            (lent.1 at ∙ just at (Some way.in-Some.field-0.new) (h at) ∙ ap Some (way.end-node
+              ∙ ap (λ x. (x, (known.args.left, (known.args.right, known.wrapping_add-size.result)))) item_is
+              ∙ ap (λ n. (x, (known.args.left, (known.args.right, n)))) size))
+            (kept_tree ready.on_left (same_but at a around_it.away_a kept)) (kept_tree ready.on_right (same_but at b around_it.away_b kept)) near)
+      | inr way ↦ (let lent = subst (Lends known.args.nodes.old known.args.nodes.new at) way.in-None.is known.get_mut.ensures.value in
+          absurd (none_some (sym lent.0 ∙ ready.item.at))) ];
+  }
+
+pub tree_list-balanced-returns-then-middle-size {𝓁} : needs.tree_list-balanced-returns-then-middle-size-goal {𝓁}
+tree_list-balanced-returns-then-middle-size g known =
+  let h = held known.args.nodes.old in let at = known.args.at in let left = known.args.left in let right = known.args.right in
+  let bits = 2 ^ usize_bits in
+  record { done = λ x a b ready near.
+    let n_a = known.size-before.ensures.value a ready.on_left in let n_b = known.size-after.ensures.value b ready.on_right in
+    let near0 = near.0 in let near1 = near.1 in let fits = ready.fits in
+    let heavy = known.if-after-before.is in
+    let some : right ≢ nil = some_there ready.on_right (omega only (heavy, n_b)) in
+    let s = sided ready.on_right some known.sides-inner.result known.sides-inner.ensures.value in
+    let inner = known.sides-inner.result.0 in let outer = known.sides-inner.result.1 in let c = s.a in let d = s.b in
+    let n_c = known.size-middle.ensures.value c s.on_left in let n_d = known.size.ensures.value d s.on_right in let n = s.size in
+    let test = known.if-middle-size.is in let sn0 = s.near.0 in let sn1 = s.near.1 in
+    let is : a ++ ((at, x) ∷ b) ≡ (a ++ ((at, x) ∷ c)) ++ ((right, s.x) ∷ d) =
+      ap (λ b. a ++ ((at, x) ∷ b)) s.is ∙ sym (regrouped a ((at, x) ∷ c) ((right, s.x) ∷ d)) in
+    subst (Done h (held known.args.nodes.new) right) (sym is)
+      (single_left {limit = bits} known.join.ensures.value known.join-then-middle-size.ensures.value ready.item s.item ready.some some
+        ready.on_left s.on_left s.on_right (subst Distinct is ready.distinct)
+        (let m = ap length is in let k = size_of a b (at, x) in omega only (m, k, fits))
+        (omega only (n_a, n_b, n_c, n_d, n, test, heavy, near0, near1, sn0, sn1), omega only (n_a, n_b, n_c, n_d, n, test, heavy, near0, near1, sn0, sn1))
+        (omega only (n_a, n_b, n_c, n_d, n, test, heavy, near0, near1, sn0, sn1), omega only (n_a, n_b, n_c, n_d, n, test, heavy, near0, near1, sn0, sn1))); }
+
+pub tree_list-balanced-returns-then-after-before {𝓁} : needs.tree_list-balanced-returns-then-after-before-goal {𝓁}
+tree_list-balanced-returns-then-after-before g known =
+  let h = held known.args.nodes.old in let at = known.args.at in let left = known.args.left in let right = known.args.right in
+  let bits = 2 ^ usize_bits in
+  record { done = λ x a b ready near.
+    let n_a = known.size-before.ensures.value a ready.on_left in let n_b = known.size-after.ensures.value b ready.on_right in
+    let near0 = near.0 in let near1 = near.1 in let fits = ready.fits in
+    let heavy = known.if-after-before.is in
+    let some : right ≢ nil = some_there ready.on_right (omega only (heavy, n_b)) in
+    let s = sided ready.on_right some known.sides-inner.result known.sides-inner.ensures.value in
+    let inner = known.sides-inner.result.0 in let outer = known.sides-inner.result.1 in let c = s.a in let d = s.b in
+    let n_c = known.size-middle.ensures.value c s.on_left in let n_d = known.size.ensures.value d s.on_right in let n = s.size in
+    let test = known.if-middle-size.is in let sn0 = s.near.0 in let sn1 = s.near.1 in
+    let some_in : inner ≢ nil = some_there s.on_left (omega only (test, n_c)) in
+    let t = sided s.on_left some_in known.sides-first.result known.sides-first.ensures.value in
+    let e = t.a in let f = t.b in let m = t.size in let tn0 = t.near.0 in let tn1 = t.near.1 in
+    let is : a ++ ((at, x) ∷ b) ≡ (a ++ ((at, x) ∷ e)) ++ ((inner, t.x) ∷ (f ++ ((right, s.x) ∷ d))) =
+      ap (λ b. a ++ ((at, x) ∷ b)) (s.is ∙ ap (λ c. c ++ ((right, s.x) ∷ d)) t.is ∙ regrouped e ((inner, t.x) ∷ f) ((right, s.x) ∷ d))
+        ∙ sym (regrouped a ((at, x) ∷ e) ((inner, t.x) ∷ (f ++ ((right, s.x) ∷ d)))) in
+    subst (Done h (held known.args.nodes.new) inner) (sym is)
+      (double {limit = bits} known.join-then-after-before.ensures.value known.join-then-after-before-2.ensures.value known.join-then-after-before-3.ensures.value
+        ready.item s.item t.item ready.some some some_in ready.on_left t.on_left t.on_right s.on_right (subst Distinct is ready.distinct)
+        (let q = ap length is in let k = size_of a b (at, x) in omega only (q, k, fits))
+        (omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1), omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1))
+        (omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1), omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1))
+        (omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1), omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1))); }
+
+pub tree_list-balanced-returns-then-middle-size-2 {𝓁} : needs.tree_list-balanced-returns-then-middle-size-2-goal {𝓁}
+tree_list-balanced-returns-then-middle-size-2 g known =
+  let h = held known.args.nodes.old in let at = known.args.at in let left = known.args.left in let right = known.args.right in
+  let bits = 2 ^ usize_bits in
+  record { done = λ x a b ready near.
+    let n_a = known.size-before.ensures.value a ready.on_left in let n_b = known.size-after.ensures.value b ready.on_right in
+    let near0 = near.0 in let near1 = near.1 in let fits = ready.fits in
+    let heavy = known.if-before-after.is in
+    let some : left ≢ nil = some_there ready.on_left (omega only (heavy, n_a)) in
+    let s = sided ready.on_left some known.sides-outer.result known.sides-outer.ensures.value in
+    let outer = known.sides-outer.result.0 in let inner = known.sides-outer.result.1 in let d = s.a in let c = s.b in
+    let n_c = known.size-middle-then-before-after.ensures.value c s.on_right in let n_d = known.size-then-before-after.ensures.value d s.on_left in let n = s.size in
+    let test = known.if-middle-size-then-before-after.is in let sn0 = s.near.0 in let sn1 = s.near.1 in
+    let is : a ++ ((at, x) ∷ b) ≡ d ++ ((left, s.x) ∷ (c ++ ((at, x) ∷ b))) =
+      ap (λ a. a ++ ((at, x) ∷ b)) s.is ∙ regrouped d ((left, s.x) ∷ c) ((at, x) ∷ b) in
+    subst (Done h (held known.args.nodes.new) left) (sym is)
+      (single_right {limit = bits} known.join-then-middle-size-2.ensures.value known.join-then-middle-size-3.ensures.value ready.item s.item ready.some some
+        s.on_left s.on_right ready.on_right (subst Distinct is ready.distinct)
+        (let m = ap length is in let k = size_of a b (at, x) in omega only (m, k, fits))
+        (omega only (n_a, n_b, n_c, n_d, n, test, heavy, near0, near1, sn0, sn1), omega only (n_a, n_b, n_c, n_d, n, test, heavy, near0, near1, sn0, sn1))
+        (omega only (n_a, n_b, n_c, n_d, n, test, heavy, near0, near1, sn0, sn1), omega only (n_a, n_b, n_c, n_d, n, test, heavy, near0, near1, sn0, sn1))); }
+
+pub tree_list-balanced-returns-then-before-after {𝓁} : needs.tree_list-balanced-returns-then-before-after-goal {𝓁}
+tree_list-balanced-returns-then-before-after g known =
+  let h = held known.args.nodes.old in let at = known.args.at in let left = known.args.left in let right = known.args.right in
+  let bits = 2 ^ usize_bits in
+  record { done = λ x a b ready near.
+    let n_a = known.size-before.ensures.value a ready.on_left in let n_b = known.size-after.ensures.value b ready.on_right in
+    let near0 = near.0 in let near1 = near.1 in let fits = ready.fits in
+    let heavy = known.if-before-after.is in
+    let some : left ≢ nil = some_there ready.on_left (omega only (heavy, n_a)) in
+    let s = sided ready.on_left some known.sides-outer.result known.sides-outer.ensures.value in
+    let outer = known.sides-outer.result.0 in let inner = known.sides-outer.result.1 in let d = s.a in let c = s.b in
+    let n_c = known.size-middle-then-before-after.ensures.value c s.on_right in let n_d = known.size-then-before-after.ensures.value d s.on_left in let n = s.size in
+    let test = known.if-middle-size-then-before-after.is in let sn0 = s.near.0 in let sn1 = s.near.1 in
+    let some_in : inner ≢ nil = some_there s.on_right (omega only (test, n_c)) in
+    let t = sided s.on_right some_in known.sides-first-then-before-after.result known.sides-first-then-before-after.ensures.value in
+    let e = t.a in let f = t.b in let m = t.size in let tn0 = t.near.0 in let tn1 = t.near.1 in
+    let mid = (inner, t.x) ∷ f in
+    let is : a ++ ((at, x) ∷ b) ≡ (d ++ ((left, s.x) ∷ e)) ++ ((inner, t.x) ∷ (f ++ ((at, x) ∷ b))) =
+      ap (λ a. a ++ ((at, x) ∷ b)) (s.is ∙ ap (λ c. d ++ ((left, s.x) ∷ c)) t.is ∙ sym (regrouped d ((left, s.x) ∷ e) mid))
+        ∙ regrouped (d ++ ((left, s.x) ∷ e)) mid ((at, x) ∷ b) in
+    subst (Done h (held known.args.nodes.new) inner) (sym is)
+      (double {limit = bits} known.join-then-before-after.ensures.value known.join-then-before-after-2.ensures.value known.join-then-before-after-3.ensures.value
+        s.item ready.item t.item some ready.some some_in s.on_left t.on_left t.on_right ready.on_right (subst Distinct is ready.distinct)
+        (let q = ap length is in let k = size_of a b (at, x) in omega only (q, k, fits))
+        (omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1), omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1))
+        (omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1), omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1))
+        (omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1), omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1))); }
+
+pub tree_list-balanced-returns {𝓁} : needs.tree_list-balanced-returns-goal {𝓁}
+tree_list-balanced-returns g known =
+  let h = held known.args.nodes.old in let at = known.args.at in let left = known.args.left in let right = known.args.right in
+  let bits = 2 ^ usize_bits in
+  record { done = λ x a b ready near.
+    let n_a = known.size-before.ensures.value a ready.on_left in let n_b = known.size-after.ensures.value b ready.on_right in
+    let near0 = near.0 in let near1 = near.1 in let fits = ready.fits in
+    let light = known.if-after-before.is in let light2 = known.if-before-after.is in
+    let j = known.join-2.ensures.value in
+    record {
+      tree = j.tree x a b ready (omega only (n_a, n_b, light, light2), omega only (n_a, n_b, light, light2));
+      kept = λ k away. j.kept k (away_right k a ((at, x) ∷ b) away).0;
+    }; }
+
+-- ---- Putting in and taking out
+
+no_length : {A : Type 0} (l : List A) → length l ≡ 0 → l ≡ []
+no_length [] none = refl
+no_length (x ∷ l) none = absurd (omega only (none))
+
+pub tree_list-link-returns-then-root-eq18446744073709551615 {𝓁} : needs.tree_list-link-returns-then-root-eq18446744073709551615-goal {𝓁}
+tree_list-link-returns-then-root-eq18446744073709551615 g known x l tree item some all fits inside =
+  let key = known.args.key in let i = known.args.index in let j = known.join.ensures.value in let none = none_there tree known.if-root-eq18446744073709551615.is in
+  let is : [ (key, x) ] ≡ take i l ++ ((key, x) ∷ drop i l) = nothing_in i (key, x) ∙ ap (λ l. take i l ++ ((key, x) ∷ drop i l)) (sym none) in
+  subst (Done (held known.args.nodes.old) (held known.args.nodes.new) key) is (record {
+    tree = j.tree x [] [] (record { item = item; some = some; on_left = empty; on_right = empty; distinct = (tt, tt); fits = omega only (fits); }) (omega, omega);
+    kept = λ k away. j.kept k away.0; })
+
+pub tree_list-link-returns-then-index-before {𝓁} : needs.tree_list-link-returns-then-index-before-goal {𝓁}
+tree_list-link-returns-then-index-before g known x l tree item some all fits inside =
+  let h = held known.args.nodes.old in let root = known.args.root in let bits = 2 ^ usize_bits in
+  let not_nil : root ≢ nil = known.if-root-eq18446744073709551615.is in
+  let s = sided tree not_nil known.sides-left.result known.sides-left.ensures.value in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = known.size-before.ensures.value a s.on_left in
+  let i = known.args.index in let key = known.args.key in
+  let small : i ≤ length a = let t = known.if-index-before.is in omega only (t, n_a) in
+  let c = take i a ++ ((key, x) ∷ drop i a) in let m = put_size a i (key, x) in let whole = put_size l i (key, x) in
+  let is : take i l ++ ((key, x) ∷ drop i l) ≡ c ++ ((root, s.x) ∷ b) =
+    ap (λ l. take i l ++ ((key, x) ∷ drop i l)) s.is ∙ put_left a b (root, s.x) (key, x) i small in
+  let r = around c b (root, s.x) (subst Distinct is all) in
+  let below = known.link-left.ensures.value x a s.on_left item some r.on_left (omega only (n, fits)) small in
+  let done = fixed_left {h = h} {limit = bits} {c = c} known.balanced.ensures.value below.tree below.kept (item_kept s.item (below.kept root r.away_a)) not_nil s.on_right r.b_a
+      (subst Distinct is all) (let q = ap length is in omega only (q, whole, fits)) (omega only (near0, near1, m), omega only (near0, near1, m)) in
+  subst (Done h (held known.args.nodes.new) known.balanced.result) (sym is) (record {
+    tree = done.tree; kept = λ k away. done.kept k away ∙ below.kept k (away_left k c ((root, s.x) ∷ b) away); })
+
+pub tree_list-link-returns {𝓁} : needs.tree_list-link-returns-goal {𝓁}
+tree_list-link-returns g known x l tree item some all fits inside =
+  let h = held known.args.nodes.old in let root = known.args.root in let bits = 2 ^ usize_bits in
+  let not_nil : root ≢ nil = known.if-root-eq18446744073709551615.is in
+  let s = sided tree not_nil known.sides-left.result known.sides-left.ensures.value in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = known.size-before.ensures.value a s.on_left in
+  let i = known.args.index in let key = known.args.key in
+  let more : length a < i = let t = known.if-index-before.is in omega only (t, n_a) in
+  let j = i - length a - 1 in
+  let c = take j b ++ ((key, x) ∷ drop j b) in let m = put_size b j (key, x) in let whole = put_size l i (key, x) in
+  let is : take i l ++ ((key, x) ∷ drop i l) ≡ a ++ ((root, s.x) ∷ c) =
+    ap (λ l. take i l ++ ((key, x) ∷ drop i l)) s.is ∙ put_right a b (root, s.x) (key, x) i more in
+  let r = around a c (root, s.x) (subst Distinct is all) in
+  let same : i - known.size-before.result - 1 ≡ j = ap (λ n. i - n - 1) n_a in
+  let below = subst (λ j. Done h (held known.borrow-link-2.new) known.link-right.result (take j b ++ ((key, x) ∷ drop j b))) same
+      (known.link-right.ensures.value x b s.on_right item some (subst (λ j. Distinct (take j b ++ ((key, x) ∷ drop j b))) (sym same) r.on_right)
+        (omega only (n, fits)) (omega only (same, n, inside, more))) in
+  let done = fixed_right {h = h} {limit = bits} {c = c} known.balanced-2.ensures.value below.tree below.kept (item_kept s.item (below.kept root r.away_b)) not_nil s.on_left r.a_b
+      (subst Distinct is all) (let q = ap length is in omega only (q, whole, fits)) (omega only (near0, near1, m), omega only (near0, near1, m)) in
+  subst (Done h (held known.args.nodes.new) known.balanced-2.result) (sym is) (record {
+    tree = done.tree; kept = λ k away. done.kept k away ∙ below.kept k (away_right k a ((root, s.x) ∷ c) away).1; })
+
+pub tree_list-unlink-returns-then-root-eq18446744073709551615 {𝓁} : needs.tree_list-unlink-returns-then-root-eq18446744073709551615-goal {𝓁}
+tree_list-unlink-returns-then-root-eq18446744073709551615 g known l tree all fits inside =
+  absurd (let none = ap length (none_there tree known.if-root-eq18446744073709551615.is) in omega only (none, inside))
+
+pub tree_list-unlink-returns-then-index-before {𝓁} : needs.tree_list-unlink-returns-then-index-before-goal {𝓁}
+tree_list-unlink-returns-then-index-before g known l tree all fits inside =
+  let h = held known.args.nodes.old in let root = known.args.root in let bits = 2 ^ usize_bits in
+  let not_nil : root ≢ nil = known.if-root-eq18446744073709551615.is in
+  let s = sided tree not_nil known.sides-left.result known.sides-left.ensures.value in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = known.size-before.ensures.value a s.on_left in
+  let i = known.args.index in
+  let whole_all : Distinct (a ++ ((root, s.x) ∷ b)) = subst Distinct s.is all in
+  let r = around a b (root, s.x) whole_all in
+  let less : i < length a = let t = known.if-index-before.is in omega only (t, n_a) in
+  let below = known.unlink-left.ensures.value a s.on_left r.on_left (omega only (n, fits)) less in
+  let key = known.unlink-left.result.1 in let c = take i a ++ drop (i + 1) a in
+  let m = (gone a i (key, below.x) below.at r.on_left).3 in
+  let at : get_elem? l i ≡ Some (key, below.x) = ap (λ l. get_elem? l i) s.is ∙ at_front a ((root, s.x) ∷ b) i less ∙ below.at in
+  let out = gone l i (key, below.x) at all in let size = out.3 in
+  let is : take i l ++ drop (i + 1) l ≡ c ++ ((root, s.x) ∷ b) = ap (λ l. take i l ++ drop (i + 1) l) s.is ∙ out_left a b (root, s.x) i less in
+  let done = fixed_left {h = h} {limit = bits} {c = a} known.balanced.ensures.value below.tree below.kept (item_kept s.item (below.kept root r.away_a)) not_nil s.on_right r.b_a
+      (subst Distinct is out.0) (let q = ap length is in omega only (q, size, fits)) (omega only (near0, near1, m), omega only (near0, near1, m)) in
+  record {
+    x = below.x;
+    at = at;
+    item = item_kept below.item (done.kept key (subst (Away key) is out.1));
+    tree = subst (Tree (held known.args.nodes.new) known.balanced.result) (sym is) done.tree;
+    kept = λ k away. let z = out.2 k away in let w = subst (Away k) s.is away in
+      done.kept k (subst (Away k) is z.0) ∙ below.kept k (away_left k a ((root, s.x) ∷ b) w);
+  }
+
+pub tree_list-unlink-returns-then-index-before-2 {𝓁} : needs.tree_list-unlink-returns-then-index-before-2-goal {𝓁}
+tree_list-unlink-returns-then-index-before-2 g known l tree all fits inside =
+  let h = held known.args.nodes.old in let root = known.args.root in let bits = 2 ^ usize_bits in
+  let not_nil : root ≢ nil = known.if-root-eq18446744073709551615.is in
+  let s = sided tree not_nil known.sides-left.result known.sides-left.ensures.value in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = known.size-before.ensures.value a s.on_left in
+  let i = known.args.index in
+  let whole_all : Distinct (a ++ ((root, s.x) ∷ b)) = subst Distinct s.is all in
+  let r = around a b (root, s.x) whole_all in
+  let more : length a < i = let t = known.if-index-before-2.is in omega only (t, n_a) in
+  let j = i - length a - 1 in let same : i - known.size-before.result - 1 ≡ j = ap (λ n. i - n - 1) n_a in
+  let below = subst (λ j. Taken h (held known.borrow-unlink-then-index-before.new) known.unlink-right.result.0 known.unlink-right.result.1 j b) same
+      (known.unlink-right.ensures.value b s.on_right r.on_right (omega only (n, fits)) (omega only (same, n, inside, more))) in
+  let key = known.unlink-right.result.1 in let c = take j b ++ drop (j + 1) b in
+  let m = (gone b j (key, below.x) below.at r.on_right).3 in
+  let at : get_elem? l i ≡ Some (key, below.x) = ap (λ l. get_elem? l i) s.is ∙ at_after a b (root, s.x) i more ∙ below.at in
+  let out = gone l i (key, below.x) at all in let size = out.3 in
+  let is : take i l ++ drop (i + 1) l ≡ a ++ ((root, s.x) ∷ c) = ap (λ l. take i l ++ drop (i + 1) l) s.is ∙ out_right a b (root, s.x) i more in
+  let done = fixed_right {h = h} {limit = bits} {c = b} known.balanced-then-index-before.ensures.value below.tree below.kept (item_kept s.item (below.kept root r.away_b)) not_nil s.on_left r.a_b
+      (subst Distinct is out.0) (let q = ap length is in omega only (q, size, fits)) (omega only (near0, near1, m), omega only (near0, near1, m)) in
+  record {
+    x = below.x;
+    at = at;
+    item = item_kept below.item (done.kept key (subst (Away key) is out.1));
+    tree = subst (Tree (held known.args.nodes.new) known.balanced-then-index-before.result) (sym is) done.tree;
+    kept = λ k away. let z = out.2 k away in let w = subst (Away k) s.is away in
+      done.kept k (subst (Away k) is z.0) ∙ below.kept k (away_right k a ((root, s.x) ∷ b) w).1;
+  }
+
+pub tree_list-unlink-returns-then-before-after {𝓁} : needs.tree_list-unlink-returns-then-before-after-goal {𝓁}
+tree_list-unlink-returns-then-before-after g known l tree all fits inside =
+  let h = held known.args.nodes.old in let root = known.args.root in let bits = 2 ^ usize_bits in
+  let not_nil : root ≢ nil = known.if-root-eq18446744073709551615.is in
+  let s = sided tree not_nil known.sides-left.result known.sides-left.ensures.value in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = known.size-before.ensures.value a s.on_left in
+  let i = known.args.index in
+  let whole_all : Distinct (a ++ ((root, s.x) ∷ b)) = subst Distinct s.is all in
+  let r = around a b (root, s.x) whole_all in
+  let here : i ≡ length a = let t = known.if-index-before.is in let u = known.if-index-before-2.is in omega only (t, u, n_a) in
+  let n_b = known.size-after.ensures.value b s.on_right in
+  let at : get_elem? l i ≡ Some (root, s.x) = ap (λ l. get_elem? l i) s.is ∙ at_middle a b (root, s.x) i here in
+  let out = gone l i (root, s.x) at all in let size = out.3 in
+  let both : take i l ++ drop (i + 1) l ≡ a ++ b = ap (λ l. take i l ++ drop (i + 1) l) s.is ∙ out_middle a b (root, s.x) i here in
+  let test = known.if-before-after.is in
+  let last = known.size-before.result - 1 in
+  let below = known.unlink-left-then-before-after.ensures.value a s.on_left r.on_left (omega only (n, fits)) (omega only (n_a, test)) in
+  let key = known.unlink-left-then-before-after.result.1 in let c = take last a ++ drop (last + 1) a in
+  let m = (gone a last (key, below.x) below.at r.on_left).3 in
+  let is : take i l ++ drop (i + 1) l ≡ c ++ ((key, below.x) ∷ b) = both ∙ last_out a b known.size-before.result (key, below.x) n_a (omega only (test)) below.at in
+  let some : key ≢ nil = flip {A = g.T.Value} (away_right nil (take last a) ((key, below.x) ∷ drop (last + 1) a)
+      (subst (Away nil) (whole_at a last (key, below.x) below.at) (no_nil s.on_left))).0 in
+  let done = fixed_left {h = h} {limit = bits} {c = a} known.balanced-then-before-after.ensures.value below.tree below.kept below.item some s.on_right r.b_a
+      (subst Distinct is out.0) (let q = ap length is in omega only (q, size, fits)) (omega only (near0, near1, m), omega only (near0, near1, m)) in
+  record {
+    x = s.x;
+    at = at;
+    item = item_kept {h = h} s.item (done.kept root (subst (Away root) is out.1) ∙ below.kept root r.away_a);
+    tree = subst (Tree (held known.args.nodes.new) known.balanced-then-before-after.result) (sym is) done.tree;
+    kept = λ k away. let z = out.2 k away in let w = subst (Away k) s.is away in
+      done.kept k (subst (Away k) is z.0) ∙ below.kept k (away_left k a ((root, s.x) ∷ b) w);
+  }
+
+pub tree_list-unlink-returns-then-after-gt0 {𝓁} : needs.tree_list-unlink-returns-then-after-gt0-goal {𝓁}
+tree_list-unlink-returns-then-after-gt0 g known l tree all fits inside =
+  let h = held known.args.nodes.old in let root = known.args.root in let bits = 2 ^ usize_bits in
+  let not_nil : root ≢ nil = known.if-root-eq18446744073709551615.is in
+  let s = sided tree not_nil known.sides-left.result known.sides-left.ensures.value in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = known.size-before.ensures.value a s.on_left in
+  let i = known.args.index in
+  let whole_all : Distinct (a ++ ((root, s.x) ∷ b)) = subst Distinct s.is all in
+  let r = around a b (root, s.x) whole_all in
+  let here : i ≡ length a = let t = known.if-index-before.is in let u = known.if-index-before-2.is in omega only (t, u, n_a) in
+  let n_b = known.size-after.ensures.value b s.on_right in
+  let at : get_elem? l i ≡ Some (root, s.x) = ap (λ l. get_elem? l i) s.is ∙ at_middle a b (root, s.x) i here in
+  let out = gone l i (root, s.x) at all in let size = out.3 in
+  let both : take i l ++ drop (i + 1) l ≡ a ++ b = ap (λ l. take i l ++ drop (i + 1) l) s.is ∙ out_middle a b (root, s.x) i here in
+  let test = known.if-after-gt0.is in
+  let below = known.unlink-right-then-after-gt0.ensures.value b s.on_right r.on_right (omega only (n, fits)) (omega only (n_b, test)) in
+  let key = known.unlink-right-then-after-gt0.result.1 in let c = take 0 b ++ drop (0 + 1) b in
+  let m = (gone b 0 (key, below.x) below.at r.on_right).3 in
+  let is : take i l ++ drop (i + 1) l ≡ a ++ ((key, below.x) ∷ c) = both ∙ ap (λ b. a ++ b) (whole_at b 0 (key, below.x) below.at) in
+  let some : key ≢ nil = flip {A = g.T.Value} (subst (Away nil) (whole_at b 0 (key, below.x) below.at) (no_nil s.on_right)).0 in
+  let done = fixed_right {h = h} {limit = bits} {c = b} known.balanced-then-after-gt0.ensures.value below.tree below.kept below.item some s.on_left r.a_b
+      (subst Distinct is out.0) (let q = ap length is in omega only (q, size, fits)) (omega only (near0, near1, m), omega only (near0, near1, m)) in
+  record {
+    x = s.x;
+    at = at;
+    item = item_kept {h = h} s.item (done.kept root (subst (Away root) is out.1) ∙ below.kept root r.away_b);
+    tree = subst (Tree (held known.args.nodes.new) known.balanced-then-after-gt0.result) (sym is) done.tree;
+    kept = λ k away. let z = out.2 k away in let w = subst (Away k) s.is away in
+      done.kept k (subst (Away k) is z.0) ∙ below.kept k (away_right k a ((root, s.x) ∷ b) w).1;
+  }
+
+pub tree_list-unlink-returns {𝓁} : needs.tree_list-unlink-returns-goal {𝓁}
+tree_list-unlink-returns g known l tree all fits inside =
+  let h = held known.args.nodes.old in let root = known.args.root in let bits = 2 ^ usize_bits in
+  let not_nil : root ≢ nil = known.if-root-eq18446744073709551615.is in
+  let s = sided tree not_nil known.sides-left.result known.sides-left.ensures.value in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = known.size-before.ensures.value a s.on_left in
+  let i = known.args.index in
+  let whole_all : Distinct (a ++ ((root, s.x) ∷ b)) = subst Distinct s.is all in
+  let r = around a b (root, s.x) whole_all in
+  let here : i ≡ length a = let t = known.if-index-before.is in let u = known.if-index-before-2.is in omega only (t, u, n_a) in
+  let n_b = known.size-after.ensures.value b s.on_right in
+  let at : get_elem? l i ≡ Some (root, s.x) = ap (λ l. get_elem? l i) s.is ∙ at_middle a b (root, s.x) i here in
+  let out = gone l i (root, s.x) at all in let size = out.3 in
+  let both : take i l ++ drop (i + 1) l ≡ a ++ b = ap (λ l. take i l ++ drop (i + 1) l) s.is ∙ out_middle a b (root, s.x) i here in
+  let t1 = known.if-before-after.is in let t2 = known.if-after-gt0.is in
+  let none_a = no_length a (omega only (t1, t2, n_a)) in let none_b = no_length b (omega only (t2, n_b)) in
+  let is : take i l ++ drop (i + 1) l ≡ [] = both ∙ ap (λ a. a ++ b) none_a ∙ none_b in
+  let same = λ (k : ℕ). ap (λ s. held s k) known.end-nodes in
+  record { x = s.x; at = at; item = item_kept s.item (same root); tree = subst (Tree (held known.args.nodes.new) nil) (sym is) empty; kept = λ k away. same k; }
+
+-- ---- Finding
+
+pub tree_list-find-returns-then-root-eq18446744073709551615 {𝓁} : needs.tree_list-find-returns-then-root-eq18446744073709551615-goal {𝓁}
+tree_list-find-returns-then-root-eq18446744073709551615 g known l tree inside =
+  absurd (let none = ap length (none_there tree known.if-root-eq18446744073709551615.is) in omega only (none, inside))
+
+pub tree_list-find-returns-then-index-before {𝓁} : needs.tree_list-find-returns-then-index-before-goal {𝓁}
+tree_list-find-returns-then-index-before g known l tree inside =
+  let h = held known.args.nodes.now in let root = known.args.root in
+  let not_nil : root ≢ nil = known.if-root-eq18446744073709551615.is in
+  let s = sided tree not_nil known.sides-left.result known.sides-left.ensures.value in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = known.size-before.ensures.value a s.on_left in
+  let i = known.args.index in let less : i < length a = let t = known.if-index-before.is in omega only (t, n_a) in
+  let z = known.find.ensures.value a s.on_left less in
+  (z.0, ap (λ l. get_elem? l i) s.is ∙ at_front a ((root, s.x) ∷ b) i less ∙ z.1)
+
+pub tree_list-find-returns-then-index-before-2 {𝓁} : needs.tree_list-find-returns-then-index-before-2-goal {𝓁}
+tree_list-find-returns-then-index-before-2 g known l tree inside =
+  let h = held known.args.nodes.now in let root = known.args.root in
+  let not_nil : root ≢ nil = known.if-root-eq18446744073709551615.is in
+  let s = sided tree not_nil known.sides-left.result known.sides-left.ensures.value in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = known.size-before.ensures.value a s.on_left in
+  let i = known.args.index in let more : length a < i = let t = known.if-index-before-2.is in omega only (t, n_a) in
+  let same : i - known.size-before.result - 1 ≡ i - length a - 1 = ap (λ n. i - n - 1) n_a in
+  let z = known.find-then-index-before.ensures.value b s.on_right (omega only (same, n, inside, more)) in
+  (z.0, ap (λ l. get_elem? l i) s.is ∙ at_after a b (root, s.x) i more ∙ ap (get_elem? b) (sym same) ∙ z.1)
+
+pub tree_list-find-returns {𝓁} : needs.tree_list-find-returns-goal {𝓁}
+tree_list-find-returns g known l tree inside =
+  let h = held known.args.nodes.now in let root = known.args.root in
+  let not_nil : root ≢ nil = known.if-root-eq18446744073709551615.is in
+  let s = sided tree not_nil known.sides-left.result known.sides-left.ensures.value in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = known.size-before.ensures.value a s.on_left in
+  let i = known.args.index in let here : i ≡ length a = let t = known.if-index-before.is in let u = known.if-index-before-2.is in omega only (t, u, n_a) in
+  (s.x, ap (λ l. get_elem? l i) s.is ∙ at_middle a b (root, s.x) i here)
+
+-- ---- The list
+
+mod _ {A : Type 0} where
+  no_more : (l : List A) → l ++ [] ≡ l
+  no_more [] = refl
+  no_more (x ∷ l) = ap (λ l. x ∷ l) (no_more l)
+
+  abbrev Mem : Type 0
+  Mem = ℕ → Option (A × (ℕ × (ℕ × ℕ)))
+
+  abbrev its : List (ℕ × A) → List A
+  its l = map (λ (e : ℕ × A). e.1) l
+
+  shown : {h : Mem} {root len : ℕ} (v : Valid h root len) → items h len root ≡ its v.l
+  shown {len = len} v = ap its (read_back v.tree len (let n = v.size in omega only (n)))
+
+  record Ready (h : Mem) (root key past i : ℕ) (x : A) (l : List (ℕ × A)) : Type 0 where
+    tree : Tree h root l
+    item : Item h key x
+    small : key < past
+    most : length l + 1 ≤ past
+    distinct : Distinct (take i l ++ ((key, x) ∷ drop i l))
+
+  -- What is so once a new node has its slot, before it is in the tree.
+  ready : {h h' : Mem} {root len key past : ℕ} (x : A) (i : ℕ) (v : Valid h root len) → h key ≡ None
+      → ((k : ℕ) → h' k ≡ cond (eqb k key) (Some (x, (nil, (nil, 1)))) (h k)) → ((k : ℕ) → past ≤ k → h' k ≡ None)
+      → Ready h' root key past i x v.l
+  ready {h} {h'} {root} {len} {key} {past} x i v free put none =
+    let l = v.l in
+    let away = tree_away v.tree key free in
+    let same : ((k : ℕ) → k ≢ key → h' k ≡ h k) = λ k not. put k ∙ but k key (Some (x, (nil, (nil, 1)))) (h k) not in
+    let tree = kept_tree v.tree (same_but key l away same) in
+    let here : h' key ≡ Some (x, (nil, (nil, 1))) = put key ∙ just key (Some (x, (nil, (nil, 1)))) (h key) in
+    let below : ((k : ℕ) (n : A × (ℕ × (ℕ × ℕ))) → h' k ≡ Some n → k < past) =
+      λ k n at. let not : (past ≤ k → ⊥) = λ le. none_some (sym (none k le) ∙ at) in omega only (not) in
+    let small = below key (x, (nil, (nil, 1))) here in
+    let whole = take-append-drop i l in
+    let z = split (take i l) (drop i l) (subst Distinct (sym whole) v.distinct) in
+    let w = subst (Away key) (sym whole) away in
+    let most = few past ((key, x) ∷ l) (away, v.distinct) (small, tree_under tree past below) in
+    record {
+      tree = tree;
+      item = record { sides = (nil, (nil, 1)); at = here; };
+      small = small;
+      most = (let m : suc (length l) ≤ past = most in omega only (m));
+      distinct = union (take i l) ((key, x) ∷ drop i l) z.0 (away_right key (take i l) (drop i l) w, z.1)
+        (disjoint_front (take i l) (drop i l) (key, x) z.2 (away_left key (take i l) (drop i l) w));
+    }
+
+  put_valid : {h h' : Mem} {root i key : ℕ} {x : A} {l : List (ℕ × A)} (len : ℕ) → length l ≡ len → Distinct (take i l ++ ((key, x) ∷ drop i l))
+      → Done h h' root (take i l ++ ((key, x) ∷ drop i l)) → Valid h' root (len + 1)
+  put_valid {i = i} {key = key} {x = x} {l = l} len size all done =
+    record { l = take i l ++ ((key, x) ∷ drop i l); tree = done.tree; size = (let m = put_size l i (key, x) in omega only (m, size)); distinct = all; }
+
+  -- The list once node `key` is out and its slot is free.
+  out_valid : {h h1 h2 : Mem} {root root' key i len : ℕ} (v : Valid h root len) → Taken h h1 root' key i v.l
+      → ((k : ℕ) → h2 k ≡ cond (eqb k key) None (h1 k)) → Valid h2 root' (len - 1)
+  out_valid {h1 = h1} {h2 = h2} {key = key} {i = i} v t free =
+    let out = gone v.l i (key, t.x) t.at v.distinct in
+    record {
+      l = take i v.l ++ drop (i + 1) v.l;
+      tree = kept_tree t.tree (same_but key (take i v.l ++ drop (i + 1) v.l) out.1 (λ k not. free k ∙ but k key None (h1 k) not));
+      size = (let m = out.3 in let n = v.size in omega only (m, n));
+      distinct = out.0;
+    }
+
+  swap_valid : {h h' : Mem} {root len : ℕ} (v : Valid h root len) (i key : ℕ) (x y : A) (s : ℕ × (ℕ × ℕ)) → get_elem? v.l i ≡ Some (key, x)
+      → h key ≡ Some (x, s) → ((o : ℕ) → h' o ≡ cond (eqb o key) (Some (y, s)) (h o)) → Valid h' root len
+  swap_valid {h = h} v i key x y s at here now = record {
+    l = set v.l i (key, y);
+    tree = tree_set v.tree v.distinct i key x y s at here (λ o not. now o ∙ but o key (Some (y, s)) (h o) not) (now key ∙ just key (Some (y, s)) (h key));
+    size = size_set v.l i (key, y) ∙ v.size;
+    distinct = distinct_set v.l i (key, x) y at v.distinct;
+  }
+
+pub tree_list-impl-TreeList-T-new-invariant_of-result {𝓁} : needs.tree_list-impl-TreeList-T-new-invariant_of-result-goal {𝓁}
+tree_list-impl-TreeList-T-new-invariant_of-result g known =
+  record { valid = record { l = []; tree = empty; size = refl; distinct = tt; } }
+pub tree_list-impl-TreeList-T-clear-invariant_of-self {𝓁} : needs.tree_list-impl-TreeList-T-clear-invariant_of-self-goal {𝓁}
+tree_list-impl-TreeList-T-clear-invariant_of-self g known =
+  record { valid = record { l = []; tree = empty; size = refl; distinct = tt; } }
+pub tree_list-impl-TreeList-T-len-returns {𝓁} : needs.tree_list-impl-TreeList-T-len-returns-goal {𝓁}
+tree_list-impl-TreeList-T-len-returns g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.now ≡ its l = known.fields_of-self.is ∙ shown v in
+  sym (ap length all ∙ map_size l ∙ v.size)
+pub tree_list-impl-TreeList-T-get-returns-then-index-len {𝓁} : needs.tree_list-impl-TreeList-T-get-returns-then-index-len-goal {𝓁}
+tree_list-impl-TreeList-T-get-returns-then-index-len g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.now ≡ its l = known.fields_of-self.is ∙ shown v in
+  ap (λ s. get_elem? s known.args.index) all ∙ get_elem?-eq-none (its l) (let t = known.if-index-len.is in let n = map_size l in let m = v.size in omega only (t, n, m))
+pub tree_list-impl-TreeList-T-get-returns-in-Some {𝓁} : needs.tree_list-impl-TreeList-T-get-returns-in-Some-goal {𝓁}
+tree_list-impl-TreeList-T-get-returns-in-Some g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.now ≡ its l = known.fields_of-self.is ∙ shown v in
+  let i = known.args.index in let key = known.find-key.result in
+  let f = known.find-key.ensures.value l v.tree (let t = known.if-index-len.is in let m = v.size in omega only (t, m)) in
+  let here = tree_item v.tree i (key, f.0) f.1 in
+  let is : known.fields_of-node.item ≡ f.0 = ap (λ (n : g.T.Value × (ℕ × (ℕ × ℕ))). n.0)
+      (some_same (ap Some (sym known.fields_of-node.is) ∙ sym (ap seen known.in-Some.is) ∙ known.get.ensures.value ∙ here.at)) in
+  ap (λ s. get_elem? s i) all ∙ map_at l i (key, f.0) f.1 ∙ ap Some (sym is)
+pub tree_list-impl-TreeList-T-get-returns-in-None {𝓁} : needs.tree_list-impl-TreeList-T-get-returns-in-None-goal {𝓁}
+tree_list-impl-TreeList-T-get-returns-in-None g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.now ≡ its l = known.fields_of-self.is ∙ shown v in
+  let i = known.args.index in let key = known.find-key.result in
+  let f = known.find-key.ensures.value l v.tree (let t = known.if-index-len.is in let m = v.size in omega only (t, m)) in
+  let here = tree_item v.tree i (key, f.0) f.1 in
+  absurd (none_some (sym (ap seen known.in-None.is) ∙ known.get.ensures.value ∙ here.at))
+pub tree_list-impl-TreeList-T-get_mut-returns-then-index-len {𝓁} : needs.tree_list-impl-TreeList-T-get_mut-returns-then-index-len-goal {𝓁}
+tree_list-impl-TreeList-T-get_mut-returns-then-index-len g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.old ≡ its l = known.fields_of-self.is ∙ shown v in
+  (ap (λ s. get_elem? s known.args.index) all ∙ get_elem?-eq-none (its l) (let t = known.if-index-len.is in let n = map_size l in let m = v.size in omega only (t, n, m)), known.end-self)
+pub tree_list-impl-TreeList-T-get_mut-invariant_of-self {𝓁} : needs.tree_list-impl-TreeList-T-get_mut-invariant_of-self-goal {𝓁}
+tree_list-impl-TreeList-T-get_mut-invariant_of-self g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let i = known.args.index in let key = known.find-key.result in
+  let f = known.find-key.ensures.value l v.tree (let t = known.if-index-len.is in let m = v.size in omega only (t, m)) in
+  let here = tree_item v.tree i (key, f.0) f.1 in
+  let lent = subst (Lends known.fields_of-self.nodes known.borrow-get_mut.new key) known.in-Some.is known.get_mut.ensures.value in
+  let n = known.fields_of-node in let y = known.borrow-item.new in
+  let same = some_same (ap Some (sym n.is) ∙ sym lent.0 ∙ here.at) in
+  let s : ℕ × (ℕ × ℕ) = (n.left, (n.right, n.size)) in
+  let is : n.item ≡ f.0 = ap (λ (n : g.T.Value × (ℕ × (ℕ × ℕ))). n.0) same in
+  let at : held known.fields_of-self.nodes key ≡ Some (f.0, s) = lent.0 ∙ ap Some (n.is ∙ ap (λ x. (x, s)) is) in
+  let new = swap_valid v i key f.0 y s f.1 at (λ o. lent.1 o ∙ ap (λ m. cond (eqb o key) (Some m) (held known.fields_of-self.nodes o)) known.end-node) in
+  record { valid = new }
+pub tree_list-impl-TreeList-T-get_mut-returns-in-Some {𝓁} : needs.tree_list-impl-TreeList-T-get_mut-returns-in-Some-goal {𝓁}
+unfolding swap_valid
+tree_list-impl-TreeList-T-get_mut-returns-in-Some g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.old ≡ its l = known.fields_of-self.is ∙ shown v in
+  let i = known.args.index in let key = known.find-key.result in
+  let f = known.find-key.ensures.value l v.tree (let t = known.if-index-len.is in let m = v.size in omega only (t, m)) in
+  let here = tree_item v.tree i (key, f.0) f.1 in
+  let lent = subst (Lends known.fields_of-self.nodes known.borrow-get_mut.new key) known.in-Some.is known.get_mut.ensures.value in
+  let n = known.fields_of-node in let y = known.borrow-item.new in
+  let same = some_same (ap Some (sym n.is) ∙ sym lent.0 ∙ here.at) in
+  let s : ℕ × (ℕ × ℕ) = (n.left, (n.right, n.size)) in
+  let is : n.item ≡ f.0 = ap (λ (n : g.T.Value × (ℕ × (ℕ × ℕ))). n.0) same in
+  let at : held known.fields_of-self.nodes key ≡ Some (f.0, s) = lent.0 ∙ ap Some (n.is ∙ ap (λ x. (x, s)) is) in
+  let new = swap_valid v i key f.0 y s f.1 at (λ o. lent.1 o ∙ ap (λ m. cond (eqb o key) (Some m) (held known.fields_of-self.nodes o)) known.end-node) in
+  (ap (λ s. get_elem? s i) all ∙ map_at l i (key, f.0) f.1 ∙ ap Some (sym is),
+   known.end-self ∙ shown new ∙ map_set l i (key, y) ∙ ap (λ s. set s i y) (sym all))
+pub tree_list-impl-TreeList-T-get_mut-returns-in-None {𝓁} : needs.tree_list-impl-TreeList-T-get_mut-returns-in-None-goal {𝓁}
+tree_list-impl-TreeList-T-get_mut-returns-in-None g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.old ≡ its l = known.fields_of-self.is ∙ shown v in
+  let i = known.args.index in let key = known.find-key.result in
+  let f = known.find-key.ensures.value l v.tree (let t = known.if-index-len.is in let m = v.size in omega only (t, m)) in
+  let here = tree_item v.tree i (key, f.0) f.1 in
+  absurd (none_some (sym (subst (Lends known.fields_of-self.nodes known.borrow-get_mut.new key) known.in-None.is known.get_mut.ensures.value).0 ∙ here.at))
+pub tree_list-impl-TreeList-T-insert-returns-then-index-len-clause-done {𝓁} : needs.tree_list-impl-TreeList-T-insert-returns-then-index-len-clause-done-goal {𝓁}
+tree_list-impl-TreeList-T-insert-returns-then-index-len-clause-done g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.old ≡ its l = known.fields_of-self.is ∙ shown v in
+  let size : length known.args.self.old ≡ known.fields_of-self.len = ap length all ∙ map_size l ∙ v.size in
+  let t = known.if-index-len.is in
+  let u : length known.args.self.old < known.args.index = omega only (size, t) in grind only (u)
+pub tree_list-impl-TreeList-T-insert-returns-then-index-len-clause-inside {𝓁} : needs.tree_list-impl-TreeList-T-insert-returns-then-index-len-clause-inside-goal {𝓁}
+tree_list-impl-TreeList-T-insert-returns-then-index-len-clause-inside g known le =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.old ≡ its l = known.fields_of-self.is ∙ shown v in
+  let size : length known.args.self.old ≡ known.fields_of-self.len = ap length all ∙ map_size l ∙ v.size in
+  let t = known.if-index-len.is in
+  absurd (omega only (size, t, le))
+pub tree_list-impl-TreeList-T-insert-link-root-requires {𝓁} : needs.tree_list-impl-TreeList-T-insert-link-root-requires-goal {𝓁}
+tree_list-impl-TreeList-T-insert-link-root-requires g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let i = known.args.index in let key = known.insert-key.result in let x = known.args.item in
+  let r = ready {h' = held known.borrow-insert.new} {past = known.slots-_slots.result} x i v known.insert-key.ensures.was_free known.insert-key.ensures.held known.slots-_slots.ensures.past in
+  record { l = l; tree = r.tree; size = v.size; }
+pub tree_list-impl-TreeList-T-insert-overflow_add-len {𝓁} : needs.tree_list-impl-TreeList-T-insert-overflow_add-len-goal {𝓁}
+tree_list-impl-TreeList-T-insert-overflow_add-len g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let i = known.args.index in let key = known.insert-key.result in let x = known.args.item in
+  let r = ready {h' = held known.borrow-insert.new} {past = known.slots-_slots.result} x i v known.insert-key.ensures.was_free known.insert-key.ensures.held known.slots-_slots.ensures.past in
+  let a = r.most in let b = known.slots-_slots.range in let m = v.size in omega only (a, b, m)
+pub tree_list-impl-TreeList-T-insert-invariant_of-self {𝓁} : needs.tree_list-impl-TreeList-T-insert-invariant_of-self-goal {𝓁}
+tree_list-impl-TreeList-T-insert-invariant_of-self g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let i = known.args.index in let key = known.insert-key.result in let x = known.args.item in
+  let r = ready {h' = held known.borrow-insert.new} {past = known.slots-_slots.result} x i v known.insert-key.ensures.was_free known.insert-key.ensures.held known.slots-_slots.ensures.past in
+  let a = r.most in let b = known.slots-_slots.range in let c = r.small in let wide = known.wide_words.address_space in
+  let done = known.link-root.ensures.value x l r.tree r.item (omega only (b, c, wide)) r.distinct (omega (a, b)) (let t = known.if-index-len.is in let m = v.size in omega only (t, m)) in
+  let new = put_valid known.fields_of-self.len v.size r.distinct done in
+  record { valid = new }
+pub tree_list-impl-TreeList-T-insert-returns-clause-done {𝓁} : needs.tree_list-impl-TreeList-T-insert-returns-clause-done-goal {𝓁}
+tree_list-impl-TreeList-T-insert-returns-clause-done g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.old ≡ its l = known.fields_of-self.is ∙ shown v in
+  let size : length known.args.self.old ≡ known.fields_of-self.len = ap length all ∙ map_size l ∙ v.size in
+  let t = known.if-index-len.is in
+  let u : known.args.index ≤ length known.args.self.old = omega only (size, t) in grind only (u)
+pub tree_list-impl-TreeList-T-insert-returns-clause-inside {𝓁} : needs.tree_list-impl-TreeList-T-insert-returns-clause-inside-goal {𝓁}
+unfolding put_valid
+tree_list-impl-TreeList-T-insert-returns-clause-inside g known le =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.old ≡ its l = known.fields_of-self.is ∙ shown v in
+  let i = known.args.index in let key = known.insert-key.result in let x = known.args.item in
+  let r = ready {h' = held known.borrow-insert.new} {past = known.slots-_slots.result} x i v known.insert-key.ensures.was_free known.insert-key.ensures.held known.slots-_slots.ensures.past in
+  let a = r.most in let b = known.slots-_slots.range in let c = r.small in let wide = known.wide_words.address_space in
+  let done = known.link-root.ensures.value x l r.tree r.item (omega only (b, c, wide)) r.distinct (omega (a, b)) (let t = known.if-index-len.is in let m = v.size in omega only (t, m)) in
+  let new = put_valid known.fields_of-self.len v.size r.distinct done in
+  known.end-self ∙ shown new ∙ map_put l i (key, x) ∙ ap (λ s. take i s ++ (x ∷ drop i s)) (sym all)
+pub tree_list-impl-TreeList-T-insert-returns-clause-outside {𝓁} : needs.tree_list-impl-TreeList-T-insert-returns-clause-outside-goal {𝓁}
+tree_list-impl-TreeList-T-insert-returns-clause-outside g known more =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.old ≡ its l = known.fields_of-self.is ∙ shown v in
+  let size : length known.args.self.old ≡ known.fields_of-self.len = ap length all ∙ map_size l ∙ v.size in
+  let t = known.if-index-len.is in
+  absurd (omega only (size, t, more))
+pub tree_list-impl-TreeList-T-push-returns {𝓁} : needs.tree_list-impl-TreeList-T-push-returns-goal {𝓁}
+tree_list-impl-TreeList-T-push-returns g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.old ≡ its l = known.fields_of-self.is ∙ shown v in
+  let old = known.args.self.old in let x = known.args.item in
+  let size : known.fields_of-self.len ≡ length old = sym (ap length all ∙ map_size l ∙ v.size) in
+  known.insert.ensures.inside (omega only (size)) ∙ ap (λ i. take i old ++ (x ∷ drop i old)) size
+    ∙ ap (λ s. s ++ (x ∷ drop (length old) old)) (take-length old) ∙ ap (λ s. old ++ (x ∷ s)) (drop-length old)
+pub tree_list-impl-TreeList-T-remove-returns-then-index-len-clause-item {𝓁} : needs.tree_list-impl-TreeList-T-remove-returns-then-index-len-clause-item-goal {𝓁}
+tree_list-impl-TreeList-T-remove-returns-then-index-len-clause-item g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.old ≡ its l = known.fields_of-self.is ∙ shown v in
+  sym (ap (λ s. get_elem? s known.args.index) all ∙ get_elem?-eq-none (its l) (let t = known.if-index-len.is in let n = map_size l in let m = v.size in omega only (t, n, m)))
+pub tree_list-impl-TreeList-T-remove-returns-then-index-len-clause-rest {𝓁} : needs.tree_list-impl-TreeList-T-remove-returns-then-index-len-clause-rest-goal {𝓁}
+tree_list-impl-TreeList-T-remove-returns-then-index-len-clause-rest g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.old ≡ its l = known.fields_of-self.is ∙ shown v in
+  let size : length known.args.self.old ≡ known.fields_of-self.len = ap length all ∙ map_size l ∙ v.size in
+  let t = known.if-index-len.is in
+  let old = known.args.self.old in let i = known.args.index in
+  known.end-self ∙ sym (ap (λ s. s ++ drop (i + 1) old) (take_of_length-le old (omega only (size, t))) ∙ ap (λ s. old ++ s) (drop_of_length-le old (omega only (size, t))) ∙ no_more old)
+pub tree_list-impl-TreeList-T-remove-invariant_of-self {𝓁} : needs.tree_list-impl-TreeList-T-remove-invariant_of-self-goal {𝓁}
+tree_list-impl-TreeList-T-remove-invariant_of-self g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let i = known.args.index in let key = known.unlink-root.result.1 in
+  let t = known.unlink-root.ensures.value l v.tree v.distinct (let m = v.size in let n = known.ranges-fields_of-self.self-len in omega (m, n))
+      (let t = known.if-index-len.is in let m = v.size in omega only (t, m)) in
+  let new = out_valid v t known.remove.ensures.held in
+  record { valid = new }
+pub tree_list-impl-TreeList-T-remove-returns-in-Some-clause-item {𝓁} : needs.tree_list-impl-TreeList-T-remove-returns-in-Some-clause-item-goal {𝓁}
+tree_list-impl-TreeList-T-remove-returns-in-Some-clause-item g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.old ≡ its l = known.fields_of-self.is ∙ shown v in
+  let i = known.args.index in let key = known.unlink-root.result.1 in
+  let t = known.unlink-root.ensures.value l v.tree v.distinct (let m = v.size in let n = known.ranges-fields_of-self.self-len in omega (m, n))
+      (let t = known.if-index-len.is in let m = v.size in omega only (t, m)) in
+  let is : known.fields_of-node.item ≡ t.x = ap (λ (n : g.T.Value × (ℕ × (ℕ × ℕ))). n.0)
+      (some_same (ap Some (sym known.fields_of-node.is) ∙ sym known.in-Some.is ∙ known.remove.ensures.value ∙ t.item.at)) in
+  ap Some is ∙ sym (ap (λ s. get_elem? s i) all ∙ map_at l i (key, t.x) t.at)
+pub tree_list-impl-TreeList-T-remove-returns-in-Some-clause-rest {𝓁} : needs.tree_list-impl-TreeList-T-remove-returns-in-Some-clause-rest-goal {𝓁}
+unfolding out_valid
+tree_list-impl-TreeList-T-remove-returns-in-Some-clause-rest g known =
+  let v = known.invariant_of-self.valid in let l = v.l in
+  let all : known.args.self.old ≡ its l = known.fields_of-self.is ∙ shown v in
+  let i = known.args.index in let key = known.unlink-root.result.1 in
+  let t = known.unlink-root.ensures.value l v.tree v.distinct (let m = v.size in let n = known.ranges-fields_of-self.self-len in omega (m, n))
+      (let t = known.if-index-len.is in let m = v.size in omega only (t, m)) in
+  let new = out_valid v t known.remove.ensures.held in
+  known.end-self ∙ shown new ∙ map_out l i ∙ ap (λ s. take i s ++ drop (i + 1) s) (sym all)

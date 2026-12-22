@@ -1,0 +1,95 @@
+-- A list that is kept as a tree of numbered nodes. A node has an item, its left side, its right side and its size.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, None, Option, Some, cond, eqb, length, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌^◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from RattleOwnership.References use MutValue
+from native.List use drop, get_elem?, set, take
+from std.List use map
+
+-- Stands for no node.
+abbrev pub nil : ℕ
+nil = 2 ^ 64 - 1
+
+-- That no more than three times as many are on one side as on the other, but for `slack`.
+abbrev pub Near : (a b slack : ℕ) → Type 0
+Near a b slack = (a ≤ 3 * b + slack) × (b ≤ 3 * a + slack)
+
+-- That `k` isn't the number of a node in the list.
+abbrev pub Away : {A : Type 0} → ℕ → List (ℕ × A) → Type 0
+Away k [] = Unit
+Away k (e ∷ rest) = (k ≢ e.0) × Away k rest
+
+abbrev pub Distinct : {A : Type 0} → List (ℕ × A) → Type 0
+Distinct [] = Unit
+Distinct (e ∷ rest) = Away e.0 rest × Distinct rest
+
+mod _ {A : Type 0} where
+  -- That the nodes from `root` down are balanced, have right sizes, and are those of the list in their order.
+  pub data Tree (h : ℕ → Option (A × (ℕ × (ℕ × ℕ)))) : ℕ → List (ℕ × A) → Type 0 where
+    empty : Tree h nil []
+    node : (i : ℕ) (x : A) (left right : ℕ) (a b : List (ℕ × A)) → i ≢ nil
+        → h i ≡ Some (x, (left, (right, length a + length b + 1)))
+        → Tree h left a → Tree h right b → Near (length a) (length b) 2 → Tree h i (a ++ ((i, x) ∷ b))
+
+  pub record Whole (h : ℕ → Option (A × (ℕ × (ℕ × ℕ)))) (root count : ℕ) : Type 0 where
+    pub l : List (ℕ × A)
+    pub tree : Tree h root l
+    pub size : length l ≡ count
+
+  -- That node `k` has the item `x`.
+  pub record Item (h : ℕ → Option (A × (ℕ × (ℕ × ℕ)))) (k : ℕ) (x : A) : Type 0 where
+    pub sides : ℕ × (ℕ × ℕ)
+    pub at : h k ≡ Some (x, sides)
+
+  -- That node `at` can go between two trees.
+  pub record Between (h : ℕ → Option (A × (ℕ × (ℕ × ℕ)))) (at : ℕ) (x : A) (left right : ℕ) (a b : List (ℕ × A)) (limit : ℕ) : Type 0 where
+    pub item : Item h at x
+    pub some : at ≢ nil
+    pub on_left : Tree h left a
+    pub on_right : Tree h right b
+    pub distinct : Distinct (a ++ ((at, x) ∷ b))
+    pub fits : length a + length b + 1 < limit
+
+  -- That a change made the tree of `l` at `root`, and left the nodes that aren't in it as they were.
+  pub record Done (old new : ℕ → Option (A × (ℕ × (ℕ × ℕ)))) (root : ℕ) (l : List (ℕ × A)) : Type 0 where
+    pub tree : Tree new root l
+    pub kept : (k : ℕ) → Away k l → new k ≡ old k
+
+  -- That a change put these two sides on `at`.
+  pub record Joined (old new : ℕ → Option (A × (ℕ × (ℕ × ℕ)))) (at left right limit : ℕ) : Type 0 where
+    pub tree : (x : A) (a b : List (ℕ × A)) → Between old at x left right a b limit → Near (length a) (length b) 2
+        → Tree new at (a ++ ((at, x) ∷ b))
+    pub kept : (k : ℕ) → k ≢ at → new k ≡ old k
+
+  -- That a change put a balanced tree at `root`, of these two sides and `at` between them.
+  pub record Balances (old new : ℕ → Option (A × (ℕ × (ℕ × ℕ)))) (at left right root limit : ℕ) : Type 0 where
+    pub done : (x : A) (a b : List (ℕ × A)) → Between old at x left right a b limit → Near (length a) (length b) 5
+        → Done old new root (a ++ ((at, x) ∷ b))
+
+  -- That a change took the node `key` out of the tree of `l`, where it was at `index`.
+  pub record Taken (old new : ℕ → Option (A × (ℕ × (ℕ × ℕ)))) (root key index : ℕ) (l : List (ℕ × A)) : Type 0 where
+    pub x : A
+    pub at : get_elem? l index ≡ Some (key, x)
+    pub item : Item new key x
+    pub tree : Tree new root (take index l ++ drop (index + 1) l)
+    pub kept : (k : ℕ) → Away k l → new k ≡ old k
+
+  -- The nodes from `root` down, in order. `fuel` is at least how many there are.
+  abbrev pub reads : (h : ℕ → Option (A × (ℕ × (ℕ × ℕ)))) (fuel root : ℕ) → List (ℕ × A)
+  reads h zero root = []
+  reads h (suc fuel) root = cond (eqb root nil) [] (elim (h root) [
+      None ↦ []
+    | Some n ↦ reads h fuel n.1.0 ++ ((root, n.0) ∷ reads h fuel n.1.1.0) ])
+
+  abbrev pub items : (h : ℕ → Option (A × (ℕ × (ℕ × ℕ)))) (fuel root : ℕ) → List A
+  items h fuel root = map (λ (e : ℕ × A). e.1) (reads h fuel root)
+
+  pub record Valid (h : ℕ → Option (A × (ℕ × (ℕ × ℕ)))) (root len : ℕ) : Type 0 where
+    pub l : List (ℕ × A)
+    pub tree : Tree h root l
+    pub size : length l ≡ len
+    pub distinct : Distinct l
+
+  -- What a look at an item to change it gives: only the item at `index` may change.
+  abbrev pub LendsAt : (old new : List A) (index : ℕ) → Option (MutValue A) → Type 0
+  LendsAt old new index None = (get_elem? old index ≡ None) × (new ≡ old)
+  LendsAt old new index (Some value) = (get_elem? old index ≡ Some value.old) × (new ≡ set old index value.new)
