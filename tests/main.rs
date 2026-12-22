@@ -1,6 +1,7 @@
 // Written by scripts/index.
 mod support;
 mod bfs;
+mod bi_map;
 mod binomial;
 mod bipartite;
 mod bit_set;
@@ -56,6 +57,7 @@ mod z_function;
 fn main() {
     let only = std::env::args().nth(1);
     support::run("bfs", &only, bfs::test);
+    support::run("bi_map", &only, bi_map::test);
     support::run("binomial", &only, binomial::test);
     support::run("bipartite", &only, bipartite::test);
     support::run("bit_set", &only, bit_set::test);

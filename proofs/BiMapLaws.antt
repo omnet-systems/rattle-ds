@@ -1,0 +1,95 @@
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering, is_eq
+from Rattle.std.specs.Collections.BTree use Ascends, altered, has, is_some, lookup
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted, lookup-removed
+from Rattle.rattle_ds.crate.proofs.MultisetLaws use by_order
+from Rattle.rattle_ds.specs.BiMap use Returns
+from RattleGenerated.Prelude use List, None, Option, Some, [], false, inl, inr, refl, true, ◌∷◌, ◌≡◌, ◌⊎◌
+from std.Bool use Bool
+from std.Path use ap, subst, sym, ◌∙◌
+
+by_bool : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+by_bool true = inl refl
+by_bool false = inr refl
+
+tied : (r : Ordering) → is_eq r ≡ true → r ≡ Equal
+tied Equal _ = refl
+tied Less never = absurd (grind_qf only (never))
+tied Greater never = absurd (grind_qf only (never))
+
+-- Equal keys find the same.
+same_lookup : {K V : Type 0} {cmp : K → K → Ordering} → IsTotalOrder cmp → (x y : K) → cmp x y ≡ Equal → (list : List (K × V))
+    → lookup (cmp x) list ≡ lookup (cmp y) list
+same_lookup order x y same [] = refl
+same_lookup order x y same (first ∷ rest) =
+    let more = same_lookup order x y same rest in let e = order.congr x y first.0 same in grind_qf only (more, e)
+
+mod _ {A B : Type 0} {cmp_a : A → A → Ordering} {cmp_b : B → B → Ordering} (order_a : IsTotalOrder cmp_a) (order_b : IsTotalOrder cmp_b)
+    (there : List (A × B)) (back : List (B × A)) (up_a : Ascends cmp_a there) (up_b : Ascends cmp_b back) where
+  -- A new pair keeps each way back, if its second item is new.
+  pub returns_joined : Returns cmp_a cmp_b there back → (a : A) (b : B) → lookup (cmp_b b) back ≡ None
+      → Returns cmp_a cmp_b (altered (cmp_a a) (Some (a, b)) (Some b) there) (altered (cmp_b b) (Some (b, a)) (Some a) back)
+  returns_joined old a b free x y at = 
+      let is = lookup-inserted order_a a b x there up_a in
+      let at_y = lookup-inserted order_b b a y back up_b in
+      elim (by_bool (is_eq (cmp_a x a))) [
+        inl same ↦
+          let e : b ≡ y = grind_qf only (is, at, same) in
+          let self : cmp_b y b ≡ Equal = subst (λ y. cmp_b y b ≡ Equal) e (equals_itself order_b b) in
+          (a, grind_qf only (at_y, self), tied (cmp_a x a) same)
+      | inr other ↦
+          let before : lookup (cmp_a x) there ≡ Some y = grind_qf only (is, at, other) in
+          let home = old x y before in
+          let apart : is_eq (cmp_b y b) ≡ false = elim (by_bool (is_eq (cmp_b y b))) [
+              inl e ↦ (let gone = same_lookup order_b y b (tied (cmp_b y b) e) back in let found = home.1 in absurd (grind_qf only (gone, found, free)))
+            | inr apart ↦ apart ] in
+          (home.0, (let found = home.1 in grind_qf only (at_y, apart, found)), home.2)
+      ]
+
+  -- A pair that goes out, found by its first item, keeps each other way back.
+  pub returns_parted : Returns cmp_a cmp_b there back → (a : A) (b : B) → lookup (cmp_a a) there ≡ Some b
+      → Returns cmp_a cmp_b (altered (cmp_a a) None None there) (altered (cmp_b b) None None back)
+  returns_parted old a b joined x y at =
+      let is = lookup-removed order_a a x there up_a in
+      let at_y = lookup-removed order_b b y back up_b in
+      elim (by_bool (is_eq (cmp_a x a))) [
+        inl same ↦ absurd (grind_qf only (is, at, same))
+      | inr other ↦
+          let before : lookup (cmp_a x) there ≡ Some y = grind_qf only (is, at, other) in
+          let home = old x y before in
+          let apart : is_eq (cmp_b y b) ≡ false = elim (by_bool (is_eq (cmp_b y b))) [
+              inl e ↦ (let one = same_lookup order_b y b (tied (cmp_b y b) e) back in let found = home.1 in let mine = old a b joined in let there_ = mine.1 in
+                let one_home : home.0 ≡ mine.0 = grind_qf only (one, found, there_) in
+                let x_home = home.2 in let a_home = mine.2 in
+                let x_mine : cmp_a x mine.0 ≡ Equal = ap (cmp_a x) (sym one_home) ∙ x_home in
+                let back_ : cmp_a mine.0 a ≡ Equal = flipped order_a a_home in
+                let tie = order_a.congr x mine.0 a x_mine ∙ back_ in absurd (grind_qf only (tie, other)))
+            | inr apart ↦ apart ] in
+          (home.0, (let found = home.1 in grind_qf only (at_y, apart, found)), home.2)
+      ]
+
+  -- And the other direction does too.
+  pub returns_parted_back : Returns cmp_b cmp_a back there → (a : A) (b : B) → lookup (cmp_a a) there ≡ Some b
+      → Returns cmp_b cmp_a (altered (cmp_b b) None None back) (altered (cmp_a a) None None there)
+  returns_parted_back old a b joined y x at =
+      let is = lookup-removed order_b b y back up_b in
+      let at_x = lookup-removed order_a a x there up_a in
+      elim (by_bool (is_eq (cmp_b y b))) [
+        inl same ↦ absurd (grind_qf only (is, at, same))
+      | inr other ↦
+          let before : lookup (cmp_b y) back ≡ Some x = grind_qf only (is, at, other) in
+          let home = old y x before in
+          let apart : is_eq (cmp_a x a) ≡ false = elim (by_bool (is_eq (cmp_a x a))) [
+              inl e ↦ (let one = same_lookup order_a x a (tied (cmp_a x a) e) there in let found = home.1 in
+                let it : home.0 ≡ b = grind_qf only (one, found, joined) in
+                let tie = ap (cmp_b y) (sym it) ∙ home.2 in absurd (grind_qf only (tie, other)))
+            | inr apart ↦ apart ] in
+          (home.0, (let found = home.1 in grind_qf only (at_x, apart, found)), home.2)
+      ]
+
+none_of : {A : Type 0} (o : Option A) → is_some o ≡ false → o ≡ None
+none_of None _ = refl
+none_of (Some x) never = absurd (grind_qf only (never))
+
+pub not_there : {K V : Type 0} (query : K → Ordering) (list : List (K × V)) → has query list ≡ false → lookup query list ≡ None
+not_there query list no_ = none_of (lookup query list) no_

@@ -523,6 +523,99 @@ Multiset: pub fn clear(&mut self) where T: Drop,
 Takes every member out.
     ensures { self.new ≡ [] }
 
+## rattle_ds::bi_map
+
+A map that can be asked in both directions: a user's name and their number, a word and its code, or a
+host and its address.
+
+No two pairs have equal left items or equal right items. `get_by_left` and `get_by_right` take
+O(log n) comparisons. `insert` and the removals also move the later entries of two sorted lists. Each
+item is kept twice, so `insert` wants items that are `Copy`: numbers, or a `&str`, or the number that a
+table of names gives a name.
+
+```
+let mut codes = BiMap::new();
+codes.insert("ok", 200);           // true
+codes.insert("missing", 404);      // true
+codes.insert("found", 200);        // false: 200 is taken
+codes.get_by_left(&"missing");     // Some(&404)
+codes.get_by_right(&200);          // Some(&"ok")
+codes.remove_by_right(&200);       // Some("ok")
+```
+
+pub struct BiMap<L: Ord, R: Ord>
+The pairs, once in order of their left items and once of their right items.
+
+BiMap: pub fn new() -> BiMap<L, R>
+A map of nothing.
+    ensures left { result.by_left ≡ [] }
+    ensures right { result.by_right ≡ [] }
+
+BiMap: pub fn len(&self) -> usize
+How many pairs there are.
+    ensures { result ≡ length self.now.by_left }
+
+BiMap: pub fn is_empty(&self) -> bool
+Whether there are none.
+    ensures { result ≡ eqb (length self.now.by_left) 0 }
+
+BiMap: pub fn get_by_left(&self, left: &L) -> Option<&R>
+The right item that goes with `left`.
+    ensures { seen result ≡ lookup (L-Ord.cmp left.now) self.now.by_left }
+
+BiMap: pub fn get_by_right(&self, right: &R) -> Option<&L>
+The left item that goes with `right`.
+    ensures { seen result ≡ lookup (R-Ord.cmp right.now) self.now.by_right }
+
+BiMap: pub fn insert(&mut self, left: L, right: R) -> bool where L: Copy, R: Copy,
+Joins `left` and `right`. It is false, and nothing changes, if either is in a pair already.
+    ensures free {
+        result
+        ≡ not (has (L-Ord.cmp left) self.old.by_left) && not (has (R-Ord.cmp right) self.old.by_right)
+    }
+    ensures left {
+        result ≡ true
+        → Alters L-Ord.cmp self.old.by_left self.new.by_left (L-Ord.cmp left) (Some (left, right))
+        (Some right)
+    }
+    ensures right {
+        result ≡ true
+        → Alters R-Ord.cmp self.old.by_right self.new.by_right (R-Ord.cmp right) (Some (right, left))
+        (Some left)
+    }
+    ensures taken { result ≡ false → self.new ≡ self.old }
+
+BiMap: pub fn remove_by_left(&mut self, left: &L) -> Option<R> where L: Drop, R: Drop,
+Takes out the pair of `left`, and returns its right item.
+    ensures value { result ≡ lookup (L-Ord.cmp left.now) self.old.by_left }
+    ensures left { Alters L-Ord.cmp self.old.by_left self.new.by_left (L-Ord.cmp left.now) None None }
+    ensures right { Follows R-Ord.cmp self.old.by_right self.new.by_right result }
+
+BiMap: pub fn remove_by_right(&mut self, right: &R) -> Option<L> where L: Drop, R: Drop,
+Takes out the pair of `right`, and returns its left item.
+    ensures value { result ≡ lookup (R-Ord.cmp right.now) self.old.by_right }
+    ensures right {
+        Alters R-Ord.cmp self.old.by_right self.new.by_right (R-Ord.cmp right.now) None None
+    }
+    ensures left { Follows L-Ord.cmp self.old.by_left self.new.by_left result }
+
+BiMap: pub fn by_left(&self) -> &[(L, R)]
+Every pair, in order of the left items. Both directions always agree: that is what `mirrors` says.
+    ensures pairs { result.now ≡ self.now.by_left }
+    ensures ascends { Ascends L-Ord.cmp self.now.by_left }
+    ensures mirrors { Mirrors L-Ord.cmp R-Ord.cmp self.now.by_left self.now.by_right }
+
+BiMap: pub fn by_right(&self) -> &[(R, L)]
+Every pair, right item first, in order of the right items.
+    ensures pairs { result.now ≡ self.now.by_right }
+    ensures ascends { Ascends R-Ord.cmp self.now.by_right }
+    ensures mirrors { Mirrors L-Ord.cmp R-Ord.cmp self.now.by_left self.now.by_right }
+
+BiMap: pub fn clear(&mut self) where L: Drop, R: Drop,
+Takes every pair out.
+    ensures left { self.new.by_left ≡ [] }
+    ensures right { self.new.by_right ≡ [] }
+
 ## rattle_ds::gap_buffer
 
 A sequence with a cursor, where changes at the cursor are fast: the text of an editor or of an input
