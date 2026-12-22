@@ -1,0 +1,225 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Fenwick ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use List, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, Some, None, ◌+◌, ◌-◌, ◌%◌, ◌^◌, ltb, refl
+from Rattle.rattle_ds.specs.Sums use items_of, minus, part, plus, sum
+from Rattle.rattle_ds.specs.Fenwick use clear, first, items
+from Rattle.rattle_ds.crate.proofs.SumsLaws use all_small, decoded_whole, length-items_of, nth_item, past_end, read, set_past, sum_part, sum_take
+from Rattle.rattle_ds.crate.proofs.FenwickLaws use built, clear_le, clear_less, first_added, first_step, items_added, next, next_covers, none_between, walk_small
+from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-set-ne, get_or-set_same, length-set, set, take
+from std.Path use ap, sym, ◌∙◌
+
+-- ---- The three walks over the tree
+
+pub fenwick-descend-loop-left-preserved {𝓁} : needs.fenwick-descend-loop-left-preserved-goal {𝓁}
+fenwick-descend-loop-left-preserved known =
+  let tree = known.args.tree.now in let k = known.loop-left.left in let old = known.loop-left.invariant in
+  let some = known.loop-left-test.is in let is = known.left.is in
+  let x = read tree k known.element-tree.is in
+  (omega only (is, clear_le k, old.0),
+   omega only (known.wrapping_add-sum.ensures.value, x, first_step tree k some, ap (first tree) is, old.1))
+
+pub fenwick-raise-loop-at-preserved {𝓁} : needs.fenwick-raise-loop-at-preserved-goal {𝓁}
+fenwick-raise-loop-at-preserved known =
+  let start = known.args.tree.old in let tree = known.loop-at.tree in let at = known.loop-at.at in
+  let v = known.wrapping_add-tree.result in let i = known.args.index in let old = known.loop-at.invariant in
+  let some : 0 < at = omega only (old.0) in
+  let is : known.at-2.result ≡ next at = known.at-2.is in
+  let less = clear_less at some in
+  let inside : at < length tree = omega only (known.loop-at-test.is, known.len.ensures.value) in
+  let x = read tree at known.element-tree.is in
+  let value : v ≡ plus (get_or start at 0) known.args.by =
+    omega only (known.wrapping_add-tree.ensures.value, x, old.4 at (inl omega)) in
+  let other = λ (k : ℕ) (ne : at ≢ k). get_or-set-ne tree at k v 0 ne in
+  (omega only (is, less, old.0),
+   omega only (ap clear is, next_covers at some, old.1),
+   length-set tree at v ∙ old.2,
+   (λ k before covers above. elim (let c : (k < at) ⊎ ((k ≡ at) ⊎ (at < k)) = omega in c) [
+       inl lo ↦ other k (λ e. omega only (e, lo)) ∙ old.3 k lo covers above
+     | inr rest ↦ elim rest [
+         inl e ↦ ap (λ k. get_or (set tree at v) k 0) e ∙ get_or-set_same tree at v 0 inside ∙ value
+           ∙ sym (ap (λ k. plus (get_or start k 0) known.args.by) e)
+       | inr hi ↦ absurd (omega only (none_between at k hi (omega only (before, is)), covers, old.0))
+       ]
+     ]),
+   (λ k out. elim out [
+       inl far ↦ other k (λ e. omega only (e, far, is, less)) ∙ old.4 k (inl (omega only (far, is, less)))
+     | inr rest ↦ other k (λ e. elim rest [
+           inl a ↦ omega only (a, ap clear e, old.1)
+         | inr b ↦ omega only (b, e, old.0)
+         ]) ∙ old.4 k (inr rest)
+     ]))
+
+pub fenwick-raise-returns-clause-more {𝓁} : needs.fenwick-raise-returns-clause-more-goal {𝓁}
+fenwick-raise-returns-clause-more known k inside above =
+  let start = known.args.tree.old in let tree = known.loop-at.tree in let old = known.loop-at.invariant in
+  let end : length start ≤ known.loop-at.at = omega only (known.loop-at-test.is, known.len.ensures.value, old.2) in
+  ap (λ l. first l k) known.end-tree
+    ∙ (first_added start tree known.args.index known.args.by (length start)
+        (λ k a. old.3 k (omega only (a, end))) (λ k a out. old.4 k (inr out)) k k omega inside).0 above
+
+pub fenwick-raise-returns-clause-same {𝓁} : needs.fenwick-raise-returns-clause-same-goal {𝓁}
+fenwick-raise-returns-clause-same known k inside out =
+  let start = known.args.tree.old in let tree = known.loop-at.tree in let old = known.loop-at.invariant in
+  let end : length start ≤ known.loop-at.at = omega only (known.loop-at-test.is, known.len.ensures.value, old.2) in
+  ap (λ l. first l k) known.end-tree
+    ∙ (first_added start tree known.args.index known.args.by (length start)
+        (λ k a. old.3 k (omega only (a, end))) (λ k a out. old.4 k (inr out)) k k omega inside).1 out
+
+pub fenwick-build-loop-at-preserved {𝓁} : needs.fenwick-build-loop-at-preserved-goal {𝓁}
+fenwick-build-loop-at-preserved known =
+  let start = known.args.tree.old in let tree = known.loop-at.tree in let at = known.loop-at.at in
+  let v = known.wrapping_sub-tree.result in let old = known.loop-at.invariant in
+  let some = known.loop-at-test.is in let is = known.at-2.is in
+  let x = read tree at known.element-tree.is in
+  let y = read tree (clear at) known.element-tree-2.is in
+  let value : v ≡ minus (get_or start at 0) (get_or start (clear at) 0) =
+    omega only (known.wrapping_sub-tree.ensures.value, x, y, old.2 at omega, old.2 (clear at) (clear_le at), known.ranges-tree.value, known.ranges-tree-2.value) in
+  let other = λ (k : ℕ) (ne : at ≢ k). get_or-set-ne tree at k v 0 ne in
+  (omega only (is, old.0),
+   length-set tree at v ∙ old.1,
+   (λ k le. other k (λ e. omega only (e, le, is, some)) ∙ old.2 k (omega only (le, is))),
+   (λ k above inside. elim (let c : (k ≡ at) ⊎ (k ≢ at) = omega in c) [
+       inl e ↦ ap (λ k. get_or (set tree at v) k 0) e ∙ get_or-set_same tree at v 0 (omega only (old.0, old.1)) ∙ value
+         ∙ sym (ap (λ k. minus (get_or start k 0) (get_or start (clear k) 0)) e)
+     | inr ne ↦ other k (λ e. ne (sym e)) ∙ old.3 k (omega only (above, ne, is, some)) inside
+     ]))
+
+pub fenwick-build-returns {𝓁} : needs.fenwick-build-returns-goal {𝓁}
+fenwick-build-returns known k inside =
+  let start = known.args.tree.old in let tree = known.loop-at.tree in let old = known.loop-at.invariant in
+  ap (λ l. first l k) known.end-tree
+    ∙ built start tree (length start) known.requires.start (all_small start known.ranges.tree-items)
+        (λ k some a. old.3 k (omega only (some, known.loop-at-test.is)) a) k k omega inside
+
+-- ---- The list it stands for
+
+count : (tree : List ℕ) → length (items tree) ≡ length tree - 1
+count tree = length-items_of (first tree) (length tree - 1)
+
+small : (tree : List ℕ) (k : ℕ) → first tree k < 2 ^ 64
+small tree k = walk_small tree k k
+
+pub fenwick-impl-Fenwick-new-returns {𝓁} : needs.fenwick-impl-Fenwick-new-returns-goal {𝓁}
+fenwick-impl-Fenwick-new-returns known =
+  let l = known.args.items.now in let totals = known.totals-tree.result in let ensures = known.totals-tree.ensures in
+  let tree = known.borrow-as_mut_slice.new in
+  let before : known.as_mut_slice.result.old ≡ totals = known.as_mut_slice.ensures.before in
+  let after : tree ≡ known.borrow.new = known.as_mut_slice.ensures.after ∙ known.end-value in
+  let size : length tree ≡ length l + 1 = ap length after ∙ known.borrow.length ∙ ap length before ∙ ensures.size in
+  let sums : (k : ℕ) → k ≤ length l → first tree k ≡ sum (take k l) % 2 ^ 64 = λ k le.
+    ap (λ t. first t k) after
+      ∙ known.build.ensures.value k (omega only (le, ap length before, ensures.size))
+      ∙ ap (λ t. get_or t k 0) before ∙ ensures.sums k le in
+  ap (items_of (first tree)) (let e : length tree - 1 ≡ length l = omega only (size) in e)
+    ∙ decoded_whole (first tree) l (all_small l known.ranges.items-items) sums
+
+pub fenwick-impl-Fenwick-len-returns {𝓁} : needs.fenwick-impl-Fenwick-len-returns-goal {𝓁}
+fenwick-impl-Fenwick-len-returns known =
+  ap (λ n. n - 1) known.len.ensures.value ∙ sym (ap length known.fields_of-self.is ∙ count known.fields_of-self.tree)
+
+pub fenwick-impl-Fenwick-add-returns-then-index-len {𝓁} : needs.fenwick-impl-Fenwick-add-returns-then-index-len-goal {𝓁}
+fenwick-impl-Fenwick-add-returns-then-index-len known =
+  let n = ap length known.fields_of-self.is ∙ count known.fields_of-self.tree in
+  let past : length known.args.self.old ≤ known.args.index = omega only (n, known.if-index-len.is, known.len.ensures.value) in
+  grind only (past)
+
+pub fenwick-impl-Fenwick-add-returns-then-index-len-clause-changes {𝓁} : needs.fenwick-impl-Fenwick-add-returns-then-index-len-clause-changes-goal {𝓁}
+fenwick-impl-Fenwick-add-returns-then-index-len-clause-changes known =
+  let n = ap length known.fields_of-self.is ∙ count known.fields_of-self.tree in
+  known.end-self ∙ sym (set_past known.args.self.old known.args.index _ (omega only (n, known.if-index-len.is, known.len.ensures.value)))
+
+pub fenwick-impl-Fenwick-add-returns {𝓁} : needs.fenwick-impl-Fenwick-add-returns-goal {𝓁}
+fenwick-impl-Fenwick-add-returns known =
+  let n = ap length known.fields_of-self.is ∙ count known.fields_of-self.tree in
+  let inside : known.args.index < length known.args.self.old = omega only (n, known.if-index-len.is, known.len.ensures.value) in
+  grind only (inside)
+
+pub fenwick-impl-Fenwick-add-returns-clause-changes {𝓁} : needs.fenwick-impl-Fenwick-add-returns-clause-changes-goal {𝓁}
+fenwick-impl-Fenwick-add-returns-clause-changes known =
+  let old = known.fields_of-self.tree in let tree = known.borrow-as_mut_slice.new in
+  let i = known.args.index in let by = known.args.by in let n = length old - 1 in
+  let before : known.as_mut_slice.result.old ≡ old = known.as_mut_slice.ensures.before in
+  let after : tree ≡ known.borrow.new = known.as_mut_slice.ensures.after ∙ known.end-value in
+  let size : length tree ≡ length old = ap length after ∙ known.borrow.length ∙ ap length before in
+  let inside : i < n = omega only (known.if-index-len.is, known.len.ensures.value) in
+  let room : (k : ℕ) → k ≤ n → k < length known.as_mut_slice.result.old = λ k le. omega only (le, inside, ap length before) in
+  known.end-self
+    ∙ ap (items_of (first tree)) (let e : length tree - 1 ≡ n = omega only (size) in e)
+    ∙ items_added (first old) (first tree) n i by inside (small old)
+        (λ k le above. ap (λ t. first t k) after ∙ known.raise.ensures.more k (room k le) above ∙ ap (λ t. plus (first t k) by) before)
+        (λ k le out. ap (λ t. first t k) after ∙ known.raise.ensures.same k (room k le) out ∙ ap (λ t. first t k) before)
+    ∙ sym (ap (λ l. set l i (plus (get_or l i 0) by)) known.fields_of-self.is)
+
+pub fenwick-impl-Fenwick-set-returns {𝓁} : needs.fenwick-impl-Fenwick-set-returns-goal {𝓁}
+fenwick-impl-Fenwick-set-returns known = elim known.match-get.branch [
+    inl way ↦ way.value-is ∙ way.add.ensures.value
+  | inr way ↦
+      let l = known.args.self.old in let i = known.args.index in
+      let none : get_elem? l i ≡ None = sym known.get.ensures.value ∙ way.in-None.is in
+      let e = way.value-is in
+      let past : length l ≤ i = past_end l i none in
+      grind only (past, e)
+  ]
+
+pub fenwick-impl-Fenwick-set-returns-clause-changes {𝓁} : needs.fenwick-impl-Fenwick-set-returns-clause-changes-goal {𝓁}
+fenwick-impl-Fenwick-set-returns-clause-changes known =
+  let l = known.args.self.old in let i = known.args.index in
+  elim known.match-get.branch [
+    inl way ↦
+      let x = read l i (sym known.get.ensures.value ∙ way.in-Some.is) in
+      way.add.ensures.changes ∙ ap (set l i)
+        (let e : plus (get_or l i 0) way.wrapping_sub.result ≡ known.args.value =
+          omega only (way.wrapping_sub.ensures.value, x, way.ranges-old.old, known.ranges.value) in e)
+  | inr way ↦ way.end-self ∙ sym (set_past l i known.args.value (past_end l i (sym known.get.ensures.value ∙ way.in-None.is)))
+  ]
+
+pub fenwick-impl-Fenwick-get-returns-then-index-len {𝓁} : needs.fenwick-impl-Fenwick-get-returns-then-index-len-goal {𝓁}
+fenwick-impl-Fenwick-get-returns-then-index-len known =
+  let n = ap length known.fields_of-self.is ∙ count known.fields_of-self.tree in
+  sym (get_elem?-eq-none known.args.self.now (omega only (n, known.if-index-len.is, known.len.ensures.value)))
+
+pub fenwick-impl-Fenwick-get-returns {𝓁} : needs.fenwick-impl-Fenwick-get-returns-goal {𝓁}
+fenwick-impl-Fenwick-get-returns known =
+  let tree = known.fields_of-self.tree in let i = known.args.index in let self = known.args.self.now in
+  let is = known.fields_of-self.is in let n = ap length is ∙ count tree in
+  let inside : i < length tree - 1 = omega only (known.if-index-len.is, known.len.ensures.value) in
+  let next : i + 1 ≡ suc i = omega in
+  let a = known.descend.ensures.value ∙ ap (λ t. first t (i + 1)) known.as_slice.ensures.value ∙ ap (first tree) next in
+  let b = known.descend-2.ensures.value ∙ ap (λ t. first t i) known.as_slice-2.ensures.value in
+  let item = ap (λ l. get_or l i 0) is ∙ nth_item (first tree) (length tree - 1) i inside in
+  let e : known.wrapping_sub.result ≡ get_or self i 0 =
+    omega only (known.wrapping_sub.ensures.value, a, b, item, small tree (suc i), small tree i) in
+  ap Some e ∙ sym (get_elem?-eq-get_or self 0 (omega only (inside, n)))
+
+pub fenwick-impl-Fenwick-sum-returns-then-to-len-clause-inside {𝓁} : needs.fenwick-impl-Fenwick-sum-returns-then-to-len-clause-inside-goal {𝓁}
+fenwick-impl-Fenwick-sum-returns-then-to-len-clause-inside known order inside =
+  let n = ap length known.fields_of-self.is ∙ count known.fields_of-self.tree in
+  let some = known.invariant_of-self.some in
+  elim known.after-if-from-to-2.branch [
+    inl way ↦ absurd (omega only (way.if-from-to.is, order))
+  | inr way ↦ absurd (omega only (way.if-to-len.is, way.len.ensures.value, n, some, inside))
+  ]
+
+pub fenwick-impl-Fenwick-sum-returns-clause-inside {𝓁} : needs.fenwick-impl-Fenwick-sum-returns-clause-inside-goal {𝓁}
+fenwick-impl-Fenwick-sum-returns-clause-inside known order inside =
+  let tree = known.fields_of-self.tree in let is = known.fields_of-self.is in
+  let from = known.args.from in let to = known.args.to in let n = length tree - 1 in
+  let le : to ≤ n = omega only (known.if-to-len.is, known.len.ensures.value) in
+  let a = known.descend.ensures.value ∙ ap (λ t. first t to) known.as_slice.ensures.value in
+  let b = known.descend-2.ensures.value ∙ ap (λ t. first t from) known.as_slice-2.ensures.value in
+  let hi = sum_take (first tree) refl (small tree) n to le in
+  let lo = sum_take (first tree) refl (small tree) n from (omega only (le, order)) in
+  ap Some ((let e : known.wrapping_sub.result ≡ sum (part (items tree) from to) % 2 ^ 64 =
+      omega only (known.wrapping_sub.ensures.value, a, b, hi, lo, sum_part (items tree) from to order, small tree to, small tree from) in e)
+    ∙ sym (ap (λ l. sum (part l from to) % 2 ^ 64) is))
+
+pub fenwick-impl-Fenwick-sum-returns-clause-outside {𝓁} : needs.fenwick-impl-Fenwick-sum-returns-clause-outside-goal {𝓁}
+fenwick-impl-Fenwick-sum-returns-clause-outside known far =
+  let n = ap length known.fields_of-self.is ∙ count known.fields_of-self.tree in
+  absurd (elim far [
+    inl a ↦ omega only (a, known.if-from-to.is)
+  | inr b ↦ omega only (b, known.if-to-len.is, known.len.ensures.value, n)
+  ])

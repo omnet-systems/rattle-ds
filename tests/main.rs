@@ -1,5 +1,6 @@
 // Written by scripts/index.
 mod support;
+mod fenwick;
 mod gcd;
 mod graph;
 mod min_stack;
@@ -13,6 +14,7 @@ mod union_find;
 
 fn main() {
     let only = std::env::args().nth(1);
+    support::run("fenwick", &only, fenwick::test);
     support::run("gcd", &only, gcd::test);
     support::run("graph", &only, graph::test);
     support::run("min_stack", &only, min_stack::test);

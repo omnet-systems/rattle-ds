@@ -1,0 +1,161 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, refl, bit_and
+from Rattle.rattle_ds.specs.Fenwick use clear, first, walk
+from Rattle.rattle_ds.specs.Sums use items_of, minus, plus
+from Rattle.rattle_ds.crate.proofs.SumsLaws use length-items_of, nth_item
+from native.Bits use bit_and_self, bit_and_step
+from native.List use ext_get_or, get_or, get_or-set-ne, get_or-set_same, length-set, set
+from std.Path use ap, sym, ◌∙◌
+
+-- ---- Clearing the lowest digit
+
+pub clear_even : (k : ℕ) → k % 2 ≡ 0 → clear k ≡ 2 * clear (k / 2)
+clear_even k even = elim (let c : (k ≡ 0) ⊎ (0 < k) = omega in c) [
+    inl none ↦ ap clear none ∙ sym (ap (λ k. 2 * clear (k / 2)) none)
+  | inr some ↦ let half : (k - 1) / 2 ≡ k / 2 - 1 = omega in
+      omega (bit_and_step k (k - 1), ap (bit_and (k / 2)) half)
+  ]
+
+pub clear_odd : (k : ℕ) → k % 2 ≡ 1 → clear k ≡ k - 1
+clear_odd k odd = let half : (k - 1) / 2 ≡ k / 2 = omega in
+  omega (bit_and_step k (k - 1), ap (bit_and (k / 2)) half, bit_and_self (k / 2))
+
+parity : (k : ℕ) → (k % 2 ≡ 0) ⊎ (k % 2 ≡ 1)
+parity k = omega
+
+below : (fuel k : ℕ) → k ≤ fuel → 0 < k → clear k < k
+below zero k le some = absurd omega
+below (suc fuel) k le some = elim (parity k) [
+    inl e ↦ omega (clear_even k e, below fuel (k / 2) omega omega)
+  | inr o ↦ omega (clear_odd k o)
+  ]
+
+pub clear_less : (k : ℕ) → 0 < k → clear k < k
+clear_less k = below k k omega
+
+pub clear_le : (k : ℕ) → clear k ≤ k
+clear_le k = elim (let c : (k ≡ 0) ⊎ (0 < k) = omega in c) [
+    inl none ↦ let z : clear 0 ≡ 0 = refl in omega (ap clear none, z, none)
+  | inr some ↦ omega (clear_less k some)
+  ]
+
+-- The entry after `j` that also covers what `j` covers.
+abbrev pub next : ℕ → ℕ
+next j = j + (j - clear j)
+
+next_even : (j : ℕ) → j % 2 ≡ 0 → (next j ≡ 2 * next (j / 2)) × (next j / 2 ≡ next (j / 2)) × (next j % 2 ≡ 0)
+next_even j e = let c = clear_even j e in let l = clear_le (j / 2) in (omega, omega, omega)
+
+covers : (fuel j : ℕ) → j ≤ fuel → 0 < j → clear (next j) ≤ clear j
+covers zero j le some = absurd omega
+covers (suc fuel) j le some = elim (parity j) [
+    inl e ↦ let n = next_even j e in
+      omega (clear_even (next j) n.2, ap clear n.1, clear_even j e, covers fuel (j / 2) omega omega)
+  | inr o ↦ let c = clear_odd j o in let n : next j ≡ j + 1 = omega in let h : next j / 2 ≡ j / 2 + 1 = omega in
+      let e : next j % 2 ≡ 0 = omega in
+      omega (clear_even (next j) e, ap clear h, clear_less (j / 2 + 1) omega, c, o)
+  ]
+
+pub next_covers : (j : ℕ) → 0 < j → clear (next j) ≤ clear j
+next_covers j = covers j j omega
+
+between : (fuel j k : ℕ) → j ≤ fuel → j < k → k < next j → j ≤ clear k
+between zero j k le more less = absurd (omega (clear_le j))
+between (suc fuel) j k le more less = elim (parity j) [
+    inr o ↦ absurd (omega (clear_odd j o))
+  | inl e ↦ elim (parity k) [
+      inr ok ↦ omega (clear_odd k ok)
+    | inl ek ↦ omega (clear_even k ek, next_even j e, between fuel (j / 2) (k / 2) (omega (clear_le j)) omega (omega (next_even j e)))
+    ]
+  ]
+
+pub none_between : (j k : ℕ) → j < k → k < next j → j ≤ clear k
+none_between j k = between j j k omega
+
+-- ---- Walking down the tree
+
+pub walk_small : (tree : List ℕ) (fuel k : ℕ) → walk tree fuel k < 2 ^ 64
+walk_small tree zero k = omega
+walk_small tree (suc fuel) zero = omega
+walk_small tree (suc fuel) (suc k) = omega
+
+pub enough : (tree : List ℕ) (f g k : ℕ) → k ≤ f → k ≤ g → walk tree f k ≡ walk tree g k
+enough tree zero zero k a b = refl
+enough tree zero (suc g) zero a b = refl
+enough tree zero (suc g) (suc k) a b = absurd omega
+enough tree (suc f) zero zero a b = refl
+enough tree (suc f) zero (suc k) a b = absurd omega
+enough tree (suc f) (suc g) zero a b = refl
+enough tree (suc f) (suc g) (suc k) a b =
+  let less = clear_less (suc k) omega in
+  ap (plus (get_or tree (suc k) 0)) (enough tree f g (clear (suc k)) (omega only (less, a)) (omega only (less, b)))
+
+pub first_step : (tree : List ℕ) (k : ℕ) → 0 < k → first tree k ≡ plus (get_or tree k 0) (first tree (clear k))
+first_step tree zero some = absurd omega
+first_step tree (suc k) some =
+  ap (plus (get_or tree (suc k) 0)) (enough tree k (clear (suc k)) (clear (suc k)) (omega only (clear_less (suc k) omega)) omega)
+
+-- If each entry covering `i` is `by` more, so is each sum that includes item `i`.
+pub first_added : (old new : List ℕ) (i by count : ℕ)
+    → ((k : ℕ) → k < count → clear k ≤ i → i < k → get_or new k 0 ≡ plus (get_or old k 0) by)
+    → ((k : ℕ) → k < count → (i < clear k) ⊎ (k ≤ i) → get_or new k 0 ≡ get_or old k 0)
+    → (fuel k : ℕ) → k ≤ fuel → k < count
+    → (i < k → first new k ≡ plus (first old k) by) × (k ≤ i → first new k ≡ first old k)
+first_added old new i by count more same zero k le inside =
+  let e : k ≡ 0 = omega in ((λ a. absurd (omega only (a, e))), (λ _. ap (first new) e ∙ sym (ap (first old) e)))
+first_added old new i by count more same (suc fuel) k le inside =
+  elim (let c : (k ≡ 0) ⊎ (0 < k) = omega in c) [
+    inl e ↦ ((λ a. absurd (omega only (a, e))), (λ _. ap (first new) e ∙ sym (ap (first old) e)))
+  | inr some ↦
+      let less = clear_less k some in
+      let ih = first_added old new i by count more same fuel (clear k) (omega only (less, le)) (omega only (less, inside)) in
+      let a = first_step new k some in let b = first_step old k some in
+      ((λ in_it. elim (let c : (clear k ≤ i) ⊎ (i < clear k) = omega in c) [
+          inl x ↦ omega only (a, b, more k inside x in_it, ih.1 x)
+        | inr x ↦ omega only (a, b, same k inside (inl x), ih.0 x)
+        ]),
+       (λ out. omega only (a, b, same k inside (inr out), ih.1 (omega only (less, out)))))
+  ]
+
+pub items_added : (t u : ℕ → ℕ) (n i by : ℕ) → i < n → ((k : ℕ) → t k < 2 ^ 64)
+    → ((k : ℕ) → k ≤ n → i < k → u k ≡ plus (t k) by) → ((k : ℕ) → k ≤ n → k ≤ i → u k ≡ t k)
+    → items_of u n ≡ set (items_of t n) i (plus (get_or (items_of t n) i 0) by)
+items_added t u n i by inside small more same = ext_get_or 0 (items_of u n) (set old i v)
+    (lu ∙ sym (length-set old i v ∙ lt)) each
+  where
+    old : List ℕ
+    old = items_of t n
+    v : ℕ
+    v = plus (get_or old i 0) by
+    lu : length (items_of u n) ≡ n
+    lu = length-items_of u n
+    lt : length old ≡ n
+    lt = length-items_of t n
+    each : (x : ℕ) → x < length (items_of u n) → get_or (items_of u n) x 0 ≡ get_or (set old i v) x 0
+    each x less =
+      let x_in : x < n = omega only (less, lu) in
+      let a = nth_item u n x x_in in let b = nth_item t n x x_in in
+      elim (let c : (x < i) ⊎ ((x ≡ i) ⊎ (i < x)) = omega in c) [
+        inl lo ↦ omega only (a, b, same (suc x) omega omega, same x omega omega, get_or-set-ne old i x v 0 (λ e. omega only (e, lo)))
+      | inr rest ↦ elim rest [
+          inl e ↦ let hit = ap (λ x. get_or (set old i v) x 0) e ∙ get_or-set_same old i v 0 (omega only (inside, lt)) in
+            let c = ap (λ x. get_or old x 0) e in
+            omega only (a, b, more (suc x) omega omega, same x omega omega, hit, c, small x, small (suc x))
+        | inr hi ↦ omega only (a, b, more (suc x) omega omega, more x omega hi, small x, small (suc x), get_or-set-ne old i x v 0 (λ e. omega only (e, hi)))
+        ]
+      ]
+
+-- ---- Building one
+
+pub built : (totals tree : List ℕ) (count : ℕ) → get_or totals 0 0 ≡ 0 → ((k : ℕ) → get_or totals k 0 < 2 ^ 64)
+    → ((k : ℕ) → 0 < k → k < count → get_or tree k 0 ≡ minus (get_or totals k 0) (get_or totals (clear k) 0))
+    → (fuel k : ℕ) → k ≤ fuel → k < count → first tree k ≡ get_or totals k 0
+built totals tree count start small is zero k le inside =
+  let e : k ≡ 0 = omega in ap (first tree) e ∙ sym start ∙ sym (ap (λ k. get_or totals k 0) e)
+built totals tree count start small is (suc fuel) k le inside =
+  elim (let c : (k ≡ 0) ⊎ (0 < k) = omega in c) [
+    inl e ↦ ap (first tree) e ∙ sym start ∙ sym (ap (λ k. get_or totals k 0) e)
+  | inr some ↦ let less = clear_less k some in
+      omega only (first_step tree k some, is k some inside, small k, small (clear k),
+        built totals tree count start small is fuel (clear k) (omega only (less, le)) (omega only (less, inside)))
+  ]
