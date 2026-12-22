@@ -1,0 +1,174 @@
+//! A sequence with a cursor, where changes at the cursor are fast: the text of an editor or of an input
+//! line, or an undo and redo history.
+//!
+//! `insert`, `delete_back`, `delete_forward`, `move_left` and `move_right` take constant time, wherever
+//! the cursor is. `move_to` takes time in proportion to how far it goes. `get` takes constant time.
+//!
+//! ```
+//! let mut line = GapBuffer::new();
+//! line.insert('c');
+//! line.insert('t');
+//! line.move_left();
+//! line.insert('a');              // c a | t
+//! line.delete_forward();         // Some('t')
+//! line.cursor();                 // 2
+//! line.into_vec();               // ['c', 'a']
+//! ```
+
+use core::marker::Model;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.GapBuffer use Text, content };
+ghost { from Rattle.rattle_ds.specs.Reads use Reads };
+ghost { from native.List use get_elem? as item_at };
+ghost { from std.List use reverse };
+
+/// What is before the cursor, and what is after it, with the last item first.
+#[derive(Drop)]
+pub struct GapBuffer<T> {
+    before: Vec<T>,
+    after: Vec<T>,
+}
+
+impl<T> Model for GapBuffer<T> {
+    ghost Value = { Text T };
+    ghost GapBuffer = { λ before after. record { before = before; after = reverse after } };
+}
+
+impl<T> GapBuffer<T> {
+    /// Nothing, with the cursor in it.
+    pub fn new() -> GapBuffer<T>
+        ensures before { result.before ≡ [] }
+        ensures after { result.after ≡ [] }
+    {
+        GapBuffer { before: Vec::new(), after: Vec::new() }
+    }
+
+    /// These items, with the cursor after the last.
+    pub fn from_vec(items: Vec<T>) -> GapBuffer<T>
+        ensures before { result.before ≡ items }
+        ensures after { result.after ≡ [] }
+    {
+        GapBuffer { before: items, after: Vec::new() }
+    }
+
+    /// How many items there are before the cursor.
+    pub fn cursor(&self) -> usize
+        ensures { result ≡ length self.now.before }
+    {
+        self.before.len()
+    }
+
+    /// How many items there are after the cursor.
+    pub fn remaining(&self) -> usize
+        ensures { result ≡ length self.now.after }
+    {
+        self.after.len()
+    }
+
+    /// Whether there are no items at all.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length (content self.now)) 0 }
+    {
+        self.before.len() == 0 && self.after.len() == 0
+    }
+
+    /// The item with `index` others before it, wherever the cursor is.
+    pub fn get(&self, index: usize) -> Option<&T>
+        ensures { Reads (content self.now) index result }
+    {
+        let count = self.before.len();
+        if index < count {
+            return self.before.as_slice().get(index);
+        }
+        let rest = index - count;
+        if rest >= self.after.len() {
+            return None;
+        }
+        self.after.as_slice().get(self.after.len() - 1 - rest)
+    }
+
+    /// Puts `value` before the cursor, which stays after it.
+    pub fn insert(&mut self, value: T)
+        ensures before { self.new.before ≡ self.old.before ++ [ value ] }
+        ensures after { self.new.after ≡ self.old.after }
+    {
+        self.before.push(value);
+    }
+
+    /// Takes out the item just before the cursor.
+    pub fn delete_back(&mut self) -> Option<T>
+        ensures value { result ≡ item_at self.old.before (length self.old.before - 1) }
+        ensures before { self.new.before ≡ take (length self.old.before - 1) self.old.before }
+        ensures after { self.new.after ≡ self.old.after }
+    {
+        self.before.pop()
+    }
+
+    /// Takes out the item just after the cursor.
+    pub fn delete_forward(&mut self) -> Option<T>
+        ensures value { result ≡ item_at self.old.after 0 }
+        ensures before { self.new.before ≡ self.old.before }
+        ensures after { self.new.after ≡ drop 1 self.old.after }
+    {
+        self.after.pop()
+    }
+
+    /// Moves the cursor back past one item. It is false if there is none.
+    pub fn move_left(&mut self) -> bool
+        ensures moved { result ≡ ltb 0 (length self.old.before) }
+        ensures before { self.new.before ≡ take (length self.old.before - 1) (content self.old) }
+        ensures after { self.new.after ≡ drop (length self.old.before - 1) (content self.old) }
+    {
+        match self.before.pop() {
+            Some(item) => {
+                self.after.push(item);
+                return true;
+            }
+            None => return false,
+        }
+    }
+
+    /// Moves the cursor on past one item. It is false if there is none.
+    pub fn move_right(&mut self) -> bool
+        ensures moved { result ≡ ltb 0 (length self.old.after) }
+        ensures before { self.new.before ≡ take (length self.old.before + 1) (content self.old) }
+        ensures after { self.new.after ≡ drop (length self.old.before + 1) (content self.old) }
+    {
+        match self.after.pop() {
+            Some(item) => {
+                self.before.push(item);
+                return true;
+            }
+            None => return false,
+        }
+    }
+
+    /// Moves the cursor to where `index` items are before it, or to the end if there aren't so many.
+    pub fn move_to(&mut self, index: usize)
+        ensures before { self.new.before ≡ take index (content self.old) }
+        ensures after { self.new.after ≡ drop index (content self.old) }
+    {
+        while self.before.len() > index {
+            if !self.move_left() {
+                break;
+            }
+        }
+        while self.before.len() < index {
+            if !self.move_right() {
+                break;
+            }
+        }
+    }
+
+    /// Every item, in order.
+    pub fn into_vec(self) -> Vec<T>
+        where T: Drop
+        ensures { result ≡ content self }
+    {
+        let mut all = self;
+        while all.move_right() {}
+        let GapBuffer { before, after: _ } = all;
+        before
+    }
+}

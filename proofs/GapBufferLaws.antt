@@ -1,0 +1,85 @@
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front, at_reverse, with_last
+from Rattle.rattle_ds.crate.proofs.MinQueueLaws use last_first, nothing_last
+from Rattle.rattle_ds.specs.GapBuffer use Text, content
+from RattleGenerated.Prelude use List, None, Option, Some, [], drop, inl, inr, length, refl, take, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌, false, ltb, true
+from native.List use drop-drop, drop_left, drop_of_length-le, get_elem?, get_elem?-eq-none, length-reverse, length-take, length-take_of_le, lengths, take-append-drop, take-append_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, reverse, reverse-append
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} where
+  -- The last item before the cursor goes to the front of what is after it.
+  pub left_before : (b r : List A) → take (length b - 1) b ≡ take (length b - 1) (b ++ r)
+  left_before b r = sym (take-append_of_le (length b - 1) b r omega)
+
+  pub left_after : (b a : List A) (x : A) → get_elem? b (length b - 1) ≡ Some x
+      → reverse (a ++ [ x ]) ≡ drop (length b - 1) (b ++ reverse a)
+  left_after [] a x at = absurd (let none : List A = [] in let e = get_elem?-eq-none none {n = 0} omega in grind_qf only (e, at))
+  left_after (y ∷ ys) a x at =
+      let b = y ∷ ys in let t = take (length b - 1) b in
+      let size : length t ≡ length b - 1 = length-take_of_le (length b - 1) b omega in
+      let cut : b ++ reverse a ≡ t ++ (x ∷ reverse a) = ap (λ it. it ++ reverse a) (with_last b (length b - 1) omega at) ∙ append_assoc t [ x ] (reverse a) in
+      reverse-append a [ x ] ∙ sym (ap (drop (length b - 1)) cut ∙ ap (λ n. drop n (t ++ (x ∷ reverse a))) (sym size) ∙ drop_left t (x ∷ reverse a))
+
+  -- And the other way.
+  crossed : (b a : List A) (x : A) → get_elem? a (length a - 1) ≡ Some x
+      → b ++ reverse a ≡ (b ++ [ x ]) ++ reverse (take (length a - 1) a)
+  crossed b a x at = ap (λ it. b ++ it) (last_first a x at) ∙ sym (append_assoc b [ x ] (reverse (take (length a - 1) a)))
+
+  one_more : (b : List A) (x : A) → length (b ++ [ x ]) ≡ length b + 1
+  one_more b x = grind only (lengths)
+
+  pub right_before : (b a : List A) (x : A) → get_elem? a (length a - 1) ≡ Some x → b ++ [ x ] ≡ take (length b + 1) (b ++ reverse a)
+  right_before b a x at = let r = reverse (take (length a - 1) a) in
+      sym (ap (take (length b + 1)) (crossed b a x at) ∙ ap (λ n. take n ((b ++ [ x ]) ++ r)) (sym (one_more b x)) ∙ take_left (b ++ [ x ]) r)
+
+  pub right_after : (b a : List A) (x : A) → get_elem? a (length a - 1) ≡ Some x
+      → reverse (take (length a - 1) a) ≡ drop (length b + 1) (b ++ reverse a)
+  right_after b a x at = let r = reverse (take (length a - 1) a) in
+      sym (ap (drop (length b + 1)) (crossed b a x at) ∙ ap (λ n. drop n ((b ++ [ x ]) ++ r)) (sym (one_more b x)) ∙ drop_left (b ++ [ x ]) r)
+
+  pub right_none : (b a : List A) → a ≡ [] → b ≡ take (length b + 1) (b ++ reverse a)
+  right_none b a none = sym (ap (λ it. take (length b + 1) (b ++ reverse it)) none ∙ ap (take (length b + 1)) (append-nil b) ∙ take_of_length-le b omega)
+
+  -- What `delete_forward` takes.
+  pub forward : (a : List A) (item : Option A) → item ≡ get_elem? a (length a - 1)
+      → (item ≡ get_elem? (reverse a) 0) × (reverse (take (length a - 1) a) ≡ drop 1 (reverse a))
+  forward a None at = let none = nothing_last a (sym at) in
+      (ap (λ it. get_elem? (reverse it) 0) (sym none), ap (λ it. reverse (take (length it - 1) it)) none ∙ ap (λ it. drop 1 (reverse it)) (sym none))
+  forward a (Some x) at = let is = last_first a x (sym at) in (ap (λ it. get_elem? it 0) (sym is), ap (drop 1) (sym is))
+
+  pub reads_before : (b r : List A) (i : ℕ) → i < length b → get_elem? b i ≡ get_elem? (b ++ r) i
+  reads_before b r i lt = sym (at_front b r i lt)
+
+  pub reads_after : (b a : List A) (i j : ℕ) → length b ≤ i → i - length b < length a → j ≡ length a - 1 - (i - length b)
+      → get_elem? a j ≡ get_elem? (b ++ reverse a) i
+  reads_after b a i j from_ to_ is = sym (at_back b (reverse a) i (i - length b) omega ∙ at_reverse a (i - length b) j omega)
+
+  pub reads_none : (b a : List A) (i : ℕ) → length b ≤ i → length a ≤ i - length b → get_elem? (b ++ reverse a) i ≡ None
+  reads_none b a i from_ to_ = get_elem?-eq-none (b ++ reverse a) (let e = length-reverse a in let all : length (b ++ reverse a) ≡ length b + length (reverse a) = grind only (lengths) in omega)
+
+  -- Cutting a text again anywhere leaves it as it was.
+  pub cut_again : (old new : Text A) (k : ℕ) → new.before ≡ take k (content old) → new.after ≡ drop k (content old) → content new ≡ content old
+  cut_again old new k before after = ap (λ it. it ++ new.after) before ∙ ap (λ it. take k (content old) ++ it) after ∙ take-append-drop k (content old)
+
+  -- A text with `n` items before the cursor is its content cut at `n`; so is one at the end of a shorter content.
+  pub cut_at : (now : Text A) (n : ℕ) → length now.before ≡ n → (now.before ≡ take n (content now)) × (now.after ≡ drop n (content now))
+  cut_at now n is = (sym (ap (λ it. take it (content now)) (sym is) ∙ take_left now.before now.after),
+      sym (ap (λ it. drop it (content now)) (sym is) ∙ drop_left now.before now.after))
+
+  pub cut_past : (now : Text A) (n : ℕ) → length now.before ≤ n → now.after ≡ []
+      → (now.before ≡ take n (content now)) × (now.after ≡ drop n (content now))
+  cut_past now n le none =
+      let whole : content now ≡ now.before = ap (λ it. now.before ++ it) none ∙ append-nil now.before in
+      (sym (ap (take n) whole ∙ take_of_length-le now.before le), none ∙ sym (ap (drop n) whole ∙ drop_of_length-le now.before le))
+
+  pub ended : (xs : List A) → ltb 0 (length xs) ≡ false → xs ≡ []
+  ended [] _ = refl
+  ended (x ∷ xs) none = absurd (grind_qf only (none))
+
+  pub within : (old new : Text A) (n : ℕ) → length old.before < n → new.before ≡ take (length old.before + 1) (content old) → length new.before ≤ n
+  within old new n lt is = let size = ap length is in let cut = length-take (length old.before + 1) (content old) in omega
+
+  -- When a move to the right finds nothing, there is nothing after the cursor, and there still isn't.
+  pub at_end : (old new : Text A) → ltb 0 (length old.after) ≡ false → new.after ≡ drop (length old.before + 1) (content old) → new.after ≡ []
+  at_end old new none after = after ∙ drop_of_length-le (content old) (
+      let e = ap length (ended old.after none) in let all : length (content old) ≡ length old.before + length old.after = grind only (lengths) in omega)
