@@ -1,6 +1,6 @@
 # Catalog
 
-72 modules with 330 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+73 modules with 341 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -14,6 +14,7 @@
 | [`flat_set`](src/flat_set.rt) | A set kept as one sorted list: the smallest and the fastest to read of the ordered sets. | `new`, `len`, `is_empty`, `contains`, `insert`, `remove`, `rank`, `get`, `first`, `last`, `clear` |
 | [`multiset`](src/multiset.rt) | A set that remembers how many times each thing was put in: word counts, votes, an inventory, or the sorted contents of a window that slides over a list. | `new`, `len`, `distinct`, `is_empty`, `count`, `contains`, `insert`, `remove`, `remove_all`, `as_slice`, `clear` |
 | [`bi_map`](src/bi_map.rt) | A map that can be asked in both directions: a user's name and their number, a word and its code, or a host and its address. | `new`, `len`, `is_empty`, `get_by_left`, `get_by_right`, `insert`, `remove_by_left`, `remove_by_right`, `by_left`, `by_right`, `clear` |
+| [`lru_cache`](src/lru_cache.rt) | A cache that keeps the entries that were used last, up to a number of them: for pages, for answers of a database or of another service, or for anything that is slow to make again. | `new`, `len`, `is_empty`, `capacity`, `contains_key`, `peek`, `get`, `get_mut`, `insert`, `remove`, `pop_oldest` |
 | [`gap_buffer`](src/gap_buffer.rt) | A sequence with a cursor, where changes at the cursor are fast: the text of an editor or of an input line, or an undo and redo history. | `new`, `from_vec`, `cursor`, `remaining`, `is_empty`, `get`, `insert`, `delete_back`, `delete_forward`, `move_left`, `move_right`, `move_to`, `into_vec` |
 | [`min_stack`](src/min_stack.rt) | A stack that always knows its least item. | `new`, `len`, `is_empty`, `push`, `pop`, `top`, `get`, `min` |
 | [`min_queue`](src/min_queue.rt) | A queue that always knows its least item, such as for the least of the last hundred readings. | `new`, `len`, `is_empty`, `push`, `pop`, `oldest`, `newest`, `min` |

@@ -1,0 +1,459 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_set_other, at_set_same
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering, is_eq
+from Rattle.std.specs.Collections.BTree use Ascends, altered, lookup, put
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted, lookup-removed
+from Rattle.rattle_ds.crate.proofs.BiMapLaws use same_lookup, tied
+from Rattle.rattle_ds.crate.proofs.LinkedOrderLaws use apart_first, apart_rest, out_of, by_bool, distinct_without, few, gone, holds_without, in_rest, is_it, length_without, not_it, without_first, without_later
+from Rattle.rattle_ds.crate.proofs.SlabLaws use value_at, value_push, value_set
+from Rattle.rattle_ds.specs.LinkedOrder use AllBelow, Distinct, holds, without
+from Rattle.rattle_ds.specs.LruCache use Indexed, found, gathered, left_out, others, used
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, not, refl, take, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌&&◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-set, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Numbers in a list
+pub holds_self : (x : ℕ) (rest : List ℕ) → holds x (x ∷ rest) ≡ true
+holds_self x rest = let e : eqb x x ≡ true = grind in grind_qf only (e)
+
+pub holds_more : (x y : ℕ) (rest : List ℕ) → holds x rest ≡ true → holds x (y ∷ rest) ≡ true
+holds_more x y rest some = elim (by_bool (eqb x y)) [ inl e ↦ grind_qf only (e, some) | inr e ↦ grind_qf only (e, some) ]
+
+pub holds_push : (x s : ℕ) (list : List ℕ) → holds x (list ++ [ s ]) ≡ (holds x list || eqb x s)
+holds_push x s [] = elim (by_bool (eqb x s)) [ inl e ↦ grind_qf only (e) | inr e ↦ grind_qf only (e) ]
+holds_push x s (y ∷ rest) = let more = holds_push x s rest in elim (by_bool (eqb x y)) [ inl e ↦ grind_qf only (e, more) | inr e ↦ grind_qf only (e, more) ]
+
+pub distinct_push : (s : ℕ) (list : List ℕ) → Distinct list → holds s list ≡ false → Distinct (list ++ [ s ])
+distinct_push s [] _ _ = (refl, tt)
+distinct_push s (y ∷ rest) distinct out =
+    let e : eqb s y ≡ false = elim (by_bool (eqb s y)) [ inl e ↦ absurd (grind_qf only (e, out)) | inr e ↦ e ] in
+    let e2 : eqb y s ≡ false = grind only (e) in
+    let r : holds s rest ≡ false = grind_qf only (e, out) in
+    let h = holds_push y s rest in let d = distinct.0 in
+    (grind_qf only (h, d, e2), distinct_push s rest distinct.1 r)
+
+pub at_holds : (list : List ℕ) (i s : ℕ) → get_elem? list i ≡ Some s → holds s list ≡ true
+at_holds [] i s at = absurd (grind only (at))
+at_holds (x ∷ rest) zero s at = let is : x ≡ s = grind_qf only (at) in ap (λ s. holds s (x ∷ rest)) (sym is) ∙ holds_self x rest
+at_holds (x ∷ rest) (suc i) s at = holds_more s x rest (at_holds rest i s at)
+
+-- Taking out the last is taking the others.
+pub without_last : (list : List ℕ) (s : ℕ) → Distinct list → get_elem? list (length list - 1) ≡ Some s → without s list ≡ take (length list - 1) list
+without_last [] s _ at = refl
+without_last (x ∷ []) s _ at = let is : s ≡ x = grind_qf only (at) in without_first s x [] is
+without_last (x ∷ y ∷ rest) s distinct at =
+    let e : length (x ∷ y ∷ rest) - 1 ≡ suc (length (y ∷ rest) - 1) = omega in
+    let at2 : get_elem? (y ∷ rest) (length (y ∷ rest) - 1) ≡ Some s = ap (get_elem? (x ∷ y ∷ rest)) (sym e) ∙ at in
+    let ne : s ≢ x = λ is. (let a = at_holds (y ∷ rest) (length (y ∷ rest) - 1) s at2 in let b = ap (λ s. holds s (y ∷ rest)) is in let c = distinct.0 in
+      absurd (grind_qf only (a, b, c))) in
+    without_later s x (y ∷ rest) ne ∙ ap (λ it. x ∷ it) (without_last (y ∷ rest) s distinct.1 at2) ∙ ap (λ n. take n (x ∷ y ∷ rest)) (sym e)
+
+-- A list with every number below a size is at least as long.
+pub many : (size : ℕ) (list : List ℕ) → ((i : ℕ) → i < size → holds i list ≡ true) → size ≤ length list
+many zero list _ = omega
+many (suc size) list each =
+    let some = each size omega in
+    let less = many size (without size list) (λ i lt. holds_without size i list (λ e. let e = e in absurd omega) ∙ each i omega) in
+    let e = length_without size list some in omega
+
+pub all_below : (size : ℕ) (list : List ℕ) → ((i : ℕ) → holds i list ≡ true → i < size) → AllBelow size list
+all_below size [] _ = tt
+all_below size (x ∷ rest) each = (each x (holds_self x rest), all_below size rest λ i some. each i (holds_more i x rest some))
+
+mod _ {A : Type 0} where
+  pub nothing_to_take : (list : List A) (n : ℕ) → length list ≤ n → take n list ≡ list
+  nothing_to_take [] zero _ = refl
+  nothing_to_take [] (suc n) _ = refl
+  nothing_to_take (x ∷ rest) zero le = absurd omega
+  nothing_to_take (x ∷ rest) (suc n) le = ap (λ it. x ∷ it) (nothing_to_take rest n omega)
+
+mod _ {K V : Type 0} {cmp : K → K → Ordering} (total : IsTotalOrder cmp) where
+  -- ---- What is in the slots of a part of the order
+  mod _ {index : List (K × ℕ)} {slots : List (Option (K × V))} {spare order : List ℕ} (is : Indexed cmp index slots spare order) where
+    abbrev Part : List ℕ → Type 0
+    Part part = (i : ℕ) → holds i part ≡ true → holds i order ≡ true
+
+    rest_part : (s : ℕ) (rest : List ℕ) → Part (s ∷ rest) → Part rest
+    rest_part s rest inside i some = inside i (holds_more i s rest some)
+
+    -- One more slot is one more entry.
+    one_more : (s : ℕ) (rest : List ℕ) (e : K × V) → get_elem? slots s ≡ Some (Some e) → gathered slots (s ∷ rest) ≡ e ∷ gathered slots rest
+    one_more s rest e at = ap (λ it. put it (gathered slots rest)) (value_at slots None s (Some e) at)
+
+    pub gathered_length : (part : List ℕ) → Part part → length (gathered slots part) ≡ length part
+    gathered_length [] _ = refl
+    gathered_length (s ∷ rest) inside = let it = is.live s (inside s (holds_self s rest)) in
+        ap length (one_more s rest it.0 it.1) ∙ ap suc (gathered_length rest (rest_part s rest inside))
+
+    -- The slot of a key that ties is the one in the index.
+    slot_of : (key : K) (s : ℕ) (live : holds s order ≡ true) → is_eq (cmp key (is.live s live).0.0) ≡ true → lookup (cmp key) index ≡ Some s
+    slot_of key s live same = let it = is.live s live in same_lookup total key it.0.0 (tied (cmp key it.0.0) same) index ∙ it.2
+
+    pub missing : (key : K) → lookup (cmp key) index ≡ None → (part : List ℕ) → Part part
+        → (found (cmp key) (gathered slots part) ≡ None) × (others (cmp key) (gathered slots part) ≡ gathered slots part)
+    missing key none [] _ = (refl, refl)
+    missing key none (s ∷ rest) inside =
+        let live = inside s (holds_self s rest) in let it = is.live s live in
+        let apart : is_eq (cmp key it.0.0) ≡ false = elim (by_bool (is_eq (cmp key it.0.0))) [
+            inl same ↦ absurd (let at = slot_of key s live same in grind_qf only (at, none)) | inr apart ↦ apart ] in
+        let more = missing key none rest (rest_part s rest inside) in let e = one_more s rest it.0 it.1 in
+        let m0 = more.0 in let m1 = more.1 in
+        (ap (found (cmp key)) e ∙ grind_qf only (apart, m0), ap (others (cmp key)) e ∙ grind_qf only (apart, m1) ∙ sym e)
+
+    pub there : (key : K) (s : ℕ) (e : K × V) → lookup (cmp key) index ≡ Some s → get_elem? slots s ≡ Some (Some e) → (part : List ℕ) → Part part
+        → holds s part ≡ true
+        → (found (cmp key) (gathered slots part) ≡ Some e) × (others (cmp key) (gathered slots part) ≡ gathered slots (without s part))
+    there key s e at in_slot [] _ never = absurd (grind_qf only (never))
+    there key s e at in_slot (x ∷ rest) inside some = let cases : (s ≡ x) ⊎ (s ≢ x) = grind in elim cases [
+          inl same ↦
+            let one = one_more x rest e (ap (get_elem? slots) (sym same) ∙ in_slot) in
+            let tie = (is.finds key s at).1 e in_slot in
+            (ap (found (cmp key)) one ∙ grind_qf only (tie),
+             ap (others (cmp key)) one ∙ grind_qf only (tie) ∙ ap (gathered slots) (sym (without_first s x rest same)))
+        | inr ne ↦
+            let live = inside x (holds_self x rest) in let it = is.live x live in
+            let apart : is_eq (cmp key it.0.0) ≡ false = elim (by_bool (is_eq (cmp key it.0.0))) [
+                inl same ↦ absurd (let at2 = slot_of key x live same in ne (grind_qf only (at, at2))) | inr apart ↦ apart ] in
+            let more = there key s e at in_slot rest (rest_part x rest inside) (in_rest s x rest some ne) in
+            let one = one_more x rest it.0 it.1 in let m0 = more.0 in let m1 = more.1 in
+            (ap (found (cmp key)) one ∙ grind_qf only (apart, m0),
+             ap (others (cmp key)) one ∙ grind_qf only (apart, m1) ∙ sym (ap (gathered slots) (without_later s x rest ne) ∙ one_more x (without s rest) it.0 it.1))
+        ]
+
+    -- The last slot has the last entry.
+    pub last_entry : (part : List ℕ) → Part part → (s : ℕ) (e : K × V) → get_elem? part (length part - 1) ≡ Some s → get_elem? slots s ≡ Some (Some e)
+        → get_elem? (gathered slots part) (length part - 1) ≡ Some e
+    last_entry [] _ s e at _ = absurd (grind only (at))
+    last_entry (x ∷ []) _ s e at in_slot = let same : x ≡ s = grind_qf only (at) in
+        ap (λ it. get_elem? it 0) (one_more x [] e (ap (get_elem? slots) same ∙ in_slot))
+    last_entry (x ∷ y ∷ rest) inside s e at in_slot =
+        let n : length (x ∷ y ∷ rest) - 1 ≡ suc (length (y ∷ rest) - 1) = omega in
+        let at2 : get_elem? (y ∷ rest) (length (y ∷ rest) - 1) ≡ Some s = ap (get_elem? (x ∷ y ∷ rest)) (sym n) ∙ at in
+        let it = is.live x (inside x (holds_self x (y ∷ rest))) in
+        ap (get_elem? (gathered slots (x ∷ y ∷ rest))) n ∙ ap (λ list. get_elem? list (suc (length (y ∷ rest) - 1))) (one_more x (y ∷ rest) it.0 it.1)
+          ∙ last_entry (y ∷ rest) (rest_part x (y ∷ rest) inside) s e at2 in_slot
+
+    pub gathered_take : (n : ℕ) (part : List ℕ) → Part part → gathered slots (take n part) ≡ take n (gathered slots part)
+    gathered_take zero part _ = refl
+    gathered_take (suc n) [] _ = refl
+    gathered_take (suc n) (x ∷ rest) inside = let it = is.live x (inside x (holds_self x rest)) in
+        one_more x (take n rest) it.0 it.1 ∙ ap (λ list. it.0 ∷ list) (gathered_take n rest (rest_part x rest inside))
+          ∙ ap (take (suc n)) (sym (one_more x rest it.0 it.1))
+
+    -- There are no more entries than slots, and there is a slot to spare or each one is used.
+    pub live_below : (i : ℕ) → holds i order ≡ true → i < length slots
+    live_below i some = at_bound slots i (is.live i some).1
+
+    pub no_more : length order ≤ length slots
+    no_more = few (length slots) order (all_below (length slots) order live_below) is.distinct
+
+    pub all_used : length spare ≡ 0 → length slots ≤ length order
+    all_used none = many (length slots) order λ i lt. elim (by_bool (holds i order)) [
+        inl some ↦ some | inr no_ ↦ absurd (nobody spare none i (is.known i lt no_)) ]
+      where
+        nobody : (list : List ℕ) → length list ≡ 0 → (i : ℕ) → holds i list ≡ true → ⊥
+        nobody [] _ i never = grind_qf only (never)
+        nobody (_ ∷ _) none i _ = omega
+
+  -- ---- Slots that change without a change to the entries of an order
+  pub other_slot : (slots : List (Option (K × V))) (s : ℕ) (new : Option (K × V)) (part : List ℕ) → s < length slots → holds s part ≡ false
+      → gathered (set slots s new) part ≡ gathered slots part
+  other_slot slots s new [] _ _ = refl
+  other_slot slots s new (x ∷ rest) lt out =
+      let e : eqb s x ≡ false = elim (by_bool (eqb s x)) [ inl e ↦ absurd (grind_qf only (e, out)) | inr e ↦ e ] in
+      let r : holds s rest ≡ false = grind_qf only (e, out) in
+      let v = value_set slots None new s x lt in let e2 : eqb x s ≡ false = grind only (e) in
+      let same : get_or (set slots s new) x None ≡ get_or slots x None = grind_qf only (v, e2) in
+      ap (λ it. put it (gathered (set slots s new) rest)) same ∙ ap (put (get_or slots x None)) (other_slot slots s new rest lt r)
+
+  pub one_slot_more : (slots : List (Option (K × V))) (new : Option (K × V)) (part : List ℕ) → ((i : ℕ) → holds i part ≡ true → i < length slots)
+      → gathered (slots ++ [ new ]) part ≡ gathered slots part
+  one_slot_more slots new [] _ = refl
+  one_slot_more slots new (x ∷ rest) below =
+      let v = value_push slots None new x in let lt = below x (holds_self x rest) in let e : eqb x (length slots) ≡ false = not_it x (length slots) (λ e. let e = e in absurd omega) in
+      let same : get_or (slots ++ [ new ]) x None ≡ get_or slots x None = grind_qf only (v, e) in
+      ap (λ it. put it (gathered (slots ++ [ new ]) rest)) same ∙ ap (put (get_or slots x None)) (one_slot_more slots new rest λ i some. below i (holds_more i x rest some))
+
+  -- ---- Changes that keep the index and the slots in step
+  mod _ {index : List (K × ℕ)} {slots : List (Option (K × V))} {spare order : List ℕ} (is : Indexed cmp index slots spare order) where
+    -- Only which slots are in the order matters, and not where.
+    reordered : (new : List ℕ) → ((i : ℕ) → holds i new ≡ holds i order) → Distinct new → Indexed cmp index slots spare new
+    reordered new same distinct = record {
+        live = λ i some. is.live i (sym (same i) ∙ some);
+        finds = λ key i at. (let old = is.finds key i at in (same i ∙ old.0, old.1));
+        unused = λ i some. (let old = is.unused i some in (old.0, same i ∙ old.1));
+        known = λ i lt no_. is.known i lt (sym (same i) ∙ no_);
+        once = is.once;
+        distinct = distinct;
+      }
+
+    pub moved : (s : ℕ) → holds s order ≡ true → Indexed cmp index slots spare (s ∷ without s order)
+    moved s some = reordered (s ∷ without s order)
+        (λ i. let cases : (i ≡ s) ⊎ (i ≢ s) = grind in elim cases [
+            inl same ↦ ap (λ i. holds i (s ∷ without s order)) same ∙ holds_self s (without s order) ∙ sym some ∙ ap (λ i. holds i order) (sym same)
+          | inr ne ↦ (let h = holds_without s i order ne in let e = not_it i s ne in grind_qf only (h, e))
+          ])
+        (gone s order is.distinct, distinct_without s order is.distinct)
+
+    -- An entry that takes the place of one whose key ties.
+    pub renewed : (s : ℕ) (old new : K × V) → get_elem? slots s ≡ Some (Some old) → lookup (cmp new.0) index ≡ Some s
+        → Indexed cmp index (set slots s (Some new)) spare order
+    renewed s old new was at = let len = length-set slots s (Some new) in record {
+        live = λ i some. let cases : (i ≡ s) ⊎ (i ≢ s) = grind in elim cases [
+            inl same ↦ (new, ap (get_elem? (set slots s (Some new))) same ∙ at_set_same slots s (Some new) (at_bound slots s was), at ∙ ap Some (sym same))
+          | inr ne ↦ (let it = is.live i some in (it.0, at_set_other slots s i (Some new) ne ∙ it.1, it.2))
+          ];
+        finds = λ key i found_. (let before = is.finds key i found_ in (before.0, λ entry in_slot.
+          let cases : (i ≡ s) ⊎ (i ≢ s) = grind in elim cases [
+            inl same ↦
+              let here = sym (at_set_same slots s (Some new) (at_bound slots s was)) ∙ ap (get_elem? (set slots s (Some new))) (sym same) ∙ in_slot in
+              let one : new ≡ entry = grind_qf only (here) in
+              let a = before.1 old (ap (get_elem? slots) same ∙ was) in
+              let b = (is.finds new.0 s at).1 old was in
+              subst (λ (entry : K × V). cmp key entry.0 ≡ Equal) one (total.congr key old.0 new.0 a ∙ flipped total b)
+          | inr ne ↦ before.1 entry (sym (at_set_other slots s i (Some new) ne) ∙ in_slot)
+          ]));
+        unused = λ i some. (let old = is.unused i some in (omega, old.1));
+        known = λ i lt no_. is.known i omega no_;
+        once = is.once;
+        distinct = is.distinct;
+      }
+
+    in_order : (key : K) (s : ℕ) → lookup (cmp key) index ≡ Some s → holds s order ≡ true
+    in_order key s at = (is.finds key s at).0
+
+    -- An entry that goes out.
+    pub dropped : Ascends cmp index → (key : K) (s : ℕ) → lookup (cmp key) index ≡ Some s
+        → Indexed cmp (altered (cmp key) None None index) (set slots s None) (spare ++ [ s ]) (without s order)
+    dropped up key s at =
+        let len = length-set slots s None in
+        let mine = is.live s (in_order key s at) in
+        let not_spare : holds s spare ≡ false = elim (by_bool (holds s spare)) [
+            inl some ↦ absurd (let a = (is.unused s some).1 in let b = in_order key s at in grind_qf only (a, b)) | inr no_ ↦ no_ ] in
+        record {
+          live = λ i some.
+            let ne : i ≢ s = λ e. (let g = ap (λ i. holds i (without s order)) e ∙ gone s order is.distinct in absurd (grind_qf only (g, some))) in
+            let it = is.live i (sym (holds_without s i order ne) ∙ some) in
+            let now = lookup-removed total key it.0.0 index up in
+            let apart : is_eq (cmp it.0.0 key) ≡ false = elim (by_bool (is_eq (cmp it.0.0 key))) [
+                inl tie ↦ absurd (let one = same_lookup total it.0.0 key (tied (cmp it.0.0 key) tie) index in let there_ = it.2 in ne (grind_qf only (one, there_, at)))
+              | inr apart ↦ apart ] in
+            (it.0, at_set_other slots s i None ne ∙ it.1, (let there_ = it.2 in grind_qf only (now, apart, there_)));
+          finds = λ k i found_.
+            let now = lookup-removed total key k index up in
+            elim (by_bool (is_eq (cmp k key))) [
+              inl tie ↦ absurd (grind_qf only (now, tie, found_))
+            | inr apart ↦
+                let before : lookup (cmp k) index ≡ Some i = grind_qf only (now, apart, found_) in
+                let old = is.finds k i before in
+                let ne : i ≢ s = λ e.
+                  (let a = old.1 mine.0 (ap (get_elem? slots) e ∙ mine.1) in let b = (is.finds key s at).1 mine.0 mine.1 in
+                   let tie = total.congr k mine.0.0 key a ∙ flipped total b in absurd (grind_qf only (tie, apart))) in
+                (holds_without s i order ne ∙ old.0, λ entry in_slot. old.1 entry (sym (at_set_other slots s i None ne) ∙ in_slot))
+            ];
+          unused = λ i some. let h = holds_push i s spare in let cases : (i ≡ s) ⊎ (i ≢ s) = grind in elim cases [
+              inl same ↦ ((let b = at_bound slots s mine.1 in omega), ap (λ i. holds i (without s order)) same ∙ gone s order is.distinct)
+            | inr ne ↦ (let e = not_it i s ne in let old = is.unused i (grind_qf only (h, e, some)) in (omega, holds_without s i order ne ∙ old.1))
+            ];
+          known = λ i lt no_. let h = holds_push i s spare in let cases : (i ≡ s) ⊎ (i ≢ s) = grind in elim cases [
+              inl same ↦ (let e : eqb i s ≡ true = grind only (same) in elim (by_bool (holds i spare)) [ inl a ↦ grind_qf only (h, e, a) | inr a ↦ grind_qf only (h, e, a) ])
+            | inr ne ↦ (let old = is.known i omega (sym (holds_without s i order ne) ∙ no_) in grind_qf only (h, old))
+            ];
+          once = distinct_push s spare is.once not_spare;
+          distinct = distinct_without s order is.distinct;
+        }
+
+    -- An entry with a new key, in a slot that nothing was in.
+    joined : Ascends cmp index → (e : K × V) (s : ℕ) → lookup (cmp e.0) index ≡ None → holds s order ≡ false
+        → (now : List (Option (K × V))) (left : List ℕ) → get_elem? now s ≡ Some (Some e)
+        → ((i : ℕ) → i ≢ s → holds i order ≡ true → get_elem? now i ≡ get_elem? slots i)
+        → ((i : ℕ) → holds i left ≡ true → (i < length now) × (holds i (s ∷ order) ≡ false))
+        → ((i : ℕ) → i < length now → holds i (s ∷ order) ≡ false → holds i left ≡ true)
+        → Distinct left
+        → Indexed cmp (altered (cmp e.0) (Some (e.0, s)) (Some s) index) now left (s ∷ order)
+    joined up e s free out now left at same unused_ known_ once_ = record {
+        live = λ i some. let cases : (i ≡ s) ⊎ (i ≢ s) = grind in elim cases [
+            inl is_s ↦ (e, ap (get_elem? now) is_s ∙ at,
+              (let l = lookup-inserted total e.0 s e.0 index up in let self = equals_itself total e.0 in grind_qf only (l, self)) ∙ ap Some (sym is_s))
+          | inr ne ↦
+              let in_ = in_rest i s order some ne in let it = is.live i in_ in
+              let l = lookup-inserted total e.0 s it.0.0 index up in
+              let apart : is_eq (cmp it.0.0 e.0) ≡ false = elim (by_bool (is_eq (cmp it.0.0 e.0))) [
+                  inl tie ↦ absurd (let one = same_lookup total it.0.0 e.0 (tied (cmp it.0.0 e.0) tie) index in let there_ = it.2 in grind_qf only (one, there_, free))
+                | inr apart ↦ apart ] in
+              (it.0, same i ne in_ ∙ it.1, (let there_ = it.2 in grind_qf only (l, apart, there_)))
+          ];
+        finds = λ k i found_. let l = lookup-inserted total e.0 s k index up in elim (by_bool (is_eq (cmp k e.0))) [
+            inl tie ↦
+              let is_s : s ≡ i = grind_qf only (l, tie, found_) in
+              (ap (λ i. holds i (s ∷ order)) (sym is_s) ∙ holds_self s order, λ entry in_slot.
+                let one : e ≡ entry = (let b = ap (get_elem? now) is_s ∙ in_slot in grind_qf only (at, b)) in
+                subst (λ (entry : K × V). cmp k entry.0 ≡ Equal) one (tied (cmp k e.0) tie))
+          | inr apart ↦
+              let old = is.finds k i (grind_qf only (l, apart, found_)) in
+              let ne : i ≢ s = λ is_s. (let a = ap (λ i. holds i order) is_s in let b = old.0 in absurd (grind_qf only (a, b, out))) in
+              (holds_more i s order old.0, λ entry in_slot. old.1 entry (sym (same i ne old.0) ∙ in_slot))
+          ];
+        unused = unused_;
+        known = known_;
+        once = once_;
+        distinct = (out, is.distinct);
+      }
+
+    pub reused : Ascends cmp index → (e : K × V) (s : ℕ) → lookup (cmp e.0) index ≡ None → holds s spare ≡ true
+        → Indexed cmp (altered (cmp e.0) (Some (e.0, s)) (Some s) index) (set slots s (Some e)) (without s spare) (s ∷ order)
+    reused up e s free some = let here = is.unused s some in let len = length-set slots s (Some e) in
+        joined up e s free here.1 (set slots s (Some e)) (without s spare) (at_set_same slots s (Some e) here.0)
+          (λ i ne _. at_set_other slots s i (Some e) ne)
+          (λ i in_. let ne : i ≢ s = λ is_s. (let a = ap (λ i. holds i (without s spare)) is_s ∙ gone s spare is.once in absurd (grind_qf only (a, in_))) in
+            let old = is.unused i (sym (holds_without s i spare ne) ∙ in_) in (omega, out_of i s order ne old.1))
+          (λ i lt no_. holds_without s i spare (apart_first i s order no_) ∙ is.known i omega (apart_rest i s order no_))
+          (distinct_without s spare is.once)
+
+    pub grown : Ascends cmp index → (e : K × V) → lookup (cmp e.0) index ≡ None
+        → Indexed cmp (altered (cmp e.0) (Some (e.0, length slots)) (Some (length slots)) index) (slots ++ [ Some e ]) spare (length slots ∷ order)
+    grown up e free =
+        let len : length (slots ++ [ Some e ]) ≡ length slots + 1 = grind only (lengths) in
+        let out : holds (length slots) order ≡ false = elim (by_bool (holds (length slots) order)) [
+            inl some ↦ absurd (let lt = live_below is (length slots) some in omega) | inr no_ ↦ no_ ] in
+        joined up e (length slots) free out (slots ++ [ Some e ]) spare (at_back slots [ Some e ] (length slots) 0 omega)
+          (λ i _ in_. at_front slots [ Some e ] i (live_below is i in_))
+          (λ i in_. let old = is.unused i in_ in (omega, out_of i (length slots) order (λ e. let lt = old.0 in let e = e in omega) old.1))
+          (λ i lt no_. is.known i (let ne = apart_first i (length slots) order no_ in omega) (apart_rest i (length slots) order no_))
+          is.once
+
+  -- ---- What each method does to the entries
+  mod _ {index : List (K × ℕ)} {slots : List (Option (K × V))} {spare order : List ℕ} (is : Indexed cmp index slots spare order) where
+    pub count : length (gathered slots order) ≡ length order
+    count = gathered_length is order λ i some. some
+
+    pub hit : (key : K) (s : ℕ) → lookup (cmp key) index ≡ Some s
+        → (e : K × V) × (get_elem? slots s ≡ Some (Some e)) × (found (cmp key) (gathered slots order) ≡ Some e)
+          × (others (cmp key) (gathered slots order) ≡ gathered slots (without s order)) × (holds s order ≡ true)
+    hit key s at =
+        let some = in_order is key s at in let it = is.live s some in
+        let both = there is key s it.0 at it.1 order (λ i some. some) some in
+        (it.0, it.1, both.0, both.1, some)
+
+    pub hit_at : (key : K) (s : ℕ) (e : K × V) → lookup (cmp key) index ≡ Some s → get_elem? slots s ≡ Some (Some e)
+        → found (cmp key) (gathered slots order) ≡ Some e
+    hit_at key s e at in_slot = (there is key s e at in_slot order (λ i some. some) (in_order is key s at)).0
+
+    pub miss : (key : K) → lookup (cmp key) index ≡ None
+        → (found (cmp key) (gathered slots order) ≡ None) × (others (cmp key) (gathered slots order) ≡ gathered slots order)
+    miss key none = missing is key none order λ i some. some
+
+    -- A key without an entry is not in the index.
+    pub free_key : (key : K) → found (cmp key) (gathered slots order) ≡ None → lookup (cmp key) index ≡ None
+    free_key key none = by_at (lookup (cmp key) index) refl
+      where
+        by_at : (at : Option ℕ) → lookup (cmp key) index ≡ at → lookup (cmp key) index ≡ None
+        by_at None e = e
+        by_at (Some s) e = absurd (let h = hit key s e in let f = h.2 in grind_qf only (f, none))
+
+    pub first_now : (key : K) (s : ℕ) → lookup (cmp key) index ≡ Some s → gathered slots (s ∷ without s order) ≡ used (cmp key) (gathered slots order)
+    first_now key s at = let it = hit key s at in
+        one_more is s (without s order) it.0 it.1 ∙ ap (λ list. it.0 ∷ list) (sym it.3) ∙ ap (λ e. put e (others (cmp key) (gathered slots order))) (sym it.2)
+
+    pub replaced : (key : K) (s : ℕ) (new : K × V) → lookup (cmp key) index ≡ Some s
+        → gathered (set slots s (Some new)) (s ∷ without s order) ≡ new ∷ others (cmp key) (gathered slots order)
+    replaced key s new at = let it = hit key s at in let lt = at_bound slots s it.1 in
+        ap (λ e. put e (gathered (set slots s (Some new)) (without s order))) (value_at (set slots s (Some new)) None s (Some new) (at_set_same slots s (Some new) lt))
+          ∙ ap (λ list. new ∷ list) (other_slot slots s (Some new) (without s order) lt (gone s order is.distinct) ∙ sym it.3)
+
+    pub taken : (key : K) (s : ℕ) → lookup (cmp key) index ≡ Some s
+        → gathered (set slots s None) (without s order) ≡ others (cmp key) (gathered slots order)
+    taken key s at = let it = hit key s at in other_slot slots s None (without s order) (at_bound slots s it.1) (gone s order is.distinct) ∙ sym it.3
+
+    pub filled_in : (s : ℕ) (e : K × V) → holds s spare ≡ true → gathered (set slots s (Some e)) (s ∷ order) ≡ e ∷ gathered slots order
+    filled_in s e some = let here = is.unused s some in
+        ap (λ it. put it (gathered (set slots s (Some e)) order)) (value_at (set slots s (Some e)) None s (Some e) (at_set_same slots s (Some e) here.0))
+          ∙ ap (λ list. e ∷ list) (other_slot slots s (Some e) order here.0 here.1)
+
+    pub put_after : (e : K × V) → gathered (slots ++ [ Some e ]) (length slots ∷ order) ≡ e ∷ gathered slots order
+    put_after e =
+        ap (λ it. put it (gathered (slots ++ [ Some e ]) order)) (value_at (slots ++ [ Some e ]) None (length slots) (Some e) (at_back slots [ Some e ] (length slots) 0 omega))
+          ∙ ap (λ list. e ∷ list) (one_slot_more slots (Some e) order (live_below is))
+
+    pub without_oldest : (s : ℕ) → get_elem? order (length order - 1) ≡ Some s
+        → gathered (set slots s None) (without s order) ≡ take (length (gathered slots order) - 1) (gathered slots order)
+    without_oldest s at = let some = at_holds order (length order - 1) s at in
+        other_slot slots s None (without s order) (live_below is s some) (gone s order is.distinct)
+          ∙ ap (gathered slots) (without_last order s is.distinct at)
+          ∙ gathered_take is (length order - 1) order (λ i some. some)
+          ∙ ap (λ n. take (n - 1) (gathered slots order)) (sym count)
+
+    pub oldest : (s : ℕ) (e : K × V) → get_elem? order (length order - 1) ≡ Some s → get_elem? slots s ≡ Some (Some e)
+        → get_elem? (gathered slots order) (length (gathered slots order) - 1) ≡ Some e
+    oldest s e at in_slot = ap (λ n. get_elem? (gathered slots order) (n - 1)) count ∙ last_entry is order (λ i some. some) s e at in_slot
+
+mod _ {A : Type 0} where
+  pub no_last : (list : List A) → get_elem? list (length list - 1) ≡ None → length list ≡ 0
+  no_last [] _ = refl
+  no_last (x ∷ rest) none = absurd (let at = get_elem?-eq-get_or (x ∷ rest) x {n = length (x ∷ rest) - 1} omega in let b = none in grind_qf only (at, b))
+
+  pub empty_is : (list : List A) → length list ≡ 0 → list ≡ []
+  empty_is [] _ = refl
+  empty_is (_ ∷ _) none = absurd omega
+
+mod _ {K V : Type 0} (query : K → Ordering) where
+  pub others_none : (list : List (K × V)) → found query list ≡ None → others query list ≡ list
+  others_none [] _ = refl
+  others_none (e ∷ rest) none = elim (by_bool (is_eq (query e.0))) [
+        inl same ↦ absurd (grind_qf only (none, same))
+      | inr apart ↦ (let more = others_none rest (grind_qf only (none, apart)) in grind_qf only (apart, more))
+      ]
+
+  pub found_take : (n : ℕ) (list : List (K × V)) → found query list ≡ None → found query (take n list) ≡ None
+  found_take zero list _ = refl
+  found_take (suc n) [] _ = refl
+  found_take (suc n) (e ∷ rest) none = elim (by_bool (is_eq (query e.0))) [
+        inl same ↦ absurd (grind_qf only (none, same))
+      | inr apart ↦ (let more = found_take n rest (grind_qf only (none, apart)) in grind_qf only (apart, more))
+      ]
+
+  pub one_out : (list : List (K × V)) (e : K × V) → found query list ≡ Some e → length (others query list) + 1 ≡ length list
+  one_out [] e never = absurd (grind_qf only (never))
+  one_out (x ∷ rest) e some = elim (by_bool (is_eq (query x.0))) [
+        inl same ↦ (let r : others query (x ∷ rest) ≡ rest = grind_qf only (same) in let l = ap length r in omega)
+      | inr apart ↦ (let more = one_out rest e (grind_qf only (some, apart)) in
+          let r : others query (x ∷ rest) ≡ x ∷ others query rest = grind_qf only (apart) in let l = ap length r in omega)
+      ]
+
+  -- A new entry when the key is there, and when it is not and there is room, or not.
+  pub in_place : (entry e : K × V) (capacity : ℕ) (list : List (K × V)) → found query list ≡ Some e → length list ≤ capacity
+      → entry ∷ others query list ≡ take capacity (entry ∷ others query list)
+  in_place entry e capacity list some le = let l = one_out list e some in sym (nothing_to_take (entry ∷ others query list) capacity omega)
+
+  pub with_room : (entry : K × V) (capacity : ℕ) (list : List (K × V)) → found query list ≡ None → length list < capacity
+      → (entry ∷ list ≡ take capacity (entry ∷ others query list)) × (None ≡ left_out entry capacity (found query list) list)
+  with_room entry capacity list none lt =
+      (sym (nothing_to_take (entry ∷ list) capacity omega) ∙ ap (λ it. take capacity (entry ∷ it)) (sym (others_none list none)),
+       sym (ap (λ it. left_out entry capacity it list) none ∙ get_elem?-eq-none (entry ∷ list) omega))
+
+  pub when_full : (entry : K × V) (capacity : ℕ) (list : List (K × V)) → found query list ≡ None → length list ≡ capacity → capacity ≢ 0
+      → (entry ∷ take (length list - 1) list ≡ take capacity (entry ∷ others query list))
+        × (get_elem? list (length list - 1) ≡ left_out entry capacity (found query list) list)
+  when_full entry zero list none full some = absurd (some refl)
+  when_full entry (suc n) list none full some = let e : length list - 1 ≡ n = omega in
+      (ap (λ n. entry ∷ take n list) e ∙ ap (λ it. take (suc n) (entry ∷ it)) (sym (others_none list none)),
+       ap (get_elem? list) e ∙ sym (ap (λ it. left_out entry (suc n) it list) none))
+
+-- What `move_to_front` makes of an order that has the number.
+pub in_front : {there : Bool} {s : ℕ} {old new : List ℕ} → holds s old ≡ true → there ≡ holds s old → new ≡ cond there (s ∷ without s old) old
+    → new ≡ s ∷ without s old
+in_front {there} {s} {old} some is made = let e : there ≡ true = is ∙ some in made ∙ ap (λ b. cond b (s ∷ without s old) old) e
+
+pub push_first : {fits : Bool} {s size : ℕ} {old new : List ℕ} → fits ≡ (ltb s size && not (holds s old)) → s < size → holds s old ≡ false
+    → new ≡ cond fits (s ∷ old) old → new ≡ s ∷ old
+push_first {fits} {s} {size} {old} is lt out made =
+    let small : ltb s size ≡ true = grind only (lt) in let e : fits ≡ true = grind_qf only (is, small, out) in made ∙ ap (λ b. cond b (s ∷ old) old) e
+
+mod _ {A : Type 0} where
+  pub take_none : (n : ℕ) → take {A = A} n [] ≡ []
+  take_none zero = refl
+  take_none (suc n) = refl
+
+  pub lengths_take : (n : ℕ) (list : List A) → n ≤ length list → length (take n list) ≡ n
+  lengths_take n list le = grind only (lengths, le)

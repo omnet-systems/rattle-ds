@@ -1,0 +1,547 @@
+from RattleGenerated.Prelude use ThisTarget
+mod LruCache ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.rattle_ds.crate.proofs.BiMapLaws use not_there
+from Rattle.rattle_ds.crate.proofs.LinkedOrderLaws use by_bool, without_out
+from Rattle.rattle_ds.crate.proofs.LruCacheLaws use all_used, at_holds, count, dropped, empty_is, filled_in, first_now, found_take, free_key, grown, hit, hit_at, in_front, in_place, lengths_take, live_below, miss, moved, no_last, no_more, oldest, one_out, others_none, push_first, put_after, renewed, replaced, reused, take_none, taken, when_full, with_room, without_last, without_oldest
+from Rattle.rattle_ds.crate.proofs.MultisetLaws use nothing_there
+from Rattle.rattle_ds.specs.LinkedOrder use holds, without
+from Rattle.rattle_ds.specs.LruCache use Indexed, Lends, found, gathered, left_out, others, used, value_of
+from Rattle.std.contracts use collections-btree_map-BTreeMap-kept_invariants-Hidden, collections-btree_map-BTreeMap-read-Hidden
+from Rattle.std.specs.Collections.BTree use Ascends, altered, lookup, put, seen
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, not, refl, take, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌&&◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, length-set, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- An index, slots, spare slots and an order that are each what others are.
+to_these : {K V : Type 0} {cmp : _} {index new_index : List (K × ℕ)} {slots new_slots : List (Option (K × V))} {spare new_spare order new_order : List ℕ}
+    → new_index ≡ index → new_slots ≡ slots → new_spare ≡ spare → new_order ≡ order → Indexed cmp index slots spare order → Indexed cmp new_index new_slots new_spare new_order
+to_these {K} {V} {cmp} {index} {new_index} {slots} {new_slots} {spare} {new_spare} {order} {new_order} a b c d is =
+  subst (λ it. Indexed cmp it new_slots new_spare new_order) (sym a) (subst (λ it. Indexed cmp index it new_spare new_order) (sym b)
+    (subst (λ it. Indexed cmp index slots it new_order) (sym c) (subst (λ it. Indexed cmp index slots spare it) (sym d) is)))
+
+gathers : {K V : Type 0} {slots new_slots : List (Option (K × V))} {order new_order : List ℕ} → new_slots ≡ slots → new_order ≡ order → gathered new_slots new_order ≡ gathered slots order
+gathers {K} {V} {slots} {new_slots} {order} {new_order} a b = ap (λ it. gathered it new_order) a ∙ ap (gathered slots) b
+
+in_some : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+in_some e = grind_qf only (e)
+
+pub lru_cache-impl-LruCache-K-V-len-returns-clause-count {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-len-returns-clause-count-goal {𝓁}
+lru_cache-impl-LruCache-K-V-len-returns-clause-count g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  known.len.ensures.value ∙ sym (count total is) ∙ ap (λ it. length it.entries) (sym was)
+
+pub lru_cache-impl-LruCache-K-V-len-returns-clause-fits {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-len-returns-clause-fits-goal {𝓁}
+lru_cache-impl-LruCache-K-V-len-returns-clause-fits g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let a = known.len.ensures.value in let b = no_more total is in let c = inv.fits in let d = ap (λ it. it.capacity) was in omega
+
+pub lru_cache-impl-LruCache-K-V-peek-returns-in-None {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-peek-returns-in-None-goal {𝓁}
+lru_cache-impl-LruCache-K-V-peek-returns-in-None g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in
+  let gone : lookup q index ≡ None = sym known.get.ensures.value ∙ ap seen known.in-None.is in let no_ = miss total is key gone in
+  sym (ap (λ it. value_of (found q it.entries)) was ∙ ap value_of no_.0)
+
+pub lru_cache-impl-LruCache-K-V-peek-in_bounds-value {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-peek-in_bounds-value-goal {𝓁}
+lru_cache-impl-LruCache-K-V-peek-in_bounds-value g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in
+  let s = known.in-Some.field-0.now in let at : lookup q index ≡ Some s = sym known.get.ensures.value ∙ ap seen known.in-Some.is in let it = hit total is key s at in
+  subst (λ list. s < length list) (sym known.as_slice.ensures.value) (at_bound slots s it.1)
+
+pub lru_cache-impl-LruCache-K-V-peek-returns-in-Some {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-peek-returns-in-Some-goal {𝓁}
+lru_cache-impl-LruCache-K-V-peek-returns-in-Some g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in
+  let s = known.in-Some.field-0.now in let at : lookup q index ≡ Some s = sym known.get.ensures.value ∙ ap seen known.in-Some.is in let it = hit total is key s at in
+  let in_slot : get_elem? slots s ≡ Some (Some known.in-Some-as_slice.field-0) = ap (λ list. get_elem? list s) (sym known.as_slice.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some-as_slice.is in
+  sym (ap (λ it. value_of (found q it.entries)) was ∙ ap value_of (hit_at total is key s known.in-Some-as_slice.field-0 at in_slot))
+
+pub lru_cache-impl-LruCache-K-V-get-returns-in-None {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-get-returns-in-None-goal {𝓁}
+lru_cache-impl-LruCache-K-V-get-returns-in-None g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in
+  let gone : lookup q index ≡ None = sym known.get.ensures.value ∙ ap seen known.in-None.is in let no_ = miss total is key gone in
+  sym (ap (λ it. value_of (found q it.entries)) was ∙ ap value_of no_.0)
+
+pub lru_cache-impl-LruCache-K-V-get-returns-in-None-clause-entries {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-get-returns-in-None-clause-entries-goal {𝓁}
+lru_cache-impl-LruCache-K-V-get-returns-in-None-clause-entries g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in
+  let gone : lookup q index ≡ None = sym known.get.ensures.value ∙ ap seen known.in-None.is in let no_ = miss total is key gone in
+  ap (λ it. it.entries) (known.end-self ∙ was) ∙ sym (ap (λ it. used q it.entries) was ∙ ap (λ it. put it (others q (gathered slots order))) no_.0 ∙ no_.1)
+
+pub lru_cache-impl-LruCache-K-V-get-in_bounds-value {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-get-in_bounds-value-goal {𝓁}
+lru_cache-impl-LruCache-K-V-get-in_bounds-value g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in
+  let s = known.in-Some.field-0.now in let at : lookup q index ≡ Some s = sym known.get.ensures.value ∙ ap seen known.in-Some.is in let it = hit total is key s at in
+  subst (λ list. s < length list) (sym known.as_slice.ensures.value) (at_bound slots s it.1)
+
+pub lru_cache-impl-LruCache-K-V-get-invariant_of-self {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-get-invariant_of-self-goal {𝓁}
+lru_cache-impl-LruCache-K-V-get-invariant_of-self g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in
+  let s = known.in-Some.field-0.now in let at : lookup q index ≡ Some s = sym known.get.ensures.value ∙ ap seen known.in-Some.is in let it = hit total is key s at in
+  let front = in_front it.4 known.move_to_front.ensures.there known.move_to_front.ensures.items in
+  record { ascends = inv.ascends; indexed = to_these refl refl refl front (moved total is s it.4); fits = (let a = inv.fits in let b = known.move_to_front.ensures.size in omega); }
+
+pub lru_cache-impl-LruCache-K-V-get-returns-in-Some {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-get-returns-in-Some-goal {𝓁}
+lru_cache-impl-LruCache-K-V-get-returns-in-Some g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in
+  let s = known.in-Some.field-0.now in let at : lookup q index ≡ Some s = sym known.get.ensures.value ∙ ap seen known.in-Some.is in let it = hit total is key s at in
+  let in_slot : get_elem? slots s ≡ Some (Some known.in-Some-as_slice.field-0) = ap (λ list. get_elem? list s) (sym known.as_slice.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some-as_slice.is in
+  sym (ap (λ it. value_of (found q it.entries)) was ∙ ap value_of (hit_at total is key s known.in-Some-as_slice.field-0 at in_slot))
+
+pub lru_cache-impl-LruCache-K-V-get-returns-in-Some-clause-entries {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-get-returns-in-Some-clause-entries-goal {𝓁}
+lru_cache-impl-LruCache-K-V-get-returns-in-Some-clause-entries g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in
+  let s = known.in-Some.field-0.now in let at : lookup q index ≡ Some s = sym known.get.ensures.value ∙ ap seen known.in-Some.is in let it = hit total is key s at in
+  let front = in_front it.4 known.move_to_front.ensures.there known.move_to_front.ensures.items in
+  ap (λ it. it.entries) known.end-self ∙ ap (gathered slots) front ∙ first_now total is key s at ∙ ap (λ it. used q it.entries) (sym was)
+
+pub lru_cache-impl-LruCache-K-V-get_mut-returns-in-None {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-get_mut-returns-in-None-goal {𝓁}
+lru_cache-impl-LruCache-K-V-get_mut-returns-in-None g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in
+  let gone : lookup q index ≡ None = sym known.get.ensures.value ∙ ap seen known.in-None.is in let no_ = miss total is key gone in
+  (ap (λ it. found q it.entries) was ∙ no_.0, ap (λ it. it.entries) known.end-self)
+
+pub lru_cache-impl-LruCache-K-V-get_mut-in_bounds-slots {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-get_mut-in_bounds-slots-goal {𝓁}
+lru_cache-impl-LruCache-K-V-get_mut-in_bounds-slots g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in
+  let s = known.in-Some.field-0.now in let at : lookup q index ≡ Some s = sym known.get.ensures.value ∙ ap seen known.in-Some.is in let it = hit total is key s at in
+  subst (λ list. s < length list) (sym known.as_mut_slice-slots.ensures.before) (at_bound slots s it.1)
+
+pub lru_cache-impl-LruCache-K-V-get_mut-invariant_of-self {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-get_mut-invariant_of-self-goal {𝓁}
+lru_cache-impl-LruCache-K-V-get_mut-invariant_of-self g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in
+  let s = known.in-Some.field-0.now in let at : lookup q index ≡ Some s = sym known.get.ensures.value ∙ ap seen known.in-Some.is in let it = hit total is key s at in
+  let front = in_front it.4 known.move_to_front.ensures.there known.move_to_front.ensures.items in
+  let old = known.in-Some-slots.field-0 in let new : g.K.Value × g.V.Value = (old.0, known.borrow-entry-in-Some.new) in
+  let in_slot : get_elem? slots s ≡ Some (Some old) = ap (λ list. get_elem? list s) (sym known.as_mut_slice-slots.ensures.before) ∙ known.element-slots.is ∙ ap Some known.in-Some-slots.is in
+  let made : known.borrow-as_mut_slice.new ≡ set slots s (Some new) = known.as_mut_slice-slots.ensures.after ∙ known.end-slots
+    ∙ ap (λ list. set list s known.borrow-slots.new) known.as_mut_slice-slots.ensures.before ∙ ap (set slots s) (known.end-value ∙ ap Some known.end-entry) in
+  let live = is.live s it.4 in let same : live.0 ≡ old = in_some (in_some (sym live.1 ∙ in_slot)) in
+  let its : lookup (g.K-Ord.cmp old.0) index ≡ Some s = subst (λ (e : g.K.Value × g.V.Value). lookup (g.K-Ord.cmp e.0) index ≡ Some s) same live.2 in
+  record { ascends = inv.ascends; indexed = to_these refl made refl front (moved total (renewed total is s old new in_slot its) s it.4); fits = (let a = inv.fits in let b = known.move_to_front.ensures.size in let c = ap length made in let d = length-set slots s (Some new) in omega); }
+
+pub lru_cache-impl-LruCache-K-V-get_mut-returns-in-Some {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-get_mut-returns-in-Some-goal {𝓁}
+lru_cache-impl-LruCache-K-V-get_mut-returns-in-Some g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in
+  let s = known.in-Some.field-0.now in let at : lookup q index ≡ Some s = sym known.get.ensures.value ∙ ap seen known.in-Some.is in let it = hit total is key s at in
+  let front = in_front it.4 known.move_to_front.ensures.there known.move_to_front.ensures.items in
+  let old = known.in-Some-slots.field-0 in let new : g.K.Value × g.V.Value = (old.0, known.borrow-entry-in-Some.new) in
+  let in_slot : get_elem? slots s ≡ Some (Some old) = ap (λ list. get_elem? list s) (sym known.as_mut_slice-slots.ensures.before) ∙ known.element-slots.is ∙ ap Some known.in-Some-slots.is in
+  let made : known.borrow-as_mut_slice.new ≡ set slots s (Some new) = known.as_mut_slice-slots.ensures.after ∙ known.end-slots
+    ∙ ap (λ list. set list s known.borrow-slots.new) known.as_mut_slice-slots.ensures.before ∙ ap (set slots s) (known.end-value ∙ ap Some known.end-entry) in
+  (old.0, ap (λ it. found q it.entries) was ∙ hit_at total is key s old at in_slot,
+   ap (λ it. it.entries) known.end-self ∙ gathers made front ∙ replaced total is key s new at ∙ ap (λ it. new ∷ others q it.entries) (sym was))
+
+pub lru_cache-impl-LruCache-K-V-insert-in_bounds-slots {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-insert-in_bounds-slots-goal {𝓁}
+lru_cache-impl-LruCache-K-V-insert-in_bounds-slots g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key in let q = g.K-Ord.cmp key in let new : g.K.Value × g.V.Value = (key, known.args.value) in let s = known.in-Some-at.field-0 in
+  let at : lookup q index ≡ Some s = sym known.get.ensures.value ∙ elim known.match-get.branch [
+      inl way ↦ ap seen way.in-Some.is ∙ sym way.at-is ∙ known.in-Some-at.is | inr way ↦ ap seen way.in-None.is ∙ sym way.at-is ∙ known.in-Some-at.is ] in
+  let it = hit total is key s at in
+  subst (λ list. s < length list) (sym known.as_mut_slice-slots.ensures.before) (at_bound slots s it.1)
+
+pub lru_cache-impl-LruCache-K-V-insert-invariant_of-self {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-insert-invariant_of-self-goal {𝓁}
+lru_cache-impl-LruCache-K-V-insert-invariant_of-self g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key in let q = g.K-Ord.cmp key in let new : g.K.Value × g.V.Value = (key, known.args.value) in let s = known.in-Some-at.field-0 in
+  let at : lookup q index ≡ Some s = sym known.get.ensures.value ∙ elim known.match-get.branch [
+      inl way ↦ ap seen way.in-Some.is ∙ sym way.at-is ∙ known.in-Some-at.is | inr way ↦ ap seen way.in-None.is ∙ sym way.at-is ∙ known.in-Some-at.is ] in
+  let it = hit total is key s at in
+  let front = in_front it.4 known.move_to_front.ensures.there known.move_to_front.ensures.items in
+  let made : known.borrow-as_mut_slice.new ≡ set slots s (Some new) = known.as_mut_slice-slots.ensures.after ∙ known.end-slots
+    ∙ ap (λ list. set list s known.borrow-replace.new) known.as_mut_slice-slots.ensures.before ∙ ap (set slots s) known.replace-old.ensures.unnamed-2 in
+  record { ascends = inv.ascends; indexed = to_these refl made refl front (moved total (renewed total is s it.0 new it.1 at) s it.4); fits = (let a = inv.fits in let b = known.move_to_front.ensures.size in let c = ap length made in let d = length-set slots s (Some new) in omega); }
+
+pub lru_cache-impl-LruCache-K-V-insert-returns-in-Some-clause-left_out {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-insert-returns-in-Some-clause-left_out-goal {𝓁}
+lru_cache-impl-LruCache-K-V-insert-returns-in-Some-clause-left_out g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key in let q = g.K-Ord.cmp key in let new : g.K.Value × g.V.Value = (key, known.args.value) in let s = known.in-Some-at.field-0 in
+  let at : lookup q index ≡ Some s = sym known.get.ensures.value ∙ elim known.match-get.branch [
+      inl way ↦ ap seen way.in-Some.is ∙ sym way.at-is ∙ known.in-Some-at.is | inr way ↦ ap seen way.in-None.is ∙ sym way.at-is ∙ known.in-Some-at.is ] in
+  let it = hit total is key s at in
+  let in_slot = ap (λ list. get_elem? list s) (sym known.as_mut_slice-slots.ensures.before) ∙ known.element-slots.is in
+  known.replace-old.ensures.value ∙ in_some (sym in_slot ∙ it.1) ∙ sym (ap (λ it. left_out new it.capacity (found q it.entries) it.entries) was ∙ ap (λ e. left_out new F.order.size e (gathered slots order)) it.2)
+
+pub lru_cache-impl-LruCache-K-V-insert-returns-in-Some-clause-entries {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-insert-returns-in-Some-clause-entries-goal {𝓁}
+lru_cache-impl-LruCache-K-V-insert-returns-in-Some-clause-entries g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key in let q = g.K-Ord.cmp key in let new : g.K.Value × g.V.Value = (key, known.args.value) in let s = known.in-Some-at.field-0 in
+  let at : lookup q index ≡ Some s = sym known.get.ensures.value ∙ elim known.match-get.branch [
+      inl way ↦ ap seen way.in-Some.is ∙ sym way.at-is ∙ known.in-Some-at.is | inr way ↦ ap seen way.in-None.is ∙ sym way.at-is ∙ known.in-Some-at.is ] in
+  let it = hit total is key s at in
+  let front = in_front it.4 known.move_to_front.ensures.there known.move_to_front.ensures.items in
+  let made : known.borrow-as_mut_slice.new ≡ set slots s (Some new) = known.as_mut_slice-slots.ensures.after ∙ known.end-slots
+    ∙ ap (λ list. set list s known.borrow-replace.new) known.as_mut_slice-slots.ensures.before ∙ ap (set slots s) known.replace-old.ensures.unnamed-2 in
+  let small : length (gathered slots order) ≤ F.order.size = (let a = count total is in let b = no_more total is in let c = inv.fits in omega) in
+  ap (λ it. it.entries) known.end-self ∙ gathers made front ∙ replaced total is key s new at ∙ in_place q new it.0 F.order.size (gathered slots order) it.2 small
+    ∙ ap (λ it. take it.capacity (new ∷ others q it.entries)) (sym was)
+
+pub lru_cache-impl-LruCache-K-V-insert-returns-then-size-eq0-clause-left_out {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-insert-returns-then-size-eq0-clause-left_out-goal {𝓁}
+lru_cache-impl-LruCache-K-V-insert-returns-then-size-eq0-clause-left_out g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key in let q = g.K-Ord.cmp key in let new : g.K.Value × g.V.Value = (key, known.args.value) in
+  let gone : lookup q index ≡ None = sym known.get.ensures.value ∙ elim known.match-get.branch [
+      inl way ↦ ap seen way.in-Some.is ∙ sym way.at-is ∙ known.in-None-at.is | inr way ↦ ap seen way.in-None.is ] in
+  let no_ = miss total is key gone in let none : found q known.args.self.old.entries ≡ None = ap (λ it. found q it.entries) was ∙ no_.0 in
+  let small : length (gathered slots order) ≤ F.order.size = (let a = count total is in let b = no_more total is in let c = inv.fits in omega) in
+  let zero_ : F.order.size ≡ 0 = sym known.size.ensures.value ∙ known.if-size-eq0.is in
+  sym (ap (λ it. left_out new it.capacity (found q it.entries) it.entries) was ∙ ap (λ n. left_out new n (found q (gathered slots order)) (gathered slots order)) zero_ ∙ ap (λ e. left_out new 0 e (gathered slots order)) no_.0)
+
+pub lru_cache-impl-LruCache-K-V-insert-returns-then-size-eq0-clause-entries {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-insert-returns-then-size-eq0-clause-entries-goal {𝓁}
+lru_cache-impl-LruCache-K-V-insert-returns-then-size-eq0-clause-entries g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key in let q = g.K-Ord.cmp key in let new : g.K.Value × g.V.Value = (key, known.args.value) in
+  let gone : lookup q index ≡ None = sym known.get.ensures.value ∙ elim known.match-get.branch [
+      inl way ↦ ap seen way.in-Some.is ∙ sym way.at-is ∙ known.in-None-at.is | inr way ↦ ap seen way.in-None.is ] in
+  let no_ = miss total is key gone in let none : found q known.args.self.old.entries ≡ None = ap (λ it. found q it.entries) was ∙ no_.0 in
+  let small : length (gathered slots order) ≤ F.order.size = (let a = count total is in let b = no_more total is in let c = inv.fits in omega) in
+  let zero_ : F.order.size ≡ 0 = sym known.size.ensures.value ∙ known.if-size-eq0.is in
+  ap (λ it. it.entries) (known.end-self ∙ was) ∙ empty_is (gathered slots order) omega ∙ sym (ap (λ it. take it.capacity (new ∷ others q it.entries)) was ∙ ap (λ n. take n (new ∷ others q (gathered slots order))) zero_)
+
+pub lru_cache-impl-LruCache-K-V-insert-add-requires-clause-new {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-insert-add-requires-clause-new-goal {𝓁}
+lru_cache-impl-LruCache-K-V-insert-add-requires-clause-new g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key in let q = g.K-Ord.cmp key in let new : g.K.Value × g.V.Value = (key, known.args.value) in
+  let gone : lookup q index ≡ None = sym known.get.ensures.value ∙ elim known.match-get.branch [
+      inl way ↦ ap seen way.in-Some.is ∙ sym way.at-is ∙ known.in-None-at.is | inr way ↦ ap seen way.in-None.is ] in
+  let no_ = miss total is key gone in let none : found q known.args.self.old.entries ≡ None = ap (λ it. found q it.entries) was ∙ no_.0 in
+  let small : length (gathered slots order) ≤ F.order.size = (let a = count total is in let b = no_more total is in let c = inv.fits in omega) in
+  let old = known.args.self.old in let n_is : length old.entries ≡ length order = ap (λ it. length it.entries) was ∙ count total is in
+  let room_is : old.capacity ≡ F.order.size = ap (λ it. it.capacity) was in let a = known.len.ensures.value in let b = known.size-2.ensures.value in let c = known.size.ensures.value in
+  let at_most : length old.entries ≤ old.capacity = (let a = no_more total is in let b = inv.fits in omega) in
+  let some : old.capacity ≢ 0 = (λ e. known.if-size-eq0.is (c ∙ sym room_is ∙ e)) in
+  elim known.if-len-size.branch [
+      inl way ↦ ap (λ it. found q it.entries) way.self-is ∙ ap (found q) way.pop_oldest-oldest.ensures.entries ∙ found_take q (length old.entries - 1) old.entries none
+    | inr way ↦ ap (λ it. found q it.entries) way.self-is ∙ none ]
+
+pub lru_cache-impl-LruCache-K-V-insert-add-requires-clause-room {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-insert-add-requires-clause-room-goal {𝓁}
+lru_cache-impl-LruCache-K-V-insert-add-requires-clause-room g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key in let q = g.K-Ord.cmp key in let new : g.K.Value × g.V.Value = (key, known.args.value) in
+  let gone : lookup q index ≡ None = sym known.get.ensures.value ∙ elim known.match-get.branch [
+      inl way ↦ ap seen way.in-Some.is ∙ sym way.at-is ∙ known.in-None-at.is | inr way ↦ ap seen way.in-None.is ] in
+  let no_ = miss total is key gone in let none : found q known.args.self.old.entries ≡ None = ap (λ it. found q it.entries) was ∙ no_.0 in
+  let small : length (gathered slots order) ≤ F.order.size = (let a = count total is in let b = no_more total is in let c = inv.fits in omega) in
+  let old = known.args.self.old in let n_is : length old.entries ≡ length order = ap (λ it. length it.entries) was ∙ count total is in
+  let room_is : old.capacity ≡ F.order.size = ap (λ it. it.capacity) was in let a = known.len.ensures.value in let b = known.size-2.ensures.value in let c = known.size.ensures.value in
+  let at_most : length old.entries ≤ old.capacity = (let a = no_more total is in let b = inv.fits in omega) in
+  let some : old.capacity ≢ 0 = (λ e. known.if-size-eq0.is (c ∙ sym room_is ∙ e)) in
+  elim known.if-len-size.branch [
+      inl way ↦ (let e = way.if-len-size.is in let f = ap (λ it. length it.entries) way.self-is in let h = ap length way.pop_oldest-oldest.ensures.entries in
+        let i = ap (λ it. it.capacity) way.self-is in let j = way.pop_oldest-oldest.ensures.capacity in let k = lengths_take (length old.entries - 1) old.entries omega in
+        let n0 : length old.entries ≢ 0 = (λ z. some omega) in omega)
+    | inr way ↦ (let e = way.if-len-size.is in let f = ap (λ it. length it.entries) way.self-is in let i = ap (λ it. it.capacity) way.self-is in omega) ]
+
+pub lru_cache-impl-LruCache-K-V-insert-returns-clause-left_out {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-insert-returns-clause-left_out-goal {𝓁}
+lru_cache-impl-LruCache-K-V-insert-returns-clause-left_out g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key in let q = g.K-Ord.cmp key in let new : g.K.Value × g.V.Value = (key, known.args.value) in
+  let gone : lookup q index ≡ None = sym known.get.ensures.value ∙ elim known.match-get.branch [
+      inl way ↦ ap seen way.in-Some.is ∙ sym way.at-is ∙ known.in-None-at.is | inr way ↦ ap seen way.in-None.is ] in
+  let no_ = miss total is key gone in let none : found q known.args.self.old.entries ≡ None = ap (λ it. found q it.entries) was ∙ no_.0 in
+  let small : length (gathered slots order) ≤ F.order.size = (let a = count total is in let b = no_more total is in let c = inv.fits in omega) in
+  let old = known.args.self.old in let n_is : length old.entries ≡ length order = ap (λ it. length it.entries) was ∙ count total is in
+  let room_is : old.capacity ≡ F.order.size = ap (λ it. it.capacity) was in let a = known.len.ensures.value in let b = known.size-2.ensures.value in let c = known.size.ensures.value in
+  let at_most : length old.entries ≤ old.capacity = (let a = no_more total is in let b = inv.fits in omega) in
+  let some : old.capacity ≢ 0 = (λ e. known.if-size-eq0.is (c ∙ sym room_is ∙ e)) in
+  elim known.if-len-size.branch [
+      inl way ↦ (let e = way.if-len-size.is in way.oldest-is ∙ way.pop_oldest-oldest.ensures.entry ∙ (when_full q new old.capacity old.entries none omega some).1)
+    | inr way ↦ (let e = way.if-len-size.is in way.oldest-is ∙ (with_room q new old.capacity old.entries none omega).1) ]
+
+pub lru_cache-impl-LruCache-K-V-insert-returns-clause-entries {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-insert-returns-clause-entries-goal {𝓁}
+lru_cache-impl-LruCache-K-V-insert-returns-clause-entries g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key in let q = g.K-Ord.cmp key in let new : g.K.Value × g.V.Value = (key, known.args.value) in
+  let gone : lookup q index ≡ None = sym known.get.ensures.value ∙ elim known.match-get.branch [
+      inl way ↦ ap seen way.in-Some.is ∙ sym way.at-is ∙ known.in-None-at.is | inr way ↦ ap seen way.in-None.is ] in
+  let no_ = miss total is key gone in let none : found q known.args.self.old.entries ≡ None = ap (λ it. found q it.entries) was ∙ no_.0 in
+  let small : length (gathered slots order) ≤ F.order.size = (let a = count total is in let b = no_more total is in let c = inv.fits in omega) in
+  let old = known.args.self.old in let n_is : length old.entries ≡ length order = ap (λ it. length it.entries) was ∙ count total is in
+  let room_is : old.capacity ≡ F.order.size = ap (λ it. it.capacity) was in let a = known.len.ensures.value in let b = known.size-2.ensures.value in let c = known.size.ensures.value in
+  let at_most : length old.entries ≤ old.capacity = (let a = no_more total is in let b = inv.fits in omega) in
+  let some : old.capacity ≢ 0 = (λ e. known.if-size-eq0.is (c ∙ sym room_is ∙ e)) in
+  known.add.ensures.entries ∙ elim known.if-len-size.branch [
+      inl way ↦ (let e = way.if-len-size.is in ap (λ it. new ∷ it.entries) way.self-is ∙ ap (λ it. new ∷ it) way.pop_oldest-oldest.ensures.entries ∙ (when_full q new old.capacity old.entries none omega some).0)
+    | inr way ↦ (let e = way.if-len-size.is in ap (λ it. new ∷ it.entries) way.self-is ∙ (with_room q new old.capacity old.entries none omega).0) ]
+
+pub lru_cache-impl-LruCache-K-V-add-in_bounds-slots {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-add-in_bounds-slots-goal {𝓁}
+lru_cache-impl-LruCache-K-V-add-in_bounds-slots g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key in let q = g.K-Ord.cmp key in let new : g.K.Value × g.V.Value = (key, known.args.value) in let spare = F.spare in
+  let gone : lookup q index ≡ None = free_key total is key (ap (λ it. found q it.entries) (sym was) ∙ known.requires.new) in
+  let s = known.in-Some.field-0 in let last : get_elem? spare (length spare - 1) ≡ Some s = sym known.pop.ensures.last ∙ known.in-Some.is in
+        let some = at_holds spare (length spare - 1) s last in let here = is.unused s some in
+  subst (λ list. s < length list) (sym known.as_mut_slice-slots.ensures.before) here.0
+
+pub lru_cache-impl-LruCache-K-V-add-invariant_of-self {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-add-invariant_of-self-goal {𝓁}
+lru_cache-impl-LruCache-K-V-add-invariant_of-self g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key in let q = g.K-Ord.cmp key in let new : g.K.Value × g.V.Value = (key, known.args.value) in let spare = F.spare in
+  let gone : lookup q index ≡ None = free_key total is key (ap (λ it. found q it.entries) (sym was) ∙ known.requires.new) in
+  elim known.match-pop.branch [
+      inl way ↦
+        let s = way.in-Some.field-0 in let last : get_elem? spare (length spare - 1) ≡ Some s = sym known.pop.ensures.last ∙ way.in-Some.is in
+        let some = at_holds spare (length spare - 1) s last in let here = is.unused s some in
+        let made : known.match-pop.self-slots ≡ set slots s (Some new) = way.self-slots-is ∙ way.as_mut_slice-slots.ensures.after ∙ way.end-slots ∙ ap (λ list. set list s (Some new)) way.as_mut_slice-slots.ensures.before in
+        let front : known.match-pop.self-order.items ≡ s ∷ order = ap (λ it. it.items) way.self-order-is ∙ push_first way.push_front.ensures.fits (let a = here.0 in let b = inv.fits in omega) here.1 way.push_front.ensures.items in
+        let keys = way.insert.ensures.value.1 in
+        let rest : known.borrow-pop.new ≡ without s spare = known.pop.ensures.rest ∙ sym (without_last spare s is.once last) in
+        record {
+          ascends = subst (Ascends g.K-Ord.cmp) (sym way.self-index-is) keys.0.1.ascends;
+          indexed = to_these (way.self-index-is ∙ keys.1) made rest front (reused total is inv.ascends new s gone some);
+          fits = (let a = inv.fits in let b = ap (λ it. it.size) way.self-order-is in let c = way.push_front.ensures.size in let d = ap length made in let e = length-set slots s (Some new) in omega);
+        }
+    | inr way ↦
+        let s = length slots in let at_s = way.len-slot.ensures.value in
+        let made : known.match-pop.self-slots ≡ slots ++ [ Some new ] = way.self-slots-is ∙ way.push.ensures.value in
+        let empty : length spare ≡ 0 = known.pop.ensures.some way.in-None.is in
+        let rest : known.borrow-pop.new ≡ spare = known.pop.ensures.rest ∙ ap (take (length spare - 1)) (empty_is spare empty) ∙ take_none (length spare - 1) ∙ sym (empty_is spare empty) in
+        let room : s < F.order.size = (let a = all_used total is empty in let b = known.requires.room in let c = ap (λ it. length it.entries) was in let d = count total is in let e = ap (λ it. it.capacity) was in omega) in
+        let out : holds s order ≡ false = elim (by_bool (holds s order)) [ inl yes_ ↦ absurd (let lt = live_below total is s yes_ in omega) | inr no_ ↦ no_ ] in
+        let front : known.match-pop.self-order.items ≡ s ∷ order = ap (λ it. it.items) way.self-order-is
+          ∙ push_first (way.push_front-in-None.ensures.fits ∙ ap (λ n. ltb n F.order.size && not (holds n order)) at_s) room out
+              (way.push_front-in-None.ensures.items ∙ ap (λ n. cond way.push_front-in-None.result (n ∷ order) order) at_s) in
+        let keys = way.insert-in-None.ensures.value.1 in
+        record {
+          ascends = subst (Ascends g.K-Ord.cmp) (sym way.self-index-is) keys.0.1.ascends;
+          indexed = to_these (way.self-index-is ∙ keys.1 ∙ ap (λ n. altered q (Some (key, n)) (Some n) index) at_s) made rest front (grown total is inv.ascends new gone);
+          fits = (let b = ap (λ it. it.size) way.self-order-is in let c = way.push_front-in-None.ensures.size in let d = ap length made in let e : length (slots ++ [ Some new ]) ≡ length slots + 1 = grind only (lengths) in omega);
+        }
+    ]
+
+pub lru_cache-impl-LruCache-K-V-add-returns-clause-entries {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-add-returns-clause-entries-goal {𝓁}
+lru_cache-impl-LruCache-K-V-add-returns-clause-entries g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key in let q = g.K-Ord.cmp key in let new : g.K.Value × g.V.Value = (key, known.args.value) in let spare = F.spare in
+  let gone : lookup q index ≡ None = free_key total is key (ap (λ it. found q it.entries) (sym was) ∙ known.requires.new) in
+  ap (λ it. it.entries) known.end-self ∙ elim known.match-pop.branch [
+      inl way ↦
+        let s = way.in-Some.field-0 in let last : get_elem? spare (length spare - 1) ≡ Some s = sym known.pop.ensures.last ∙ way.in-Some.is in
+        let some = at_holds spare (length spare - 1) s last in let here = is.unused s some in
+        let made : known.match-pop.self-slots ≡ set slots s (Some new) = way.self-slots-is ∙ way.as_mut_slice-slots.ensures.after ∙ way.end-slots ∙ ap (λ list. set list s (Some new)) way.as_mut_slice-slots.ensures.before in
+        let front : known.match-pop.self-order.items ≡ s ∷ order = ap (λ it. it.items) way.self-order-is ∙ push_first way.push_front.ensures.fits (let a = here.0 in let b = inv.fits in omega) here.1 way.push_front.ensures.items in
+        gathers made front ∙ filled_in total is s new some
+    | inr way ↦
+        let s = length slots in let at_s = way.len-slot.ensures.value in
+        let made : known.match-pop.self-slots ≡ slots ++ [ Some new ] = way.self-slots-is ∙ way.push.ensures.value in
+        let empty : length spare ≡ 0 = known.pop.ensures.some way.in-None.is in
+        let rest : known.borrow-pop.new ≡ spare = known.pop.ensures.rest ∙ ap (take (length spare - 1)) (empty_is spare empty) ∙ take_none (length spare - 1) ∙ sym (empty_is spare empty) in
+        let room : s < F.order.size = (let a = all_used total is empty in let b = known.requires.room in let c = ap (λ it. length it.entries) was in let d = count total is in let e = ap (λ it. it.capacity) was in omega) in
+        let out : holds s order ≡ false = elim (by_bool (holds s order)) [ inl yes_ ↦ absurd (let lt = live_below total is s yes_ in omega) | inr no_ ↦ no_ ] in
+        let front : known.match-pop.self-order.items ≡ s ∷ order = ap (λ it. it.items) way.self-order-is
+          ∙ push_first (way.push_front-in-None.ensures.fits ∙ ap (λ n. ltb n F.order.size && not (holds n order)) at_s) room out
+              (way.push_front-in-None.ensures.items ∙ ap (λ n. cond way.push_front-in-None.result (n ∷ order) order) at_s) in
+        gathers made front ∙ put_after total is new
+    ] ∙ ap (λ it. new ∷ it.entries) (sym was)
+
+pub lru_cache-impl-LruCache-K-V-remove-invariant_of-self {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-remove-invariant_of-self-goal {𝓁}
+lru_cache-impl-LruCache-K-V-remove-invariant_of-self g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in let removes = known.remove.ensures.removes in
+  let gone : lookup q index ≡ None = sym removes.0 ∙ known.in-None.is in let no_ = miss total is key gone in
+  record { ascends = removes.1.0.1.ascends; indexed = to_these (removes.1.1 ∙ nothing_there q None index gone) refl refl refl is; fits = inv.fits; }
+
+pub lru_cache-impl-LruCache-K-V-remove-returns-in-None-clause-entry {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-remove-returns-in-None-clause-entry-goal {𝓁}
+lru_cache-impl-LruCache-K-V-remove-returns-in-None-clause-entry g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in let removes = known.remove.ensures.removes in
+  let gone : lookup q index ≡ None = sym removes.0 ∙ known.in-None.is in let no_ = miss total is key gone in
+  sym (ap (λ it. found q it.entries) was ∙ no_.0)
+
+pub lru_cache-impl-LruCache-K-V-remove-returns-in-None-clause-entries {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-remove-returns-in-None-clause-entries-goal {𝓁}
+lru_cache-impl-LruCache-K-V-remove-returns-in-None-clause-entries g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in let removes = known.remove.ensures.removes in
+  let gone : lookup q index ≡ None = sym removes.0 ∙ known.in-None.is in let no_ = miss total is key gone in
+  ap (λ it. it.entries) known.end-self ∙ sym (ap (λ it. others q it.entries) was ∙ no_.1)
+
+pub lru_cache-impl-LruCache-K-V-remove-returns-in-None-clause-gone {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-remove-returns-in-None-clause-gone-goal {𝓁}
+lru_cache-impl-LruCache-K-V-remove-returns-in-None-clause-gone g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in let removes = known.remove.ensures.removes in
+  let gone : lookup q index ≡ None = sym removes.0 ∙ known.in-None.is in let no_ = miss total is key gone in
+  ap (λ it. found q it.entries) known.end-self ∙ no_.0
+
+pub lru_cache-impl-LruCache-K-V-remove-in_bounds-slots {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-remove-in_bounds-slots-goal {𝓁}
+lru_cache-impl-LruCache-K-V-remove-in_bounds-slots g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in let removes = known.remove.ensures.removes in
+  let s = known.in-Some.field-0 in let at : lookup q index ≡ Some s = sym removes.0 ∙ known.in-Some.is in let it = hit total is key s at in
+  subst (λ list. s < length list) (sym known.as_mut_slice-slots.ensures.before) (at_bound slots s it.1)
+
+pub lru_cache-impl-LruCache-K-V-remove-invariant_of-self-2 {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-remove-invariant_of-self-2-goal {𝓁}
+lru_cache-impl-LruCache-K-V-remove-invariant_of-self-2 g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in let removes = known.remove.ensures.removes in
+  let s = known.in-Some.field-0 in let at : lookup q index ≡ Some s = sym removes.0 ∙ known.in-Some.is in let it = hit total is key s at in
+  let made : known.borrow-as_mut_slice.new ≡ set slots s None = known.as_mut_slice-slots.ensures.after ∙ known.end-slots
+    ∙ ap (λ list. set list s known.borrow-take.new) known.as_mut_slice-slots.ensures.before ∙ ap (set slots s) known.take.ensures.unnamed-2 in
+  record { ascends = removes.1.0.1.ascends; indexed = to_these removes.1.1 made known.push.ensures.value known.remove-2.ensures.items (dropped total is inv.ascends key s at);
+    fits = (let d = ap length made in let e = length-set slots s None in let a = inv.fits in let b = known.remove-2.ensures.size in omega); }
+
+pub lru_cache-impl-LruCache-K-V-remove-returns-clause-entry {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-remove-returns-clause-entry-goal {𝓁}
+lru_cache-impl-LruCache-K-V-remove-returns-clause-entry g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in let removes = known.remove.ensures.removes in
+  let s = known.in-Some.field-0 in let at : lookup q index ≡ Some s = sym removes.0 ∙ known.in-Some.is in let it = hit total is key s at in
+  let in_slot = ap (λ list. get_elem? list s) (sym known.as_mut_slice-slots.ensures.before) ∙ known.element-slots.is in
+  known.take.ensures.value ∙ in_some (sym in_slot ∙ it.1) ∙ sym (ap (λ it. found q it.entries) was ∙ it.2)
+
+pub lru_cache-impl-LruCache-K-V-remove-returns-clause-entries {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-remove-returns-clause-entries-goal {𝓁}
+lru_cache-impl-LruCache-K-V-remove-returns-clause-entries g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in let removes = known.remove.ensures.removes in
+  let s = known.in-Some.field-0 in let at : lookup q index ≡ Some s = sym removes.0 ∙ known.in-Some.is in let it = hit total is key s at in
+  let made : known.borrow-as_mut_slice.new ≡ set slots s None = known.as_mut_slice-slots.ensures.after ∙ known.end-slots
+    ∙ ap (λ list. set list s known.borrow-take.new) known.as_mut_slice-slots.ensures.before ∙ ap (set slots s) known.take.ensures.unnamed-2 in
+  ap (λ it. it.entries) known.end-self ∙ gathers made known.remove-2.ensures.items ∙ taken total is key s at ∙ ap (λ it. others q it.entries) (sym was)
+
+pub lru_cache-impl-LruCache-K-V-remove-returns-clause-gone {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-remove-returns-clause-gone-goal {𝓁}
+lru_cache-impl-LruCache-K-V-remove-returns-clause-gone g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let key = known.args.key.now in let q = g.K-Ord.cmp key in let removes = known.remove.ensures.removes in
+  let s = known.in-Some.field-0 in let at : lookup q index ≡ Some s = sym removes.0 ∙ known.in-Some.is in let it = hit total is key s at in
+  let made : known.borrow-as_mut_slice.new ≡ set slots s None = known.as_mut_slice-slots.ensures.after ∙ known.end-slots
+    ∙ ap (λ list. set list s known.borrow-take.new) known.as_mut_slice-slots.ensures.before ∙ ap (set slots s) known.take.ensures.unnamed-2 in
+  ap (λ it. found q it.entries) known.end-self ∙ ap (found q) (gathers made known.remove-2.ensures.items)
+    ∙ (miss total (dropped total is inv.ascends key s at) key (ap (lookup q) (sym removes.1.1) ∙ not_there q known.borrow-remove.new known.remove.ensures.gone)).0
+
+pub lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-None-clause-entry {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-None-clause-entry-goal {𝓁}
+lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-None-clause-entry g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let none : length order ≡ 0 = no_last order (sym known.back.ensures.value ∙ known.in-None.is) in
+  let empty : gathered slots order ≡ [] = empty_is (gathered slots order) (count total is ∙ none) in
+  sym (ap (λ it. get_elem? it.entries (length it.entries - 1)) was ∙ ap (λ it. get_elem? it (length it - 1)) empty)
+
+pub lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-None-clause-entries {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-None-clause-entries-goal {𝓁}
+lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-None-clause-entries g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let none : length order ≡ 0 = no_last order (sym known.back.ensures.value ∙ known.in-None.is) in
+  let empty : gathered slots order ≡ [] = empty_is (gathered slots order) (count total is ∙ none) in
+  ap (λ it. it.entries) (known.end-self ∙ was) ∙ empty ∙ sym (ap (λ it. take (length it.entries - 1) it.entries) was ∙ ap (λ it. take (length it - 1) it) empty)
+
+pub lru_cache-impl-LruCache-K-V-pop_oldest-in_bounds-slots {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-pop_oldest-in_bounds-slots-goal {𝓁}
+lru_cache-impl-LruCache-K-V-pop_oldest-in_bounds-slots g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let s = known.in-Some.field-0 in let last : get_elem? order (length order - 1) ≡ Some s = sym known.back.ensures.value ∙ known.in-Some.is in
+  let some = at_holds order (length order - 1) s last in let it = is.live s some in
+  subst (λ list. s < length list) (sym known.as_mut_slice-slots.ensures.before) (at_bound slots s it.1)
+
+pub lru_cache-impl-LruCache-K-V-pop_oldest-invariant_of-self {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-pop_oldest-invariant_of-self-goal {𝓁}
+lru_cache-impl-LruCache-K-V-pop_oldest-invariant_of-self g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let s = known.in-Some.field-0 in let last : get_elem? order (length order - 1) ≡ Some s = sym known.back.ensures.value ∙ known.in-Some.is in
+  let some = at_holds order (length order - 1) s last in let it = is.live s some in
+  let e = known.in-Some-take.field-0 in
+  let in_slot : get_elem? slots s ≡ Some (Some e) = ap (λ list. get_elem? list s) (sym known.as_mut_slice-slots.ensures.before) ∙ known.element-slots.is ∙ ap Some (sym known.take.ensures.value ∙ known.in-Some-take.is) in
+  let made : known.borrow-as_mut_slice.new ≡ set slots s None = known.as_mut_slice-slots.ensures.after ∙ known.end-slots
+    ∙ ap (λ list. set list s known.borrow-take.new) known.as_mut_slice-slots.ensures.before ∙ ap (set slots s) known.take.ensures.unnamed-2 in
+  let same : it.0 ≡ e = in_some (in_some (sym it.1 ∙ in_slot)) in
+  let at : lookup (g.K-Ord.cmp e.0) index ≡ Some s = subst (λ (e : g.K.Value × g.V.Value). lookup (g.K-Ord.cmp e.0) index ≡ Some s) same it.2 in
+  let removes = known.remove.ensures.removes in
+  record { ascends = removes.1.0.1.ascends; indexed = to_these removes.1.1 made known.push.ensures.value known.remove-in-Some.ensures.items (dropped total is inv.ascends e.0 s at);
+    fits = (let d = ap length made in let e = length-set slots s None in let a = inv.fits in let b = known.remove-in-Some.ensures.size in omega); }
+
+pub lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-Some-clause-entry {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-Some-clause-entry-goal {𝓁}
+lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-Some-clause-entry g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let s = known.in-Some.field-0 in let last : get_elem? order (length order - 1) ≡ Some s = sym known.back.ensures.value ∙ known.in-Some.is in
+  let some = at_holds order (length order - 1) s last in let it = is.live s some in
+  let e = known.in-Some-take.field-0 in
+  let in_slot : get_elem? slots s ≡ Some (Some e) = ap (λ list. get_elem? list s) (sym known.as_mut_slice-slots.ensures.before) ∙ known.element-slots.is ∙ ap Some (sym known.take.ensures.value ∙ known.in-Some-take.is) in
+  sym (ap (λ it. get_elem? it.entries (length it.entries - 1)) was ∙ oldest total is s e last in_slot)
+
+pub lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-Some-clause-entries {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-Some-clause-entries-goal {𝓁}
+lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-Some-clause-entries g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let s = known.in-Some.field-0 in let last : get_elem? order (length order - 1) ≡ Some s = sym known.back.ensures.value ∙ known.in-Some.is in
+  let some = at_holds order (length order - 1) s last in let it = is.live s some in
+  let made : known.borrow-as_mut_slice.new ≡ set slots s None = known.as_mut_slice-slots.ensures.after ∙ known.end-slots
+    ∙ ap (λ list. set list s known.borrow-take.new) known.as_mut_slice-slots.ensures.before ∙ ap (set slots s) known.take.ensures.unnamed-2 in
+  ap (λ it. it.entries) known.end-self ∙ gathers made known.remove-in-Some.ensures.items ∙ without_oldest total is s last ∙ ap (λ it. take (length it.entries - 1) it.entries) (sym was)
+
+pub lru_cache-impl-LruCache-K-V-pop_oldest-invariant_of-self-in-None {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-pop_oldest-invariant_of-self-in-None-goal {𝓁}
+lru_cache-impl-LruCache-K-V-pop_oldest-invariant_of-self-in-None g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let s = known.in-Some.field-0 in let last : get_elem? order (length order - 1) ≡ Some s = sym known.back.ensures.value ∙ known.in-Some.is in
+  let some = at_holds order (length order - 1) s last in let it = is.live s some in
+  absurd (let at = known.element-slots.is in let nothing = sym known.take.ensures.value ∙ known.in-None-take.is in
+    let same : Some known.element-slots.value ≡ Some (Some it.0) = sym at ∙ ap (λ list. get_elem? list s) known.as_mut_slice-slots.ensures.before ∙ it.1 in grind_qf only (same, nothing))
+
+pub lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-None-2-clause-entry {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-None-2-clause-entry-goal {𝓁}
+lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-None-2-clause-entry g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let s = known.in-Some.field-0 in let last : get_elem? order (length order - 1) ≡ Some s = sym known.back.ensures.value ∙ known.in-Some.is in
+  let some = at_holds order (length order - 1) s last in let it = is.live s some in
+  absurd (let at = known.element-slots.is in let nothing = sym known.take.ensures.value ∙ known.in-None-take.is in
+    let same : Some known.element-slots.value ≡ Some (Some it.0) = sym at ∙ ap (λ list. get_elem? list s) known.as_mut_slice-slots.ensures.before ∙ it.1 in grind_qf only (same, nothing))
+
+pub lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-None-2-clause-entries {𝓁} : ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-kept_invariants : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → needs.lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-None-2-clause-entries-goal {𝓁}
+lru_cache-impl-LruCache-K-V-pop_oldest-returns-in-None-2-clause-entries g known =
+  let inv = known.invariant_of-self in let is = inv.indexed in let F = known.fields_of-self in let index = F.index in let slots = F.slots in let order = F.order.items in
+  let was = F.is in let total = g.K-Ord.total in
+  let s = known.in-Some.field-0 in let last : get_elem? order (length order - 1) ≡ Some s = sym known.back.ensures.value ∙ known.in-Some.is in
+  let some = at_holds order (length order - 1) s last in let it = is.live s some in
+  absurd (let at = known.element-slots.is in let nothing = sym known.take.ensures.value ∙ known.in-None-take.is in
+    let same : Some known.element-slots.value ≡ Some (Some it.0) = sym at ∙ ap (λ list. get_elem? list s) known.as_mut_slice-slots.ensures.before ∙ it.1 in grind_qf only (same, nothing))

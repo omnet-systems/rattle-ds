@@ -1,0 +1,56 @@
+-- Entries with a key and a value, the one that was used last first, and the slots that they are kept in.
+from Rattle.core.specs.Traits.Cmp use Equal, Ordering, is_eq
+from Rattle.std.specs.Collections.BTree use lookup, put
+from Rattle.rattle_ds.specs.LinkedOrder use Distinct, holds
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, eqb, false, length, true, ℕ, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from RattleOwnership.References use MutValue
+from native.List use get_elem?, get_or
+
+mod _ {K V : Type 0} where
+  -- The entry whose key a query finds equal.
+  abbrev pub found : (K → Ordering) → List (K × V) → Option (K × V)
+  found _ [] = None
+  found query (entry ∷ rest) = cond (is_eq (query entry.0)) (Some entry) (found query rest)
+
+  -- All the entries but that one.
+  abbrev pub others : (K → Ordering) → List (K × V) → List (K × V)
+  others _ [] = []
+  others query (entry ∷ rest) = cond (is_eq (query entry.0)) rest (entry ∷ others query rest)
+
+  -- The entries after one was looked up: that one comes first.
+  abbrev pub used : (K → Ordering) → List (K × V) → List (K × V)
+  used query entries = put (found query entries) (others query entries)
+
+  abbrev pub value_of : Option (K × V) → Option V
+  value_of None = None
+  value_of (Some entry) = Some entry.1
+
+  -- The entries in some slots.
+  abbrev pub gathered : List (Option (K × V)) → List ℕ → List (K × V)
+  gathered _ [] = []
+  gathered slots (slot ∷ rest) = put (get_or slots slot None) (gathered slots rest)
+
+  -- What `insert` gives back: the entry that it takes the place of, or else the one that there is no room for.
+  abbrev pub left_out : (entry : K × V) → (capacity : ℕ) → Option (K × V) → List (K × V) → Option (K × V)
+  left_out _ _ (Some old) _ = Some old
+  left_out entry capacity None entries = get_elem? (entry ∷ entries) capacity
+
+  -- What a look at a value to change it gives: its entry comes first, with the value that is written.
+  abbrev pub Lends : (K → Ordering) → (old new : List (K × V)) → Option (MutValue V) → Type 0
+  Lends query old new None = (found query old ≡ None) × (new ≡ old)
+  Lends query old new (Some value) =
+      (key : K) × (found query old ≡ Some (key, value.old)) × (new ≡ (key, value.new) ∷ others query old)
+
+  pub record Cache : Type 0 where
+    pub entries : List (K × V)
+    pub capacity : ℕ
+
+  -- The index has just the keys of the slots in the order, and every other slot is empty and spare.
+  pub record Indexed (cmp : K → K → Ordering) (index : List (K × ℕ)) (slots : List (Option (K × V))) (spare order : List ℕ) : Type 0 where
+    pub live : (slot : ℕ) → holds slot order ≡ true → (entry : K × V) × (get_elem? slots slot ≡ Some (Some entry)) × (lookup (cmp entry.0) index ≡ Some slot)
+    pub finds : (key : K) (slot : ℕ) → lookup (cmp key) index ≡ Some slot
+        → (holds slot order ≡ true) × ((entry : K × V) → get_elem? slots slot ≡ Some (Some entry) → cmp key entry.0 ≡ Equal)
+    pub unused : (slot : ℕ) → holds slot spare ≡ true → (slot < length slots) × (holds slot order ≡ false)
+    pub known : (slot : ℕ) → slot < length slots → holds slot order ≡ false → holds slot spare ≡ true
+    pub once : Distinct spare
+    pub distinct : Distinct order
