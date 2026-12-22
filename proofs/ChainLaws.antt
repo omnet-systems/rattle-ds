@@ -1,0 +1,72 @@
+-- Chains of steps, and groups that follow them.
+from RattleGenerated.Prelude use List, [], inl, inr, eqb, cond, max, min, refl, ℕ, ◌++◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.rattle_ds.specs.Graph use Chain, Tied
+from Rattle.rattle_ds.specs.UnionFind use joined
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {Step : ℕ → ℕ → Type 0} where
+  chained : (a : ℕ) (p : List ℕ) (b : ℕ) (q : List ℕ) (c : ℕ) → Chain Step a p b → Chain Step b q c → Chain Step a (p ++ q) c
+  chained a [] b q c is other = subst (λ x. Chain Step x q c) (sym is) other
+  chained a (x ∷ rest) b q c one other = (one.0, chained x rest b q c one.1 other)
+
+  pub tied_same : (a b : ℕ) → a ≡ b → Tied Step a b
+  tied_same a b is = ([], is)
+
+  pub tied_step : (a b : ℕ) → Step a b → Tied Step a b
+  tied_step a b step = ([ b ], (step, refl))
+
+  pub tied_on : (a b c : ℕ) → Tied Step a b → Tied Step b c → Tied Step a c
+  tied_on a b c (p, one) (q, other) = (p ++ q, chained a p b q c one other)
+
+  -- If a step can be taken back, so can a chain.
+  pub tied_back : ((a b : ℕ) → Step a b → Step b a) → (a b : ℕ) → Tied Step a b → Tied Step b a
+  tied_back back a b (p, chain) = go a p b chain
+    where
+      go : (a : ℕ) (p : List ℕ) (b : ℕ) → Chain Step a p b → Tied Step b a
+      go a [] b is = ([], sym is)
+      go a (x ∷ rest) b (step, more) = tied_on b x a (go x rest b more) (tied_step x a (back a x step))
+
+  -- What no step changes, no chain does.
+  pub tied_keeps : (f : ℕ → ℕ) → ((a b : ℕ) → Step a b → f a ≡ f b) → (a b : ℕ) → Tied Step a b → f a ≡ f b
+  tied_keeps f keeps a b (p, chain) = go a p b chain
+    where
+      go : (a : ℕ) (p : List ℕ) (b : ℕ) → Chain Step a p b → f a ≡ f b
+      go a [] b is = ap f is
+      go a (x ∷ rest) b (step, more) = keeps a x step ∙ go x rest b more
+
+-- Chains whose steps are steps of another kind.
+pub tied_more : {One Other : ℕ → ℕ → Type 0} → ((a b : ℕ) → One a b → Other a b) → (a b : ℕ) → Tied One a b → Tied Other a b
+tied_more {One} {Other} more a b (p, chain) = (p, go a p b chain)
+  where
+    go : (a : ℕ) (p : List ℕ) (b : ℕ) → Chain One a p b → Chain Other a p b
+    go a [] b is = is
+    go a (x ∷ rest) b (step, others) = (more a x step, go x rest b others)
+
+-- ---- Joining the groups called `a` and `b`
+
+pub joined_ends : (a b : ℕ) → joined a b a ≡ joined a b b
+joined_ends a b = grind
+
+pub joined_least : (a b c x : ℕ) → c ≤ x → joined a b c ≤ x
+joined_least a b c x le = grind
+
+-- Either a group keeps its name, or it is one of the two and gets the name of the other.
+pub joined_cases : (a b c : ℕ) → (joined a b c ≡ c) ⊎ (((c ≡ a) × (joined a b c ≡ b)) ⊎ ((c ≡ b) × (joined a b c ≡ a)))
+joined_cases a b c = grind
+
+-- Joining the groups of two numbers that are tied leaves every number tied to its group's name.
+pub joined_sound : {Step : ℕ → ℕ → Type 0} (root root' : ℕ → ℕ) (x y : ℕ)
+    → ((a b : ℕ) → Step a b → Step b a) → ((z : ℕ) → Tied Step z (root z)) → Tied Step x y
+    → ((z : ℕ) → root' z ≡ joined (root x) (root y) (root z)) → (z : ℕ) → Tied Step z (root' z)
+joined_sound {Step} root root' x y back sound tie is z = subst (Tied Step z) (sym (is z)) (elim (joined_cases (root x) (root y) (root z)) [
+    inl same ↦ subst (Tied Step z) (sym same) (sound z)
+  | inr moved ↦ elim moved [
+      inl at ↦ let (one, other) = at in subst (Tied Step z) (sym other)
+        (tied_on z (root z) (root y) (sound z) (subst (λ r. Tied Step r (root y)) (sym one)
+          (tied_on (root x) x (root y) (tied_back back x (root x) (sound x)) (tied_on x y (root y) tie (sound y)))))
+    | inr at ↦ let (one, other) = at in subst (Tied Step z) (sym other)
+        (tied_on z (root z) (root x) (sound z) (subst (λ r. Tied Step r (root x)) (sym one)
+          (tied_on (root y) y (root x) (tied_back back y (root y) (sound y)) (tied_on y x (root x) (tied_back back x y tie) (sound x)))))
+    ]
+  ])

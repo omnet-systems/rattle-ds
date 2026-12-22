@@ -1,0 +1,72 @@
+-- Tying a graph's nodes together, arc by arc, gives its components.
+from RattleGenerated.Prelude use Some, inl, inr, length, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.rattle_ds.crate.proofs.ChainLaws use joined_ends, joined_least, joined_sound, tied_back, tied_keeps, tied_on, tied_same, tied_step
+from Rattle.rattle_ds.specs.Components use Tying
+from Rattle.rattle_ds.specs.Graph use Closed, Connected, Joins, Net, Touches
+from Rattle.rattle_ds.specs.UnionFind use Groups, joined
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub turned : (net : Net) (a b : ℕ) → Touches net a b → Touches net b a
+turned net a b (w, joins) = (w, elim joins [ inl one ↦ inr one | inr other ↦ inl other ])
+
+mod _ (net : Net) where
+  pub tying_starts : (sets : Groups) → sets.size ≡ net.size → ((x : ℕ) → sets.root x ≡ x) → Tying net sets 0 0
+  tying_starts sets long alone = record {
+    long = long; below = λ x. omega (alone x); sound = λ x. tied_same x (sets.root x) (sym (alone x));
+    done = λ v i arc lt. absurd (omega only (lt)); part = λ i arc lt. absurd (omega only (lt));
+  }
+
+  -- The next arc joins the groups of its ends.
+  pub tying_next : (sets sets' : Groups) (u upto : ℕ) (arc : ℕ × ℕ) → Tying net sets u upto → get_elem? (net.row u) upto ≡ Some arc
+      → sets'.size ≡ sets.size → ((z : ℕ) → sets'.root z ≡ joined (sets.root u) (sets.root arc.0) (sets.root z))
+      → Tying net sets' u (upto + 1)
+  tying_next sets sets' u upto arc it at size is = record {
+    long = size ∙ it.long;
+    below = λ x. omega (is x, joined_least (sets.root u) (sets.root arc.0) (sets.root x) x (it.below x));
+    sound = joined_sound {Step = Touches net} sets.root sets'.root u arc.0 (turned net) it.sound (tied_step u arc.0 (arc.1, inl (upto, at))) is;
+    done = λ v i other lt there. kept v other.0 (it.done v i other lt there);
+    part = λ i other lt there. elim (same_or_not i upto) [
+        inr differs ↦ kept u other.0 (it.part i other (omega only (lt, differs)) there)
+      | inl same ↦ let e : other.0 ≡ arc.0 = (let a = ap (get_elem? (net.row u)) same in grind_qf only (a, there, at)) in
+          is u ∙ joined_ends (sets.root u) (sets.root arc.0) ∙ sym (is arc.0) ∙ ap sets'.root (sym e)
+      ];
+  }
+    where
+      kept : (a b : ℕ) → sets.root a ≡ sets.root b → sets'.root a ≡ sets'.root b
+      kept a b same = is a ∙ ap (joined (sets.root u) (sets.root arc.0)) same ∙ sym (is b)
+
+  pub tying_turn : (sets : Groups) (u upto : ℕ) → Tying net sets u upto → length (net.row u) ≤ upto → Tying net sets (u + 1) 0
+  tying_turn sets u upto it all = record {
+    long = it.long; below = it.below; sound = it.sound;
+    done = λ v i arc lt at. elim (same_or_not v u) [
+        inr other ↦ it.done v i arc (omega only (lt, other)) at
+      | inl is ↦ let at' = subst (λ v. get_elem? (net.row v) i ≡ Some arc) is at in
+          ap sets.root is ∙ it.part i arc (omega only (at_bound (net.row u) i at', all)) at'
+      ];
+    part = λ i arc lt. absurd (omega only (lt));
+  }
+
+  -- Looking a name up may rearrange the structure, but not the groups.
+  pub tying_same : (sets sets' : Groups) (u upto : ℕ) → Tying net sets u upto → sets'.size ≡ sets.size → ((z : ℕ) → sets'.root z ≡ sets.root z)
+      → Tying net sets' u upto
+  tying_same sets sets' u upto it size is = record {
+    long = size ∙ it.long; below = λ x. omega (is x, it.below x); sound = λ x. subst (Connected net x) (sym (is x)) (it.sound x);
+    done = λ v i arc lt at. is v ∙ it.done v i arc lt at ∙ sym (is arc.0);
+    part = λ i arc lt at. is u ∙ it.part i arc lt at ∙ sym (is arc.0);
+  }
+
+  mod _ (sets : Groups) (it : Tying net sets net.size 0) (closed : Closed net) where
+    pub tied_root : (a b : ℕ) → Connected net a b → sets.root a ≡ sets.root b
+    tied_root = tied_keeps sets.root step
+      where
+        along : (a b w : ℕ) → Joins net a b w → sets.root a ≡ sets.root b
+        along a b w (i, at) = let inside : (a < net.size) ⊎ (net.size ≤ a) = omega in elim inside [
+            inl lt ↦ it.done a i (b, w) lt at | inr far ↦ absurd (let e = ap (λ r. get_elem? r i) (closed.outside a far) in grind_qf only (e, at)) ]
+        step : (a b : ℕ) → Touches net a b → sets.root a ≡ sets.root b
+        step a b (w, joins) = elim joins [ inl one ↦ along a b w one | inr other ↦ sym (along b a w other) ]
+
+    pub root_tied : (a b : ℕ) → sets.root a ≡ sets.root b → Connected net a b
+    root_tied a b same = tied_on a (sets.root a) b (it.sound a)
+      (subst (λ r. Connected net r b) (sym same) (tied_back (turned net) b (sets.root b) (it.sound b)))

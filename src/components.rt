@@ -1,0 +1,56 @@
+//! The connected parts of a graph, whatever way its arcs point.
+//!
+//! ```text
+//! let graph = Graph::from_edges(5, &[(0, 1, 1), (4, 1, 1), (2, 3, 1)]);
+//! components(&graph)             // [0, 0, 2, 2, 0]
+//! ```
+//!
+//! It takes time close to proportional to the graph's nodes and arcs, as `UnionFind` does.
+
+use crate::graph::Graph;
+use crate::union_find::UnionFind;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Components use Tying };
+ghost { from Rattle.rattle_ds.specs.Graph use Connected };
+ghost { from native.List use get_elem? as item_at };
+
+/// For each node, the least node that it is connected to. Proved: two nodes get the same answer exactly if some
+/// path joins them, where a path may take arcs in either direction.
+pub fn components(graph: &Graph) -> Vec<usize>
+    ensures size { length result ≡ graph.now.size }
+    ensures same {
+        (u v a b : ℕ) → item_at result u ≡ Some a → item_at result v ≡ Some b
+        → (a ≡ b → Connected graph.now u v) × (Connected graph.now u v → a ≡ b)
+    }
+    ensures least {
+        (u a : ℕ) → item_at result u ≡ Some a
+        → Connected graph.now u a × ((v : ℕ) → Connected graph.now u v → a ≤ v)
+    }
+{
+    let size = graph.len();
+    let mut sets = UnionFind::new(size);
+    for u in 0..size {
+        tie(graph, u, &mut sets);
+    }
+    let mut names = Vec::with_capacity(size);
+    for u in 0..size {
+        names.push(sets.find(u));
+    }
+    names
+}
+
+/// Joins `u` with the nodes that its arcs lead to.
+fn tie(graph: &Graph, u: usize, sets: &mut UnionFind)
+    requires node { u < graph.now.size }
+    requires sets { Tying graph.now sets.old u 0 }
+    ensures { Tying graph.now sets.new (u + 1) 0 }
+{
+    let _ = graph.len();
+    let arcs = graph.arcs(u);
+    let mut upto = 0;
+    while upto < arcs.len() {
+        sets.union(u, arcs[upto].0);
+        upto += 1;
+    }
+}
