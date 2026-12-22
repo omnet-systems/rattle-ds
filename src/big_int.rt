@@ -1,0 +1,313 @@
+//! Whole numbers of any size that may be negative.
+//!
+//! The cost is that of `big_uint`, which holds the size: O(n) to add, subtract and compare, O(n^1.6) to
+//! multiply, and O(n²) to divide or to go from and to text.
+//!
+//! ```
+//! let a = BigInt::parse(b"-123456789012345678901234567890").unwrap();
+//! let b = BigInt::from_i64(1000);
+//! a.div_rem(&b);              // -123456789012345678901234567 and -890, as Rust's `/` and `%` do
+//! a.div_rem_euclid(&b);       // -123456789012345678901234568 and 110
+//! (&a + &b).to_text();        // b"-123456789012345678901234566890"
+//! ```
+
+use core::cmp::Ordering;
+use core::marker::Model;
+use core::ops::{Add, Mul, Neg, Sub};
+use std::vec::Vec;
+
+use crate::big_uint::BigUint;
+
+ghost { use Rattle.core.specs.Lemmas.Traits.Cmp as orders };
+ghost { use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial_orders };
+ghost { use Rattle.core.specs.Traits.Clone as clones };
+ghost { from Rattle.core.specs.Traits.Cmp use int_cmp, is_eq };
+ghost { from Rattle.rattle_ds.specs.BigInt use Reads, power, signed };
+ghost { from RattleIntegers.Integer use magnitude, ◌%ℤ◌, ◌/ℤ◌ };
+ghost { from native.List use get_elem? };
+
+/// Contracts see it as the number itself.
+#[derive(Drop)]
+pub struct BigInt {
+    negative: bool,
+    size: BigUint,
+    /// There is only one zero.
+    ghost one_zero: { negative ≡ true → size ≢ 0 },
+}
+
+impl Model for BigInt {
+    ghost Value = { ℤ };
+    ghost BigInt = { λ negative size. signed negative size };
+}
+
+impl BigInt {
+    /// The number of this size, or that number below zero. For a size of 0 it is 0 either way.
+    pub fn new(negative: bool, size: BigUint) -> BigInt
+        ensures { result ≡ signed negative size }
+    {
+        if size.is_zero() {
+            return BigInt { negative: false, size };
+        }
+        BigInt { negative, size }
+    }
+
+    /// The number 0.
+    pub fn zero() -> BigInt
+        ensures { result ≡ pos 0 }
+    {
+        BigInt { negative: false, size: BigUint::zero() }
+    }
+
+    /// The number that an `i64` holds.
+    pub fn from_i64(value: i64) -> BigInt
+        ensures { result ≡ value }
+    {
+        BigInt::new(value < 0, BigUint::from_u64(value.unsigned_abs()))
+    }
+
+    /// The number as an `i64`, or `None` if it doesn't fit.
+    pub fn to_i64(&self) -> Option<i64>
+        ensures { elim result [ Some value ↦ value ≡ self.now | None ↦ (self.now <ℤ pos 0 -ℤ pos (2 ^ 63)) ⊎ (pos (2 ^ 63) ≤ℤ self.now) ] }
+    {
+        let size = self.size.to_u64()?;
+        if self.negative {
+            if size > 1 << 63 {
+                return None;
+            }
+            return Some((-(size as i128)) as i64);
+        }
+        if size >= 1 << 63 {
+            return None;
+        }
+        Some(size as i64)
+    }
+
+    /// Whether it is 0.
+    pub fn is_zero(&self) -> bool
+        ensures { (result ≡ true) ↔ (self.now ≡ pos 0) }
+    {
+        self.size.is_zero()
+    }
+
+    /// Whether it is less than 0.
+    pub fn is_negative(&self) -> bool
+        ensures { (result ≡ true) ↔ (self.now <ℤ pos 0) }
+    {
+        self.negative
+    }
+
+    /// How far it is from 0.
+    pub fn size(&self) -> &BigUint
+        ensures { result.now ≡ magnitude self.now }
+    {
+        &self.size
+    }
+
+    /// The sum, as `&a + &b` also gives.
+    pub fn add(&self, other: &BigInt) -> BigInt
+        ensures { result ≡ self.now +ℤ other.now }
+    {
+        self.plus(other.negative, &other.size)
+    }
+
+    /// The difference, as `&a - &b` also gives.
+    pub fn sub(&self, other: &BigInt) -> BigInt
+        ensures { result ≡ self.now -ℤ other.now }
+    {
+        self.plus(!other.negative, &other.size)
+    }
+
+    fn plus(&self, negative: bool, size: &BigUint) -> BigInt
+        ensures { result ≡ self.now +ℤ signed negative size.now }
+    {
+        if self.negative == negative {
+            return BigInt::new(negative, self.size.add(size));
+        }
+        match self.size.checked_sub(size) {
+            Some(rest) => BigInt::new(self.negative, rest),
+            None => match size.checked_sub(&self.size) {
+                Some(rest) => BigInt::new(negative, rest),
+                None => BigInt::zero(),
+            },
+        }
+    }
+
+    /// The number on the other side of 0, as `-&a` also gives.
+    pub fn neg(&self) -> BigInt
+        ensures { result ≡ pos 0 -ℤ self.now }
+    {
+        BigInt::new(!self.negative, self.size.clone())
+    }
+
+    /// The product, as `&a * &b` also gives.
+    pub fn mul(&self, other: &BigInt) -> BigInt
+        ensures { result ≡ self.now *ℤ other.now }
+    {
+        BigInt::new(self.negative != other.negative, self.size.mul(&other.size))
+    }
+
+    /// The quotient, rounded toward 0, and the remainder, which has the sign of `self`, as Rust's `/` and `%`
+    /// have them. It is `None` if `by` is 0.
+    pub fn div_rem(&self, by: &BigInt) -> Option<(BigInt, BigInt)>
+        ensures value { (it : ℤ × ℤ) → result ≡ Some it → (it.0 ≡ self.now /ℤ by.now) × (it.1 ≡ self.now %ℤ by.now) }
+        ensures zero { (result ≡ None) ↔ (by.now ≡ pos 0) }
+    {
+        let (quotient, rest) = self.size.div_rem(&by.size)?;
+        Some((BigInt::new(self.negative != by.negative, quotient), BigInt::new(self.negative, rest)))
+    }
+
+    /// The quotient and the remainder of which the remainder is never negative. It is `None` if `by` is 0.
+    pub fn div_rem_euclid(&self, by: &BigInt) -> Option<(BigInt, BigUint)>
+        ensures value { (it : ℤ × ℕ) → result ≡ Some it → (self.now ≡ it.0 *ℤ by.now +ℤ pos it.1) × (it.1 < magnitude by.now) }
+        ensures zero { (result ≡ None) ↔ (by.now ≡ pos 0) }
+    {
+        let (quotient, rest) = self.size.div_rem(&by.size)?;
+        if !self.negative {
+            return Some((BigInt::new(by.negative, quotient), rest));
+        }
+        if rest.is_zero() {
+            return Some((BigInt::new(!by.negative, quotient), rest));
+        }
+        let more = quotient.add(&BigUint::from_u64(1));
+        match by.size.checked_sub(&rest) {
+            Some(rest) => Some((BigInt::new(!by.negative, more), rest)),
+            None => None,
+        }
+    }
+
+    /// The number to the power `exponent`. Anything to the power 0 is 1.
+    pub fn pow(&self, exponent: u32) -> BigInt
+        ensures { result ≡ power self.now exponent }
+    {
+        BigInt::new(self.negative && exponent % 2 == 1, self.size.pow(exponent))
+    }
+
+    /// The number that a text stands for: decimal digits, after a `-` if it is less than 0. It is `None` for
+    /// every other text, even one with a `+` or a space. Zeros at the start do no harm, and `-0` is 0.
+    pub fn parse(text: &[u8]) -> Option<BigInt>
+        ensures { elim result [ Some value ↦ Reads text.now value | None ↦ (value : ℤ) → ¬ (Reads text.now value) ] }
+    {
+        if text.len() > 0 && text[0] == b'-' {
+            let size = BigUint::parse(&text[1..])?;
+            return Some(BigInt::new(true, size));
+        }
+        let size = BigUint::parse(text)?;
+        Some(BigInt::new(false, size))
+    }
+
+    /// The number in decimal digits with no zeros at the start, after a `-` if it is less than 0.
+    pub fn to_text(&self) -> Vec<u8>
+        ensures value { Reads result self.now }
+        ensures shortest { (get_elem? result 0 ≡ Some 48 → self.now ≡ pos 0) × (get_elem? result 0 ≡ Some 45 → get_elem? result 1 ≢ Some 48) }
+    {
+        let digits = self.size.to_text();
+        if !self.negative {
+            return digits;
+        }
+        let mut text = Vec::with_capacity(8);
+        text.push(b'-');
+        text.extend_from_slice(digits.as_slice());
+        text
+    }
+}
+
+impl Clone for BigInt {
+    ghost is_clone = { clones.Equal };
+    ghost exact = { clones.always };
+
+    fn clone(&self) -> BigInt {
+        BigInt { negative: self.negative, size: self.size.clone() }
+    }
+}
+
+fn compare(left: &BigInt, right: &BigInt) -> Ordering
+    ensures { result ≡ int_cmp left.now right.now }
+{
+    match (left.negative, right.negative) {
+        (false, false) => left.size.cmp(&right.size),
+        (true, true) => right.size.cmp(&left.size),
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+    }
+}
+
+impl PartialEq for BigInt {
+    ghost eq = { λ x y. is_eq (int_cmp x y) };
+    ghost laws = { partial_orders.of_ties orders.int_total };
+
+    fn eq(&self, other: &BigInt) -> bool {
+        compare(self, other) == Ordering::Equal
+    }
+}
+
+impl Eq for BigInt {
+    ghost laws = { orders.ties orders.int_total };
+}
+
+impl PartialOrd for BigInt {
+    ghost partial_cmp = { λ x y. Some (int_cmp x y) };
+    ghost laws = { partial_orders.of_total orders.int_total };
+
+    fn partial_cmp(&self, other: &BigInt) -> Option<Ordering> {
+        Some(compare(self, other))
+    }
+}
+
+impl Ord for BigInt {
+    ghost cmp = { int_cmp };
+    ghost total = { orders.int_total };
+    ghost matches_partial_cmp = { λ _ _. refl };
+    ghost matches_eq = { λ _ _. refl };
+
+    fn cmp(&self, other: &BigInt) -> Ordering {
+        compare(self, other)
+    }
+}
+
+impl Default for BigInt {
+    ghost is_default = { λ value. value ≡ pos 0 };
+
+    fn default() -> BigInt {
+        BigInt::zero()
+    }
+}
+
+impl<'a, 'b> Add<&'b BigInt> for &'a BigInt {
+    type Output = BigInt;
+
+    ghost gives = { λ a b result. result ≡ a.now +ℤ b.now };
+
+    fn add(self, other: &'b BigInt) -> BigInt {
+        BigInt::add(self, other)
+    }
+}
+
+impl<'a, 'b> Sub<&'b BigInt> for &'a BigInt {
+    type Output = BigInt;
+
+    ghost gives = { λ a b result. result ≡ a.now -ℤ b.now };
+
+    fn sub(self, other: &'b BigInt) -> BigInt {
+        BigInt::sub(self, other)
+    }
+}
+
+impl<'a, 'b> Mul<&'b BigInt> for &'a BigInt {
+    type Output = BigInt;
+
+    ghost gives = { λ a b result. result ≡ a.now *ℤ b.now };
+
+    fn mul(self, other: &'b BigInt) -> BigInt {
+        BigInt::mul(self, other)
+    }
+}
+
+impl<'a> Neg for &'a BigInt {
+    type Output = BigInt;
+
+    ghost gives = { λ a result. result ≡ pos 0 -ℤ a.now };
+
+    fn neg(self) -> BigInt {
+        BigInt::neg(self)
+    }
+}
