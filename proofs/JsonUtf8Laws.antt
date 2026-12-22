@@ -1,0 +1,205 @@
+-- A printed value is UTF-8.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, inl, inr, leb, length, ltb, refl, true, ℕ, ⊤, ◌&&◌, ◌||◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Text.Utf8 use utf8_append, utf8_encode
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsUtf8, encode, encode_all
+from Rattle.rattle_ds.crate.proofs.ListLaws use same_or
+from Rattle.rattle_ds.specs.Json use
+    AllFine, IsFine, MembersFine, Value, items_printed, members_printed, more_items_printed, more_members_printed, printed, quoted
+from Rattle.rattle_ds.specs.JsonNumber use IsNumber, char, digits, exponent, fraction, marked, number, sign, tail, unsigned, whole
+from Rattle.rattle_ds.specs.JsonString use all_written, is_plain, lower, written
+from Rattle.rattle_ds.types use
+    Array, Bool as Truth, Null, Number, Object, Text, json-Json-Object-pair-list, json-Json-Object-pair-list-cons, json-Json-Object-pair-list-nil,
+    json-Json-Object-pair-make, json-Json-list, json-Json-list-cons, json-Json-list-nil
+from native.List use drop, take, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev IsAscii : (text : List ℕ) → Type 0
+IsAscii [] = ⊤
+IsAscii (c ∷ text) = (c < 128) × IsAscii text
+
+one_utf8 : (c : ℕ) → c < 128 → IsUtf8 [ c ]
+one_utf8 c small = subst IsUtf8 (single c small) (utf8_encode c (inl (omega only (small))))
+  where
+    single : (c : ℕ) → c < 128 → encode c ≡ [ c ]
+    single c small = grind only (small)
+
+ascii_utf8 : (text : List ℕ) → IsAscii text → IsUtf8 text
+ascii_utf8 [] _ = ([], record {}, refl)
+ascii_utf8 (c ∷ text) (small, rest) = utf8_append {front = [ c ]} {back = text} (one_utf8 c small) (ascii_utf8 text rest)
+
+-- ---- numbers
+
+abbrev Starts : (count : ℕ) (text : List ℕ) → Type 0
+Starts count text = IsAscii (take count text)
+
+none_starts : (text : List ℕ) → Starts 0 text
+none_starts text = record {}
+
+one_starts : (text : List ℕ) → char text 0 < 128 → Starts 1 text
+one_starts [] _ = record {}
+one_starts (c ∷ text) small = (small, record {})
+
+then_starts : (a b : ℕ) (text : List ℕ) → Starts a text → Starts b (drop a text) → Starts (a + b) text
+then_starts zero b text _ two = subst (λ n. Starts n text) {x = b} {y = 0 + b} omega two
+then_starts (suc a) b [] _ _ = subst IsAscii (sym (empty (suc a + b))) (record {})
+  where
+    empty : (n : ℕ) → take {A = ℕ} n [] ≡ []
+    empty zero = refl
+    empty (suc n) = refl
+then_starts (suc a) b (c ∷ text) (small, one) two =
+  subst (λ n. Starts n (c ∷ text)) {x = suc (a + b)} {y = suc a + b} omega (small, then_starts a b text one two)
+
+either : (b : Bool) (x y : ℕ) (text : List ℕ) → (b ≡ true → Starts x text) → (b ≡ false → Starts y text) → Starts (cond b x y) text
+either true x y text yes_case no_case = yes_case refl
+either false x y text yes_case no_case = no_case refl
+
+digits_start : (text : List ℕ) → Starts (digits text) text
+digits_start [] = record {}
+digits_start (c ∷ text) = either (leb 48 c && leb c 57) (1 + digits text) 0 (c ∷ text)
+  (λ is. subst (λ n. Starts n (c ∷ text)) {x = suc (digits text)} {y = 1 + digits text} omega (grind only (is), digits_start text)) (λ _. record {})
+
+sign_starts : (text : List ℕ) → Starts (sign text) text
+sign_starts text = either (eqb (char text 0) 45) 1 0 text (λ is. one_starts text (grind only (is))) (λ _. none_starts text)
+
+whole_starts : (text : List ℕ) → Starts (whole text) text
+whole_starts text = either (eqb (char text 0) 48) 1 (digits text) text (λ is. one_starts text (grind only (is))) (λ _. digits_start text)
+
+fraction_starts : (text : List ℕ) → Starts (fraction text) text
+fraction_starts text = either (eqb (char text 0) 46) (cond (eqb (digits (drop 1 text)) 0) 0 (1 + digits (drop 1 text))) 0 text
+  (λ is. either (eqb (digits (drop 1 text)) 0) 0 (1 + digits (drop 1 text)) text (λ _. none_starts text)
+    (λ _. then_starts 1 (digits (drop 1 text)) text (one_starts text (grind only (is))) (digits_start (drop 1 text))))
+  (λ _. none_starts text)
+
+mark_starts : (text : List ℕ) → char text 0 < 128 → Starts (marked text) text
+mark_starts [] small = either (eqb (char [] 1) 43 || eqb (char [] 1) 45) 2 1 [] (λ _. record {}) (λ _. record {})
+mark_starts (c ∷ text) small = either (eqb (char text 0) 43 || eqb (char text 0) 45) 2 1 (c ∷ text) (λ is. (small, one_starts text (grind only (is)))) (λ _. (small, record {}))
+
+exponent_starts : (text : List ℕ) → Starts (exponent text) text
+exponent_starts text =
+  let some = digits (drop (marked text) text) in
+  either (eqb (char text 0) 101 || eqb (char text 0) 69) (cond (eqb some 0) 0 (marked text + some)) 0 text
+    (λ is. either (eqb some 0) 0 (marked text + some) text (λ _. none_starts text)
+      (λ _. then_starts (marked text) some text (mark_starts text (grind only (is))) (digits_start (drop (marked text) text))))
+    (λ _. none_starts text)
+
+tail_starts : (text : List ℕ) → Starts (tail text) text
+tail_starts text = then_starts (fraction text) (exponent (drop (fraction text) text)) text (fraction_starts text) (exponent_starts (drop (fraction text) text))
+
+unsigned_starts : (text : List ℕ) → Starts (unsigned text) text
+unsigned_starts text = either (eqb (whole text) 0) 0 (whole text + tail (drop (whole text) text)) text (λ _. none_starts text)
+  (λ _. then_starts (whole text) (tail (drop (whole text) text)) text (whole_starts text) (tail_starts (drop (whole text) text)))
+
+number_starts : (text : List ℕ) → Starts (number text) text
+number_starts text = either (eqb (unsigned (drop (sign text) text)) 0) 0 (sign text + unsigned (drop (sign text) text)) text (λ _. none_starts text)
+  (λ _. then_starts (sign text) (unsigned (drop (sign text) text)) text (sign_starts text) (unsigned_starts (drop (sign text) text)))
+
+pub number_utf8 : (text : List ℕ) → IsNumber text → IsUtf8 text
+number_utf8 text (_, is) = ascii_utf8 text (subst IsAscii (ap (λ n. take n text) is ∙ all text) (number_starts text))
+  where
+    all : (list : List ℕ) → take (length list) list ≡ list
+    all [] = refl
+    all (x ∷ list) = ap (λ l. x ∷ l) (all list)
+
+-- ---- strings
+
+written_ascii : (c : ℕ) → c < 128 → IsAscii (written c)
+written_ascii c small = go (is_plain c) refl
+  where
+    digit_small : (d : ℕ) → d < 16 → lower d < 128
+    digit_small d less = grind only (less)
+
+    go : (b : Bool) → is_plain c ≡ b → IsAscii (written c)
+    go true is = subst IsAscii {x = [ c ]} (grind only (is)) (small, record {})
+    go false is = elim (same_or c 34) [
+        inl e ↦ subst IsAscii {x = [ 92, c ]} (grind only (e)) (omega, (small, record {}))
+      | inr n1 ↦ elim (same_or c 92) [
+          inl e ↦ subst IsAscii {x = [ 92, c ]} (grind only (e)) (omega, (small, record {}))
+        | inr n2 ↦ elim (same_or c 10) [
+            inl e ↦ subst IsAscii {x = [ 92, 110 ]} (grind only (e)) (omega, (omega, record {}))
+          | inr n3 ↦ elim (same_or c 13) [
+              inl e ↦ subst IsAscii {x = [ 92, 114 ]} (grind only (e)) (omega, (omega, record {}))
+            | inr n4 ↦ elim (same_or c 9) [
+                inl e ↦ subst IsAscii {x = [ 92, 116 ]} (grind only (e)) (omega, (omega, record {}))
+              | inr n5 ↦ subst IsAscii {x = [ 92, 117, 48, 48, lower (c / 16), lower (c % 16) ]} (grind only (is, n1, n2, n3, n4, n5))
+                  (omega, (omega, (omega, (omega, (digit_small (c / 16) (omega only (small)), (digit_small (c % 16) omega, record {})))))) ] ] ] ] ]
+
+written_append : (a b : List ℕ) → all_written (a ++ b) ≡ all_written a ++ all_written b
+written_append [] b = refl
+written_append (c ∷ a) b = ap (λ l. written c ++ l) (written_append a b) ∙ sym (append_assoc (written c) (all_written a) (all_written b))
+
+high_same : (c : ℕ) → 128 ≤ c → written c ≡ [ c ]
+high_same c high = grind only (high)
+
+abbrev AreHigh : (bytes : List ℕ) → Type 0
+AreHigh [] = ⊤
+AreHigh (c ∷ bytes) = (128 ≤ c) × AreHigh bytes
+
+all_same : (bytes : List ℕ) → AreHigh bytes → all_written bytes ≡ bytes
+all_same [] _ = refl
+all_same (c ∷ bytes) (high, rest) = ap (λ l. l ++ all_written bytes) (high_same c high) ∙ ap (λ l. c ∷ l) (all_same bytes rest)
+
+encode_high : (c : ℕ) → 128 ≤ c → AreHigh (encode c)
+encode_high c high = let cases : (c < 2048) ⊎ (2048 ≤ c × c < 65536) ⊎ (65536 ≤ c) = omega in
+  elim cases [
+      inl two ↦ subst AreHigh {x = [ 192 + c / 64, 128 + c % 64 ]} (grind only (high, two)) (omega, (omega, record {}))
+    | inr (inl three) ↦ subst AreHigh {x = [ 224 + c / 4096, 128 + c / 64 % 64, 128 + c % 64 ]} (grind only (three)) (omega, (omega, (omega, record {})))
+    | inr (inr four) ↦ subst AreHigh {x = [ 240 + c / 262144, 128 + c / 4096 % 64, 128 + c / 64 % 64, 128 + c % 64 ]} (grind only (four)) (omega, (omega, (omega, (omega, record {})))) ]
+
+string_written : (characters : List ℕ) → AreScalars characters → IsUtf8 (all_written (encode_all characters))
+string_written [] _ = ([], record {}, refl)
+string_written (c ∷ characters) (scalar, rest) =
+  subst IsUtf8 (sym (written_append (encode c) (encode_all characters)))
+    (utf8_append {front = all_written (encode c)} {back = all_written (encode_all characters)} one (string_written characters rest))
+  where
+    one : IsUtf8 (all_written (encode c))
+    one = let cases : (c < 128) ⊎ (128 ≤ c) = omega in elim cases [
+        inl small ↦ let is : encode c ≡ [ c ] = grind only (small) in
+          subst IsUtf8 (sym (ap all_written is ∙ append-nil (written c))) (ascii_utf8 (written c) (written_ascii c small))
+      | inr high ↦ subst IsUtf8 (sym (all_same (encode c) (encode_high c high))) (utf8_encode c scalar) ]
+
+quoted_utf8 : (string : List ℕ) → IsUtf8 string → IsUtf8 (quoted string)
+quoted_utf8 string (characters, scalars, is) =
+  utf8_append {front = [ 34 ]} {back = all_written string ++ [ 34 ]} (one_utf8 34 omega)
+    (utf8_append {front = all_written string} {back = [ 34 ]} (subst (λ s. IsUtf8 (all_written s)) (sym is) (string_written characters scalars)) (one_utf8 34 omega))
+
+-- ---- values
+
+after_one : (c : ℕ) (text : List ℕ) → c < 128 → IsUtf8 text → IsUtf8 (c ∷ text)
+after_one c text small rest = utf8_append {front = [ c ]} {back = text} (one_utf8 c small) rest
+
+mutual
+  pub printed_utf8 : (value : Value) → IsFine value → IsUtf8 (printed value)
+  printed_utf8 Null _ = ascii_utf8 (printed Null) (omega, (omega, (omega, (omega, record {}))))
+  printed_utf8 (Truth true) _ = ascii_utf8 (printed (Truth true)) (omega, (omega, (omega, (omega, record {}))))
+  printed_utf8 (Truth false) _ = ascii_utf8 (printed (Truth false)) (omega, (omega, (omega, (omega, (omega, record {})))))
+  printed_utf8 (Number digits) fine = number_utf8 digits fine
+  printed_utf8 (Text string) fine = quoted_utf8 string fine
+  printed_utf8 (Array items) fine = after_one 91 (items_printed items) omega (items_utf8 items fine)
+  printed_utf8 (Object members) fine = after_one 123 (members_printed members) omega (members_utf8 members fine)
+
+  items_utf8 : (items : json-Json-list (List ℕ)) → AllFine items → IsUtf8 (items_printed items)
+  items_utf8 json-Json-list-nil _ = one_utf8 93 omega
+  items_utf8 (json-Json-list-cons item items) (fine, rest) = utf8_append {front = printed item} {back = more_items_printed items} (printed_utf8 item fine) (more_items_utf8 items rest)
+
+  more_items_utf8 : (items : json-Json-list (List ℕ)) → AllFine items → IsUtf8 (more_items_printed items)
+  more_items_utf8 json-Json-list-nil _ = one_utf8 93 omega
+  more_items_utf8 (json-Json-list-cons item items) (fine, rest) =
+    after_one 44 (printed item ++ more_items_printed items) omega
+      (utf8_append {front = printed item} {back = more_items_printed items} (printed_utf8 item fine) (more_items_utf8 items rest))
+
+  members_utf8 : (members : json-Json-Object-pair-list (List ℕ)) → MembersFine members → IsUtf8 (members_printed members)
+  members_utf8 json-Json-Object-pair-list-nil _ = one_utf8 125 omega
+  members_utf8 (json-Json-Object-pair-list-cons (json-Json-Object-pair-make name value) members) (named, fine, rest) =
+    utf8_append {front = quoted name} {back = 58 ∷ (printed value ++ more_members_printed members)} (quoted_utf8 name named)
+      (after_one 58 (printed value ++ more_members_printed members) omega
+        (utf8_append {front = printed value} {back = more_members_printed members} (printed_utf8 value fine) (more_members_utf8 members rest)))
+
+  more_members_utf8 : (members : json-Json-Object-pair-list (List ℕ)) → MembersFine members → IsUtf8 (more_members_printed members)
+  more_members_utf8 json-Json-Object-pair-list-nil _ = one_utf8 125 omega
+  more_members_utf8 (json-Json-Object-pair-list-cons (json-Json-Object-pair-make name value) members) (named, fine, rest) =
+    after_one 44 (quoted name ++ (58 ∷ (printed value ++ more_members_printed members))) omega
+      (utf8_append {front = quoted name} {back = 58 ∷ (printed value ++ more_members_printed members)} (quoted_utf8 name named)
+        (after_one 58 (printed value ++ more_members_printed members) omega
+          (utf8_append {front = printed value} {back = more_members_printed members} (printed_utf8 value fine) (more_members_utf8 members rest))))

@@ -1,0 +1,168 @@
+-- JSON values and the texts that are written for them, after RFC 8259. A text is a list of bytes.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, eqb, false, length, true, ℕ, ⊤, ◌||◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.rattle_ds.specs.JsonNumber use IsNumber, char, number
+from Rattle.rattle_ds.specs.JsonString use Pieces, all_written
+from Rattle.rattle_ds.types use
+    Array, Bool as Truth, Null, Number, Object, Text, json-Json, json-Json-Object-pair-list, json-Json-Object-pair-list-back,
+    json-Json-Object-pair-list-cons, json-Json-Object-pair-list-nil,
+    json-Json-Object-pair-make, json-Json-list, json-Json-list-back, json-Json-list-cons, json-Json-list-nil
+from native.List use drop, get_elem?, take
+
+abbrev pub Value : Type 0
+Value = json-Json (List ℕ)
+
+abbrev pub truth : (value : Bool) → Value
+truth value = Truth value
+
+-- An array's items and an object's members, as the values have them in them.
+abbrev pub items_of : (items : List Value) → json-Json-list (List ℕ)
+items_of items = json-Json-list-back (List ℕ) items
+
+abbrev pub members_of : (members : List (List ℕ × Value)) → json-Json-Object-pair-list (List ℕ)
+members_of members = json-Json-Object-pair-list-back (List ℕ) members
+
+-- A space, a tab and the two ends of lines may stand around each value and mark.
+abbrev pub is_space : (c : ℕ) → Bool
+is_space c = eqb c 32 || (eqb c 10 || (eqb c 13 || eqb c 9))
+
+-- The text without the spaces that it starts with.
+abbrev pub trim : (text : List ℕ) → List ℕ
+trim [] = []
+trim (c ∷ rest) = cond (is_space c) (trim rest) (c ∷ rest)
+
+abbrev pub true_text : List ℕ
+true_text = [ 116, 114, 117, 101 ]
+
+abbrev pub false_text : List ℕ
+false_text = [ 102, 97, 108, 115, 101 ]
+
+abbrev pub null_text : List ℕ
+null_text = [ 110, 117, 108, 108 ]
+
+-- The text starts with a quote, then the pieces of the string and a quote, and then comes `rest`.
+abbrev pub Quoted : (string text rest : List ℕ) → Type 0
+Quoted string text rest = (char text 0 ≡ 34) × IsUtf8 string × ((count : ℕ) × Pieces count (drop 1 text) string rest)
+
+-- `Reads value text rest`: the text starts with that value, and `rest` comes after it. The value of a number is its own text.
+-- An array is `[`, its items with commas between them, and `]`. An object is `{`, its members with commas between them, and `}`,
+-- where a member is a name, a colon and a value. `MoreItems` and `MoreMembers` are what may follow an item or a member.
+abbrev mutual
+  pub Reads : (value : Value) (text rest : List ℕ) → Type 0
+  Reads Null text rest = text ≡ null_text ++ rest
+  Reads (Truth true) text rest = text ≡ true_text ++ rest
+  Reads (Truth false) text rest = text ≡ false_text ++ rest
+  Reads (Number digits) text rest = (0 < number text) × (digits ≡ take (number text) text) × (rest ≡ drop (number text) text)
+  Reads (Text string) text rest = Quoted string text rest
+  Reads (Array items) text rest = (char text 0 ≡ 91) × Items items (trim (drop 1 text)) rest
+  Reads (Object members) text rest = (char text 0 ≡ 123) × Members members (trim (drop 1 text)) rest
+
+  pub Items : (items : json-Json-list (List ℕ)) (text rest : List ℕ) → Type 0
+  Items json-Json-list-nil text rest = text ≡ 93 ∷ rest
+  Items (json-Json-list-cons item items) text rest = (after : List ℕ) × Reads item text after × MoreItems items (trim after) rest
+
+  pub MoreItems : (items : json-Json-list (List ℕ)) (text rest : List ℕ) → Type 0
+  MoreItems json-Json-list-nil text rest = text ≡ 93 ∷ rest
+  MoreItems (json-Json-list-cons item items) text rest =
+    (char text 0 ≡ 44) × ((after : List ℕ) × Reads item (trim (drop 1 text)) after × MoreItems items (trim after) rest)
+
+  pub Members : (members : json-Json-Object-pair-list (List ℕ)) (text rest : List ℕ) → Type 0
+  Members json-Json-Object-pair-list-nil text rest = text ≡ 125 ∷ rest
+  Members (json-Json-Object-pair-list-cons (json-Json-Object-pair-make name value) members) text rest =
+    (colon : List ℕ) × Quoted name text colon × (char (trim colon) 0 ≡ 58)
+      × ((after : List ℕ) × Reads value (trim (drop 1 (trim colon))) after × MoreMembers members (trim after) rest)
+
+  pub MoreMembers : (members : json-Json-Object-pair-list (List ℕ)) (text rest : List ℕ) → Type 0
+  MoreMembers json-Json-Object-pair-list-nil text rest = text ≡ 125 ∷ rest
+  MoreMembers (json-Json-Object-pair-list-cons (json-Json-Object-pair-make name value) members) text rest =
+    (char text 0 ≡ 44) × ((colon : List ℕ) × Quoted name (trim (drop 1 text)) colon × (char (trim colon) 0 ≡ 58)
+      × ((after : List ℕ) × Reads value (trim (drop 1 (trim colon))) after × MoreMembers members (trim after) rest))
+
+-- The whole text is this value, with spaces around it.
+abbrev pub IsJson : (value : Value) (text : List ℕ) → Type 0
+IsJson value text = (rest : List ℕ) × Reads value (trim text) rest × (trim rest ≡ [])
+
+-- Its arrays and objects are at most `limit` deep in each other.
+abbrev mutual
+  pub Within : (limit : ℕ) (value : Value) → Type 0
+  Within limit (Array items) = (0 < limit) × AllWithin (limit - 1) items
+  Within limit (Object members) = (0 < limit) × MembersWithin (limit - 1) members
+  Within limit _ = ⊤
+
+  pub AllWithin : (limit : ℕ) (items : json-Json-list (List ℕ)) → Type 0
+  AllWithin limit json-Json-list-nil = ⊤
+  AllWithin limit (json-Json-list-cons item items) = Within limit item × AllWithin limit items
+
+  pub MembersWithin : (limit : ℕ) (members : json-Json-Object-pair-list (List ℕ)) → Type 0
+  MembersWithin limit json-Json-Object-pair-list-nil = ⊤
+  MembersWithin limit (json-Json-Object-pair-list-cons (json-Json-Object-pair-make name value) members) = Within limit value × MembersWithin limit members
+
+-- The text that the printer writes for a value, without any spaces.
+abbrev pub quoted : (string : List ℕ) → List ℕ
+quoted string = 34 ∷ (all_written string ++ [ 34 ])
+
+abbrev mutual
+  pub printed : (value : Value) → List ℕ
+  printed Null = null_text
+  printed (Truth true) = true_text
+  printed (Truth false) = false_text
+  printed (Number digits) = digits
+  printed (Text string) = quoted string
+  printed (Array items) = 91 ∷ items_printed items
+  printed (Object members) = 123 ∷ members_printed members
+
+  pub items_printed : (items : json-Json-list (List ℕ)) → List ℕ
+  items_printed json-Json-list-nil = [ 93 ]
+  items_printed (json-Json-list-cons item items) = printed item ++ more_items_printed items
+
+  pub more_items_printed : (items : json-Json-list (List ℕ)) → List ℕ
+  more_items_printed json-Json-list-nil = [ 93 ]
+  more_items_printed (json-Json-list-cons item items) = 44 ∷ (printed item ++ more_items_printed items)
+
+  pub members_printed : (members : json-Json-Object-pair-list (List ℕ)) → List ℕ
+  members_printed json-Json-Object-pair-list-nil = [ 125 ]
+  members_printed (json-Json-Object-pair-list-cons (json-Json-Object-pair-make name value) members) =
+    quoted name ++ (58 ∷ (printed value ++ more_members_printed members))
+
+  pub more_members_printed : (members : json-Json-Object-pair-list (List ℕ)) → List ℕ
+  more_members_printed json-Json-Object-pair-list-nil = [ 125 ]
+  more_members_printed (json-Json-Object-pair-list-cons (json-Json-Object-pair-make name value) members) =
+    44 ∷ (quoted name ++ (58 ∷ (printed value ++ more_members_printed members)))
+
+-- The strings in it are UTF-8 and the numbers are numbers, as they are in every `Json`.
+abbrev mutual
+  pub IsFine : (value : Value) → Type 0
+  IsFine (Number digits) = IsNumber digits
+  IsFine (Text string) = IsUtf8 string
+  IsFine (Array items) = AllFine items
+  IsFine (Object members) = MembersFine members
+  IsFine _ = ⊤
+
+  pub AllFine : (items : json-Json-list (List ℕ)) → Type 0
+  AllFine json-Json-list-nil = ⊤
+  AllFine (json-Json-list-cons item items) = IsFine item × AllFine items
+
+  pub MembersFine : (members : json-Json-Object-pair-list (List ℕ)) → Type 0
+  MembersFine json-Json-Object-pair-list-nil = ⊤
+  MembersFine (json-Json-Object-pair-list-cons (json-Json-Object-pair-make name value) members) = IsUtf8 name × IsFine value × MembersFine members
+
+-- Something that gets smaller from a value to what is in it.
+abbrev mutual
+  pub size : (value : Value) → ℕ
+  size (Array items) = suc (items_size items)
+  size (Object members) = suc (members_size members)
+  size _ = 1
+
+  pub items_size : (items : json-Json-list (List ℕ)) → ℕ
+  items_size json-Json-list-nil = 0
+  items_size (json-Json-list-cons item items) = size item + items_size items
+
+  pub members_size : (members : json-Json-Object-pair-list (List ℕ)) → ℕ
+  members_size json-Json-Object-pair-list-nil = 0
+  members_size (json-Json-Object-pair-list-cons (json-Json-Object-pair-make _ item) items) = size item + members_size items
+
+-- The value of the last of the members that have this name.
+abbrev pub IsLast : (members : List (List ℕ × Value)) (name : List ℕ) (value : Value) → Type 0
+IsLast members name value =
+  (i : ℕ) × (get_elem? members i ≡ Some (name, value)) × ((j : ℕ) (other : Value) → i < j → get_elem? members j ≢ Some (name, other))

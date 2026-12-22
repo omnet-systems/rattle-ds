@@ -1,0 +1,125 @@
+from RattleGenerated.Prelude use ThisTarget
+mod JsonNumber ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use List, Some, [], refl, cond, eqb, true, inl, inr, length, ℕ, ◌+◌, ◌||◌, ◌*◌, ◌++◌, ◌%◌, ◌/◌, ◌<◌, ◌∷◌, ◌-◌, ◌≡◌, ◌≤◌
+from Rattle.rattle_ds.crate.proofs.JsonNumberLaws use char_dropped, digits_next, exponent_at, fraction_at, marked_at, not_whole, number_at, one_more_digit, past, unsigned_at, value_grows, whole_at, whole_number, whole_step
+from Rattle.rattle_ds.crate.proofs.HuffmanReadLaws use next_at
+from std.List use append_assoc
+from Rattle.rattle_ds.specs.JsonNumber use IsNumber, IsWhole, value_from, char, digits, exponent, fraction, number, unsigned
+from native.List use drop, get_elem?, get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.rattle_ds.crate.proofs.ListLaws use or_at
+
+pub json_number-count-loop-end-preserved {𝓁} : needs.json_number-count-loop-end-preserved-goal {𝓁}
+json_number-count-loop-end-preserved known =
+  let text = known.args.text.now in let end = known.loop-end.end in let c = known.element-text in
+  let now = or_at text end c.value 0 c.is in let next = digits_next text end in let inv = known.loop-end.invariant in
+  let more : digits (drop end text) ≡ 1 + digits (drop (end + 1) text) = grind only (now, next, known.if-text-ge48.is, known.if-text-le57.is) in
+  let here = ap (λ n. digits (drop n text)) known.end.is in
+  (omega only (inv.0, known.end.is), omega only (known.end.is, known.if-end-len.is, known.len.ensures.value),
+    omega only (inv.0, inv.2, more, here, known.end.is))
+
+pub json_number-count-returns {𝓁} : needs.json_number-count-returns-goal {𝓁}
+json_number-count-returns known =
+  let text = known.args.text.now in let end = known.loop-end.end in let next = digits_next text end in let inv = known.loop-end.invariant in
+  let none : digits (drop end text) ≡ 0 = elim known.not-then-end-len.branch [
+      inl a ↦ next ∙ (let e : char text end ≡ 0 = past text end (omega only (a.if-end-len.is, known.len.ensures.value)) in grind only (e))
+    | inr (inl b) ↦ let now = or_at text end b.element-text.value 0 b.element-text.is in grind only (now, next, b.if-text-ge48.is)
+    | inr (inr c) ↦ let now = or_at text end c.element-text.value 0 c.element-text.is in grind only (now, next, c.if-text-ge48.is, c.if-text-le57.is) ] in
+  omega only (none, inv.0, inv.2)
+
+pub json_number-read_fraction-returns-then-peek-ne46 {𝓁} : needs.json_number-read_fraction-returns-then-peek-ne46-goal {𝓁}
+json_number-read_fraction-returns-then-peek-ne46 known =
+  let is = fraction_at known.args.text.now known.args.at in grind only (is, known.peek.ensures.value, known.if-peek-ne46.is)
+
+pub json_number-read_fraction-returns {𝓁} : needs.json_number-read_fraction-returns-goal {𝓁}
+json_number-read_fraction-returns known =
+  let is = fraction_at known.args.text.now known.args.at in let some = known.count-some.ensures.value in
+  elim known.if-some-eq0.branch [
+    inl a ↦ grind only (is, some, known.peek.ensures.value, known.if-peek-ne46.is, a.if-some-eq0.is, a.value-is)
+  | inr a ↦ grind only (is, some, known.peek.ensures.value, known.if-peek-ne46.is, a.if-some-eq0.is, a.value-is) ]
+
+pub json_number-read_exponent-returns-then-first-ne69 {𝓁} : needs.json_number-read_exponent-returns-then-first-ne69-goal {𝓁}
+json_number-read_exponent-returns-then-first-ne69 known =
+  let is = exponent_at known.args.text.now known.args.at in grind only (is, known.peek-first.ensures.value, known.if-first-ne101.is, known.if-first-ne69.is)
+
+pub json_number-read_exponent-returns {𝓁} : needs.json_number-read_exponent-returns-goal {𝓁}
+json_number-read_exponent-returns known =
+  let text = known.args.text.now in let at = known.args.at in let first = known.peek-first.ensures.value in
+  let m = known.after-if-second-eq43.mark in
+  let mark : m ≡ marked_at text at = elim known.after-if-second-eq43.branch [
+      inl a ↦ elim a.after-if-second-eq43-2.branch [
+          inl b ↦ grind only (b.if-second-eq43.is, a.mark-is, known.peek-second.ensures.value)
+        | inr b ↦ grind only (b.if-second-eq45.is, a.mark-is, known.peek-second.ensures.value) ]
+    | inr a ↦ grind only (a.if-second-eq43.is, a.if-second-eq45.is, a.mark-is, known.peek-second.ensures.value) ] in
+  let marks : (eqb (char text at) 101 || eqb (char text at) 69) ≡ true = elim known.not-then-first-ne101.branch [
+      inl a ↦ grind only (first, a.if-first-ne101.is)
+    | inr a ↦ grind only (first, a.if-first-ne69.is) ] in
+  let some = known.count-some.ensures.value ∙ ap (λ m. digits (drop (at + m) text)) mark in
+  let is = exponent_at text at ∙ (λ i. cond (marks i) (cond (eqb (digits (drop (at + marked_at text at) text)) 0) 0 (marked_at text at + digits (drop (at + marked_at text at) text))) 0) in
+  elim known.if-some-eq0.branch [
+    inl a ↦ grind only (is, some, mark, a.if-some-eq0.is, a.value-is)
+  | inr a ↦ grind only (is, some, mark, a.if-some-eq0.is, a.value-is) ]
+
+pub json_number-read_unsigned-returns {𝓁} : needs.json_number-read_unsigned-returns-goal {𝓁}
+json_number-read_unsigned-returns known =
+  let text = known.args.text.now in let at = known.args.at in let w = known.if-peek-eq48.whole in
+  let is : w ≡ whole_at text at = elim known.if-peek-eq48.branch [
+      inl a ↦ grind only (a.if-peek-eq48.is, a.whole-is, known.peek.ensures.value)
+    | inr a ↦ grind only (a.if-peek-eq48.is, a.whole-is, known.peek.ensures.value, a.count-whole.ensures.value) ] in
+  let all = unsigned_at text at w known.read_fraction-fraction.result is known.read_fraction-fraction.ensures.value in
+  grind only (all, known.read_exponent.ensures.value, known.if-whole-eq0.is)
+
+pub json_number-size-returns {𝓁} : needs.json_number-size-returns-goal {𝓁}
+json_number-size-returns known =
+  let text = known.args.text.now in let at = known.args.at in let s = known.if-peek-eq45.sign in
+  let is : s ≡ cond (eqb (char text at) 45) 1 0 = elim known.if-peek-eq45.branch [
+      inl a ↦ grind only (a.if-peek-eq45.is, a.sign-is, known.peek.ensures.value)
+    | inr a ↦ grind only (a.if-peek-eq45.is, a.sign-is, known.peek.ensures.value) ] in
+  let all = number_at text at s known.read_unsigned-rest.result is known.read_unsigned-rest.ensures.value in
+  elim known.if-rest-eq0.branch [
+    inl a ↦ grind only (all, a.if-rest-eq0.is, a.value-is)
+  | inr a ↦ grind only (all, a.if-rest-eq0.is, a.value-is) ]
+
+-- ---- digits only
+
+mod _ (text : List ℕ) (i c : ℕ) (is : get_elem? text i ≡ Some c) where
+  here : drop i text ≡ c ∷ drop (i + 1) text
+  here = next_at text i c is
+
+pub json_number-whole-returns-then-c-gt57-clause-right {𝓁} : needs.json_number-whole-returns-then-c-gt57-clause-right-goal {𝓁}
+json_number-whole-returns-then-c-gt57-clause-right known is =
+  let text = known.args.text.now in let i = known.loop-i.i in let (_, _, _, _, on) = known.loop-i.invariant in
+  absurd (not_whole known.element-text.value (drop (i + 1) text)
+    (elim known.after-if-c-lt48-2.branch [ inl a ↦ inl a.if-c-lt48.is | inr a ↦ inr a.if-c-gt57.is ])
+    (subst IsWhole (here text i known.element-text.value known.element-text.is) (on is)))
+
+pub json_number-whole-returns-then-value-digit-clause-right {𝓁} : needs.json_number-whole-returns-then-value-digit-clause-right-goal {𝓁}
+json_number-whole-returns-then-value-digit-clause-right known is =
+  let text = known.args.text.now in let i = known.loop-i.i in let c = known.element-text.value in let (_, _, value, _, _) = known.loop-i.invariant in
+  let all = sym value ∙ ap (value_from known.loop-i.value) (here text i c known.element-text.is) in
+  let grows = value_grows (known.loop-i.value * 10 + (c - 48)) (drop (i + 1) text) in
+  omega (all, grows, known.if-value-digit.is, known.digit.is, known.if-c-gt57.is)
+
+pub json_number-whole-loop-i-preserved {𝓁} : needs.json_number-whole-loop-i-preserved-goal {𝓁}
+json_number-whole-loop-i-preserved known =
+  let text = known.args.text.now in let i = known.loop-i.i in let c = known.element-text.value in let (after, _, value, back, on) = known.loop-i.invariant in
+  let now = here text i c known.element-text.is in let step = whole_step c (drop (i + 1) text) known.if-c-lt48.is known.if-c-gt57.is in let to = ap (λ n. drop n text) known.i.is in
+  (omega only (after, known.i.is), omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+    (λ j. value_from (known.value.is j) (to j)) ∙ ap (λ d. value_from (known.loop-i.value * 10 + d) (drop (i + 1) text)) known.digit.is
+      ∙ sym (ap (value_from known.loop-i.value) now) ∙ value,
+    (λ is. back (subst IsWhole (sym now) (step.1 (subst IsWhole to is)))),
+    λ is. subst IsWhole (sym to) (step.0 (subst IsWhole now (on is))))
+
+pub json_number-write-returns {𝓁} : needs.json_number-write-returns-goal {𝓁}
+json_number-write-returns known =
+  let value = known.args.value in let c = 48 + value % 10 in
+  elim known.if-value-ge10.branch [
+      inl a ↦ let (text, is, whole, value_is, number, first) = a.write.ensures.value in
+        let (whole', value', number', first') = one_more_digit text value a.if-value-ge10.is whole value_is number first in
+        (text ++ [ c ], known.push.ensures.value ∙ ap (λ l. l ++ [ c ]) (a.out-is ∙ is) ∙ append_assoc known.args.out.old text [ c ], whole', value', number', first')
+    | inr a ↦ let small = a.if-value-ge10.is in
+        let digit : (c ≡ 48 + value) × (48 ≤ c) × (c ≤ 57) = omega only (small) in
+        let all : IsWhole [ c ] = (whole_step c [] digit.1 digit.2).1 refl in
+        ([ c ], known.push.ensures.value ∙ ap (λ l. l ++ [ c ]) a.out-is, all, omega only (digit.0), whole_number [ c ] all omega (inr refl), λ some is. omega only (some, is, digit.0)) ]

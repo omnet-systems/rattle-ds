@@ -1,0 +1,277 @@
+-- Numbers in a text, and what they depend on.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, inl, inr, leb, length, refl, true, false, ℕ, ⊤, ◌&&◌, ◌||◌, ◌*◌, ◌%◌, ◌/◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.crate.proofs.Lz77Laws use drop_front, length_drop
+from Rattle.rattle_ds.specs.JsonNumber use IsNumber, IsWhole, char, digits, exponent, fraction, marked, number, sign, tail, unsigned, value_from, whole
+from native.List use drop, drop-drop, drop_of_length-le, get_or, length-append, length-take, take, take-append-drop
+from std.List use append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub char_dropped : (text : List ℕ) (at i : ℕ) → char (drop at text) i ≡ char text (at + i)
+char_dropped text zero i = ap (char text) {x = i} {y = 0 + i} omega
+char_dropped [] (suc at) i = refl
+char_dropped (x ∷ text) (suc at) i = char_dropped text at i ∙ ap (char (x ∷ text)) {x = suc (at + i)} {y = suc at + i} omega
+
+pub char_inside : (text : List ℕ) (i : ℕ) → char text i ≢ 0 → i < length text
+char_inside [] i some = absurd (some refl)
+char_inside (x ∷ text) zero some = omega
+char_inside (x ∷ text) (suc i) some = let e = char_inside text i some in omega only (e)
+
+pub front_dropped : (text : List ℕ) (at : ℕ) → char (drop at text) 0 ≡ char text at
+front_dropped text at = char_dropped text at 0 ∙ ap (char text) {x = at + 0} {y = at} omega
+
+pub past : (text : List ℕ) (i : ℕ) → length text ≤ i → char text i ≡ 0
+past [] i less = refl
+past (x ∷ text) zero less = absurd (omega only (less))
+past (x ∷ text) (suc i) less = past text i (omega only (less))
+
+-- ---- each part of a number that starts at `at`
+
+pub digits_next : (text : List ℕ) (at : ℕ) → digits (drop at text) ≡ cond (leb 48 (char text at) && leb (char text at) 57) (1 + digits (drop (at + 1) text)) 0
+digits_next [] zero = refl
+digits_next [] (suc at) = refl
+digits_next (x ∷ text) zero = refl
+digits_next (x ∷ text) (suc at) = digits_next text at
+  ∙ ap (λ n. cond (leb 48 (char text at) && leb (char text at) 57) (1 + digits (drop n (x ∷ text))) 0) {x = suc (at + 1)} {y = suc at + 1} omega
+
+pub fraction_at : (text : List ℕ) (at : ℕ) → fraction (drop at text)
+    ≡ cond (eqb (char text at) 46) (cond (eqb (digits (drop (at + 1) text)) 0) 0 (1 + digits (drop (at + 1) text))) 0
+fraction_at text at = λ i. cond (eqb (front_dropped text at i) 46)
+  (cond (eqb (digits (drop-drop 1 at text i)) 0) 0 (1 + digits (drop-drop 1 at text i))) 0
+
+abbrev pub marked_at : (text : List ℕ) (at : ℕ) → ℕ
+marked_at text at = cond (eqb (char text (at + 1)) 43 || eqb (char text (at + 1)) 45) 2 1
+
+pub exponent_at : (text : List ℕ) (at : ℕ) → exponent (drop at text)
+    ≡ cond (eqb (char text at) 101 || eqb (char text at) 69)
+        (cond (eqb (digits (drop (at + marked_at text at) text)) 0) 0 (marked_at text at + digits (drop (at + marked_at text at) text))) 0
+exponent_at text at =
+  let mark : marked (drop at text) ≡ marked_at text at = λ i. cond (eqb (char_dropped text at 1 i) 43 || eqb (char_dropped text at 1 i) 45) 2 1 in
+  let some : digits (drop (marked (drop at text)) (drop at text)) ≡ digits (drop (at + marked_at text at) text) =
+    ap (λ m. digits (drop m (drop at text))) mark ∙ ap digits (drop-drop (marked_at text at) at text) in
+  λ i. cond (eqb (front_dropped text at i) 101 || eqb (front_dropped text at i) 69) (cond (eqb (some i) 0) 0 (mark i + some i)) 0
+
+abbrev pub whole_at : (text : List ℕ) (at : ℕ) → ℕ
+whole_at text at = cond (eqb (char text at) 48) 1 (digits (drop at text))
+
+pub unsigned_at : (text : List ℕ) (at w f : ℕ) → w ≡ whole_at text at → f ≡ fraction (drop (at + w) text)
+    → unsigned (drop at text) ≡ cond (eqb w 0) 0 (w + (f + exponent (drop (at + w + f) text)))
+unsigned_at text at w f w_is f_is =
+  let same : whole (drop at text) ≡ w = ap (λ c. cond (eqb c 48) 1 (digits (drop at text))) (front_dropped text at) ∙ sym w_is in
+  let rest : drop (whole (drop at text)) (drop at text) ≡ drop (at + w) text = ap (λ n. drop n (drop at text)) same ∙ drop-drop w at text in
+  let after : drop (fraction (drop (at + w) text)) (drop (at + w) text) ≡ drop (at + w + f) text =
+    ap (λ n. drop n (drop (at + w) text)) (sym f_is) ∙ drop-drop f (at + w) text in
+  let ending : tail (drop (at + w) text) ≡ f + exponent (drop (at + w + f) text) = λ i. sym f_is i + exponent (after i) in
+  (λ i. cond (eqb (same i) 0) 0 (same i + tail (rest i))) ∙ ap (λ n. cond (eqb w 0) 0 (w + n)) ending
+
+pub number_at : (text : List ℕ) (at s u : ℕ) → s ≡ cond (eqb (char text at) 45) 1 0 → u ≡ unsigned (drop (at + s) text)
+    → number (drop at text) ≡ cond (eqb u 0) 0 (s + u)
+number_at text at s u s_is u_is =
+  let same : sign (drop at text) ≡ s = ap (λ c. cond (eqb c 45) 1 0) (front_dropped text at) ∙ sym s_is in
+  let rest : unsigned (drop (sign (drop at text)) (drop at text)) ≡ u =
+    ap (λ n. unsigned (drop n (drop at text))) same ∙ ap unsigned (drop-drop s at text) ∙ sym u_is in
+  λ i. cond (eqb (rest i) 0) 0 (same i + rest i)
+
+-- ---- a number ends where nothing after it could be in it
+
+-- What may follow a number: the end, or a character that no number has.
+abbrev pub Ends : (rest : List ℕ) → Type 0
+Ends rest = (c : ℕ) → c ≡ char rest 0 → (c < 43) ⊎ (c ≡ 44) ⊎ ((58 ≤ c) × (c ≢ 69) × (c ≢ 101))
+
+digits_none : (rest : List ℕ) → Ends rest → digits rest ≡ 0
+digits_none [] ends = refl
+digits_none (c ∷ rest) ends = let e = ends c refl in grind_qf
+
+digits_end : (p r rest : List ℕ) → digits (p ++ r) ≤ length p → Ends rest → digits (p ++ rest) ≡ digits (p ++ r)
+digits_end [] r rest short ends = digits_none rest ends ∙ omega only (short)
+digits_end (c ∷ p) r rest short ends = go (leb 48 c && leb c 57) refl (λ less. digits_end p r rest less ends)
+  where
+    go : (b : Bool) → (leb 48 c && leb c 57) ≡ b → (digits (p ++ r) ≤ length p → digits (p ++ rest) ≡ digits (p ++ r))
+      → cond (leb 48 c && leb c 57) (1 + digits (p ++ rest)) 0 ≡ cond (leb 48 c && leb c 57) (1 + digits (p ++ r)) 0
+    go true is more = ap (λ n. cond (leb 48 c && leb c 57) (1 + n) 0)
+      (more (let e : digits ((c ∷ p) ++ r) ≡ 1 + digits (p ++ r) = ap (λ b. cond b (1 + digits (p ++ r)) 0) is in omega only (e, short)))
+    go false is more = ap (λ b. cond b (1 + digits (p ++ rest)) 0) is ∙ sym (ap (λ b. cond b (1 + digits (p ++ r)) 0) is)
+
+fraction_end : (p r rest : List ℕ) → fraction (p ++ r) ≤ length p → Ends rest → fraction (p ++ rest) ≡ fraction (p ++ r)
+fraction_end [] r rest short ends = let e = ends (char rest 0) refl in grind_qf
+fraction_end (c ∷ p) r rest short ends = go (eqb c 46) refl (eqb (digits (p ++ r)) 0) refl
+  where
+    go : (b : Bool) → eqb c 46 ≡ b → (n : Bool) → eqb (digits (p ++ r)) 0 ≡ n → fraction ((c ∷ p) ++ rest) ≡ fraction ((c ∷ p) ++ r)
+    go false is n _ = grind only (is)
+    go true is true none = let e = digits_end p r rest (grind only (none)) ends in grind only (is, none, e)
+    go true is false some = let e = digits_end p r rest (grind only (is, some, short)) ends in grind only (is, some, e)
+
+abbrev known_exponent : (c m k : ℕ) → ℕ
+known_exponent c m k = cond (eqb c 101 || eqb c 69) (cond (eqb k 0) 0 (m + k)) 0
+
+exponent_is : (text : List ℕ) (m k : ℕ) → marked text ≡ m → digits (drop m text) ≡ k → exponent text ≡ known_exponent (char text 0) m k
+exponent_is text m k mark some =
+  let all = ap (λ m. digits (drop m text)) mark ∙ some in λ i. known_exponent (char text 0) (mark i) (all i)
+
+two_or_one : (text : List ℕ) → (marked text ≡ 2) ⊎ (marked text ≡ 1)
+two_or_one text = grind_qf
+
+choose : (a b : Bool) → (a ≡ false) ⊎ ((b ≡ true) ⊎ ((a ≡ true) × (b ≡ false)))
+choose false b = inl refl
+choose true true = inr (inl refl)
+choose true false = inr (inr (refl, refl))
+
+exponent_end : (p r rest : List ℕ) → exponent (p ++ r) ≤ length p → Ends rest → exponent (p ++ rest) ≡ exponent (p ++ r)
+exponent_end [] r rest short ends = let e = ends (char rest 0) refl in grind_qf
+exponent_end (c ∷ []) r rest short ends = let e = ends (char rest 0) refl in
+  let one : marked (c ∷ rest) ≡ 1 = grind only (e) in
+  let mine = exponent_is (c ∷ rest) 1 0 one (digits_none rest ends) in
+  elim (two_or_one (c ∷ r)) [
+    inl m ↦ let its = exponent_is (c ∷ r) 2 _ m refl in alone 2 (digits (drop 2 (c ∷ r))) mine its omega short
+  | inr m ↦ let its = exponent_is (c ∷ r) 1 _ m refl in alone 1 (digits (drop 1 (c ∷ r))) mine its omega short ]
+  where
+    alone : (m k : ℕ) → exponent (c ∷ rest) ≡ known_exponent c 1 0 → exponent (c ∷ r) ≡ known_exponent c m k → 1 ≤ m → exponent (c ∷ r) ≤ 1
+      → exponent (c ∷ rest) ≡ exponent (c ∷ r)
+    alone m k mine its some less = grind only (mine, its, some, less)
+exponent_end (c ∷ d ∷ p) r rest short ends =
+  elim (two_or_one (c ∷ d ∷ p)) [
+    inl m ↦ close 2 omega (digits (p ++ r)) (digits (p ++ rest)) (exponent_is ((c ∷ d ∷ p) ++ r) 2 _ m refl) (exponent_is ((c ∷ d ∷ p) ++ rest) 2 _ m refl)
+      (λ less. digits_end p r rest (omega only (less)) ends)
+  | inr m ↦ close 1 omega (digits ((d ∷ p) ++ r)) (digits ((d ∷ p) ++ rest)) (exponent_is ((c ∷ d ∷ p) ++ r) 1 _ m refl) (exponent_is ((c ∷ d ∷ p) ++ rest) 1 _ m refl)
+      (λ less. digits_end (d ∷ p) r rest (omega only (less)) ends) ]
+  where
+    close : (m : ℕ) → m ≤ 2 → (k l : ℕ) → exponent ((c ∷ d ∷ p) ++ r) ≡ known_exponent c m k → exponent ((c ∷ d ∷ p) ++ rest) ≡ known_exponent c m l
+      → (m + k ≤ 2 + length p → l ≡ k) → exponent ((c ∷ d ∷ p) ++ rest) ≡ exponent ((c ∷ d ∷ p) ++ r)
+    close m two k l its mine same = elim (choose (eqb c 101 || eqb c 69) (eqb k 0)) [
+        inl never ↦ mine ∙ ap (λ b. cond b (cond (eqb l 0) 0 (m + l)) 0) never ∙ sym (ap (λ b. cond b (cond (eqb k 0) 0 (m + k)) 0) never) ∙ sym its
+      | inr (inl none) ↦ let zero_is : k ≡ 0 = grind only (none) in
+          mine ∙ ap (known_exponent c m) (same (few zero_is)) ∙ sym its
+      | inr (inr (marks, some)) ↦ let e = its ∙ (λ i. cond (marks i) (cond (some i) 0 (m + k)) 0) in mine ∙ ap (known_exponent c m) (same (omega only (e, short))) ∙ sym its ]
+      where
+        few : k ≡ 0 → m + k ≤ 2 + length p
+        few e = omega
+
+whole_end : (p r rest : List ℕ) → whole (p ++ r) ≤ length p → Ends rest → whole (p ++ rest) ≡ whole (p ++ r)
+whole_end [] r rest short ends = let e = ends (char rest 0) refl in let d = digits_none rest ends in grind_qf
+whole_end (c ∷ p) r rest short ends = let e = digits_end (c ∷ p) r rest in grind_qf
+
+sign_end : (p r rest : List ℕ) → sign (p ++ r) ≤ length p → Ends rest → sign (p ++ rest) ≡ sign (p ++ r)
+sign_end [] r rest short ends = let e = ends (char rest 0) refl in grind_qf
+sign_end (c ∷ p) r rest short ends = refl
+
+tail_end : (p r rest : List ℕ) → tail (p ++ r) ≤ length p → Ends rest → tail (p ++ rest) ≡ tail (p ++ r)
+tail_end p r rest short ends =
+  let f = fraction (p ++ r) in let inside : f ≤ length p = omega only (short) in
+  let same = fraction_end p r rest inside ends in
+  let here = drop_front f p r inside in let there = drop_front f p rest inside in
+  let less : exponent (drop f p ++ r) ≤ length (drop f p) = let e = ap exponent here in let l = length_drop f p in omega only (e, l, short) in
+  (λ i. same i + exponent (drop (same i) (p ++ rest)))
+    ∙ ap (λ l. f + exponent l) there ∙ ap (λ n. f + n) (exponent_end (drop f p) r rest less ends) ∙ ap (λ l. f + exponent l) (sym here)
+
+unsigned_end : (p r rest : List ℕ) → 0 < unsigned (p ++ r) → unsigned (p ++ r) ≤ length p → Ends rest → unsigned (p ++ rest) ≡ unsigned (p ++ r)
+unsigned_end p r rest some short ends =
+  let w = whole (p ++ r) in
+  let is : (0 < w) × (unsigned (p ++ r) ≡ w + tail (drop w (p ++ r))) = split w (tail (drop w (p ++ r))) some in
+  let inside : w ≤ length p = omega only (is.1, short) in
+  let same = whole_end p r rest inside ends in
+  let here = drop_front w p r inside in let there = drop_front w p rest inside in
+  let less : tail (drop w p ++ r) ≤ length (drop w p) = let e = ap tail here in let l = length_drop w p in omega only (e, l, is.1, short) in
+  let after = ap tail there ∙ tail_end (drop w p) r rest less ends ∙ ap tail (sym here) in
+  (λ i. cond (eqb (same i) 0) 0 (same i + tail (drop (same i) (p ++ rest)))) ∙ ap (λ n. cond (eqb w 0) 0 (w + n)) after
+  where
+    split : (w t : ℕ) → 0 < cond (eqb w 0) 0 (w + t) → (0 < w) × (cond (eqb w 0) 0 (w + t) ≡ w + t)
+    split zero t none = absurd (omega only (none))
+    split (suc w) t some = (omega, grind_qf)
+
+pub number_end : (p r rest : List ℕ) → 0 < number (p ++ r) → number (p ++ r) ≤ length p → Ends rest → number (p ++ rest) ≡ number (p ++ r)
+number_end p r rest some short ends =
+  let s = sign (p ++ r) in
+  let is : (0 < unsigned (drop s (p ++ r))) × (number (p ++ r) ≡ s + unsigned (drop s (p ++ r))) = split (unsigned (drop s (p ++ r))) s some in
+  let inside : s ≤ length p = omega only (is.1, short) in
+  let same = sign_end p r rest inside ends in
+  let here = drop_front s p r inside in let there = drop_front s p rest inside in
+  let e = ap unsigned here in
+  let less : unsigned (drop s p ++ r) ≤ length (drop s p) = let l = length_drop s p in omega only (e, l, is.1, short) in
+  let after = ap unsigned there ∙ unsigned_end (drop s p) r rest (omega only (e, is.0)) less ends ∙ sym e in
+  (λ i. cond (eqb (unsigned (drop (same i) (p ++ rest))) 0) 0 (same i + unsigned (drop (same i) (p ++ rest)))) ∙ ap (λ n. cond (eqb n 0) 0 (s + n)) after
+  where
+    split : (u s : ℕ) → 0 < cond (eqb u 0) 0 (s + u) → (0 < u) × (cond (eqb u 0) 0 (s + u) ≡ s + u)
+    split zero s none = absurd (omega only (none))
+    split (suc u) s some = (omega, grind_qf)
+
+nothing_ends : Ends []
+nothing_ends c is = omega only (is)
+
+-- A number that a text starts with is one by itself, and a number followed by something else is found whole.
+pub number_taken : (text : List ℕ) → 0 < number text → number text ≤ length text → IsNumber (take (number text) text)
+number_taken text some inside =
+  let n = number text in let p = take n text in let split : p ++ drop n text ≡ text = take-append-drop n text in
+  let size : length p ≡ n = length-take n text ∙ omega only (inside) in
+  let e = ap number split in
+  let same = number_end p (drop n text) [] (omega only (e, some)) (omega only (e, size)) nothing_ends in
+  (omega only (size, some), ap number (sym (append-nil p)) ∙ same ∙ e ∙ sym size)
+
+pub number_before : (word rest : List ℕ) → IsNumber word → Ends rest → number (word ++ rest) ≡ length word
+number_before word rest (some, is) ends =
+  let e = ap number (append-nil word) in
+  number_end word [] rest (omega only (e, some, is)) (omega only (e, is)) ends ∙ e ∙ is
+
+-- ---- digits only
+
+pub value_grows : (before : ℕ) (text : List ℕ) → before ≤ value_from before text
+value_grows before [] = omega
+value_grows before (c ∷ text) = let more = value_grows (before * 10 + (c - 48)) text in omega only (more)
+
+digits_short : (text : List ℕ) → digits text ≤ length text
+digits_short [] = omega
+digits_short (c ∷ text) = let less = digits_short text in grind only (less)
+
+pub whole_step : (c : ℕ) (text : List ℕ) → 48 ≤ c → c ≤ 57 → (IsWhole (c ∷ text) → IsWhole text) × (IsWhole text → IsWhole (c ∷ text))
+whole_step c text low high = ((λ is. grind only (low, high, is)), λ is. grind only (low, high, is))
+
+pub not_whole : (c : ℕ) (text : List ℕ) → (c < 48) ⊎ (57 < c) → IsWhole (c ∷ text) → ⊥
+not_whole c text other is = grind only (other, is)
+
+pub digits_append : (p r : List ℕ) → IsWhole p → digits (p ++ r) ≡ length p + digits r
+digits_append [] r _ = omega
+digits_append (c ∷ p) r is =
+  let short = digits_short p in let low : (48 ≤ c) × (c ≤ 57) = grind only (is) in
+  let later = digits_append p r ((whole_step c p low.0 low.1).0 is) in grind only (low, later)
+
+pub value_append : (before : ℕ) (p : List ℕ) (c : ℕ) → value_from before (p ++ [ c ]) ≡ value_from before p * 10 + (c - 48)
+value_append before [] c = refl
+value_append before (x ∷ p) c = value_append (before * 10 + (x - 48)) p c
+
+-- Digits are a number if they don't start with a 0 that more digits follow.
+pub whole_number : (text : List ℕ) → IsWhole text → 0 < length text → (char text 0 ≢ 48) ⊎ (length text ≡ 1) → IsNumber text
+whole_number [] _ some _ = absurd (omega only (some))
+whole_number (c ∷ text) is some start =
+  let low : (48 ≤ c) × (c ≤ 57) = grind only (is) in
+  let all : whole (c ∷ text) ≡ length (c ∷ text) = elim start [ inl other ↦ grind only (is, other) | inr one ↦ alone one is ] in
+  let none : tail (drop (whole (c ∷ text)) (c ∷ text)) ≡ 0 = ap (λ n. tail (drop n (c ∷ text))) all ∙ ap tail (drop_of_length-le (c ∷ text) {i = length (c ∷ text)} omega) in
+  let count : unsigned (c ∷ text) ≡ length (c ∷ text) = grind only (all, none) in
+  let plus : sign (c ∷ text) ≡ 0 = grind only (low) in
+  (some, ap (λ s. cond (eqb (unsigned (drop s (c ∷ text))) 0) 0 (s + unsigned (drop s (c ∷ text)))) plus ∙ grind only (count))
+  where
+    alone : length (c ∷ text) ≡ 1 → digits (c ∷ text) ≡ length (c ∷ text) → whole (c ∷ text) ≡ length (c ∷ text)
+    alone one is = grind only (one, is)
+
+pub signed_number : (text : List ℕ) → IsNumber text → char text 0 ≢ 45 → IsNumber (45 ∷ text)
+signed_number text (some, is) other =
+  let plus : sign text ≡ 0 = grind only (other) in
+  let same : unsigned text ≡ length text = positive plus (unsigned (drop (sign text) text)) (ap (λ n. unsigned (drop n text)) plus) is some in
+  (omega, grind only (same, some))
+  where
+    positive : sign text ≡ 0 → (u : ℕ) → u ≡ unsigned text → cond (eqb u 0) 0 (sign text + u) ≡ length text → 0 < length text → unsigned text ≡ length text
+    positive none u is all some = grind only (none, is, all, some)
+
+-- One more digit after those of a number that isn't 0.
+pub one_more_digit : (text : List ℕ) (value : ℕ) → 10 ≤ value → IsWhole text → value_from 0 text ≡ value / 10 → IsNumber text → (0 < value / 10 → char text 0 ≢ 48)
+    → IsWhole (text ++ [ 48 + value % 10 ]) × (value_from 0 (text ++ [ 48 + value % 10 ]) ≡ value) × IsNumber (text ++ [ 48 + value % 10 ])
+      × (0 < value → char (text ++ [ 48 + value % 10 ]) 0 ≢ 48)
+one_more_digit [] value big _ _ (none, _) _ = absurd (omega only (none))
+one_more_digit (x ∷ text) value big is value_is number first =
+  let c = 48 + value % 10 in let all = (x ∷ text) ++ [ c ] in
+  let long = length-append (x ∷ text) [ c ] in let some = digits_append (x ∷ text) [ c ] is in
+  let one : digits [ c ] ≡ 1 = digit_one (value % 10) omega in
+  let whole_all : IsWhole all = some ∙ (omega only (one, long)) in
+  let start : x ≢ 48 = first (omega only (big)) in
+  (whole_all, value_append 0 (x ∷ text) c ∙ omega only (value_is), whole_number all whole_all (omega only (long)) (inl start), λ _. start)
+  where
+    digit_one : (d : ℕ) → d < 10 → digits [ 48 + d ] ≡ 1
+    digit_one d small = grind only (small)

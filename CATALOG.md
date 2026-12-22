@@ -1,6 +1,6 @@
 # Catalog
 
-106 modules with 516 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+109 modules with 532 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -126,6 +126,7 @@
 | [`huffman`](src/huffman.rt) | Huffman codes: words of bits for symbols, short for the frequent ones, to make data smaller. | `new`, `len`, `is_empty`, `word`, `encode`, `decode` |
 | [`bits`](src/bits.rt) | Bits packed into bytes, eight to each, to store or send what a [`crate::huffman`] code gives. | `pack`, `unpack` |
 | [`lz77`](src/lz77.rt) | Compression by pointing back at what came before (LZ77), the idea behind gzip, LZ4 and Zstandard. | `compress`, `decompress` |
+| [`json`](src/json.rt) | JSON: a parser, a printer and the values between them, after RFC 8259. | `new`, `as_bytes`, `as_u64`, `as_i64`, `from_u64`, `from_i64`, `parse`, `is_null`, `as_bool`, `as_number`, `as_str`, `as_array`, `as_object`, `at`, `get`, `print` |
 | [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter`, `count_min` and `hyper_log_log`. | `hash_number`, `hash_bytes`, `place` |
 
 ## Geometry
@@ -170,5 +171,7 @@
 
 | Module | What it does | Functions |
 |---|---|---|
+| [`json_number`](src/json_number.rt) | The numbers of JSON texts, for `json`. |  |
+| [`json_string`](src/json_string.rt) | The strings of JSON texts, for `json`. |  |
 | [`linear`](src/linear.rt) | Sums of rows of numbers modulo a number. |  |
 | [`recurrence`](src/recurrence.rt) | Far terms of sequences like Fibonacci's, in which each term is a sum of the terms before it, each times a constant. | `nth_term`, `fibonacci` |

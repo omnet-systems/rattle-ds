@@ -1,0 +1,262 @@
+from RattleGenerated.Prelude use ThisTarget
+mod JsonString ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use Err, List, None, Ok, Option, Some, [], cond, eqb, false, true, inl, inr, leb, length, ltb, refl, ℕ, ⊤, ◌&&◌, ◌||◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use with_exact_clones
+from Rattle.core.specs.Text.Utf8 use IsUtf8, encode
+from Rattle.rattle_ds.crate.proofs.JsonNumberLaws use char_dropped, char_inside, front_dropped, past
+from Rattle.rattle_ds.crate.proofs.JsonStringLaws use
+    Reading, four_dropped, piece_at, piece_none, plain_end, plain_next, read_end, read_stuck, reading_more, reading_run, reading_starts, unicode_fits, written_from, written_next
+from Rattle.rattle_ds.crate.proofs.ListLaws use or_at
+from Rattle.rattle_ds.crate.proofs.Lz77Laws use between_is, length_drop
+from Rattle.rattle_ds.specs.JsonNumber use char
+from Rattle.rattle_ds.specs.JsonString use Pieces, all_written, four, in_utf8, is_plain, lower, pair, piece, plain, short, unicode, written
+from native.List use drop, drop-drop, drop_of_length-le, get_elem?, get_or, take
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub json_string-skip_plain-loop-end-preserved {𝓁} : needs.json_string-skip_plain-loop-end-preserved-goal {𝓁}
+json_string-skip_plain-loop-end-preserved known =
+  let text = known.args.text.now in let end = known.loop-end.end in let c = known.element-text in
+  let now = or_at text end c.value 0 c.is in let next = plain_next text end in let inv = known.loop-end.invariant in
+  let more : plain (drop end text) ≡ 1 + plain (drop (end + 1) text) = grind only (now, next, known.if-text-ge32.is, known.if-text-ne34.is, known.if-text-ne92.is) in
+  let here = ap (λ n. plain (drop n text)) known.end.is in
+  (omega only (inv.0, known.end.is), omega only (known.end.is, known.if-end-len.is, known.len.ensures.value),
+    omega only (inv.0, inv.2, more, here, known.end.is))
+
+pub json_string-unicode-returns-then-high-lt65536 {𝓁} : needs.json_string-unicode-returns-then-high-lt65536-goal {𝓁}
+json_string-unicode-returns-then-high-lt65536 known =
+  let high = four_dropped known.args.text.now known.args.at 2 in grind_qf
+
+pub json_string-skip_plain-returns {𝓁} : needs.json_string-skip_plain-returns-goal {𝓁}
+json_string-skip_plain-returns known =
+  let text = known.args.text.now in let end = known.loop-end.end in let next = plain_next text end in let inv = known.loop-end.invariant in
+  let none : plain (drop end text) ≡ 0 = elim known.not-then-end-len.branch [
+      inl a ↦ (let e = past text end (omega only (a.if-end-len.is, known.len.ensures.value)) in grind only (e, next))
+    | inr (inl b) ↦ (let now = or_at text end b.element-text.value 0 b.element-text.is in grind only (now, next, b.if-text-ge32.is))
+    | inr (inr (inl c)) ↦ (let now = or_at text end c.element-text.value 0 c.element-text.is in grind only (now, next, c.if-text-ne34.is))
+    | inr (inr (inr d)) ↦ (let now = or_at text end d.element-text.value 0 d.element-text.is in grind only (now, next, d.if-text-ne92.is)) ] in
+  omega only (none, inv.0, inv.2)
+
+abbrev unicode_from : (high low c d : ℕ) → Option (ℕ × ℕ)
+unicode_from high low c d =
+  cond (ltb high 55296 || (leb 57344 high && ltb high 65536)) (Some (high, 6)) (
+    cond (ltb high 56320 && (eqb c 92 && (eqb d 117 && (leb 56320 low && ltb low 57344)))) (Some (pair high low, 12)) None)
+
+unicode_at : (text : List ℕ) (at : ℕ) → unicode (drop at text) ≡ unicode_from (four text (at + 2)) (four text (at + 8)) (char text (at + 6)) (char text (at + 7))
+unicode_at text at = λ i. unicode_from (four_dropped text at 2 i) (four_dropped text at 8 i) (char_dropped text at 6 i) (char_dropped text at 7 i)
+
+pub json_string-unicode-returns-then-low-lt57344 {𝓁} : needs.json_string-unicode-returns-then-low-lt57344-goal {𝓁}
+json_string-unicode-returns-then-low-lt57344 known =
+  let is = unicode_at known.args.text.now known.args.at in
+  grind only (is, known.four-high.ensures.value, known.four-low.ensures.value, known.peek.ensures.value, known.peek-then-peek-eq92.ensures.value,
+    known.if-high-lt55296.is, known.if-high-lt56320.is, known.if-peek-eq92.is, known.if-peek-eq117.is, known.if-low-ge56320.is, known.if-low-lt57344.is)
+
+pub json_string-unicode-returns {𝓁} : needs.json_string-unicode-returns-goal {𝓁}
+json_string-unicode-returns known =
+  let is = unicode_at known.args.text.now known.args.at in let high = known.four-high.ensures.value in
+  let first : (55296 ≤ known.four-high.result) × ((known.four-high.result < 57344) ⊎ (65536 ≤ known.four-high.result)) =
+    (known.if-high-lt55296.is, elim known.not-then-high-ge57344.branch [ inl a ↦ inl a.if-high-ge57344.is | inr a ↦ inr a.if-high-lt65536.is ]) in
+  elim known.after-if-high-lt56320.branch [
+      inl a ↦ elim a.not-then-low-ge56320.branch [
+          inl b ↦ grind only (is, high, first, a.four-low.ensures.value, b.if-low-ge56320.is)
+        | inr b ↦ grind only (is, high, first, a.four-low.ensures.value, b.if-low-lt57344.is) ]
+    | inr a ↦ elim a.not-then-high-lt56320.branch [
+          inl b ↦ grind only (is, high, first, b.if-high-lt56320.is)
+        | inr (inl b) ↦ grind only (is, high, first, b.peek.ensures.value, b.if-peek-eq92.is)
+        | inr (inr b) ↦ grind only (is, high, first, b.peek-then-peek-eq92.ensures.value, b.if-peek-eq117.is) ] ]
+
+pushed_2 : (l a new : List ℕ) (p q : ℕ) → a ≡ l ++ [ p ] → new ≡ a ++ [ q ] → new ≡ l ++ [ p, q ]
+pushed_2 l a new p q is then = then ∙ ap (λ m. m ++ [ q ]) is ∙ append_assoc l [ p ] [ q ]
+
+pushed_on : (l a new xs : List ℕ) (q : ℕ) → a ≡ l ++ xs → new ≡ a ++ [ q ] → new ≡ l ++ (xs ++ [ q ])
+pushed_on l a new xs q is then = then ∙ ap (λ m. m ++ [ q ]) is ∙ append_assoc l xs [ q ]
+
+encode_1 : (c : ℕ) → c < 128 → encode c ≡ [ c ]
+encode_1 c less = grind only (less)
+
+encode_2 : (c : ℕ) → 128 ≤ c → c < 2048 → encode c ≡ [ 192 + c / 64, 128 + c % 64 ]
+encode_2 c more less = grind only (more, less)
+
+encode_3 : (c : ℕ) → 2048 ≤ c → c < 65536 → encode c ≡ [ 224 + c / 4096, 128 + c / 64 % 64, 128 + c % 64 ]
+encode_3 c more less = grind only (more, less)
+
+encode_4 : (c : ℕ) → 65536 ≤ c → encode c ≡ [ 240 + c / 262144, 128 + c / 4096 % 64, 128 + c / 64 % 64, 128 + c % 64 ]
+encode_4 c more = grind only (more)
+
+pub json_string-push_character-returns {𝓁} : needs.json_string-push_character-returns-goal {𝓁}
+json_string-push_character-returns known =
+  let c = known.args.c in let old = known.args.out.old in let all = λ (l : List ℕ) (is : encode c ≡ l). ap (λ l. old ++ l) (sym is) in
+  elim known.if-c-lt128.branch [
+    inl a ↦ a.push.ensures.value ∙ all _ (encode_1 c a.if-c-lt128.is)
+  | inr a ↦ elim a.if-c-lt2048.branch [
+      inl b ↦ pushed_2 old b.borrow-push-then-c-lt2048.new known.args.out.new _ _ b.push-then-c-lt2048.ensures.value b.push-then-c-lt2048-2.ensures.value
+        ∙ all _ (encode_2 c a.if-c-lt128.is b.if-c-lt2048.is)
+    | inr b ↦ elim b.if-c-lt65536.branch [
+        inl d ↦ pushed_on old d.borrow-push-then-c-lt65536-2.new known.args.out.new _ _
+            (pushed_2 old d.borrow-push-then-c-lt65536.new d.borrow-push-then-c-lt65536-2.new _ _ d.push-then-c-lt65536.ensures.value d.push-then-c-lt65536-2.ensures.value)
+            d.push-then-c-lt65536-3.ensures.value
+          ∙ all _ (encode_3 c b.if-c-lt2048.is d.if-c-lt65536.is)
+      | inr d ↦ pushed_on old d.borrow-push-else-c-lt65536-3.new known.args.out.new _ _
+            (pushed_on old d.borrow-push-else-c-lt65536-2.new d.borrow-push-else-c-lt65536-3.new _ _
+              (pushed_2 old d.borrow-push-else-c-lt65536.new d.borrow-push-else-c-lt65536-2.new _ _ d.push-else-c-lt65536.ensures.value d.push-else-c-lt65536-2.ensures.value)
+              d.push-else-c-lt65536-3.ensures.value)
+            d.push-else-c-lt65536-4.ensures.value
+          ∙ all _ (encode_4 c d.if-c-lt65536.is) ] ] ]
+
+run_put : (out part new text : List ℕ) (at end k : ℕ) → new ≡ out ++ part → part ≡ drop at (take end text) → end ≡ at + k → new ≡ out ++ take k (drop at text)
+run_put out part new text at end k is cut end_is =
+  is ∙ ap (λ l. out ++ l) (cut ∙ ap (λ n. drop at (take n text)) end_is ∙ between_is text at k)
+
+run_read : (text : List ℕ) (start : ℕ) (out part new : List ℕ) (at end : ℕ) → Reading text start out at → new ≡ out ++ part → part ≡ drop at (take end text)
+    → end ≡ at + plain (drop at text) → Reading text start new end
+run_read text start out part new at end read is cut end_is =
+  let k = plain (drop at text) in let all = reading_run k text start out at omega read in
+  subst (λ l. Reading text start l end) (sym (run_put out part new text at end k is cut end_is)) (subst (Reading text start (out ++ take k (drop at text))) (sym end_is) all)
+
+pub json_string-read-loop-c-init {𝓁} : needs.json_string-read-loop-c-init-goal {𝓁}
+json_string-read-loop-c-init known =
+  let text = known.args.text.now in let start = known.args.start in
+  (omega, known.requires, subst (λ l. Reading text start l start) (sym known.new-out.ensures.value) (reading_starts text start))
+
+pub json_string-read-returns-then-c-ne92-clause-complete {𝓁} : needs.json_string-read-returns-then-c-ne92-clause-complete-goal {𝓁}
+json_string-read-returns-then-c-ne92-clause-complete known count string rest it _ =
+  let text = known.args.text.now in let start = known.args.start in let at = known.loop-c.at in let end = known.skip_plain-end.result in let (_, _, read) = known.loop-c.invariant in
+  let now = run_read text start known.loop-c.out known.index.result.now known.borrow-extend_from_slice.new at end read (grind with_exact_clones) known.index.ensures.value known.skip_plain-end.ensures.value in
+  let c = known.peek-c.ensures.value in
+  read_stuck text start known.borrow-extend_from_slice.new end now
+    (piece_none text end (plain_end text at end known.skip_plain-end.ensures.value) (λ e. known.if-c-ne92.is (c ∙ e))) (λ e. known.if-c-eq34.is (c ∙ e)) count string rest it
+
+-- What `read` has to say of its result.
+abbrev Right : (text : List ℕ) (start : ℕ) → Option (List ℕ × ℕ) → Type 0
+Right text start result = elim result [
+    Some (string, end) ↦ (start ≤ end) × (end ≤ length text) × IsUtf8 string × ((count : ℕ) × Pieces count (drop start text) string (drop end text))
+  | None ↦ ⊤ ]
+
+abbrev Same : (text string rest : List ℕ) → Option (List ℕ × ℕ) → Type 0
+Same text string rest result = elim result [ Some (found, end) ↦ (found ≡ string) × (rest ≡ drop end text) | None ↦ ⊥ ]
+
+pub json_string-read-returns-then-c-eq34-clause-right {𝓁} : needs.json_string-read-returns-then-c-eq34-clause-right-goal {𝓁}
+json_string-read-returns-then-c-eq34-clause-right known =
+  let text = known.args.text.now in let start = known.args.start in let at = known.loop-c.at in let end = known.skip_plain-end.result in let (after, _, read) = known.loop-c.invariant in
+  let out = known.borrow-extend_from_slice.new in
+  let now = run_read text start known.loop-c.out known.index.result.now out at end read (grind with_exact_clones) known.index.ensures.value known.skip_plain-end.ensures.value in
+  let c = sym known.peek-c.ensures.value ∙ known.if-c-eq34.is in
+  let ((n, all), _) = read_end text start out end now c in
+  let inside = char_inside text end (λ e. omega only (e, c)) in
+  elim known.match-from_utf8.branch [
+      inl a ↦ let (utf8, same) = subst (λ r. elim r [ Ok t ↦ IsUtf8 out × (t ≡ out) | Err _ ↦ (IsUtf8 out → ⊥) ]) a.in-Ok.is known.from_utf8.ensures.value in
+        subst (Right text start) (sym a.value-2-is)
+          (omega only (after, known.skip_plain-end.ensures.value), omega only (inside), subst IsUtf8 (sym same) utf8,
+            (n, subst (λ l. Pieces n (drop start text) l (drop (end + 1) text)) (sym same) all))
+    | inr a ↦ subst (Right text start) (sym a.value-2-is) tt ]
+
+pub json_string-read-returns-then-c-eq34-clause-complete {𝓁} : needs.json_string-read-returns-then-c-eq34-clause-complete-goal {𝓁}
+json_string-read-returns-then-c-eq34-clause-complete known count string rest it utf8 =
+  let text = known.args.text.now in let start = known.args.start in let at = known.loop-c.at in let end = known.skip_plain-end.result in let (after, _, read) = known.loop-c.invariant in
+  let out = known.borrow-extend_from_slice.new in
+  let now = run_read text start known.loop-c.out known.index.result.now out at end read (grind with_exact_clones) known.index.ensures.value known.skip_plain-end.ensures.value in
+  let c = sym known.peek-c.ensures.value ∙ known.if-c-eq34.is in
+  let (_, only) = read_end text start out end now c in let (is, rest_is) = only count string rest it in
+  elim known.match-from_utf8.branch [
+      inl a ↦ let (_, same) = subst (λ r. elim r [ Ok t ↦ IsUtf8 out × (t ≡ out) | Err _ ↦ (IsUtf8 out → ⊥) ]) a.in-Ok.is known.from_utf8.ensures.value in
+        subst (Same text string rest) (sym a.value-2-is) (same ∙ is, rest_is)
+    | inr a ↦ absurd (subst (λ r. elim r [ Ok t ↦ IsUtf8 out × (t ≡ out) | Err _ ↦ (IsUtf8 out → ⊥) ]) a.in-Err.is known.from_utf8.ensures.value (subst IsUtf8 (sym is) utf8)) ]
+
+pub json_string-read-returns-else-unicode-clause-complete {𝓁} : needs.json_string-read-returns-else-unicode-clause-complete-goal {𝓁}
+json_string-read-returns-else-unicode-clause-complete known count string rest it _ =
+  let text = known.args.text.now in let start = known.args.start in let at = known.loop-c.at in let end = known.skip_plain-end.result in let (_, _, read) = known.loop-c.invariant in
+  let now = run_read text start known.loop-c.out known.index.result.now known.borrow-extend_from_slice.new at end read (grind with_exact_clones) known.index.ensures.value known.skip_plain-end.ensures.value in
+  let is = piece_at text end (sym known.peek-c.ensures.value ∙ known.if-c-ne92.is) in
+  let next = sym known.peek-next.ensures.value ∙ known.if-next-eq117.is in
+  let none : unicode (drop end text) ≡ None = sym known.unicode-c.ensures.value ∙ known.in-None.is in
+  read_stuck text start known.borrow-extend_from_slice.new end now (is ∙ grind only (next, none)) (λ e. known.if-c-eq34.is (known.peek-c.ensures.value ∙ e)) count string rest it
+
+pub json_string-read-returns-then-c-eq0-clause-complete {𝓁} : needs.json_string-read-returns-then-c-eq0-clause-complete-goal {𝓁}
+json_string-read-returns-then-c-eq0-clause-complete known count string rest it _ =
+  let text = known.args.text.now in let start = known.args.start in let at = known.loop-c.at in let end = known.skip_plain-end.result in let (_, _, read) = known.loop-c.invariant in
+  let now = run_read text start known.loop-c.out known.index.result.now known.borrow-extend_from_slice.new at end read (grind with_exact_clones) known.index.ensures.value known.skip_plain-end.ensures.value in
+  let is = piece_at text end (sym known.peek-c.ensures.value ∙ known.if-c-ne92.is) in
+  let next = known.peek-next.ensures.value in
+  let none : short (char text (end + 1)) ≡ 0 = ap short (sym next) ∙ sym known.short-c.ensures.value ∙ known.if-c-eq0.is in
+  read_stuck text start known.borrow-extend_from_slice.new end now (is ∙ grind only (next, none, known.if-next-eq117.is)) (λ e. known.if-c-eq34.is (known.peek-c.ensures.value ∙ e)) count string rest it
+
+pub json_string-read-loop-c-preserved {𝓁} : needs.json_string-read-loop-c-preserved-goal {𝓁}
+json_string-read-loop-c-preserved known =
+  let text = known.args.text.now in let start = known.args.start in let at = known.loop-c.at in let end = known.skip_plain-end.result in let (after, _, read) = known.loop-c.invariant in
+  let out = known.borrow-extend_from_slice.new in
+  let now = run_read text start known.loop-c.out known.index.result.now out at end read (grind with_exact_clones) known.index.ensures.value known.skip_plain-end.ensures.value in
+  let is = piece_at text end (sym known.peek-c.ensures.value ∙ known.if-c-ne92.is) in let next = known.peek-next.ensures.value in let long = length_drop end text in
+  let later : end ≡ at + plain (drop at text) = known.skip_plain-end.ensures.value in
+  let step = λ (first : List ℕ) (size : ℕ) (new : List ℕ) (to : ℕ) (found : piece (drop end text) ≡ Some (first, size)) (new_is : new ≡ out ++ first) (to_is : to ≡ end + size).
+    subst (λ l. Reading text start l to) (sym new_is) (subst (Reading text start (out ++ first)) (sym to_is) (reading_more text start out first end size now found)) in
+  elim known.if-next-eq117.branch [
+      inl a ↦ let (c, size) = a.in-Some.field-0 in
+        let found : unicode (drop end text) ≡ Some (c, size) = sym a.unicode-c.ensures.value ∙ a.in-Some.is in
+        let (some, fits) = unicode_fits (drop end text) c size found in
+        let to = a.at-is ∙ a.at.is in
+        (omega only (after, later, to), omega only (to, fits, long, some),
+          step (encode c) size known.if-next-eq117.out known.if-next-eq117.at (is ∙ grind only (next, found, a.if-next-eq117.is)) (a.out-is ∙ a.push_character.ensures.value) to)
+    | inr a ↦ let to = a.at-is ∙ a.at.is in let s = a.short-c.ensures.value ∙ ap short next in
+        let inside = char_inside text (end + 1) (λ e. grind only (e, s, a.if-c-eq0.is)) in
+        (omega only (after, later, to), omega only (to, inside),
+          step [ short (char text (end + 1)) ] 2 known.if-next-eq117.out known.if-next-eq117.at (is ∙ grind only (next, s, a.if-next-eq117.is, a.if-c-eq0.is))
+            (a.out-is ∙ a.push.ensures.value ∙ ap (λ c. out ++ [ c ]) s) to) ]
+
+-- ---- writing
+
+escapes : (c a b : ℕ) → is_plain c ≡ false → c ≢ 34 → c ≢ 92 → c ≢ 10 → c ≢ 13 → c ≢ 9 → a ≡ lower (c / 16) → b ≡ lower (c % 16) → [ 92, 117, 48, 48, a, b ] ≡ written c
+escapes c a b dull n1 n2 n3 n4 n5 a_is b_is = grind only (dull, n1, n2, n3, n4, n5, a_is, b_is)
+
+pub json_string-escape-returns {𝓁} : needs.json_string-escape-returns-goal {𝓁}
+json_string-escape-returns known =
+  let c = known.args.c in let old = known.args.out.old in let new = known.args.out.new in let slash = known.borrow-push.new in let first = known.push.ensures.value in let dull = known.requires in
+  let all = λ (l : List ℕ) (is : l ≡ written c). ap (λ l. old ++ l) is in
+  elim known.after-if-c-eq34.branch [
+      inl a ↦ pushed_2 old slash new _ _ first a.push-then-c-eq92.ensures.value ∙ all _ (elim a.after-if-c-eq34-2.branch [
+          inl b ↦ grind only (b.if-c-eq34.is)
+        | inr b ↦ grind only (b.if-c-eq92.is) ])
+    | inr a ↦ elim a.if-c-eq10.branch [
+        inl b ↦ pushed_2 old slash new _ _ first b.push-then-c-eq10.ensures.value ∙ all _ (grind only (b.if-c-eq10.is))
+      | inr b ↦ elim b.if-c-eq13.branch [
+          inl d ↦ pushed_2 old slash new _ _ first d.push-then-c-eq13.ensures.value ∙ all _ (grind only (d.if-c-eq13.is))
+        | inr d ↦ elim d.if-c-eq9.branch [
+            inl e ↦ pushed_2 old slash new _ _ first e.push-then-c-eq9.ensures.value ∙ all _ (grind only (e.if-c-eq9.is))
+          | inr e ↦
+              let p2 = pushed_2 old slash e.borrow-push-else-c-eq9.new _ _ first e.push-else-c-eq9.ensures.value in
+              let p3 = pushed_on old e.borrow-push-else-c-eq9.new e.borrow-push-else-c-eq9-2.new _ _ p2 e.push-else-c-eq9-2.ensures.value in
+              let p4 = pushed_on old e.borrow-push-else-c-eq9-2.new e.borrow-push-else-c-eq9-3.new _ _ p3 e.push-else-c-eq9-3.ensures.value in
+              let p5 = pushed_on old e.borrow-push-else-c-eq9-3.new e.borrow-push-else-c-eq9-4.new _ _ p4 e.push-else-c-eq9-4.ensures.value in
+              pushed_on old e.borrow-push-else-c-eq9-4.new new _ _ p5 e.push-else-c-eq9-5.ensures.value
+                ∙ all _ (escapes c _ _ dull a.if-c-eq34.is a.if-c-eq92.is b.if-c-eq10.is d.if-c-eq13.is e.if-c-eq9.is
+                    e.hexadecimal.ensures.value e.hexadecimal-else-c-eq9.ensures.value) ] ] ] ]
+
+pub json_string-write-escape-requires {𝓁} : needs.json_string-write-escape-requires-goal {𝓁}
+json_string-write-escape-requires known =
+  let text = known.args.string.now in let end = known.skip_plain-end.result in
+  ap is_plain (sym (or_at text end known.element-string.value 0 known.element-string.is)) ∙ plain_end text known.loop-end.at end known.skip_plain-end.ensures.value
+
+run_written : (text out part new : List ℕ) (at end : ℕ) → new ≡ out ++ part → part ≡ drop at (take end text) → end ≡ at + plain (drop at text)
+    → new ++ all_written (drop end text) ≡ out ++ all_written (drop at text)
+run_written text out part new at end is cut end_is =
+  let k = plain (drop at text) in
+  ap (λ l. l ++ all_written (drop end text)) (run_put out part new text at end k is cut end_is)
+    ∙ append_assoc out (take k (drop at text)) (all_written (drop end text)) ∙ ap (λ l. out ++ l) (sym (written_from text at end end_is))
+
+pub json_string-write-returns-then-end-len {𝓁} : needs.json_string-write-returns-then-end-len-goal {𝓁}
+json_string-write-returns-then-end-len known =
+  let text = known.args.string.now in let end = known.skip_plain-end.result in let new = known.borrow-extend_from_slice.new in
+  let now = run_written text known.loop-end.out known.index.result.now new known.loop-end.at end (grind with_exact_clones) known.index.ensures.value known.skip_plain-end.ensures.value in
+  let none : drop end text ≡ [] = drop_of_length-le text {i = end} (omega only (known.if-end-len.is, known.len.ensures.value)) in
+  known.end-out ∙ sym (ap (λ l. new ++ all_written l) none ∙ append-nil new) ∙ now ∙ known.loop-end.invariant.1
+
+pub json_string-write-loop-end-preserved {𝓁} : needs.json_string-write-loop-end-preserved-goal {𝓁}
+json_string-write-loop-end-preserved known =
+  let text = known.args.string.now in let end = known.skip_plain-end.result in let new = known.borrow-extend_from_slice.new in let c = known.element-string.value in
+  let now = run_written text known.loop-end.out known.index.result.now new known.loop-end.at end (grind with_exact_clones) known.index.ensures.value known.skip_plain-end.ensures.value in
+  let less : end < length text = omega only (known.if-end-len.is, known.len.ensures.value) in
+  (omega only (less, known.at.is),
+    ap (λ n. known.borrow-escape.new ++ all_written (drop n text)) known.at.is
+      ∙ ap (λ l. l ++ all_written (drop (end + 1) text)) known.escape.ensures.value ∙ append_assoc new (written c) (all_written (drop (end + 1) text))
+      ∙ ap (λ l. new ++ l) (sym (written_next text end c less (sym (or_at text end c 0 known.element-string.is)))) ∙ now ∙ known.loop-end.invariant.1)

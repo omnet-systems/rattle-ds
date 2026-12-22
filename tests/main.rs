@@ -49,6 +49,7 @@ mod increasing;
 mod indexed_heap;
 mod insertion_sort;
 mod interval_set;
+mod json;
 mod kmp;
 mod knapsack;
 mod lazy_segment_tree;
@@ -154,6 +155,7 @@ fn main() {
     support::run("indexed_heap", &only, indexed_heap::test);
     support::run("insertion_sort", &only, insertion_sort::test);
     support::run("interval_set", &only, interval_set::test);
+    support::run("json", &only, json::test);
     support::run("kmp", &only, kmp::test);
     support::run("knapsack", &only, knapsack::test);
     support::run("lazy_segment_tree", &only, lazy_segment_tree::test);

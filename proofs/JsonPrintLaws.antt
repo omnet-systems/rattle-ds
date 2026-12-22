@@ -1,0 +1,162 @@
+-- A printed value is a text of that value.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, leb, length, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌||◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Text.Utf8 use IsUtf8, encode
+from Rattle.rattle_ds.crate.proofs.HuffmanReadLaws use all_dropped, all_taken
+from Rattle.rattle_ds.crate.proofs.JsonNumberLaws use Ends, number_before
+from Rattle.rattle_ds.crate.proofs.JsonReadLaws use First, reads_first
+from Rattle.rattle_ds.crate.proofs.ListLaws use same_or
+from Rattle.rattle_ds.specs.Json use
+    AllFine, IsFine, IsJson, Items, Members, MembersFine, MoreItems, MoreMembers, Quoted, Reads, Value, is_space, items_printed, members_printed, more_items_printed,
+    more_members_printed, printed, quoted, trim
+from Rattle.rattle_ds.specs.JsonNumber use IsNumber, char, number
+from Rattle.rattle_ds.specs.JsonString use Pieces, all_written, digit, four, is_plain, lower, piece, written
+from Rattle.rattle_ds.types use
+    Array, Bool as Truth, Null, Number, Object, Text, json-Json-Object-pair-list, json-Json-Object-pair-list-cons, json-Json-Object-pair-list-nil,
+    json-Json-Object-pair-make, json-Json-list, json-Json-list-cons, json-Json-list-nil
+from native.Bool use eq_of_all_below
+from native.List use drop, take
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+digit_lower : (d : ℕ) → d < 16 → digit (lower d) ≡ d
+digit_lower = eq_of_all_below 16 (λ d. digit (lower d)) (λ d. d) refl
+
+-- A control character is read back from its four digits.
+four_written : (c : ℕ) (rest : List ℕ) → c < 32 → four (92 ∷ 117 ∷ 48 ∷ 48 ∷ lower (c / 16) ∷ lower (c % 16) ∷ rest) 2 ≡ c
+four_written c rest small =
+  let high = digit_lower (c / 16) (omega only (small)) in let low = digit_lower (c % 16) omega in grind only (high, low, small)
+
+written_piece : (c : ℕ) (rest : List ℕ) → piece (written c ++ rest) ≡ Some ([ c ], length (written c))
+written_piece c rest = go (is_plain c) refl
+  where
+    go : (b : Bool) → is_plain c ≡ b → piece (written c ++ rest) ≡ Some ([ c ], length (written c))
+    go true is = grind only (is)
+    go false is = elim (same_or c 34) [
+        inl e ↦ grind only (e)
+      | inr n1 ↦ elim (same_or c 92) [
+          inl e ↦ grind only (e)
+        | inr n2 ↦ elim (same_or c 10) [
+            inl e ↦ grind only (e)
+          | inr n3 ↦ elim (same_or c 13) [
+              inl e ↦ grind only (e)
+            | inr n4 ↦ elim (same_or c 9) [
+                inl e ↦ grind only (e)
+              | inr n5 ↦
+                  let small : c < 32 = grind only (is, n1, n2) in
+                  let long : written c ≡ [ 92, 117, 48, 48, lower (c / 16), lower (c % 16) ] = grind only (is, n1, n2, n3, n4, n5) in
+                  let value = four_written c rest small in
+                  let one : encode c ≡ [ c ] = grind only (small) in
+                  ap (λ w. piece (w ++ rest)) long ∙ coded c rest small value one ∙ ap (λ w. Some ([ c ], length w)) (sym long) ] ] ] ] ]
+      where
+        coded : (c : ℕ) (rest : List ℕ) → c < 32 → four (92 ∷ 117 ∷ 48 ∷ 48 ∷ lower (c / 16) ∷ lower (c % 16) ∷ rest) 2 ≡ c → encode c ≡ [ c ]
+          → piece ([ 92, 117, 48, 48, lower (c / 16), lower (c % 16) ] ++ rest) ≡ Some ([ c ], 6)
+        coded c rest small value one = grind only (small, value, one)
+
+pub pieces_written : (bytes rest : List ℕ) → Pieces (length bytes) (all_written bytes ++ (34 ∷ rest)) bytes rest
+pieces_written [] rest = (refl, refl)
+pieces_written (c ∷ bytes) rest =
+  let split = append_assoc (written c) (all_written bytes) (34 ∷ rest) in
+  ([ c ], length (written c), bytes, ap piece split ∙ written_piece c (all_written bytes ++ (34 ∷ rest)), refl,
+    subst (λ t. Pieces (length bytes) t bytes rest) (sym (ap (drop (length (written c))) split ∙ all_dropped (written c) (all_written bytes ++ (34 ∷ rest)))) (pieces_written bytes rest))
+
+pub quoted_reads : (string rest : List ℕ) → IsUtf8 string → Quoted string (quoted string ++ rest) rest
+quoted_reads string rest utf8 =
+  (refl, utf8, (length string, subst (λ t. Pieces (length string) t string rest) (sym (append_assoc (all_written string) [ 34 ] rest)) (pieces_written string rest)))
+
+trim_same : (text : List ℕ) → is_space (char text 0) ≡ false → trim text ≡ text
+trim_same [] _ = refl
+trim_same (c ∷ text) dull = ap (λ b. cond b (trim text) (c ∷ text)) dull
+
+no_space : (value : Value) (c : ℕ) → First value c → is_space c ≡ false
+no_space Null c is = grind only (is)
+no_space (Truth true) c is = grind only (is)
+no_space (Truth false) c is = grind only (is)
+no_space (Number d) c is = grind only (is)
+no_space (Text s) c is = grind only (is)
+no_space (Array items) c is = grind only (is)
+no_space (Object members) c is = grind only (is)
+
+value_trimmed : (value : Value) (text rest : List ℕ) → Reads value text rest → trim text ≡ text
+value_trimmed value text rest it = trim_same text (no_space value (char text 0) (reads_first value text rest it))
+
+more_items_front : (items : json-Json-list (List ℕ)) (rest : List ℕ) → (char (more_items_printed items ++ rest) 0 ≡ 44) ⊎ (char (more_items_printed items ++ rest) 0 ≡ 93)
+more_items_front json-Json-list-nil rest = inr refl
+more_items_front (json-Json-list-cons item items) rest = inl refl
+
+more_members_front : (members : json-Json-Object-pair-list (List ℕ)) (rest : List ℕ)
+    → (char (more_members_printed members ++ rest) 0 ≡ 44) ⊎ (char (more_members_printed members ++ rest) 0 ≡ 125)
+more_members_front json-Json-Object-pair-list-nil rest = inr refl
+more_members_front (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) members) rest = inl refl
+
+items_end_it : (items : json-Json-list (List ℕ)) (rest : List ℕ) → Ends (more_items_printed items ++ rest)
+items_end_it items rest c is = let f = more_items_front items rest in omega only (f, is)
+
+members_end_it : (members : json-Json-Object-pair-list (List ℕ)) (rest : List ℕ) → Ends (more_members_printed members ++ rest)
+members_end_it members rest c is = let f = more_members_front members rest in omega only (f, is)
+
+item_reads : (item : Value) (items : json-Json-list (List ℕ)) (rest : List ℕ) → Reads item (printed item ++ (more_items_printed items ++ rest)) (more_items_printed items ++ rest)
+    → Reads item ((printed item ++ more_items_printed items) ++ rest) (more_items_printed items ++ rest)
+item_reads item items rest there = subst (λ t. Reads item t (more_items_printed items ++ rest)) (sym (append_assoc (printed item) (more_items_printed items) rest)) there
+
+member_reads : (value : Value) (members : json-Json-Object-pair-list (List ℕ)) (rest : List ℕ)
+    → Reads value (printed value ++ (more_members_printed members ++ rest)) (more_members_printed members ++ rest)
+    → Reads value (trim ((printed value ++ more_members_printed members) ++ rest)) (more_members_printed members ++ rest)
+member_reads value members rest there =
+  let after = more_members_printed members ++ rest in
+  subst (λ t. Reads value t after) (sym (ap trim (append_assoc (printed value) (more_members_printed members) rest) ∙ value_trimmed value (printed value ++ after) after there)) there
+
+mutual
+  pub printed_reads : (value : Value) (rest : List ℕ) → IsFine value → Ends rest → Reads value (printed value ++ rest) rest
+  printed_reads Null rest _ _ = refl
+  printed_reads (Truth true) rest _ _ = refl
+  printed_reads (Truth false) rest _ _ = refl
+  printed_reads (Number digits) rest fine ends =
+    let n = number_before digits rest fine ends in
+    (omega only (n, fine.0), sym (ap (λ n. take n (digits ++ rest)) n ∙ all_taken digits rest), sym (ap (λ n. drop n (digits ++ rest)) n ∙ all_dropped digits rest))
+  printed_reads (Text string) rest fine _ = quoted_reads string rest fine
+  printed_reads (Array items) rest fine _ = (refl, subst (λ t. Items items t rest) (sym (items_trimmed items rest fine)) (items_reads items rest fine))
+  printed_reads (Object members) rest fine _ = (refl, subst (λ t. Members members t rest) (sym (members_trimmed members rest)) (members_reads members rest fine))
+
+  items_trimmed : (items : json-Json-list (List ℕ)) (rest : List ℕ) → AllFine items → trim (items_printed items ++ rest) ≡ items_printed items ++ rest
+  items_trimmed json-Json-list-nil rest _ = refl
+  items_trimmed (json-Json-list-cons item items) rest fine = value_trimmed item (items_printed (json-Json-list-cons item items) ++ rest) (more_items_printed items ++ rest) (item_reads item items rest (printed_reads item (more_items_printed items ++ rest) fine.0 (items_end_it items rest)))
+
+  members_trimmed : (members : json-Json-Object-pair-list (List ℕ)) (rest : List ℕ) → trim (members_printed members ++ rest) ≡ members_printed members ++ rest
+  members_trimmed json-Json-Object-pair-list-nil rest = refl
+  members_trimmed (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) members) rest = refl
+
+  items_reads : (items : json-Json-list (List ℕ)) (rest : List ℕ) → AllFine items → Items items (items_printed items ++ rest) rest
+  items_reads json-Json-list-nil rest _ = refl
+  items_reads (json-Json-list-cons item items) rest fine =
+    (more_items_printed items ++ rest, item_reads item items rest (printed_reads item (more_items_printed items ++ rest) fine.0 (items_end_it items rest)),
+      subst (λ t. MoreItems items t rest) (sym (trim_same (more_items_printed items ++ rest) (let f = more_items_front items rest in grind only (f)))) (more_items_read items rest fine.1))
+
+  more_items_read : (items : json-Json-list (List ℕ)) (rest : List ℕ) → AllFine items → MoreItems items (more_items_printed items ++ rest) rest
+  more_items_read json-Json-list-nil rest _ = refl
+  more_items_read (json-Json-list-cons item items) rest fine =
+    let there = item_reads item items rest (printed_reads item (more_items_printed items ++ rest) fine.0 (items_end_it items rest)) in
+    (refl, (more_items_printed items ++ rest,
+      subst (λ t. Reads item t (more_items_printed items ++ rest)) (sym (value_trimmed item ((printed item ++ more_items_printed items) ++ rest) (more_items_printed items ++ rest) there)) there,
+      subst (λ t. MoreItems items t rest) (sym (trim_same (more_items_printed items ++ rest) (let f = more_items_front items rest in grind only (f)))) (more_items_read items rest fine.1)))
+
+  members_reads : (members : json-Json-Object-pair-list (List ℕ)) (rest : List ℕ) → MembersFine members → Members members (members_printed members ++ rest) rest
+  members_reads json-Json-Object-pair-list-nil rest _ = refl
+  members_reads (json-Json-Object-pair-list-cons (json-Json-Object-pair-make name value) members) rest (utf8, fine, others) =
+    let after = 58 ∷ ((printed value ++ more_members_printed members) ++ rest) in
+    (after, subst (λ t. Quoted name t after) (sym (append_assoc (quoted name) (58 ∷ (printed value ++ more_members_printed members)) rest)) (quoted_reads name after utf8), refl,
+      (more_members_printed members ++ rest, member_reads value members rest (printed_reads value (more_members_printed members ++ rest) fine (members_end_it members rest)),
+        subst (λ t. MoreMembers members t rest) (sym (trim_same (more_members_printed members ++ rest) (let f = more_members_front members rest in grind only (f)))) (more_members_read members rest others)))
+
+  more_members_read : (members : json-Json-Object-pair-list (List ℕ)) (rest : List ℕ) → MembersFine members → MoreMembers members (more_members_printed members ++ rest) rest
+  more_members_read json-Json-Object-pair-list-nil rest _ = refl
+  more_members_read (json-Json-Object-pair-list-cons (json-Json-Object-pair-make name value) members) rest (utf8, fine, others) =
+    let after = 58 ∷ ((printed value ++ more_members_printed members) ++ rest) in
+    (refl, (after, subst (λ t. Quoted name t after) (sym (append_assoc (quoted name) (58 ∷ (printed value ++ more_members_printed members)) rest)) (quoted_reads name after utf8), refl,
+      (more_members_printed members ++ rest, member_reads value members rest (printed_reads value (more_members_printed members ++ rest) fine (members_end_it members rest)),
+        subst (λ t. MoreMembers members t rest) (sym (trim_same (more_members_printed members ++ rest) (let f = more_members_front members rest in grind only (f)))) (more_members_read members rest others))))
+
+pub printed_is : (value : Value) → IsFine value → IsJson value (printed value)
+printed_is value fine =
+  let there = subst (λ t. Reads value t []) (append-nil (printed value)) (printed_reads value [] fine (λ c is. omega only (is))) in
+  ([], subst (λ t. Reads value t []) (sym (value_trimmed value (printed value) [] there)) there, refl)

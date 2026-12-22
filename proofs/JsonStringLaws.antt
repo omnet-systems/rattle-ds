@@ -1,0 +1,160 @@
+-- Pieces of strings, one after the other.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, leb, length, ltb, refl, true, ℕ, ⊤, ◌&&◌, ◌||◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.rattle_ds.crate.proofs.JsonNumberLaws use char_dropped, char_inside, front_dropped, past
+from Rattle.rattle_ds.crate.proofs.Lz77Laws use drop_front, length_drop
+from Rattle.rattle_ds.specs.JsonNumber use char
+from Rattle.rattle_ds.specs.JsonString use Pieces, all_written, digit, four, in_utf8, is_plain, lower, pair, piece, plain, short, unicode, written
+from native.List use drop, drop-drop, get_or, take, take-append-drop, length-take
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- `out` is what the text from `start` to `at` stands for.
+abbrev pub Reading : (text : List ℕ) (start : ℕ) (out : List ℕ) (at : ℕ) → Type 0
+Reading text start out at =
+  ((count : ℕ) (bytes rest : List ℕ) → Pieces count (drop at text) bytes rest → (count : ℕ) × Pieces count (drop start text) (out ++ bytes) rest)
+  × ((count : ℕ) (bytes rest : List ℕ) → Pieces count (drop start text) bytes rest
+      → (count : ℕ) × (others : List ℕ) × (bytes ≡ out ++ others) × Pieces count (drop at text) others rest)
+
+pub reading_starts : (text : List ℕ) (start : ℕ) → Reading text start [] start
+reading_starts text start = ((λ count bytes rest it. (count, it)), (λ count bytes rest it. (count, bytes, refl, it)))
+
+-- After one more piece.
+pub reading_more : (text : List ℕ) (start : ℕ) (out first : List ℕ) (at size : ℕ) → Reading text start out at → piece (drop at text) ≡ Some (first, size)
+    → Reading text start (out ++ first) (at + size)
+reading_more text start out first at size (right, complete) is =
+  ((λ count bytes rest it.
+      let (n, all) = right (suc count) (first ++ bytes) rest (first, size, bytes, is, refl, subst (λ l. Pieces count l bytes rest) (sym (drop-drop size at text)) it) in
+      (n, subst (λ l. Pieces n (drop start text) l rest) (sym (append_assoc out first bytes)) all)),
+    λ count bytes rest it. let (n, others, bytes_is, more) = complete count bytes rest it in go n others bytes rest bytes_is more)
+  where
+    go : (n : ℕ) (others bytes rest : List ℕ) → bytes ≡ out ++ others → Pieces n (drop at text) others rest
+      → (count : ℕ) × (others : List ℕ) × (bytes ≡ (out ++ first) ++ others) × Pieces count (drop (at + size) text) others rest
+    go zero others bytes rest bytes_is (quote, _) = absurd (let e = sym (ap piece quote) ∙ is in grind only (e))
+    go (suc n) others bytes rest bytes_is (first', size', others', is', others_is, more) =
+      let same : (first' ≡ first) × (size' ≡ size) = grind only (is, is') in
+      (n, others', bytes_is ∙ ap (λ l. out ++ l) (others_is ∙ ap (λ l. l ++ others') same.0) ∙ sym (append_assoc out first others'),
+        subst (λ l. Pieces n l others' rest) (ap (λ n. drop n (drop at text)) same.1 ∙ drop-drop size at text) more)
+
+-- ---- bytes that stand for themselves
+
+pub plain_next : (text : List ℕ) (at : ℕ) → plain (drop at text) ≡ cond (is_plain (char text at)) (suc (plain (drop (at + 1) text))) 0
+plain_next [] zero = refl
+plain_next [] (suc at) = refl
+plain_next (x ∷ text) zero = refl
+plain_next (x ∷ text) (suc at) = plain_next text at
+  ∙ ap (λ n. cond (is_plain (char text at)) (suc (plain (drop n (x ∷ text)))) 0) {x = suc (at + 1)} {y = suc at + 1} omega
+
+plain_stops : (text : List ℕ) → is_plain (char text (plain text)) ≡ false
+plain_stops [] = refl
+plain_stops (c ∷ text) = go (is_plain c) refl (plain_stops text)
+  where
+
+    go : (b : Bool) → is_plain c ≡ b → is_plain (char text (plain text)) ≡ false → is_plain (char (c ∷ text) (cond (is_plain c) (suc (plain text)) 0)) ≡ false
+    go true is later = ap (λ b. is_plain (char (c ∷ text) (cond b (suc (plain text)) 0))) is ∙ later
+    go false is later = ap (λ b. is_plain (char (c ∷ text) (cond b (suc (plain text)) 0))) is ∙ is
+
+pub plain_end : (text : List ℕ) (at end : ℕ) → end ≡ at + plain (drop at text) → is_plain (char text end) ≡ false
+plain_end text at end is = ap (λ n. is_plain (char text n)) is ∙ ap is_plain (sym (char_dropped text at (plain (drop at text)))) ∙ plain_stops (drop at text)
+
+next : (list : List ℕ) (i : ℕ) → i < length list → drop i list ≡ char list i ∷ drop (i + 1) list
+next [] i less = absurd (omega only (less))
+next (x ∷ list) zero less = refl
+next (x ∷ list) (suc i) less = next list i (omega only (less)) ∙ ap (λ n. char list i ∷ drop n (x ∷ list)) {x = suc (i + 1)} {y = suc i + 1} omega
+
+piece_plain : (c : ℕ) (rest : List ℕ) → is_plain c ≡ true → piece (c ∷ rest) ≡ Some ([ c ], 1)
+piece_plain c rest is = grind only (is)
+
+pub reading_run : (k : ℕ) (text : List ℕ) (start : ℕ) (out : List ℕ) (at : ℕ) → k ≤ plain (drop at text) → Reading text start out at
+    → Reading text start (out ++ take k (drop at text)) (at + k)
+reading_run zero text start out at less read =
+  subst (λ l. Reading text start l (at + 0)) (sym (append-nil out)) (subst (Reading text start out) {x = at} {y = at + 0} omega read)
+reading_run (suc k) text start out at less read = go (is_plain c) refl (λ out few read. reading_run k text start out (at + 1) few read)
+  where
+    c : ℕ
+    c = char text at
+
+    go : (b : Bool) → is_plain c ≡ b
+      → ((out : List ℕ) → k ≤ plain (drop (at + 1) text) → Reading text start out (at + 1) → Reading text start (out ++ take k (drop (at + 1) text)) (at + 1 + k))
+      → Reading text start (out ++ take (suc k) (drop at text)) (at + suc k)
+    go false is later = absurd (let e = plain_next text at ∙ ap (λ b. cond b (suc (plain (drop (at + 1) text))) 0) is in omega only (e, less))
+    go true is later =
+      let more = plain_next text at ∙ ap (λ b. cond b (suc (plain (drop (at + 1) text))) 0) is in
+      let some : at < length text = char_inside text at (λ zero_is. grind only (zero_is, is)) in
+      let one : piece (drop at text) ≡ Some ([ c ], 1) = (λ i. piece (next text at some i)) ∙ piece_plain c (drop (at + 1) text) is in
+      let after = later (out ++ [ c ]) (omega only (more, less)) (reading_more text start out [ c ] at 1 read one) in
+      subst (Reading text start (out ++ take (suc k) (drop at text))) {x = at + 1 + k} {y = at + suc k} omega
+        (subst (λ l. Reading text start l (at + 1 + k)) (append_assoc out [ c ] (take k (drop (at + 1) text)) ∙ ap (λ l. out ++ take (suc k) l) (sym (next text at some))) after)
+
+written_plain : (c : ℕ) → is_plain c ≡ true → written c ≡ [ c ]
+written_plain c is = grind only (is)
+
+pub written_run : (text : List ℕ) → all_written text ≡ take (plain text) text ++ all_written (drop (plain text) text)
+written_run [] = refl
+written_run (c ∷ text) = go (is_plain c) refl (written_run text)
+  where
+    go : (b : Bool) → is_plain c ≡ b → all_written text ≡ take (plain text) text ++ all_written (drop (plain text) text)
+      → written c ++ all_written text ≡ take (cond (is_plain c) (suc (plain text)) 0) (c ∷ text) ++ all_written (drop (cond (is_plain c) (suc (plain text)) 0) (c ∷ text))
+    go true is later = ap (λ l. l ++ all_written text) (written_plain c is) ∙ ap (λ l. c ∷ l) later
+      ∙ sym (λ i. take (cond (is i) (suc (plain text)) 0) (c ∷ text) ++ all_written (drop (cond (is i) (suc (plain text)) 0) (c ∷ text)))
+    go false is later = sym (λ i. take (cond (is i) (suc (plain text)) 0) (c ∷ text) ++ all_written (drop (cond (is i) (suc (plain text)) 0) (c ∷ text)))
+
+-- ---- where a string ends
+
+pub read_end : (text : List ℕ) (start : ℕ) (out : List ℕ) (at : ℕ) → Reading text start out at → char text at ≡ 34
+    → ((count : ℕ) × Pieces count (drop start text) out (drop (at + 1) text))
+      × ((count : ℕ) (bytes rest : List ℕ) → Pieces count (drop start text) bytes rest → (out ≡ bytes) × (rest ≡ drop (at + 1) text))
+read_end text start out at (right, complete) quote =
+  let here : drop at text ≡ 34 ∷ drop (at + 1) text = next text at (char_inside text at (λ e. omega only (e, quote))) ∙ ap (λ c. c ∷ drop (at + 1) text) quote in
+  let (n, all) = right 0 [] (drop (at + 1) text) (here, refl) in
+  ((n, subst (λ l. Pieces n (drop start text) l (drop (at + 1) text)) (append-nil out) all),
+    λ count bytes rest it. let (n, others, bytes_is, more) = complete count bytes rest it in go here n others bytes rest bytes_is more)
+  where
+    go : drop at text ≡ 34 ∷ drop (at + 1) text → (n : ℕ) (others bytes rest : List ℕ) → bytes ≡ out ++ others → Pieces n (drop at text) others rest
+      → (out ≡ bytes) × (rest ≡ drop (at + 1) text)
+    go here zero others bytes rest is (quoted, none) =
+      (sym (append-nil out) ∙ ap (λ l. out ++ l) (sym none) ∙ sym is, ap (drop 1) (sym quoted ∙ here))
+    go here (suc n) others bytes rest is (first, size, _, found, _, _) = absurd (let e = sym (ap piece here) ∙ found in grind only (e))
+
+pub read_stuck : (text : List ℕ) (start : ℕ) (out : List ℕ) (at : ℕ) → Reading text start out at → piece (drop at text) ≡ None → char text at ≢ 34
+    → (count : ℕ) (bytes rest : List ℕ) → Pieces count (drop start text) bytes rest → ⊥
+read_stuck text start out at (_, complete) none other count bytes rest it = let (n, others, _, more) = complete count bytes rest it in go n others more
+  where
+    go : (n : ℕ) (others : List ℕ) → Pieces n (drop at text) others rest → ⊥
+    go zero others (quoted, _) = other (sym (front_dropped text at) ∙ ap (λ l. char l 0) quoted)
+    go (suc n) others (first, size, _, found, _, _) = grind only (none, found)
+
+-- ---- escapes
+
+pub four_dropped : (text : List ℕ) (at k : ℕ) → four (drop at text) k ≡ four text (at + k)
+four_dropped text at k =
+  let place = λ (n : ℕ). char_dropped text at (k + n) ∙ ap (char text) {x = at + (k + n)} {y = at + k + n} omega in
+  let read = λ (a b c d : ℕ).
+    cond (ltb (digit a) 16 && (ltb (digit b) 16 && (ltb (digit c) 16 && ltb (digit d) 16))) (((digit a * 16 + digit b) * 16 + digit c) * 16 + digit d) 65536 in
+  λ i. read (char_dropped text at k i) (place 1 i) (place 2 i) (place 3 i)
+
+pub piece_at : (text : List ℕ) (at : ℕ) → char text at ≡ 92
+    → piece (drop at text) ≡ cond (eqb (char text (at + 1)) 117) (in_utf8 (unicode (drop at text)))
+        (cond (eqb (short (char text (at + 1))) 0) None (Some ([ short (char text (at + 1)) ], 2)))
+piece_at text at is =
+  let first = front_dropped text at ∙ is in let second = char_dropped text at 1 in
+  let rest = λ (c : ℕ). cond (eqb c 117) (in_utf8 (unicode (drop at text))) (cond (eqb (short c) 0) None (Some ([ short c ], 2))) in
+  (λ i. cond (is_plain (first i)) (Some ([ first i ], 1)) (cond (eqb (first i) 92) (rest (second i)) None))
+
+pub piece_none : (text : List ℕ) (at : ℕ) → is_plain (char text at) ≡ false → char text at ≢ 92 → piece (drop at text) ≡ None
+piece_none text at dull other = let first = front_dropped text at in grind only (first, dull, other)
+
+four_long : (text : List ℕ) (at : ℕ) → four text at < 65536 → at + 3 < length text
+four_long text at less = char_inside text (at + 3) (λ none. grind only (none, less))
+
+pub unicode_fits : (text : List ℕ) (c size : ℕ) → unicode text ≡ Some (c, size) → (0 < size) × (size ≤ length text)
+unicode_fits text c size is =
+  let a = four_long text 2 in let b = four_long text 8 in grind only (is, a, b)
+
+pub written_from : (text : List ℕ) (at end : ℕ) → end ≡ at + plain (drop at text) → all_written (drop at text) ≡ take (plain (drop at text)) (drop at text) ++ all_written (drop end text)
+written_from text at end is = written_run (drop at text)
+  ∙ ap (λ l. take (plain (drop at text)) (drop at text) ++ all_written l) (drop-drop (plain (drop at text)) at text ∙ ap (λ n. drop n text) (sym is))
+
+pub written_next : (text : List ℕ) (at : ℕ) (c : ℕ) → at < length text → c ≡ char text at → all_written (drop at text) ≡ written c ++ all_written (drop (at + 1) text)
+written_next text at c less is = ap all_written (next text at less) ∙ ap (λ c. written c ++ all_written (drop (at + 1) text)) (sym is)

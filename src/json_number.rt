@@ -1,0 +1,118 @@
+//! The numbers of JSON texts, for `json`.
+
+use std::vec::Vec;
+
+ghost { from native.List use drop };
+ghost { from Rattle.rattle_ds.specs.JsonNumber use IsNumber, IsWhole, char, digits, exponent, fraction, number, unsigned, value_from };
+
+/// The character at `at`, or 0 after the end.
+#[inline(always)]
+pub(crate) fn peek(text: &[u8], at: usize) -> u8
+    ensures { result ≡ char text.now at }
+{
+    if at < text.len() { text[at] } else { 0 }
+}
+
+/// The number of digits from `at` on.
+fn count(text: &[u8], at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures { result ≡ digits (drop at text.now) }
+    ensures inside { at + result ≤ length text.now }
+{
+    let mut end = at;
+    while end < text.len() && text[end] >= 48 && text[end] <= 57 {
+        end += 1;
+    }
+    end - at
+}
+
+fn read_fraction(text: &[u8], at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures { result ≡ fraction (drop at text.now) }
+    ensures inside { at + result ≤ length text.now }
+{
+    if peek(text, at) != 46 {
+        return 0;
+    }
+    let some = count(text, at + 1);
+    if some == 0 { 0 } else { 1 + some }
+}
+
+fn read_exponent(text: &[u8], at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures { result ≡ exponent (drop at text.now) }
+    ensures inside { at + result ≤ length text.now }
+{
+    let first = peek(text, at);
+    if first != 101 && first != 69 {
+        return 0;
+    }
+    let second = peek(text, at + 1);
+    let mark = if second == 43 || second == 45 { 2 } else { 1 };
+    let some = count(text, at + mark);
+    if some == 0 { 0 } else { mark + some }
+}
+
+fn read_unsigned(text: &[u8], at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures { result ≡ unsigned (drop at text.now) }
+    ensures inside { at + result ≤ length text.now }
+{
+    let whole = if peek(text, at) == 48 { 1 } else { count(text, at) };
+    if whole == 0 {
+        return 0;
+    }
+    let fraction = read_fraction(text, at + whole);
+    whole + (fraction + read_exponent(text, at + whole + fraction))
+}
+
+/// The length of the longest number that starts at `at`, or 0 if none does.
+pub(crate) fn size(text: &[u8], at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures { result ≡ number (drop at text.now) }
+    ensures inside { at + result ≤ length text.now }
+{
+    let sign = if peek(text, at) == 45 { 1 } else { 0 };
+    let rest = read_unsigned(text, at + sign);
+    if rest == 0 { 0 } else { sign + rest }
+}
+
+/// The number that the digits from `at` on stand for, if there are only digits and it is a `u64`.
+pub(crate) fn whole(text: &[u8], at: usize) -> Option<u64>
+    requires { at ≤ length text.now }
+    ensures right {
+        elim result [
+          Some value ↦ IsWhole (drop at text.now) × (value ≡ value_from 0 (drop at text.now))
+        | None ↦ IsWhole (drop at text.now) → 2 ^ 64 ≤ value_from 0 (drop at text.now)
+        ]
+    }
+{
+    let mut value = 0u64;
+    let mut i = at;
+    while i < text.len() {
+        let c = text[i];
+        if c < 48 || c > 57 {
+            return None;
+        }
+        let digit = (c - 48) as u64;
+        if value > (18446744073709551615 - digit) / 10 {
+            return None;
+        }
+        value = value * 10 + digit;
+        i += 1;
+    }
+    Some(value)
+}
+
+/// Appends the digits of the number, the first of which isn't 0 unless the number is.
+pub(crate) fn write(value: u64, out: &mut Vec<u8>)
+    ensures {
+        (text : List ℕ) × (out.new ≡ out.old ++ text) × IsWhole text × (value_from 0 text ≡ value) × IsNumber text
+          × (0 < value → char text 0 ≢ 48)
+    }
+{
+    if value >= 10 {
+        write(value / 10, out);
+    }
+    out.push((48 + value % 10) as u8);
+}

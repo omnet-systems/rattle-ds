@@ -4078,6 +4078,130 @@ The data that `code` stands for, if that is at most `limit` bytes. `None` if it 
     ensures right { (all : List ℕ) → result ≡ Some all → Packs code.now all × (length all ≤ limit) }
     ensures complete { (all : List ℕ) → Packs code.now all → length all ≤ limit → result ≡ Some all }
 
+## rattle_ds::json
+
+JSON: a parser, a printer and the values between them, after RFC 8259.
+
+What is proved: `parse` gives a value only if the whole text is a text of that value, by the grammar in
+`specs/Json.antt`, `specs/JsonString.antt` and `specs/JsonNumber.antt`, which are short enough to read. It gives
+that value for every text of a value whose arrays and objects are at most `limit` deep in each other. `print`
+gives a text of its value, so `parse` of it gives the value back if `limit` is enough. Neither panics.
+
+What it does where parsers differ:
+
+- A number keeps its text, so nothing is lost: `1.0` and `1` are different numbers here. `as_i64` and `as_u64`
+are exact, and answer only for whole numbers without a point or an exponent. There is nothing here for
+floats: give the number's text to a parser of floats.
+- An object keeps all its members in their order, also those that have the same name. `get` gives the last one.
+- `\u` and four digits stand for a character, and one after U+FFFF takes a pair of surrogates. Half a pair alone
+is refused.
+- A string has to be UTF-8 once its escapes are replaced, and any other is refused. So are control characters in a
+string, commas at the end, comments, and anything after the value but spaces, tabs and ends of lines.
+
+Parsing and printing take time in proportion to the text. The parser calls itself once for each array or object
+that is open, so `limit` bounds the stack that it takes, and 128 is a usual choice. Printing and dropping a value
+take as much stack as it is deep, which matters only for values that you build yourself. The contracts say nothing
+of time and stack.
+
+```text
+let value = Json::parse(b"{\"name\": \"Ann\", \"ages\": [3, 5]}", 128).unwrap();
+assert!(value.get("name").unwrap().as_str() == Some("Ann"));
+assert!(value.get("ages").unwrap().at(1).unwrap().as_number().unwrap().as_u64() == Some(5));
+assert!(value.print() == "{\"name\":\"Ann\",\"ages\":[3,5]}");
+```
+
+pub struct Decimal
+A number, kept as the text that it is written as. Contracts see it as that text, a list of bytes.
+
+Decimal: pub fn new(text: &[u8]) -> Option<Decimal>
+The number with this text. It is `None` just when the text isn't a number of JSON.
+    ensures {
+        elim result [ Some decimal ↦ IsNumber text.now × (decimal ≡ text.now) | None ↦ ¬ (IsNumber text.now) ]
+    }
+
+Decimal: pub fn as_bytes(&self) -> &[u8]
+Its text, which is a number of JSON.
+    ensures { result.now ≡ self.now }
+    ensures number { IsNumber self.now }
+
+Decimal: pub fn as_u64(&self) -> Option<u64>
+Its value. It is `None` just when it has a sign, a point or an exponent, or is 2^64 or more.
+    ensures {
+        elim result [ Some value ↦ IsInteger self.now (pos value) | None ↦ (n : ℕ) → IsInteger self.now (pos n) → 2 ^ 64 ≤ n ]
+    }
+
+Decimal: pub fn as_i64(&self) -> Option<i64>
+Its value. It is `None` just when it has a point or an exponent, or doesn't fit, or is `-0`, which floats tell from 0.
+    ensures {
+        elim result [
+        Some value ↦ IsInteger self.now value
+        | None ↦ (n : ℕ) → (IsInteger self.now (pos n) → 2 ^ 63 ≤ n) × (IsInteger self.now (negsuc n) → 2 ^ 63 ≤ n)
+        ]
+    }
+
+Decimal: pub fn from_u64(value: u64) -> Decimal
+The number whose text is this value's digits.
+    ensures { IsInteger result (pos value) }
+
+Decimal: pub fn from_i64(value: i64) -> Decimal
+The number whose text is this value's digits, after a minus sign if it is negative.
+    ensures { IsInteger result value }
+
+pub enum Json
+A JSON value.
+
+Json: pub fn parse(text: &[u8], limit: usize) -> Option<Json>
+The value that the text stands for, if its arrays and objects are at most `limit` deep in each other. An array of numbers is 1 deep, and a number is 0 deep.  Proved: `Some` is a value that the whole text is a text of. If the text is one of a value that is within the limit, the answer is that value, so it is `None` only if there is no such value.
+    ensures right { elim result [ Some value ↦ IsJson value text.now | None ↦ ⊤ ] }
+    ensures complete { (value : _) → IsJson value text.now → Within limit value → result ≡ Some value }
+
+Json: pub fn is_null(&self) -> bool
+Whether it is `null`.
+    ensures { (result ≡ true) ↔ (self.now ≡ Null) }
+
+Json: pub fn as_bool(&self) -> Option<bool>
+The truth value that it is, or `None` if it is something else.
+    ensures { elim result [ Some value ↦ self.now ≡ truth value | None ↦ (value : Bool) → self.now ≢ truth value ] }
+
+Json: pub fn as_number(&self) -> Option<&Decimal>
+The number that it is, or `None` if it is something else.
+    ensures { elim result [ Some value ↦ self.now ≡ Number value.now | None ↦ (value : List ℕ) → self.now ≢ Number value ] }
+
+Json: pub fn as_str(&self) -> Option<&str>
+The string that it is, or `None` if it is something else.
+    ensures { elim result [ Some value ↦ self.now ≡ Text value.now | None ↦ (value : List ℕ) → self.now ≢ Text value ] }
+
+Json: pub fn as_array(&self) -> Option<&[Json]>
+The items of the array that it is, or `None` if it is something else.
+    ensures { elim result [ Some value ↦ self.now ≡ Array (items_of value.now) | None ↦ (value : _) → self.now ≢ Array value ] }
+
+Json: pub fn as_object(&self) -> Option<&[(String, Json)]>
+The members of the object that it is, or `None` if it is something else.
+    ensures { elim result [ Some value ↦ self.now ≡ Object (members_of value.now) | None ↦ (value : _) → self.now ≢ Object value ] }
+
+Json: pub fn at(&self, i: usize) -> Option<&Json>
+The array's item at `i`, counted from 0. It is `None` just when it isn't an array or has no more than `i` items.
+    ensures {
+        elim result [
+        Some value ↦ (items : List _) × (self.now ≡ Array (items_of items)) × (item_at items i ≡ Some value.now)
+        | None ↦ (items : List _) → self.now ≡ Array (items_of items) → length items ≤ i
+        ]
+    }
+
+Json: pub fn get(&self, name: &str) -> Option<&Json>
+The value of the object's member with this name, and of the last one if there are several. It is `None` just when it isn't an object or has no such member. It compares the names one by one, from the last on.
+    ensures {
+        elim result [
+        Some value ↦ (members : List _) × (self.now ≡ Object (members_of members)) × IsLast members name.now value.now
+        | None ↦ (members : List _) (i : ℕ) (value : _) → self.now ≡ Object (members_of members) → item_at members i ≢ Some (name.now, value)
+        ]
+    }
+
+Json: pub fn print(&self) -> String
+A text of the value, without spaces between its parts. In strings only quotes, backslashes and control characters are escaped.  Proved: it is the text that `printed` in `specs/Json.antt` says, and the value is one that this text stands for.
+    ensures same { result ≡ printed self.now }
+    ensures right { IsJson self.now result }
+
 ## rattle_ds::hashing
 
 Hashes that are the same on every machine and in every run, for the structures here that take a hash:
@@ -4732,6 +4856,14 @@ The indices of the most intervals, each a start and an end, of which none starts
     ensures most { (other : List ℕ) → IsSchedule intervals.now 0 other → length other ≤ length result }
 
 # More
+
+## rattle_ds::json_number
+
+The numbers of JSON texts, for `json`.
+
+## rattle_ds::json_string
+
+The strings of JSON texts, for `json`.
 
 ## rattle_ds::linear
 

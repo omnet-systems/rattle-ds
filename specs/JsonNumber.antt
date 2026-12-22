@@ -1,0 +1,63 @@
+-- Numbers of JSON, as RFC 8259 writes them.
+from RattleGenerated.Prelude use List, [], cond, eqb, leb, length, ℕ, ◌&&◌, ◌||◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌
+from RattleIntegers.Integer use ℤ, negsuc, pos
+from native.List use drop, get_or
+
+-- A character of the text, or 0 after its end.
+abbrev pub char : (text : List ℕ) (i : ℕ) → ℕ
+char text i = get_or text i 0
+
+-- How many digits the text starts with.
+abbrev pub digits : (text : List ℕ) → ℕ
+digits [] = 0
+digits (c ∷ rest) = cond (leb 48 c && leb c 57) (1 + digits rest) 0
+
+-- The length of the minus sign, if there is one.
+abbrev pub sign : (text : List ℕ) → ℕ
+sign text = cond (eqb (char text 0) 45) 1 0
+
+-- The digits before the point. A 0 at the start stands alone.
+abbrev pub whole : (text : List ℕ) → ℕ
+whole text = cond (eqb (char text 0) 48) 1 (digits text)
+
+-- A point and the digits after it, if there are any.
+abbrev pub fraction : (text : List ℕ) → ℕ
+fraction text = cond (eqb (char text 0) 46) (cond (eqb (digits (drop 1 text)) 0) 0 (1 + digits (drop 1 text))) 0
+
+-- An `e`, which may have a sign after it, and digits.
+abbrev pub marked : (text : List ℕ) → ℕ
+marked text = cond (eqb (char text 1) 43 || eqb (char text 1) 45) 2 1
+
+abbrev pub exponent : (text : List ℕ) → ℕ
+exponent text =
+  cond (eqb (char text 0) 101 || eqb (char text 0) 69)
+    (cond (eqb (digits (drop (marked text) text)) 0) 0 (marked text + digits (drop (marked text) text))) 0
+
+-- What may come after the digits before the point.
+abbrev pub tail : (text : List ℕ) → ℕ
+tail text = fraction text + exponent (drop (fraction text) text)
+
+-- The length of the longest number that the text starts with, or 0 if it starts with none.
+abbrev pub unsigned : (text : List ℕ) → ℕ
+unsigned text = cond (eqb (whole text) 0) 0 (whole text + tail (drop (whole text) text))
+
+abbrev pub number : (text : List ℕ) → ℕ
+number text = cond (eqb (unsigned (drop (sign text) text)) 0) 0 (sign text + unsigned (drop (sign text) text))
+
+-- The text is a number, and nothing else.
+abbrev pub IsNumber : (text : List ℕ) → Type 0
+IsNumber text = (0 < length text) × (number text ≡ length text)
+
+-- The number that digits stand for, with `before` as what the digits before them stand for.
+abbrev pub value_from : (before : ℕ) (text : List ℕ) → ℕ
+value_from before [] = before
+value_from before (c ∷ rest) = value_from (before * 10 + (c - 48)) rest
+
+-- The text has digits only.
+abbrev pub IsWhole : (text : List ℕ) → Type 0
+IsWhole text = digits text ≡ length text
+
+-- The text is an integer without a point and an exponent. `negsuc n` is - n - 1. The text `-0` is no integer's.
+abbrev pub IsInteger : (text : List ℕ) (value : ℤ) → Type 0
+IsInteger text (pos n) = IsWhole text × (value_from 0 text ≡ n)
+IsInteger text (negsuc n) = (char text 0 ≡ 45) × IsWhole (drop 1 text) × (value_from 0 (drop 1 text) ≡ n + 1)

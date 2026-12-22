@@ -1,0 +1,482 @@
+//! JSON: a parser, a printer and the values between them, after RFC 8259.
+//!
+//! What is proved: `parse` gives a value only if the whole text is a text of that value, by the grammar in
+//! `specs/Json.antt`, `specs/JsonString.antt` and `specs/JsonNumber.antt`, which are short enough to read. It gives
+//! that value for every text of a value whose arrays and objects are at most `limit` deep in each other. `print`
+//! gives a text of its value, so `parse` of it gives the value back if `limit` is enough. Neither panics.
+//!
+//! What it does where parsers differ:
+//!
+//! - A number keeps its text, so nothing is lost: `1.0` and `1` are different numbers here. `as_i64` and `as_u64`
+//!   are exact, and answer only for whole numbers without a point or an exponent. There is nothing here for
+//!   floats: give the number's text to a parser of floats.
+//! - An object keeps all its members in their order, also those that have the same name. `get` gives the last one.
+//! - `\u` and four digits stand for a character, and one after U+FFFF takes a pair of surrogates. Half a pair alone
+//!   is refused.
+//! - A string has to be UTF-8 once its escapes are replaced, and any other is refused. So are control characters in a
+//!   string, commas at the end, comments, and anything after the value but spaces, tabs and ends of lines.
+//!
+//! Parsing and printing take time in proportion to the text. The parser calls itself once for each array or object
+//! that is open, so `limit` bounds the stack that it takes, and 128 is a usual choice. Printing and dropping a value
+//! take as much stack as it is deep, which matters only for values that you build yourself. The contracts say nothing
+//! of time and stack.
+//!
+//! ```text
+//! let value = Json::parse(b"{\"name\": \"Ann\", \"ages\": [3, 5]}", 128).unwrap();
+//! assert!(value.get("name").unwrap().as_str() == Some("Ann"));
+//! assert!(value.get("ages").unwrap().at(1).unwrap().as_number().unwrap().as_u64() == Some(5));
+//! assert!(value.print() == "{\"name\":\"Ann\",\"ages\":[3,5]}");
+//! ```
+
+use core::marker::Model;
+use super::json_number;
+use super::json_number::peek;
+use super::json_string;
+use std::string::String;
+use std::vec::Vec;
+
+ghost { from native.List use drop };
+ghost { from Rattle.rattle_ds.specs.Json use AllWithin, IsFine, IsJson, IsLast, Items, Members, MembersWithin, Reads, Within, items_of, members_of, printed, trim, truth };
+ghost { from Rattle.rattle_ds.types use Array, Null, Number, Object, Text };
+ghost { from Rattle.rattle_ds.specs.JsonNumber use IsInteger, IsNumber, number };
+ghost { from RattleIntegers.Integer use negsuc, pos };
+ghost { from native.List use get_elem? as item_at };
+
+/// A number, kept as the text that it is written as. Contracts see it as that text, a list of bytes.
+#[derive(Drop)]
+pub struct Decimal {
+    text: Vec<u8>,
+    ghost right: { IsNumber text },
+}
+
+impl Model for Decimal {
+    ghost Value = { List ℕ };
+    ghost Decimal = { λ text. text };
+}
+
+impl Decimal {
+    /// The number with this text. It is `None` just when the text isn't a number of JSON.
+    pub fn new(text: &[u8]) -> Option<Decimal>
+        ensures {
+            elim result [ Some decimal ↦ IsNumber text.now × (decimal ≡ text.now) | None ↦ ¬ (IsNumber text.now) ]
+        }
+    {
+        if text.len() == 0 || json_number::size(text, 0) != text.len() {
+            return None;
+        }
+        Some(Decimal { text: text.to_vec() })
+    }
+
+    /// Its text, which is a number of JSON.
+    pub fn as_bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now }
+        ensures number { IsNumber self.now }
+    {
+        self.text.as_slice()
+    }
+
+    /// Its value. It is `None` just when it has a sign, a point or an exponent, or is 2^64 or more.
+    pub fn as_u64(&self) -> Option<u64>
+        ensures {
+            elim result [ Some value ↦ IsInteger self.now (pos value) | None ↦ (n : ℕ) → IsInteger self.now (pos n) → 2 ^ 64 ≤ n ]
+        }
+    {
+        json_number::whole(self.text.as_slice(), 0)
+    }
+
+    /// Its value. It is `None` just when it has a point or an exponent, or doesn't fit, or is `-0`, which floats
+    /// tell from 0.
+    pub fn as_i64(&self) -> Option<i64>
+        ensures {
+            elim result [
+              Some value ↦ IsInteger self.now value
+            | None ↦ (n : ℕ) → (IsInteger self.now (pos n) → 2 ^ 63 ≤ n) × (IsInteger self.now (negsuc n) → 2 ^ 63 ≤ n)
+            ]
+        }
+    {
+        let text = self.text.as_slice();
+        if peek(text, 0) == 45 {
+            let Some(size) = json_number::whole(text, 1) else { return None };
+            if size == 0 || size > 9223372036854775808 {
+                return None;
+            }
+            return Some(-((size - 1) as i64) - 1);
+        }
+        let Some(size) = json_number::whole(text, 0) else { return None };
+        if size >= 9223372036854775808 {
+            return None;
+        }
+        Some(size as i64)
+    }
+
+    /// The number whose text is this value's digits.
+    pub fn from_u64(value: u64) -> Decimal
+        ensures { IsInteger result (pos value) }
+    {
+        let mut text = Vec::new();
+        json_number::write(value, &mut text);
+        Decimal { text }
+    }
+
+    /// The number whose text is this value's digits, after a minus sign if it is negative.
+    pub fn from_i64(value: i64) -> Decimal
+        ensures { IsInteger result value }
+    {
+        if value >= 0 {
+            return Decimal::from_u64(value as u64);
+        }
+        let mut text = Vec::new();
+        text.push(45);
+        json_number::write((-(value + 1)) as u64 + 1, &mut text);
+        Decimal { text }
+    }
+}
+
+/// A JSON value.
+#[derive(Drop)]
+pub enum Json {
+    /// `null`
+    Null,
+    /// `true` or `false`
+    Bool(bool),
+    /// A number.
+    Number(Decimal),
+    /// A string, without its quotes and escapes.
+    Text(String),
+    /// The items of an array.
+    Array(Vec<Json>),
+    /// The members of an object, each a name and a value, in the order of the text. Names may come more than once.
+    Object(Vec<(String, Json)>),
+}
+
+/// The first place from `at` on that has no space.
+fn skip(text: &[u8], at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures { drop result text.now ≡ trim (drop at text.now) }
+    ensures inside { (at ≤ result) × (result ≤ length text.now) }
+{
+    let mut end = at;
+    while end < text.len() && (text[end] == 32 || text[end] == 10 || text[end] == 13 || text[end] == 9) {
+        end += 1;
+    }
+    end
+}
+
+/// Whether the word is what the text goes on with from `at` on.
+fn begins(text: &[u8], at: usize, word: &[u8]) -> bool
+    requires { at ≤ length text.now }
+    ensures right { result ≡ true → (at + length word.now ≤ length text.now) × (drop at text.now ≡ word.now ++ drop (at + length word.now) text.now) }
+    ensures complete { (rest : List ℕ) → drop at text.now ≡ word.now ++ rest → result ≡ true }
+{
+    if text.len() - at < word.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < word.len() {
+        if text[at + i] != word[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The value that starts at `at`, and where the text goes on after it.
+fn value(text: &[u8], at: usize, depth: usize) -> Option<(Json, usize)>
+    requires { at ≤ length text.now }
+    ensures right {
+        elim result [
+          Some (value, next) ↦ (at ≤ next) × (next ≤ length text.now) × Reads value (drop at text.now) (drop next text.now)
+        | None ↦ ⊤
+        ]
+    }
+    ensures complete {
+        (value : _) (rest : List ℕ) → Reads value (drop at text.now) rest → Within depth value
+          → elim result [ Some (found, next) ↦ (found ≡ value) × (rest ≡ drop next text.now) | None ↦ ⊥ ]
+    }
+{
+    let first = peek(text, at);
+    if first == 34 {
+        let Some((string, next)) = json_string::read(text, at + 1) else { return None };
+        return Some((Json::Text(string), next));
+    }
+    if first == 91 {
+        if depth == 0 {
+            return None;
+        }
+        let Some((items, next)) = array(text, skip(text, at + 1), depth - 1) else { return None };
+        return Some((Json::Array(items), next));
+    }
+    if first == 123 {
+        if depth == 0 {
+            return None;
+        }
+        let Some((members, next)) = object(text, skip(text, at + 1), depth - 1) else { return None };
+        return Some((Json::Object(members), next));
+    }
+    if first == 110 {
+        return if begins(text, at, &[110, 117, 108, 108]) { Some((Json::Null, at + 4)) } else { None };
+    }
+    if first == 116 {
+        return if begins(text, at, &[116, 114, 117, 101]) { Some((Json::Bool(true), at + 4)) } else { None };
+    }
+    if first == 102 {
+        return if begins(text, at, &[102, 97, 108, 115, 101]) { Some((Json::Bool(false), at + 5)) } else { None };
+    }
+    let size = json_number::size(text, at);
+    if size == 0 {
+        return None;
+    }
+    let digits = text[at..at + size].to_vec();
+    Some((Json::Number(Decimal { text: digits }), at + size))
+}
+
+/// The items of an array, from the first one or the closing bracket at `start` on.
+fn array(text: &[u8], start: usize, depth: usize) -> Option<(Vec<Json>, usize)>
+    requires { start ≤ length text.now }
+    ensures right {
+        elim result [
+          Some (items, next) ↦ (start ≤ next) × (next ≤ length text.now) × Items (items_of items) (drop start text.now) (drop next text.now)
+        | None ↦ ⊤
+        ]
+    }
+    ensures complete {
+        (items : _) (rest : List ℕ) → Items items (drop start text.now) rest → AllWithin depth items
+          → elim result [ Some (found, next) ↦ (items_of found ≡ items) × (rest ≡ drop next text.now) | None ↦ ⊥ ]
+    }
+{
+    let mut items = Vec::new();
+    if peek(text, start) == 93 {
+        return Some((items, start + 1));
+    }
+    let mut at = start;
+    loop {
+        let Some((item, next)) = value(text, at, depth) else { return None };
+        items.push(item);
+        let end = skip(text, next);
+        let mark = peek(text, end);
+        if mark == 93 {
+            return Some((items, end + 1));
+        }
+        if mark != 44 {
+            return None;
+        }
+        at = skip(text, end + 1);
+    }
+}
+
+/// The members of an object, from the first one or the closing brace at `start` on.
+fn object(text: &[u8], start: usize, depth: usize) -> Option<(Vec<(String, Json)>, usize)>
+    requires { start ≤ length text.now }
+    ensures right {
+        elim result [
+          Some (members, next) ↦ (start ≤ next) × (next ≤ length text.now) × Members (members_of members) (drop start text.now) (drop next text.now)
+        | None ↦ ⊤
+        ]
+    }
+    ensures complete {
+        (members : _) (rest : List ℕ) → Members members (drop start text.now) rest → MembersWithin depth members
+          → elim result [ Some (found, next) ↦ (members_of found ≡ members) × (rest ≡ drop next text.now) | None ↦ ⊥ ]
+    }
+{
+    let mut members = Vec::new();
+    if peek(text, start) == 125 {
+        return Some((members, start + 1));
+    }
+    let mut at = start;
+    loop {
+        if peek(text, at) != 34 {
+            return None;
+        }
+        let Some((name, after)) = json_string::read(text, at + 1) else { return None };
+        let colon = skip(text, after);
+        if peek(text, colon) != 58 {
+            return None;
+        }
+        let Some((item, next)) = value(text, skip(text, colon + 1), depth) else { return None };
+        members.push((name, item));
+        let end = skip(text, next);
+        let mark = peek(text, end);
+        if mark == 125 {
+            return Some((members, end + 1));
+        }
+        if mark != 44 {
+            return None;
+        }
+        at = skip(text, end + 1);
+    }
+}
+
+impl Json {
+    /// The value that the text stands for, if its arrays and objects are at most `limit` deep in each other. An array
+    /// of numbers is 1 deep, and a number is 0 deep.
+    ///
+    /// Proved: `Some` is a value that the whole text is a text of. If the text is one of a value that is within the
+    /// limit, the answer is that value, so it is `None` only if there is no such value.
+    pub fn parse(text: &[u8], limit: usize) -> Option<Json>
+        ensures right { elim result [ Some value ↦ IsJson value text.now | None ↦ ⊤ ] }
+        ensures complete { (value : _) → IsJson value text.now → Within limit value → result ≡ Some value }
+    {
+        let Some((value, next)) = value(text, skip(text, 0), limit) else { return None };
+        if skip(text, next) != text.len() {
+            return None;
+        }
+        Some(value)
+    }
+
+    /// Whether it is `null`.
+    pub fn is_null(&self) -> bool
+        ensures { (result ≡ true) ↔ (self.now ≡ Null) }
+    {
+        match self {
+            Json::Null => true,
+            _ => false,
+        }
+    }
+
+    /// The truth value that it is, or `None` if it is something else.
+    pub fn as_bool(&self) -> Option<bool>
+        ensures { elim result [ Some value ↦ self.now ≡ truth value | None ↦ (value : Bool) → self.now ≢ truth value ] }
+    {
+        match self {
+            Json::Bool(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The number that it is, or `None` if it is something else.
+    pub fn as_number(&self) -> Option<&Decimal>
+        ensures { elim result [ Some value ↦ self.now ≡ Number value.now | None ↦ (value : List ℕ) → self.now ≢ Number value ] }
+    {
+        match self {
+            Json::Number(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The string that it is, or `None` if it is something else.
+    pub fn as_str(&self) -> Option<&str>
+        ensures { elim result [ Some value ↦ self.now ≡ Text value.now | None ↦ (value : List ℕ) → self.now ≢ Text value ] }
+    {
+        match self {
+            Json::Text(value) => Some(value.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The items of the array that it is, or `None` if it is something else.
+    pub fn as_array(&self) -> Option<&[Json]>
+        ensures { elim result [ Some value ↦ self.now ≡ Array (items_of value.now) | None ↦ (value : _) → self.now ≢ Array value ] }
+    {
+        match self {
+            Json::Array(value) => Some(value.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// The members of the object that it is, or `None` if it is something else.
+    pub fn as_object(&self) -> Option<&[(String, Json)]>
+        ensures { elim result [ Some value ↦ self.now ≡ Object (members_of value.now) | None ↦ (value : _) → self.now ≢ Object value ] }
+    {
+        match self {
+            Json::Object(value) => Some(value.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// The array's item at `i`, counted from 0. It is `None` just when it isn't an array or has no more than `i` items.
+    pub fn at(&self, i: usize) -> Option<&Json>
+        ensures {
+            elim result [
+              Some value ↦ (items : List _) × (self.now ≡ Array (items_of items)) × (item_at items i ≡ Some value.now)
+            | None ↦ (items : List _) → self.now ≡ Array (items_of items) → length items ≤ i
+            ]
+        }
+    {
+        match self {
+            Json::Array(items) => if i < items.len() { Some(&items[i]) } else { None },
+            _ => None,
+        }
+    }
+
+    /// The value of the object's member with this name, and of the last one if there are several. It is `None` just
+    /// when it isn't an object or has no such member. It compares the names one by one, from the last on.
+    pub fn get(&self, name: &str) -> Option<&Json>
+        ensures {
+            elim result [
+              Some value ↦ (members : List _) × (self.now ≡ Object (members_of members)) × IsLast members name.now value.now
+            | None ↦ (members : List _) (i : ℕ) (value : _) → self.now ≡ Object (members_of members) → item_at members i ≢ Some (name.now, value)
+            ]
+        }
+    {
+        let Json::Object(members) = self else { return None };
+        let mut i = members.len();
+        while i > 0 {
+            i -= 1;
+            if members[i].0.as_str() == name {
+                return Some(&members[i].1);
+            }
+        }
+        None
+    }
+
+    /// A text of the value, without spaces between its parts. In strings only quotes, backslashes and control
+    /// characters are escaped.
+    ///
+    /// Proved: it is the text that `printed` in `specs/Json.antt` says, and the value is one that this text stands for.
+    pub fn print(&self) -> String
+        ensures same { result ≡ printed self.now }
+        ensures right { IsJson self.now result }
+    {
+        let mut out = Vec::new();
+        self.write(&mut out);
+        match String::from_utf8(out) {
+            Ok(text) => text,
+            // This can't be.
+            Err(_) => String::new(),
+        }
+    }
+
+    /// Appends the text of the value.
+    fn write(&self, out: &mut Vec<u8>)
+        ensures { out.new ≡ out.old ++ printed self.now }
+        ensures fine { IsFine self.now }
+    {
+        match self {
+            Json::Null => out.extend_from_slice(&[110, 117, 108, 108]),
+            Json::Bool(true) => out.extend_from_slice(&[116, 114, 117, 101]),
+            Json::Bool(false) => out.extend_from_slice(&[102, 97, 108, 115, 101]),
+            Json::Number(decimal) => out.extend_from_slice(decimal.as_bytes()),
+            Json::Text(string) => {
+                out.push(34);
+                json_string::write(string.as_bytes(), out);
+                out.push(34);
+            }
+            Json::Array(items) => {
+                out.push(91);
+                for i in 0..items.len() {
+                    if i > 0 {
+                        out.push(44);
+                    }
+                    items[i].write(out);
+                }
+                out.push(93);
+            }
+            Json::Object(members) => {
+                out.push(123);
+                for i in 0..members.len() {
+                    if i > 0 {
+                        out.push(44);
+                    }
+                    let (name, value) = &members[i];
+                    out.push(34);
+                    json_string::write(name.as_bytes(), out);
+                    out.push(34);
+                    out.push(58);
+                    value.write(out);
+                }
+                out.push(125);
+            }
+        }
+    }
+}

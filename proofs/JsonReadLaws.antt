@@ -1,0 +1,358 @@
+-- Reading a value: what its first character says of it, and items and members one after the other.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, leb, length, refl, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.rattle_ds.crate.proofs.JsonLaws use MembersThere, MoreThere, ReadingItems, ReadingMembers, then_items, then_members
+from Rattle.rattle_ds.crate.proofs.JsonNumberLaws use char_dropped, char_inside, front_dropped
+from Rattle.rattle_ds.specs.Json use
+    AllWithin, IsFine, IsJson, Items, Members, MembersWithin, MoreItems, MoreMembers, Quoted, Reads, Value, Within, false_text, items_of, members_of, null_text, trim, true_text
+from Rattle.rattle_ds.specs.JsonNumber use IsNumber, char, digits, number, sign, unsigned, whole
+from Rattle.rattle_ds.specs.JsonString use Pieces
+from Rattle.rattle_ds.types use
+    Array, Bool as Truth, Null, Number, Object, Text, json-Json-Object-pair-list, json-Json-Object-pair-list-cons, json-Json-Object-pair-list-nil,
+    json-Json-Object-pair-make, json-Json-list, json-Json-list-cons, json-Json-list-nil
+from Rattle.rattle_ds.crate.proofs.HuffmanReadLaws use next
+from native.List use drop, drop-drop, take
+from std.Path use ap, subst, sym, ◌∙◌
+
+digits_first : (text : List ℕ) → 0 < digits text → (48 ≤ char text 0) × (char text 0 ≤ 57)
+digits_first [] some = absurd (omega only (some))
+digits_first (c ∷ text) some = grind only (some)
+
+pub number_first : (text : List ℕ) → 0 < number text → (char text 0 ≡ 45) ⊎ ((48 ≤ char text 0) × (char text 0 ≤ 57))
+number_first text some = go (eqb (char text 0) 45) refl
+  where
+    go : (b : Bool) → eqb (char text 0) 45 ≡ b → (char text 0 ≡ 45) ⊎ ((48 ≤ char text 0) × (char text 0 ≤ 57))
+    go true is = inl (grind only (is))
+    go false is =
+      let none : sign text ≡ 0 = ap (λ b. cond b 1 0) is in
+      let more : 0 < unsigned text = positive none (unsigned (drop (sign text) text)) (ap (λ n. unsigned (drop n text)) none) some in
+      inr (first (whole_some more))
+      where
+        positive : sign text ≡ 0 → (u : ℕ) → u ≡ unsigned text → 0 < cond (eqb u 0) 0 (sign text + u) → 0 < unsigned text
+        positive none u is some = grind only (none, is, some)
+
+        whole_some : 0 < unsigned text → 0 < whole text
+        whole_some more = grind only (more)
+
+        first : 0 < whole text → (48 ≤ char text 0) × (char text 0 ≤ 57)
+        first more = let d = digits_first text in grind only (more, d)
+
+-- What the first character of a value's text can be.
+abbrev pub First : (value : Value) (c : ℕ) → Type 0
+First Null c = c ≡ 110
+First (Truth true) c = c ≡ 116
+First (Truth false) c = c ≡ 102
+First (Number digits) c = (c ≡ 45) ⊎ ((48 ≤ c) × (c ≤ 57))
+First (Text string) c = c ≡ 34
+First (Array items) c = c ≡ 91
+First (Object members) c = c ≡ 123
+
+pub reads_first : (value : Value) (text rest : List ℕ) → Reads value text rest → First value (char text 0)
+reads_first Null text rest is = ap (λ t. char t 0) is
+reads_first (Truth true) text rest is = ap (λ t. char t 0) is
+reads_first (Truth false) text rest is = ap (λ t. char t 0) is
+reads_first (Number digits) text rest (some, _, _) = number_first text some
+reads_first (Text string) text rest it = it.0
+reads_first (Array items) text rest it = it.0
+reads_first (Object members) text rest it = it.0
+
+-- What the value is, when its first character is known.
+pub is_text : (value : Value) (text rest : List ℕ) → char text 0 ≡ 34 → Reads value text rest → (string : List ℕ) × (value ≡ Text string) × Quoted string text rest
+is_text (Text string) text rest c it = (string, refl, it)
+is_text Null text rest c it = absurd (let f = reads_first Null text rest it in omega only (c, f))
+is_text (Truth true) text rest c it = absurd (let f = reads_first (Truth true) text rest it in omega only (c, f))
+is_text (Truth false) text rest c it = absurd (let f = reads_first (Truth false) text rest it in omega only (c, f))
+is_text (Number d) text rest c it = absurd (let f = reads_first (Number d) text rest it in omega only (c, f))
+is_text (Array items) text rest c it = absurd (let f = it.0 in omega only (c, f))
+is_text (Object members) text rest c it = absurd (let f = it.0 in omega only (c, f))
+
+pub is_array : (value : Value) (text rest : List ℕ) → char text 0 ≡ 91 → Reads value text rest
+    → (items : json-Json-list (List ℕ)) × (value ≡ Array items) × Items items (trim (drop 1 text)) rest
+is_array (Array items) text rest c it = (items, refl, it.1)
+is_array Null text rest c it = absurd (let f = reads_first Null text rest it in omega only (c, f))
+is_array (Truth true) text rest c it = absurd (let f = reads_first (Truth true) text rest it in omega only (c, f))
+is_array (Truth false) text rest c it = absurd (let f = reads_first (Truth false) text rest it in omega only (c, f))
+is_array (Number d) text rest c it = absurd (let f = reads_first (Number d) text rest it in omega only (c, f))
+is_array (Text string) text rest c it = absurd (let f = it.0 in omega only (c, f))
+is_array (Object members) text rest c it = absurd (let f = it.0 in omega only (c, f))
+
+pub is_object : (value : Value) (text rest : List ℕ) → char text 0 ≡ 123 → Reads value text rest
+    → (members : json-Json-Object-pair-list (List ℕ)) × (value ≡ Object members) × Members members (trim (drop 1 text)) rest
+is_object (Object members) text rest c it = (members, refl, it.1)
+is_object Null text rest c it = absurd (let f = reads_first Null text rest it in omega only (c, f))
+is_object (Truth true) text rest c it = absurd (let f = reads_first (Truth true) text rest it in omega only (c, f))
+is_object (Truth false) text rest c it = absurd (let f = reads_first (Truth false) text rest it in omega only (c, f))
+is_object (Number d) text rest c it = absurd (let f = reads_first (Number d) text rest it in omega only (c, f))
+is_object (Text string) text rest c it = absurd (let f = it.0 in omega only (c, f))
+is_object (Array items) text rest c it = absurd (let f = it.0 in omega only (c, f))
+
+pub is_null : (value : Value) (text rest : List ℕ) → char text 0 ≡ 110 → Reads value text rest → (value ≡ Null) × (text ≡ null_text ++ rest)
+is_null Null text rest c it = (refl, it)
+is_null (Truth true) text rest c it = absurd (let f = reads_first (Truth true) text rest it in omega only (c, f))
+is_null (Truth false) text rest c it = absurd (let f = reads_first (Truth false) text rest it in omega only (c, f))
+is_null (Number d) text rest c it = absurd (let f = reads_first (Number d) text rest it in omega only (c, f))
+is_null (Text string) text rest c it = absurd (let f = it.0 in omega only (c, f))
+is_null (Array items) text rest c it = absurd (let f = it.0 in omega only (c, f))
+is_null (Object members) text rest c it = absurd (let f = it.0 in omega only (c, f))
+
+pub is_true : (value : Value) (text rest : List ℕ) → char text 0 ≡ 116 → Reads value text rest → (value ≡ Truth true) × (text ≡ true_text ++ rest)
+is_true (Truth true) text rest c it = (refl, it)
+is_true Null text rest c it = absurd (let f = reads_first Null text rest it in omega only (c, f))
+is_true (Truth false) text rest c it = absurd (let f = reads_first (Truth false) text rest it in omega only (c, f))
+is_true (Number d) text rest c it = absurd (let f = reads_first (Number d) text rest it in omega only (c, f))
+is_true (Text string) text rest c it = absurd (let f = it.0 in omega only (c, f))
+is_true (Array items) text rest c it = absurd (let f = it.0 in omega only (c, f))
+is_true (Object members) text rest c it = absurd (let f = it.0 in omega only (c, f))
+
+pub is_false : (value : Value) (text rest : List ℕ) → char text 0 ≡ 102 → Reads value text rest → (value ≡ Truth false) × (text ≡ false_text ++ rest)
+is_false (Truth false) text rest c it = (refl, it)
+is_false Null text rest c it = absurd (let f = reads_first Null text rest it in omega only (c, f))
+is_false (Truth true) text rest c it = absurd (let f = reads_first (Truth true) text rest it in omega only (c, f))
+is_false (Number d) text rest c it = absurd (let f = reads_first (Number d) text rest it in omega only (c, f))
+is_false (Text string) text rest c it = absurd (let f = it.0 in omega only (c, f))
+is_false (Array items) text rest c it = absurd (let f = it.0 in omega only (c, f))
+is_false (Object members) text rest c it = absurd (let f = it.0 in omega only (c, f))
+
+pub is_number : (value : Value) (text rest : List ℕ) → char text 0 ≢ 34 → char text 0 ≢ 91 → char text 0 ≢ 123 → char text 0 ≢ 110 → char text 0 ≢ 116 → char text 0 ≢ 102
+    → Reads value text rest → (value ≡ Number (take (number text) text)) × (0 < number text) × (rest ≡ drop (number text) text)
+is_number (Number d) text rest _ _ _ _ _ _ (some, d_is, rest_is) = (ap (λ d. Number d) d_is, some, rest_is)
+is_number (Text string) text rest n _ _ _ _ _ it = absurd (n it.0)
+is_number (Array items) text rest _ n _ _ _ _ it = absurd (n it.0)
+is_number (Object members) text rest _ _ n _ _ _ it = absurd (n it.0)
+is_number Null text rest _ _ _ n _ _ it = absurd (n (reads_first Null text rest it))
+is_number (Truth true) text rest _ _ _ _ n _ it = absurd (n (reads_first (Truth true) text rest it))
+is_number (Truth false) text rest _ _ _ _ _ n it = absurd (n (reads_first (Truth false) text rest it))
+
+-- ---- items
+
+pub all_items : (items : List Value) → then_items items json-Json-list-nil ≡ items_of items
+all_items [] = refl
+all_items (item ∷ items) = ap (json-Json-list-cons item) (all_items items)
+
+pub one_more_item : (items : List Value) (item : Value) (rest : json-Json-list (List ℕ)) → then_items (items ++ [ item ]) rest ≡ then_items items (json-Json-list-cons item rest)
+one_more_item [] item rest = refl
+one_more_item (x ∷ items) item rest = ap (json-Json-list-cons x) (one_more_item items item rest)
+
+pub items_start : (text : List ℕ) (start depth : ℕ) → char (drop start text) 0 ≢ 93 → ReadingItems text start depth [] start
+items_start text start depth other = ((λ others rest it. right others rest it), λ all rest it within. complete all rest it within)
+  where
+    right : (others : json-Json-list (List ℕ)) (rest : List ℕ) → MoreThere others (drop start text) rest → Items others (drop start text) rest
+    right json-Json-list-nil rest never = absurd never
+    right (json-Json-list-cons item others) rest it = it
+
+    complete : (all : json-Json-list (List ℕ)) (rest : List ℕ) → Items all (drop start text) rest → AllWithin depth all
+      → (others : json-Json-list (List ℕ)) × (all ≡ others) × MoreThere others (drop start text) rest × AllWithin depth others
+    complete json-Json-list-nil rest it _ = absurd (other (ap (λ t. char t 0) it))
+    complete (json-Json-list-cons item others) rest it within = (json-Json-list-cons item others, refl, it, within)
+
+-- What there is to know of a value that was read: it is there, and nothing else is.
+abbrev pub OnlyValue : (text : List ℕ) (at depth : ℕ) (value : Value) (next : ℕ) → Type 0
+OnlyValue text at depth value next =
+  Reads value (drop at text) (drop next text)
+    × ((other : Value) (rest : List ℕ) → Reads other (drop at text) rest → Within depth other → (value ≡ other) × (rest ≡ drop next text))
+
+pub items_next : (text : List ℕ) (start depth : ℕ) (items : List Value) (at : ℕ) (item : Value) (next end to : ℕ)
+    → ReadingItems text start depth items at → OnlyValue text at depth item next → drop end text ≡ trim (drop next text) → char (drop end text) 0 ≡ 44
+    → drop to text ≡ trim (drop 1 (drop end text)) → ReadingItems text start depth (items ++ [ item ]) to
+items_next text start depth items at item next end to (right, complete) (there, only) end_is mark to_is =
+  ((λ others rest it. subst (λ l. Items l (drop start text) rest) (sym (one_more_item items item others))
+      (right (json-Json-list-cons item others) rest (drop next text, there, subst (λ t. MoreItems others t rest) end_is (more others rest it)))),
+    λ all rest it within. let (others, all_is, there, inner) = complete all rest it within in go others all rest all_is there inner)
+  where
+    more : (others : json-Json-list (List ℕ)) (rest : List ℕ) → MoreThere others (drop to text) rest → MoreItems others (drop end text) rest
+    more json-Json-list-nil rest never = absurd never
+    more (json-Json-list-cons x others) rest (after, reads, later) = (mark, (after, subst (λ t. Reads x t after) to_is reads, later))
+
+    go : (others all : json-Json-list (List ℕ)) (rest : List ℕ) → all ≡ then_items items others → MoreThere others (drop at text) rest → AllWithin depth others
+      → (others : json-Json-list (List ℕ)) × (all ≡ then_items (items ++ [ item ]) others) × MoreThere others (drop to text) rest × AllWithin depth others
+    go json-Json-list-nil all rest _ never _ = absurd never
+    go (json-Json-list-cons x json-Json-list-nil) all rest _ (after, reads, later) (small, _) =
+      let (_, after_is) = only x after reads small in
+      absurd (let e = ap (λ t. char t 0) (end_is ∙ ap trim (sym after_is) ∙ later) in omega only (e, mark))
+    go (json-Json-list-cons x (json-Json-list-cons y others)) all rest all_is (after, reads, later) (small, inner) =
+      let (same, after_is) = only x after reads small in
+      let (_, (last, reads', later')) = subst (λ t. MoreItems (json-Json-list-cons y others) t rest) (ap trim after_is ∙ sym end_is) later in
+      (json-Json-list-cons y others,
+        all_is ∙ ap (λ x. then_items items (json-Json-list-cons x (json-Json-list-cons y others))) (sym same) ∙ sym (one_more_item items item (json-Json-list-cons y others)),
+        (last, subst (λ t. Reads y t last) (sym to_is) reads', later'), inner)
+
+pub items_done : (text : List ℕ) (start depth : ℕ) (items : List Value) (at : ℕ) (item : Value) (next end : ℕ)
+    → ReadingItems text start depth items at → OnlyValue text at depth item next → drop end text ≡ trim (drop next text) → drop end text ≡ 93 ∷ drop (end + 1) text
+    → Items (items_of (items ++ [ item ])) (drop start text) (drop (end + 1) text)
+      × ((all : json-Json-list (List ℕ)) (rest : List ℕ) → Items all (drop start text) rest → AllWithin depth all
+          → (items_of (items ++ [ item ]) ≡ all) × (rest ≡ drop (end + 1) text))
+items_done text start depth items at item next end (right, complete) (there, only) end_is mark =
+  (subst (λ l. Items l (drop start text) (drop (end + 1) text)) whole
+      (right (json-Json-list-cons item json-Json-list-nil) (drop (end + 1) text) (drop next text, there, sym end_is ∙ mark)),
+    λ all rest it within. let (others, all_is, there, inner) = complete all rest it within in go others all rest all_is there inner)
+  where
+    whole : then_items items (json-Json-list-cons item json-Json-list-nil) ≡ items_of (items ++ [ item ])
+    whole = sym (one_more_item items item json-Json-list-nil) ∙ all_items (items ++ [ item ])
+
+    go : (others all : json-Json-list (List ℕ)) (rest : List ℕ) → all ≡ then_items items others → MoreThere others (drop at text) rest → AllWithin depth others
+      → (items_of (items ++ [ item ]) ≡ all) × (rest ≡ drop (end + 1) text)
+    go json-Json-list-nil all rest _ never _ = absurd never
+    go (json-Json-list-cons x json-Json-list-nil) all rest all_is (after, reads, later) (small, _) =
+      let (same, after_is) = only x after reads small in
+      (sym whole ∙ ap (λ x. then_items items (json-Json-list-cons x json-Json-list-nil)) same ∙ sym all_is,
+        ap (drop 1) (sym later ∙ ap trim after_is ∙ sym end_is ∙ mark))
+    go (json-Json-list-cons x (json-Json-list-cons y others)) all rest _ (after, reads, later) (small, _) =
+      let (_, after_is) = only x after reads small in
+      absurd (let e = ap (λ t. char t 0) (sym mark ∙ end_is ∙ ap trim (sym after_is)) in let f = later.0 in omega only (e, f))
+
+pub items_stuck : (text : List ℕ) (start depth : ℕ) (items : List Value) (at : ℕ) → ReadingItems text start depth items at
+    → ((item : Value) (after : List ℕ) → Reads item (drop at text) after → Within depth item → (char (trim after) 0 ≡ 93) ⊎ (char (trim after) 0 ≡ 44) → ⊥)
+    → (all : json-Json-list (List ℕ)) (rest : List ℕ) → Items all (drop start text) rest → AllWithin depth all → ⊥
+items_stuck text start depth items at (_, complete) none all rest it within = let (others, _, there, inner) = complete all rest it within in go others there inner
+  where
+    go : (others : json-Json-list (List ℕ)) → MoreThere others (drop at text) rest → AllWithin depth others → ⊥
+    go json-Json-list-nil never _ = never
+    go (json-Json-list-cons x json-Json-list-nil) (after, reads, later) (small, _) = none x after reads small (inl (ap (λ t. char t 0) later))
+    go (json-Json-list-cons x (json-Json-list-cons y others)) (after, reads, later) (small, _) = none x after reads small (inr later.0)
+
+-- ---- members
+
+abbrev Json-members : Type 0
+Json-members = json-Json-Object-pair-list (List ℕ)
+
+abbrev member_then : (name : List ℕ) (value : Value) (members : Json-members) → Json-members
+member_then name value members = json-Json-Object-pair-list-cons (json-Json-Object-pair-make name value) members
+
+pub all_members : (members : List (List ℕ × Value)) → then_members members json-Json-Object-pair-list-nil ≡ members_of members
+all_members [] = refl
+all_members ((name, value) ∷ members) = ap (member_then name value) (all_members members)
+
+pub one_more_member : (members : List (List ℕ × Value)) (name : List ℕ) (value : Value) (rest : Json-members)
+    → then_members (members ++ [ (name, value) ]) rest ≡ then_members members (member_then name value rest)
+one_more_member [] name value rest = refl
+one_more_member ((n, x) ∷ members) name value rest = ap (member_then n x) (one_more_member members name value rest)
+
+-- One member, its colon and what comes after it.
+abbrev pub One : (name : List ℕ) (value : Value) (text after : List ℕ) → Type 0
+One name value text after =
+  (colon : List ℕ) × Quoted name text colon × (char (trim colon) 0 ≡ 58) × Reads value (trim (drop 1 (trim colon))) after
+
+pub members_start : (text : List ℕ) (start depth : ℕ) → char (drop start text) 0 ≢ 125 → ReadingMembers text start depth [] start
+members_start text start depth other = ((λ others rest it. right others rest it), λ all rest it within. complete all rest it within)
+  where
+    right : (others : Json-members) (rest : List ℕ) → MembersThere others (drop start text) rest → Members others (drop start text) rest
+    right json-Json-Object-pair-list-nil rest never = absurd never
+    right (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) others) rest it = it
+
+    complete : (all : Json-members) (rest : List ℕ) → Members all (drop start text) rest → MembersWithin depth all
+      → (others : Json-members) × (all ≡ others) × MembersThere others (drop start text) rest × MembersWithin depth others
+    complete json-Json-Object-pair-list-nil rest it _ = absurd (other (ap (λ t. char t 0) it))
+    complete (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) others) rest it within = (member_then n x others, refl, it, within)
+
+abbrev pub OnlyMember : (text : List ℕ) (at depth : ℕ) (name : List ℕ) (value : Value) (next : ℕ) → Type 0
+OnlyMember text at depth name value next =
+  One name value (drop at text) (drop next text)
+    × ((n : List ℕ) (x : Value) (rest : List ℕ) → One n x (drop at text) rest → Within depth x → (name ≡ n) × (value ≡ x) × (rest ≡ drop next text))
+
+pub members_next : (text : List ℕ) (start depth : ℕ) (members : List (List ℕ × Value)) (at : ℕ) (name : List ℕ) (value : Value) (next end to : ℕ)
+    → ReadingMembers text start depth members at → OnlyMember text at depth name value next → drop end text ≡ trim (drop next text) → char (drop end text) 0 ≡ 44
+    → drop to text ≡ trim (drop 1 (drop end text)) → ReadingMembers text start depth (members ++ [ (name, value) ]) to
+members_next text start depth members at name value next end to (right, complete) ((colon, quoted, mid, there), only) end_is mark to_is =
+  ((λ others rest it. subst (λ l. Members l (drop start text) rest) (sym (one_more_member members name value others))
+      (right (member_then name value others) rest (colon, quoted, mid, (drop next text, there, subst (λ t. MoreMembers others t rest) end_is (more others rest it))))),
+    λ all rest it within. let (others, all_is, there, inner) = complete all rest it within in go others all rest all_is there inner)
+  where
+    more : (others : Json-members) (rest : List ℕ) → MembersThere others (drop to text) rest → MoreMembers others (drop end text) rest
+    more json-Json-Object-pair-list-nil rest never = absurd never
+    more (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) others) rest (c, q, m, later) = (mark, (c, subst (λ t. Quoted n t c) to_is q, m, later))
+
+    go : (others all : Json-members) (rest : List ℕ) → all ≡ then_members members others → MembersThere others (drop at text) rest → MembersWithin depth others
+      → (others : Json-members) × (all ≡ then_members (members ++ [ (name, value) ]) others) × MembersThere others (drop to text) rest × MembersWithin depth others
+    go json-Json-Object-pair-list-nil all rest _ never _ = absurd never
+    go (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) json-Json-Object-pair-list-nil) all rest _ (c, q, m, (after, reads, later)) (small, _) =
+      let (_, _, after_is) = only n x after (c, q, m, reads) small in
+      absurd (let e = ap (λ t. char t 0) (end_is ∙ ap trim (sym after_is) ∙ later) in omega only (e, mark))
+    go (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n' y) others)) all rest all_is
+        (c, q, m, (after, reads, later)) (small, inner) =
+      let (same_name, same, after_is) = only n x after (c, q, m, reads) small in
+      let tail = member_then n' y others in
+      let (_, (c', q', m', later')) = subst (λ t. MoreMembers tail t rest) (ap trim after_is ∙ sym end_is) later in
+      (tail, all_is ∙ sym (λ i. then_members members (member_then (same_name i) (same i) tail)) ∙ sym (one_more_member members name value tail),
+        (c', subst (λ t. Quoted n' t c') (sym to_is) q', m', later'), inner)
+
+pub members_done : (text : List ℕ) (start depth : ℕ) (members : List (List ℕ × Value)) (at : ℕ) (name : List ℕ) (value : Value) (next end : ℕ)
+    → ReadingMembers text start depth members at → OnlyMember text at depth name value next → drop end text ≡ trim (drop next text) → drop end text ≡ 125 ∷ drop (end + 1) text
+    → Members (members_of (members ++ [ (name, value) ])) (drop start text) (drop (end + 1) text)
+      × ((all : Json-members) (rest : List ℕ) → Members all (drop start text) rest → MembersWithin depth all
+          → (members_of (members ++ [ (name, value) ]) ≡ all) × (rest ≡ drop (end + 1) text))
+members_done text start depth members at name value next end (right, complete) ((colon, quoted, mid, there), only) end_is mark =
+  (subst (λ l. Members l (drop start text) (drop (end + 1) text)) whole
+      (right (member_then name value json-Json-Object-pair-list-nil) (drop (end + 1) text) (colon, quoted, mid, (drop next text, there, sym end_is ∙ mark))),
+    λ all rest it within. let (others, all_is, there, inner) = complete all rest it within in go others all rest all_is there inner)
+  where
+    whole : then_members members (member_then name value json-Json-Object-pair-list-nil) ≡ members_of (members ++ [ (name, value) ])
+    whole = sym (one_more_member members name value json-Json-Object-pair-list-nil) ∙ all_members (members ++ [ (name, value) ])
+
+    go : (others all : Json-members) (rest : List ℕ) → all ≡ then_members members others → MembersThere others (drop at text) rest → MembersWithin depth others
+      → (members_of (members ++ [ (name, value) ]) ≡ all) × (rest ≡ drop (end + 1) text)
+    go json-Json-Object-pair-list-nil all rest _ never _ = absurd never
+    go (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) json-Json-Object-pair-list-nil) all rest all_is (c, q, m, (after, reads, later)) (small, _) =
+      let (same_name, same, after_is) = only n x after (c, q, m, reads) small in
+      (sym whole ∙ (λ i. then_members members (member_then (same_name i) (same i) json-Json-Object-pair-list-nil)) ∙ sym all_is,
+        ap (drop 1) (sym later ∙ ap trim after_is ∙ sym end_is ∙ mark))
+    go (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n' y) others)) all rest _
+        (c, q, m, (after, reads, later)) (small, _) =
+      let (_, _, after_is) = only n x after (c, q, m, reads) small in
+      absurd (let e = ap (λ t. char t 0) (sym mark ∙ end_is ∙ ap trim (sym after_is)) in let f = later.0 in omega only (e, f))
+
+pub members_stuck : (text : List ℕ) (start depth : ℕ) (members : List (List ℕ × Value)) (at : ℕ) → ReadingMembers text start depth members at
+    → ((n : List ℕ) (x : Value) (after : List ℕ) → One n x (drop at text) after → Within depth x → (char (trim after) 0 ≡ 125) ⊎ (char (trim after) 0 ≡ 44) → ⊥)
+    → (all : Json-members) (rest : List ℕ) → Members all (drop start text) rest → MembersWithin depth all → ⊥
+members_stuck text start depth members at (_, complete) none all rest it within = let (others, _, there, inner) = complete all rest it within in go others there inner
+  where
+    go : (others : Json-members) → MembersThere others (drop at text) rest → MembersWithin depth others → ⊥
+    go json-Json-Object-pair-list-nil never _ = never
+    go (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) json-Json-Object-pair-list-nil) (c, q, m, (after, reads, later)) (small, _) =
+      none n x after (c, q, m, reads) small (inl (ap (λ t. char t 0) later))
+    go (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n x) (json-Json-Object-pair-list-cons (json-Json-Object-pair-make n' y) others)) (c, q, m, (after, reads, later)) (small, _) =
+      none n x after (c, q, m, reads) small (inr later.0)
+
+-- ---- a word
+
+pub matches : (word text : List ℕ) (at : ℕ) → at ≤ length text → length word ≤ length text - at → ((k : ℕ) → k < length word → char word k ≡ char text (at + k))
+    → drop at text ≡ word ++ drop (at + length word) text
+matches [] text at _ _ _ = ap (λ n. drop n text) {x = at} {y = at + 0} omega
+matches (c ∷ word) text at inside long same =
+  let first : c ≡ char text at = same 0 omega ∙ ap (char text) {x = at + 0} {y = at} omega in
+  next text at 0 (omega only (inside, long)) ∙ ap (λ c. c ∷ drop (suc at) text) (sym first)
+    ∙ ap (λ l. c ∷ l) (matches word text (suc at) (omega only (inside, long)) (omega only (inside, long))
+        (λ k less. same (suc k) (omega only (less)) ∙ ap (char text) {x = at + suc k} {y = suc at + k} omega))
+    ∙ ap (λ n. c ∷ (word ++ drop n text)) {x = suc at + length word} {y = at + suc (length word)} omega
+
+pub char_front : (word rest : List ℕ) (i : ℕ) → i < length word → char (word ++ rest) i ≡ char word i
+char_front [] rest i less = absurd (omega only (less))
+char_front (c ∷ word) rest zero less = refl
+char_front (c ∷ word) rest (suc i) less = char_front word rest i (omega only (less))
+
+-- ---- the parts of a member
+
+abbrev pub OnlyString : (text : List ℕ) (at : ℕ) (name : List ℕ) (after : ℕ) → Type 0
+OnlyString text at name after = (count : ℕ) (string rest : List ℕ) → Pieces count (drop at text) string rest → IsUtf8 string → (name ≡ string) × (rest ≡ drop after text)
+
+-- The name of any member that is there is the one that was read, and its colon is where it was looked for.
+pub name_only : (text : List ℕ) (at : ℕ) (name : List ℕ) (after colon : ℕ) → OnlyString text (at + 1) name after → drop colon text ≡ trim (drop after text)
+    → (n c : List ℕ) → Quoted n (drop at text) c → (name ≡ n) × (trim c ≡ drop colon text)
+name_only text at name after colon only colon_is n c (_, utf8, (count, pieces)) =
+  let (same, c_is) = only count n c (subst (λ t. Pieces count t n c) (drop-drop 1 at text) pieces) utf8 in (same, ap trim c_is ∙ sym colon_is)
+
+pub value_at : (text : List ℕ) (colon place : ℕ) (c : List ℕ) → trim c ≡ drop colon text → drop place text ≡ trim (drop (colon + 1) text) → trim (drop 1 (trim c)) ≡ drop place text
+value_at text colon place c is place_is = ap (λ t. trim (drop 1 t)) is ∙ ap trim (drop-drop 1 colon text) ∙ sym place_is
+
+pub only_member : (text : List ℕ) (at depth : ℕ) (name : List ℕ) (value : Value) (after colon place next : ℕ)
+    → char (drop at text) 0 ≡ 34 → IsUtf8 name → (count : ℕ) × Pieces count (drop (at + 1) text) name (drop after text) → OnlyString text (at + 1) name after
+    → drop colon text ≡ trim (drop after text) → char (drop colon text) 0 ≡ 58 → drop place text ≡ trim (drop (colon + 1) text)
+    → OnlyValue text place depth value next → OnlyMember text at depth name value next
+only_member text at depth name value after colon place next quote utf8 (count, pieces) string colon_is mark place_is (there, only) =
+  ((drop after text, (quote, utf8, (count, subst (λ t. Pieces count t name (drop after text)) (sym (drop-drop 1 at text)) pieces)),
+      ap (λ t. char t 0) (sym colon_is) ∙ mark,
+      subst (λ t. Reads value t (drop next text)) (sym (value_at text colon place (drop after text) (sym colon_is) place_is)) there),
+    λ n x rest (c, quoted, _, reads) small.
+      let (same_name, c_is) = name_only text at name after colon string colon_is n c quoted in
+      let (same, rest_is) = only x rest (subst (λ t. Reads x t rest) (value_at text colon place c c_is place_is) reads) small in
+      (same_name, same, rest_is))

@@ -1,0 +1,77 @@
+-- Strings of JSON, as RFC 8259 writes them, after their opening quote. A string is a list of bytes in UTF-8.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, leb, length, ltb, not, ℕ, ◌&&◌, ◌||◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌%◌, ◌∷◌, ◌≡◌
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.rattle_ds.specs.JsonNumber use char
+from native.List use drop
+
+-- What a hexadecimal digit stands for, or 16 if the character is none.
+abbrev pub digit : (c : ℕ) → ℕ
+digit c =
+  cond (leb 48 c && leb c 57) (c - 48) (cond (leb 97 c && leb c 102) (c - 87) (cond (leb 65 c && leb c 70) (c - 55) 16))
+
+-- What four digits from `at` on stand for, or 65536 if they aren't digits.
+abbrev pub four : (text : List ℕ) (at : ℕ) → ℕ
+four text at =
+  cond (ltb (digit (char text at)) 16 && (ltb (digit (char text (at + 1))) 16
+      && (ltb (digit (char text (at + 2))) 16 && ltb (digit (char text (at + 3))) 16)))
+    (((digit (char text at) * 16 + digit (char text (at + 1))) * 16 + digit (char text (at + 2))) * 16 + digit (char text (at + 3)))
+    65536
+
+-- What a character after a backslash stands for, or 0 if it stands for nothing.
+abbrev pub short : (c : ℕ) → ℕ
+short c =
+  cond (eqb c 34 || (eqb c 92 || eqb c 47)) c (
+    cond (eqb c 98) 8 (cond (eqb c 102) 12 (cond (eqb c 110) 10 (cond (eqb c 114) 13 (cond (eqb c 116) 9 0)))))
+
+-- `\u` and four digits, which stand for a character. One after 65535 takes two of these. What it is, and its length.
+abbrev pub pair : (high low : ℕ) → ℕ
+pair high low = 65536 + ((high - 55296) * 1024 + (low - 56320))
+
+abbrev pub unicode : (text : List ℕ) → Option (ℕ × ℕ)
+unicode text =
+  cond (ltb (four text 2) 55296 || (leb 57344 (four text 2) && ltb (four text 2) 65536)) (Some (four text 2, 6)) (
+    cond (ltb (four text 2) 56320 && (eqb (char text 6) 92 && (eqb (char text 7) 117 && (leb 56320 (four text 8) && ltb (four text 8) 57344))))
+      (Some (pair (four text 2) (four text 8), 12)) None)
+
+abbrev pub in_utf8 : Option (ℕ × ℕ) → Option (List ℕ × ℕ)
+in_utf8 (Some (c, size)) = Some (encode c, size)
+in_utf8 None = None
+
+-- The first piece of a string: a byte that stands for itself, or a backslash with what belongs to it.
+-- The bytes that it stands for, and its length. A quote, a control character and the end aren't pieces.
+abbrev pub is_plain : (c : ℕ) → Bool
+is_plain c = leb 32 c && (not (eqb c 34) && not (eqb c 92))
+
+abbrev pub piece : (text : List ℕ) → Option (List ℕ × ℕ)
+piece text =
+  cond (is_plain (char text 0)) (Some ([ char text 0 ], 1)) (
+    cond (eqb (char text 0) 92)
+      (cond (eqb (char text 1) 117) (in_utf8 (unicode text)) (cond (eqb (short (char text 1)) 0) None (Some ([ short (char text 1) ], 2))))
+      None)
+
+-- The text starts with so many pieces and a quote. They stand for `bytes`, and `rest` comes after them.
+abbrev pub Pieces : (count : ℕ) (text bytes rest : List ℕ) → Type 0
+Pieces zero text bytes rest = (text ≡ 34 ∷ rest) × (bytes ≡ [])
+Pieces (suc count) text bytes rest =
+  (first : List ℕ) × (size : ℕ) × (others : List ℕ) × (piece text ≡ Some (first, size))
+    × (bytes ≡ first ++ others) × Pieces count (drop size text) others rest
+
+-- How the printer writes a byte, and a string.
+abbrev pub lower : (digit : ℕ) → ℕ
+lower digit = cond (ltb digit 10) (48 + digit) (87 + digit)
+
+abbrev pub written : (c : ℕ) → List ℕ
+written c =
+  cond (is_plain c) [ c ] (cond (eqb c 34 || eqb c 92) [ 92, c ] (
+    cond (eqb c 10) [ 92, 110 ] (cond (eqb c 13) [ 92, 114 ] (cond (eqb c 9) [ 92, 116 ]
+      [ 92, 117, 48, 48, lower (c / 16), lower (c % 16) ]))))
+
+abbrev pub all_written : (bytes : List ℕ) → List ℕ
+all_written [] = []
+all_written (c ∷ bytes) = written c ++ all_written bytes
+
+-- How many bytes from the start on stand for themselves.
+abbrev pub plain : (text : List ℕ) → ℕ
+plain [] = 0
+plain (c ∷ text) = cond (is_plain c) (suc (plain text)) 0

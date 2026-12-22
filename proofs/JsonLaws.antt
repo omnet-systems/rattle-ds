@@ -1,0 +1,162 @@
+-- JSON values, item by item and member by member.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ⊤, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.rattle_ds.crate.proofs.JsonNumberLaws use char_dropped, char_inside, front_dropped, past
+from Rattle.rattle_ds.crate.proofs.HuffmanReadLaws use next_at
+from Rattle.rattle_ds.specs.Json use
+    AllFine, AllWithin, IsFine, IsJson, Items, Members, MembersFine, MembersWithin, MoreItems, MoreMembers, Quoted, Reads, Value, Within, items_of, items_printed, items_size,
+    is_space, members_of, members_printed, members_size, more_items_printed, more_members_printed, printed, quoted, size, trim
+from Rattle.rattle_ds.specs.JsonNumber use IsNumber, char, number
+from Rattle.rattle_ds.specs.JsonString use Pieces, all_written
+from Rattle.rattle_ds.types use
+    Array, Bool as Truth, Null, Number, Object, Text, json-Json-Object-pair-list, json-Json-Object-pair-list-cons, json-Json-Object-pair-list-nil,
+    json-Json-Object-pair-list-view, json-Json-Object-pair-list-view-back, json-Json-Object-pair-make, json-Json-list, json-Json-list-cons, json-Json-list-nil,
+    json-Json-list-view, json-Json-list-view-back
+from native.List use drop, drop-drop, drop_of_length-le, get_elem?, get_or, take
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- What is left to print of the items from the one at `i` on.
+abbrev pub items_left : (i : ℕ) (items : json-Json-list (List ℕ)) → List ℕ
+items_left zero items = items_printed items
+items_left (suc i) items = more_items_printed items
+
+abbrev pub members_left : (i : ℕ) (members : json-Json-Object-pair-list (List ℕ)) → List ℕ
+members_left zero members = members_printed members
+members_left (suc i) members = more_members_printed members
+
+pub trim_next : (text : List ℕ) (at : ℕ) → trim (drop at text) ≡ cond (is_space (char text at)) (trim (drop (at + 1) text)) (drop at text)
+trim_next [] zero = refl
+trim_next [] (suc at) = refl
+trim_next (x ∷ text) zero = refl
+trim_next (x ∷ text) (suc at) = trim_next text at ∙ ap (λ n. cond (is_space (char text at)) (trim (drop n (x ∷ text))) (drop at text)) {x = suc (at + 1)} {y = suc at + 1} omega
+
+-- What is in a value is smaller than it.
+pub item_smaller : (items : List Value) (i : ℕ) (item : Value) → get_elem? items i ≡ Some item → size item < size (Array (items_of items))
+item_smaller [] i item is = absurd (grind only (is))
+item_smaller (x ∷ items) zero item is = let e : x ≡ item = grind only (is) in let s = ap size e in omega only (s)
+item_smaller (x ∷ items) (suc i) item is = let e = item_smaller items i item is in omega only (e)
+
+pub member_smaller : (members : List (List ℕ × Value)) (i : ℕ) (name : List ℕ) (value : Value) → get_elem? members i ≡ Some (name, value)
+    → size value < size (Object (members_of members))
+member_smaller [] i name value is = absurd (grind only (is))
+member_smaller ((n, x) ∷ members) zero name value is = let e : x ≡ value = grind only (is) in let s = ap size e in omega only (s)
+member_smaller ((n, x) ∷ members) (suc i) name value is = let e = member_smaller members i name value is in omega only (e)
+
+-- ---- printing what is left
+
+abbrev pub comma : (i : ℕ) → List ℕ
+comma zero = []
+comma (suc i) = [ 44 ]
+
+pub items_step : (items : List Value) (i : ℕ) (item : Value) → get_elem? items i ≡ Some item
+    → (items_left i (items_of (drop i items)) ≡ comma i ++ (printed item ++ items_left (i + 1) (items_of (drop (i + 1) items))))
+      × (IsFine item → AllFine (items_of (drop (i + 1) items)) → AllFine (items_of (drop i items)))
+items_step items i item is =
+  let here : drop i items ≡ item ∷ drop (i + 1) items = next_at items i item is in
+  (ap (λ l. items_left i (items_of l)) here ∙ go i (items_of (drop (i + 1) items)),
+    λ a b. subst (λ l. AllFine (items_of l)) (sym here) (a, b))
+  where
+    go : (i : ℕ) (rest : json-Json-list (List ℕ)) → items_left i (json-Json-list-cons item rest) ≡ comma i ++ (printed item ++ items_left (i + 1) rest)
+    go zero rest = refl
+    go (suc i) rest = ap (λ n. 44 ∷ (printed item ++ items_left n rest)) {x = suc (suc i)} {y = suc i + 1} omega
+
+pub members_step : (members : List (List ℕ × Value)) (i : ℕ) (name : List ℕ) (value : Value) → get_elem? members i ≡ Some (name, value)
+    → (members_left i (members_of (drop i members))
+        ≡ comma i ++ (quoted name ++ (58 ∷ (printed value ++ members_left (i + 1) (members_of (drop (i + 1) members))))))
+      × (IsUtf8 name → IsFine value → MembersFine (members_of (drop (i + 1) members)) → MembersFine (members_of (drop i members)))
+members_step members i name value is =
+  let here : drop i members ≡ (name, value) ∷ drop (i + 1) members = next_at members i (name, value) is in
+  (ap (λ l. members_left i (members_of l)) here ∙ go i (members_of (drop (i + 1) members)),
+    λ a b c. subst (λ l. MembersFine (members_of l)) (sym here) (a, b, c))
+  where
+    go : (i : ℕ) (rest : json-Json-Object-pair-list (List ℕ))
+      → members_left i (json-Json-Object-pair-list-cons (json-Json-Object-pair-make name value) rest)
+        ≡ comma i ++ (quoted name ++ (58 ∷ (printed value ++ members_left (i + 1) rest)))
+    go zero rest = refl
+    go (suc i) rest = ap (λ n. 44 ∷ (quoted name ++ (58 ∷ (printed value ++ members_left n rest)))) {x = suc (suc i)} {y = suc i + 1} omega
+
+pub items_end : (i : ℕ) (items : List Value) → length items ≤ i → (items_left i (items_of (drop i items)) ≡ [ 93 ]) × AllFine (items_of (drop i items))
+items_end i items past = let none = drop_of_length-le items {i = i} past in
+  (ap (λ l. items_left i (items_of l)) none ∙ go i, subst (λ l. AllFine (items_of l)) (sym none) (record {}))
+  where
+    go : (i : ℕ) → items_left i json-Json-list-nil ≡ [ 93 ]
+    go zero = refl
+    go (suc i) = refl
+
+pub members_end : (i : ℕ) (members : List (List ℕ × Value)) → length members ≤ i
+    → (members_left i (members_of (drop i members)) ≡ [ 125 ]) × MembersFine (members_of (drop i members))
+members_end i members past = let none = drop_of_length-le members {i = i} past in
+  (ap (λ l. members_left i (members_of l)) none ∙ go i, subst (λ l. MembersFine (members_of l)) (sym none) (record {}))
+  where
+    go : (i : ℕ) → members_left i json-Json-Object-pair-list-nil ≡ [ 125 ]
+    go zero = refl
+    go (suc i) = refl
+
+abbrev pub quoted_by : (s : List ℕ) → List ℕ
+quoted_by s = 34 ∷ (s ++ [ 34 ])
+
+pub quote_put : (old s : List ℕ) → ((old ++ [ 34 ]) ++ s) ++ [ 34 ] ≡ old ++ quoted_by s
+quote_put old s = append_assoc (old ++ [ 34 ]) s [ 34 ] ∙ append_assoc old [ 34 ] (s ++ [ 34 ])
+
+pub member_put : (out comma s v rest : List ℕ)
+    → (((((((out ++ comma) ++ [ 34 ]) ++ s) ++ [ 34 ]) ++ [ 58 ]) ++ v) ++ rest) ≡ out ++ (comma ++ (quoted_by s ++ (58 ∷ (v ++ rest))))
+member_put out comma s v rest =
+  let start = out ++ comma in
+  append_assoc ((((start ++ [ 34 ]) ++ s) ++ [ 34 ]) ++ [ 58 ]) v rest
+    ∙ append_assoc (((start ++ [ 34 ]) ++ s) ++ [ 34 ]) [ 58 ] (v ++ rest)
+    ∙ ap (λ l. l ++ (58 ∷ (v ++ rest))) (quote_put start s)
+    ∙ append_assoc start (quoted_by s) (58 ∷ (v ++ rest))
+    ∙ append_assoc out comma (quoted_by s ++ (58 ∷ (v ++ rest)))
+
+-- ---- reading
+
+-- What the items from one on are, where there has to be one.
+abbrev pub MoreThere : (items : json-Json-list (List ℕ)) (text rest : List ℕ) → Type 0
+MoreThere json-Json-list-nil text rest = ⊥
+MoreThere (json-Json-list-cons item items) text rest = (after : List ℕ) × Reads item text after × MoreItems items (trim after) rest
+
+abbrev pub MembersThere : (members : json-Json-Object-pair-list (List ℕ)) (text rest : List ℕ) → Type 0
+MembersThere json-Json-Object-pair-list-nil text rest = ⊥
+MembersThere (json-Json-Object-pair-list-cons (json-Json-Object-pair-make name value) members) text rest =
+  (colon : List ℕ) × Quoted name text colon × (char (trim colon) 0 ≡ 58)
+    × ((after : List ℕ) × Reads value (trim (drop 1 (trim colon))) after × MoreMembers members (trim after) rest)
+
+abbrev pub then_items : (items : List Value) (rest : json-Json-list (List ℕ)) → json-Json-list (List ℕ)
+then_items [] rest = rest
+then_items (item ∷ items) rest = json-Json-list-cons item (then_items items rest)
+
+abbrev pub then_members : (members : List (List ℕ × Value)) (rest : json-Json-Object-pair-list (List ℕ)) → json-Json-Object-pair-list (List ℕ)
+then_members [] rest = rest
+then_members ((name, value) ∷ members) rest = json-Json-Object-pair-list-cons (json-Json-Object-pair-make name value) (then_members members rest)
+
+-- `items` are what the text from `start` to `at` holds, and at `at` there has to be another one.
+abbrev pub ReadingItems : (text : List ℕ) (start depth : ℕ) (items : List Value) (at : ℕ) → Type 0
+ReadingItems text start depth items at =
+  ((others : json-Json-list (List ℕ)) (rest : List ℕ) → MoreThere others (drop at text) rest → Items (then_items items others) (drop start text) rest)
+  × ((all : json-Json-list (List ℕ)) (rest : List ℕ) → Items all (drop start text) rest → AllWithin depth all
+      → (others : json-Json-list (List ℕ)) × (all ≡ then_items items others) × MoreThere others (drop at text) rest × AllWithin depth others)
+
+abbrev pub ReadingMembers : (text : List ℕ) (start depth : ℕ) (members : List (List ℕ × Value)) (at : ℕ) → Type 0
+ReadingMembers text start depth members at =
+  ((others : json-Json-Object-pair-list (List ℕ)) (rest : List ℕ) → MembersThere others (drop at text) rest → Members (then_members members others) (drop start text) rest)
+  × ((all : json-Json-Object-pair-list (List ℕ)) (rest : List ℕ) → Members all (drop start text) rest → MembersWithin depth all
+      → (others : json-Json-Object-pair-list (List ℕ)) × (all ≡ then_members members others) × MembersThere others (drop at text) rest × MembersWithin depth others)
+
+-- ---- looking inside
+
+abbrev items_in : (value : Value) → json-Json-list (List ℕ)
+items_in (Array items) = items
+items_in _ = json-Json-list-nil
+
+abbrev members_in : (value : Value) → json-Json-Object-pair-list (List ℕ)
+members_in (Object members) = members
+members_in _ = json-Json-Object-pair-list-nil
+
+pub same_items : (a b : List Value) → Array (items_of a) ≡ Array (items_of b) → a ≡ b
+same_items a b is = sym (json-Json-list-view-back (List ℕ) a) ∙ ap (λ v. json-Json-list-view (List ℕ) (items_in v)) is ∙ json-Json-list-view-back (List ℕ) b
+
+pub same_members : (a b : List (List ℕ × Value)) → Object (members_of a) ≡ Object (members_of b) → a ≡ b
+same_members a b is =
+  sym (json-Json-Object-pair-list-view-back (List ℕ) a) ∙ ap (λ v. json-Json-Object-pair-list-view (List ℕ) (members_in v)) is ∙ json-Json-Object-pair-list-view-back (List ℕ) b
