@@ -1,0 +1,36 @@
+-- A set of numbers below a size, as a test for membership.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, cond, false, leb, length, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.Bits use test_bit
+from native.List use get_or
+
+pub record Bits : Type 0 where
+  pub has : ℕ → Bool
+  -- Every member is less than this.
+  pub size : ℕ
+
+-- Bit `i` of 64-bit words, counting from the lowest bit of the first.
+abbrev pub bit_of : List ℕ → ℕ → Bool
+bit_of words i = test_bit (get_or words (i / 64) 0) (i % 64)
+
+abbrev pub members : List ℕ → ℕ → Bits
+members words size = record { has = bit_of words; size = size }
+
+abbrev pub Clears : List ℕ → ℕ → Type 0
+Clears words size = (i : ℕ) → size ≤ i → bit_of words i ≡ false
+
+-- How many of the numbers below `n` pass the test.
+abbrev pub count_below : (ℕ → Bool) → ℕ → ℕ
+count_below _ zero = 0
+count_below has (suc n) = cond (has n) 1 0 + count_below has n
+
+-- The least member from `from` on, or nothing if there is none.
+abbrev pub IsNext : (ℕ → Bool) → ℕ → Option ℕ → Type 0
+IsNext has from (Some at) = from ≤ at × (has at ≡ true) × ((i : ℕ) → from ≤ i → i < at → has i ≡ false)
+IsNext has from None = (i : ℕ) → from ≤ i → has i ≡ false
+
+-- Nothing is set from `from` up to word `at`, and `word` is what is left of that word.
+pub record Seeking (words : List ℕ) (from at word : ℕ) : Type 0 where
+  pub inside : at < length words
+  pub none : (i : ℕ) → from ≤ i → i < 64 * at → bit_of words i ≡ false
+  pub left : (j : ℕ) → j < 64 → test_bit word j ≡ (leb from (64 * at + j) && bit_of words (64 * at + j))

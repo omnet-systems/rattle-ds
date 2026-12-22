@@ -1,12 +1,13 @@
 # Catalog
 
-13 modules with 67 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+14 modules with 78 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
 | Module | What it does | Functions |
 |---|---|---|
 | [`ring_buffer`](src/ring_buffer.rt) | A queue of fixed size. | `new`, `capacity`, `len`, `is_empty`, `is_full`, `push`, `pop`, `get`, `oldest`, `newest`, `as_slices`, `clear` |
+| [`bit_set`](src/bit_set.rt) | A set of numbers below a fixed size, with one bit for each. | `new`, `size`, `contains`, `insert`, `remove`, `clear`, `count`, `next`, `union_with`, `intersect_with`, `subtract` |
 | [`min_stack`](src/min_stack.rt) | A stack that always knows its least item. | `new`, `len`, `is_empty`, `push`, `pop`, `top`, `min` |
 
 ## Put things in order

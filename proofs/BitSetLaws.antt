@@ -1,0 +1,300 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Numbers.Bits use TrailingZeros, count_ones
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back
+from Rattle.core.specs.Lemmas.Numbers.Integers.Bits use low_bit, one_shifted
+from Rattle.rattle_ds.specs.BitSet use Clears, IsNext, Seeking, bit_of, count_below
+from RattleGenerated.Prelude use Bool, List, [], Some, None, bit_and, bit_or, cond, eqb, false, inl, inr, length, leb, ltb, not, refl, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌++◌, ◌∷◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.Bits use bit_not, bit_not_of_lt, test_bit, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or, test_bit-div-two-pow, test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-two-pow, test_bit-two-pow-sub-one, test_bit-zero, test_bit_def, zero-test_bit, eq_of_test_bit-eq
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-eq_default, get_or-set-ne, get_or-set_same, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub get_or_at : (words : List ℕ) (k value : ℕ) → k < length words → get_elem? words k ≡ Some value → get_or words k 0 ≡ value
+get_or_at words k value lt at = let e = get_elem?-eq-get_or words 0 lt in grind_qf only (e, at)
+
+-- What one changed word leaves at each place.
+pub get_or_set : (words : List ℕ) (k word m : ℕ) → k < length words
+    → get_or (set words k word) m 0 ≡ cond (eqb m k) word (get_or words m 0)
+get_or_set words k word m lt =
+    let cases : (m ≡ k) ⊎ (m ≢ k) = grind in
+    elim cases [
+      inl is ↦ subst (λ m. get_or (set words k word) m 0 ≡ cond (eqb m k) word (get_or words m 0)) (sym is)
+        (let e = get_or-set_same words k word 0 lt in grind_qf only (e))
+    | inr isnt ↦ (let e = get_or-set-ne words k m word 0 (λ e. isnt (sym e)) in grind_qf only (e, isnt))
+    ]
+
+-- The test that the code makes.
+pub tested : (word k : ℕ) → eqb (bit_and (word / 2 ^ k) 1) 1 ≡ test_bit word k
+tested word k = ap (λ it. eqb it 1) (low_bit (word / 2 ^ k)) ∙ sym (test_bit_def word k)
+
+pub got : (words : List ℕ) (i value : ℕ) → i / 64 < length words → get_elem? words (i / 64) ≡ Some value
+    → eqb (bit_and (value / 2 ^ (i % 64)) 1) 1 ≡ bit_of words i
+got words i value lt at = tested value (i % 64) ∙ ap (λ it. test_bit it (i % 64)) (sym (get_or_at words (i / 64) value lt at))
+
+-- Two numbers are the same when their word and their place in it are.
+pub same_place : (i j : ℕ) → (eqb (j / 64) (i / 64) && eqb (j % 64) (i % 64)) ≡ eqb j i
+same_place i j =
+    let cases : (j ≡ i) ⊎ (j ≢ i) = grind in
+    elim cases [
+      inl is ↦ grind only (is)
+    | inr isnt ↦ (let apart : (j / 64 ≡ i / 64) → (j % 64 ≢ i % 64) = λ a b. isnt omega in grind_qf only (isnt, apart))
+    ]
+
+pub bits_set : (words : List ℕ) (k word j : ℕ) → k < length words
+    → bit_of (set words k word) j ≡ cond (eqb (j / 64) k) (test_bit word (j % 64)) (bit_of words j)
+bits_set words k word j lt = ap (λ it. test_bit it (j % 64)) (get_or_set words k word (j / 64) lt)
+    ∙ (let e : (b : Bool) → test_bit (cond b word (get_or words (j / 64) 0)) (j % 64) ≡ cond b (test_bit word (j % 64)) (bit_of words j)
+          = elim [ true ↦ refl | false ↦ refl ] in e (eqb (j / 64) k))
+
+pub put_bit : (words : List ℕ) (i value j : ℕ) → i / 64 < length words → get_elem? words (i / 64) ≡ Some value
+    → bit_of (set words (i / 64) (bit_or value (1 * 2 ^ (i % 64) % 2 ^ 64))) j ≡ (eqb j i || bit_of words j)
+put_bit words i value j lt at =
+    let mask = one_shifted (i % 64) 64 omega in
+    let split = bits_set words (i / 64) (bit_or value (1 * 2 ^ (i % 64) % 2 ^ 64)) j lt in
+    let or = test_bit-bit_or value (1 * 2 ^ (i % 64) % 2 ^ 64) (j % 64) in
+    let one = ap (λ it. test_bit it (j % 64)) mask ∙ test_bit-two-pow (i % 64) (j % 64) in
+    let old = get_or_at words (i / 64) value lt at in
+    let place = same_place i j in
+    grind_qf only (split, or, one, old, place)
+
+pub cut_bit : (words : List ℕ) (i value j : ℕ) → i / 64 < length words → get_elem? words (i / 64) ≡ Some value
+    → bit_of (set words (i / 64) (bit_and value (2 ^ 64 - 1 - 1 * 2 ^ (i % 64) % 2 ^ 64))) j ≡ (not (eqb j i) && bit_of words j)
+cut_bit words i value j lt at =
+    let mask = one_shifted (i % 64) 64 omega in
+    let small : 1 * 2 ^ (i % 64) % 2 ^ 64 < 2 ^ 64 = omega in
+    let split = bits_set words (i / 64) (bit_and value (2 ^ 64 - 1 - 1 * 2 ^ (i % 64) % 2 ^ 64)) j lt in
+    let and = test_bit-bit_and value (2 ^ 64 - 1 - 1 * 2 ^ (i % 64) % 2 ^ 64) (j % 64) in
+    let flip = ap (λ it. test_bit it (j % 64)) (sym (bit_not_of_lt 64 (1 * 2 ^ (i % 64) % 2 ^ 64) small))
+        ∙ test_bit-bit_not 64 (1 * 2 ^ (i % 64) % 2 ^ 64) (j % 64) in
+    let one = ap (λ it. test_bit it (j % 64)) mask ∙ test_bit-two-pow (i % 64) (j % 64) in
+    let old = get_or_at words (i / 64) value lt at in
+    let place = same_place i j in
+    let inside : ltb (j % 64) 64 ≡ true = grind in
+    grind_qf only (split, and, flip, one, old, place, inside)
+
+-- Clearing the last word from `size` on clears each bit from there on.
+pub trimmed : (words : List ℕ) (size value i : ℕ) → length words ≡ size / 64 + 1 → get_elem? words (size / 64) ≡ Some value
+    → bit_of (set words (size / 64) (bit_and value (1 * 2 ^ (size % 64) % 2 ^ 64 - 1))) i ≡ (ltb i size && bit_of words i)
+trimmed words size value i len at =
+    let lt : size / 64 < length words = omega in
+    let mask = one_shifted (size % 64) 64 omega in
+    let split = bits_set words (size / 64) (bit_and value (1 * 2 ^ (size % 64) % 2 ^ 64 - 1)) i lt in
+    let and = test_bit-bit_and value (1 * 2 ^ (size % 64) % 2 ^ 64 - 1) (i % 64) in
+    let low = ap (λ it. test_bit (it - 1) (i % 64)) mask ∙ test_bit-two-pow-sub-one (size % 64) (i % 64) in
+    let old = get_or_at words (size / 64) value lt at in
+    let cases : (i / 64 ≡ size / 64) ⊎ ((i / 64 < size / 64) ⊎ (size / 64 < i / 64)) = grind in
+    elim cases [
+      inl is ↦ (let same : ltb (i % 64) (size % 64) ≡ ltb i size = grind in grind_qf only (split, and, low, old, is, same))
+    | inr (inl before) ↦ (let same : ltb i size ≡ true = grind in let ne : i / 64 ≢ size / 64 = omega in grind_qf only (split, same, ne))
+    | inr (inr after) ↦
+        (let none = ap (λ it. test_bit it (i % 64)) (get_or-eq_default words 0 {n = i / 64} omega) ∙ zero-test_bit (i % 64) in
+         let ne : i / 64 ≢ size / 64 = omega in grind_qf only (split, none, ne))
+    ]
+
+-- ---- how many
+
+pub count_same : (f g : ℕ → Bool) (n : ℕ) → ((i : ℕ) → i < n → f i ≡ g i) → count_below f n ≡ count_below g n
+count_same f g zero _ = refl
+count_same f g (suc n) same =
+    let e = same n omega in let rest = count_same f g n (λ i lt. same i omega) in grind_qf only (e, rest)
+
+pub count_split : (f : ℕ → Bool) (a n : ℕ) → count_below f (a + n) ≡ count_below f a + count_below (λ i. f (a + i)) n
+count_split f a zero = let e : a + 0 ≡ a = omega in let same = ap (count_below f) e in let none : count_below (λ i. f (a + i)) 0 ≡ 0 = refl in omega
+count_split f a (suc n) =
+    let step : count_below f (a + suc n) ≡ cond (f (a + n)) 1 0 + count_below f (a + n) = (let e : a + suc n ≡ suc (a + n) = omega in ap (count_below f) e) in
+    let rest = count_split f a n in
+    let last : count_below (λ i. f (a + i)) (suc n) ≡ cond (f (a + n)) 1 0 + count_below (λ i. f (a + i)) n = refl in
+    omega
+
+pub count_none : (f : ℕ → Bool) (n : ℕ) → ((i : ℕ) → i < n → f i ≡ false) → count_below f n ≡ 0
+count_none f zero _ = refl
+count_none f (suc n) none =
+    let e = none n omega in let rest = count_none f n (λ i lt. none i omega) in grind_qf only (e, rest)
+
+pub count_at_most : (f : ℕ → Bool) (n : ℕ) → count_below f n ≤ n
+count_at_most f zero = omega
+count_at_most f (suc n) =
+    let one : cond (f n) 1 0 ≤ 1 = (let e : (b : Bool) → cond b 1 0 ≤ 1 = elim [ true ↦ omega | false ↦ omega ] in e (f n)) in
+    let rest = count_at_most f n in omega
+
+pub ones : (n word : ℕ) → count_ones n word ≡ count_below (test_bit word) n
+ones zero word = refl
+ones (suc n) word =
+    let bit = test_bit_def word n in let rest = ones n word in
+    let small : word / 2 ^ n % 2 < 2 = omega in
+    let one : word / 2 ^ n % 2 ≡ cond (eqb (word / 2 ^ n % 2) 1) 1 0 = grind_qf only (small) in
+    let e : word / 2 ^ n % 2 ≡ cond (test_bit word n) 1 0 = one ∙ ap (λ b. cond b 1 0) (sym bit) in
+    let split : count_below (test_bit word) (suc n) ≡ cond (test_bit word n) 1 0 + count_below (test_bit word) n = refl in
+    omega
+
+-- One more word's count.
+pub count_word : (words : List ℕ) (k value : ℕ) → k < length words → get_elem? words k ≡ Some value
+    → count_below (bit_of words) (64 * (k + 1)) ≡ count_below (bit_of words) (64 * k) + count_ones 64 value
+count_word words k value lt at =
+    let more : 64 * (k + 1) ≡ 64 * k + 64 = omega in
+    ap (count_below (bit_of words)) more ∙ count_split (bit_of words) (64 * k) 64
+    ∙ ap (λ it. count_below (bit_of words) (64 * k) + it)
+        (count_same (λ i. bit_of words (64 * k + i)) (test_bit value) 64 (λ i small.
+            let w : (64 * k + i) / 64 ≡ k = omega in let p : (64 * k + i) % 64 ≡ i = omega in
+            ap (λ it. test_bit (get_or words it 0) ((64 * k + i) % 64)) w ∙ ap (test_bit (get_or words k 0)) p
+              ∙ ap (λ it. test_bit it i) (get_or_at words k value lt at))
+          ∙ sym (ones 64 value))
+
+-- Past the size there is nothing to count.
+pub count_past : (words : List ℕ) (size n : ℕ) → Clears words size → size ≤ n
+    → count_below (bit_of words) n ≡ count_below (bit_of words) size
+count_past words size n clears le =
+    let more : n ≡ size + (n - size) = omega in
+    ap (count_below (bit_of words)) more ∙ count_split (bit_of words) size (n - size)
+    ∙ (let none = count_none (λ i. bit_of words (size + i)) (n - size) (λ i _. clears (size + i) omega) in omega)
+
+pub count_fits : (words : List ℕ) (size n : ℕ) → Clears words size → count_below (bit_of words) n ≤ size
+count_fits words size n clears =
+    let cases : (n ≤ size) ⊎ (size ≤ n) = grind in
+    elim cases [
+      inl le ↦ (let e = count_at_most (bit_of words) n in omega)
+    | inr le ↦ (let e = count_at_most (bit_of words) size in let same = count_past words size n clears le in omega)
+    ]
+
+-- ---- the next one
+
+bit_in : (words : List ℕ) (at j : ℕ) → j < 64 → bit_of words (64 * at + j) ≡ test_bit (get_or words at 0) j
+bit_in words at j small =
+    let w : (64 * at + j) / 64 ≡ at = omega in let p : (64 * at + j) % 64 ≡ j = omega in
+    ap (λ it. test_bit (get_or words it 0) ((64 * at + j) % 64)) w ∙ ap (test_bit (get_or words at 0)) p
+
+pub seek_first : (words : List ℕ) (from value : ℕ) → from / 64 < length words → get_elem? words (from / 64) ≡ Some value
+    → Seeking words from (from / 64) (value / 2 ^ (from % 64) * 2 ^ (from % 64) % 2 ^ 64)
+seek_first words from value lt at = record {
+    inside = lt;
+    none = λ i le less. absurd omega;
+    left = λ j small.
+      let k = from % 64 in
+      let m = test_bit-mod-two-pow 64 (value / 2 ^ k * 2 ^ k) j in
+      let u = test_bit-mul-two-pow k (value / 2 ^ k) j in
+      let d = test_bit-div-two-pow k value (j - k) in
+      let b = bit_in words (from / 64) j small ∙ ap (λ it. test_bit it j) (get_or_at words (from / 64) value lt at) in
+      let inside : ltb j 64 ≡ true = grind in
+      let same : leb k j ≡ leb from (64 * (from / 64) + j) = grind in
+      let back : leb k j ≡ true → k + (j - k) ≡ j = λ t. (let le : k ≤ j = grind_qf only (t) in omega) in
+      let cases : (k ≤ j) ⊎ (j < k) = grind in
+      elim cases [
+        inl le ↦ (let e : k + (j - k) ≡ j = omega in let d2 = d ∙ ap (test_bit value) e in grind_qf only (m, u, d2, b, inside, same))
+      | inr gt ↦ (let f : leb k j ≡ false = grind in grind_qf only (m, u, b, inside, same, f))
+      ];
+  }
+
+-- An empty word holds nothing.
+empty_word : (words : List ℕ) (from at word : ℕ) → Seeking words from at word → word ≡ 0
+    → (i : ℕ) → from ≤ i → i < 64 * (at + 1) → bit_of words i ≡ false
+empty_word words from at word seek empty i le less =
+    let cases : (i < 64 * at) ⊎ (64 * at ≤ i) = grind in
+    elim cases [
+      inl before ↦ seek.none i le before
+    | inr after ↦
+        (let is : 64 * at + (i - 64 * at) ≡ i = omega in
+         let l = seek.left (i - 64 * at) omega in
+         let e = subst (λ n. test_bit word (i - 64 * at) ≡ (leb from n && bit_of words n)) is l in
+         let z = ap (λ it. test_bit it (i - 64 * at)) empty ∙ zero-test_bit (i - 64 * at) in
+         let t : leb from i ≡ true = grind in
+         grind_qf only (e, z, t))
+    ]
+
+pub seek_more : (words : List ℕ) (from at word value : ℕ) → Seeking words from at word → word ≡ 0 → at + 1 < length words
+    → from ≤ 64 * (at + 1) → get_elem? words (at + 1) ≡ Some value → Seeking words from (at + 1) value
+seek_more words from at word value seek empty lt early got = record {
+    inside = lt;
+    none = empty_word words from at word seek empty;
+    left = λ j small.
+      let b = bit_in words (at + 1) j small ∙ ap (λ it. test_bit it j) (get_or_at words (at + 1) value lt got) in
+      let t : leb from (64 * (at + 1) + j) ≡ true = grind in
+      grind_qf only (b, t);
+  }
+
+pub seek_ends : (words : List ℕ) (from at word : ℕ) → Seeking words from at word → word ≡ 0 → length words ≤ at + 1
+    → (i : ℕ) → from ≤ i → bit_of words i ≡ false
+seek_ends words from at word seek empty done i le =
+    let cases : (i < 64 * (at + 1)) ⊎ (64 * (at + 1) ≤ i) = grind in
+    elim cases [
+      inl before ↦ empty_word words from at word seek empty i le before
+    | inr after ↦ ap (λ it. test_bit it (i % 64)) (get_or-eq_default words 0 {n = i / 64} omega) ∙ zero-test_bit (i % 64)
+    ]
+
+-- The zeros below the lowest one.
+low_zero : (word count j : ℕ) → word % 2 ^ count ≡ 0 → j < count → test_bit word j ≡ false
+low_zero word count j zeros lt =
+    let m = test_bit-mod-two-pow count word j in
+    let z = ap (λ it. test_bit it j) zeros ∙ zero-test_bit j in
+    let t : ltb j count ≡ true = grind in
+    grind_qf only (m, z, t)
+
+pub seek_found : (words : List ℕ) (from at word count : ℕ) → Seeking words from at word → word ≢ 0
+    → TrailingZeros 64 word count → (count < 64) × IsNext (bit_of words) from (Some (64 * at + count))
+seek_found words from at word count seek some zeros =
+    let positive : 0 < word = omega in
+    let low = zeros.below_one positive in
+    let hit = seek.left count low.0 in
+    let is : test_bit word count ≡ true = test_bit_def word count ∙ ap (λ it. eqb it 1) low.1 in
+    let both : (leb from (64 * at + count) ≡ true) × (bit_of words (64 * at + count) ≡ true) = grind_qf only (hit, is) in
+    (low.0, ((let a = both.0 in grind only (a)), both.1, λ i le less.
+      let cases : (i < 64 * at) ⊎ (64 * at ≤ i) = grind in
+      elim cases [
+        inl before ↦ seek.none i le before
+      | inr after ↦
+          (let e : 64 * at + (i - 64 * at) ≡ i = omega in
+           let l = subst (λ n. test_bit word (i - 64 * at) ≡ (leb from n && bit_of words n)) e (seek.left (i - 64 * at) omega) in
+           let z = low_zero word count (i - 64 * at) zeros.zeros omega in
+           let t : leb from i ≡ true = grind in
+           grind_qf only (l, z, t))
+      ]))
+
+pub below_size : (words : List ℕ) (size i : ℕ) → Clears words size → bit_of words i ≡ true → i < size
+below_size words size i clears is =
+    let cases : (i < size) ⊎ (size ≤ i) = grind in
+    elim cases [ inl lt ↦ lt | inr le ↦ absurd (let e = clears i le in grind_qf only (e, is)) ]
+
+-- ---- word by word
+
+pub grown : {A : Type 0} (items : List A) (item : A) → length (items ++ [ item ]) ≡ suc (length items)
+grown items item = grind only (lengths)
+
+pub zeros_pushed : (words : List ℕ) → ((k : ℕ) → get_or words k 0 ≡ 0) → (k : ℕ) → get_or (words ++ [ 0 ]) k 0 ≡ 0
+zeros_pushed words zeros k =
+    let cases : (k < length words) ⊎ ((k ≡ length words) ⊎ (length words < k)) = grind in
+    elim cases [
+      inl lt ↦ get_or-append words [ 0 ] 0 k lt ∙ zeros k
+    | inr (inl is) ↦ ap (λ it. get_or it k 0) refl ∙ get_or_at (words ++ [ 0 ]) k 0 (grind only (is, lengths)) (at_back words [ 0 ] k 0 omega)
+    | inr (inr gt) ↦ get_or-eq_default (words ++ [ 0 ]) 0 (grind only (gt, lengths))
+    ]
+
+pub all_zero : (words : List ℕ) → ((k : ℕ) → get_or words k 0 ≡ 0) → (i : ℕ) → bit_of words i ≡ false
+all_zero words zeros i = ap (λ it. test_bit it (i % 64)) (zeros (i / 64)) ∙ zero-test_bit (i % 64)
+
+-- One more word is what `f` says, when those before it are.
+pub one_more : (words old : List ℕ) (f : ℕ → ℕ) (i next word : ℕ) → i < length words → next ≡ i + 1 → word ≡ f i
+    → ((k : ℕ) → get_or words k 0 ≡ cond (ltb k i) (f k) (get_or old k 0))
+    → (k : ℕ) → get_or (set words i word) k 0 ≡ cond (ltb k next) (f k) (get_or old k 0)
+one_more words old f i next word lt after is before k =
+    let e = get_or_set words i word k lt in let b = before k in
+    let cases : (k < i) ⊎ ((k ≡ i) ⊎ (i < k)) = grind in
+    elim cases [
+      inl less ↦ (let p : ltb k i ≡ true = grind in let q : ltb k next ≡ true = grind in let ne : k ≢ i = omega in grind_qf only (e, b, p, q, ne))
+    | inr (inl same) ↦ (let q : ltb k next ≡ true = grind in let v = ap f same in grind_qf only (e, q, same, v, is))
+    | inr (inr more) ↦ (let p : ltb k i ≡ false = grind in let q : ltb k next ≡ false = grind in let ne : k ≢ i = omega in grind_qf only (e, b, p, q, ne))
+    ]
+
+-- Where one of two lists has ended.
+pub past_or : (words : List ℕ) (k : ℕ) → length words ≤ k → get_or words k 0 ≡ 0
+past_or words k le = get_or-eq_default words 0 le
+
+pub minus_bit : (a b i : ℕ) → i < 64 → test_bit (bit_and a (bit_not 64 b)) i ≡ (test_bit a i && not (test_bit b i))
+minus_bit a b i lt =
+    let and = test_bit-bit_and a (bit_not 64 b) i in let flip = test_bit-bit_not 64 b i in
+    let inside : ltb i 64 ≡ true = grind in
+    grind_qf only (and, flip, inside)
+
+pub ored : (new old other : List ℕ) (i : ℕ)
+    → get_or new (i / 64) 0 ≡ cond (ltb (i / 64) (length old)) (bit_or (get_or old (i / 64) 0) (get_or other (i / 64) 0)) 0
+    → bit_of new i ≡ (ltb (i / 64) (length old) && (bit_of old i || bit_of other i))
+ored new old other i is =
+    let or = test_bit-bit_or (get_or old (i / 64) 0) (get_or other (i / 64) 0) (i % 64) in let none = zero-test_bit (i % 64) in
+    grind_qf only (is, or, none)

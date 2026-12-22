@@ -1,0 +1,248 @@
+//! A set of numbers below a fixed size, with one bit for each.
+//!
+//! `insert`, `remove` and `contains` take constant time. Whole-set operations go 64 numbers at a time,
+//! and so does `next`, which finds the members in order. It takes one bit of memory for each number
+//! below the size, whether it is a member or not.
+//!
+//! ```
+//! let mut set = BitSet::new(100);
+//! set.insert(7);                 // true
+//! set.insert(7);                 // false, since it was there
+//! set.insert(100);               // false, since it is too large
+//! set.contains(7);               // true
+//! let mut from = 0;
+//! while let Some(member) = set.next(from) {
+//!     from = member + 1;
+//! }
+//! ```
+
+use core::marker::Model;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.BitSet use Bits, Clears, IsNext, bit_of, count_below, members };
+ghost { from native.List use get_or };
+ghost { from native.Bits use test_bit };
+
+/// Some of the numbers `0..size`.
+#[derive(Drop)]
+pub struct BitSet {
+    words: Vec<u64>,
+    size: usize,
+    ghost room: { length words ≡ size / 64 + 1 },
+    ghost clears: { Clears words size },
+}
+
+impl Model for BitSet {
+    ghost Value = { Bits };
+    ghost BitSet = { λ words size. members words size };
+}
+
+impl BitSet {
+    /// No members, with room for the numbers `0..size`.
+    pub fn new(size: usize) -> BitSet
+        ensures empty { (i : ℕ) → result.has i ≡ false }
+        ensures size { result.size ≡ size }
+    {
+        let count = size / 64 + 1;
+        let mut words = Vec::with_capacity(count);
+        for i in 0..count {
+            words.push(0);
+        }
+        BitSet { words, size }
+    }
+
+    /// Every member is less than this. It never changes.
+    pub fn size(&self) -> usize
+        ensures { result ≡ self.now.size }
+    {
+        self.size
+    }
+
+    /// Whether `i` is a member. A number that is too large never is.
+    pub fn contains(&self, i: usize) -> bool
+        ensures { result ≡ self.now.has i }
+    {
+        if i < self.size {
+            return get(self.words.as_slice(), i);
+        }
+        false
+    }
+
+    /// Adds `i`. It is true if `i` is new, and false if it was there or is too large, when nothing
+    /// changes.
+    pub fn insert(&mut self, i: usize) -> bool
+        ensures value { result ≡ (ltb i self.old.size && not (self.old.has i)) }
+        ensures has { (j : ℕ) → self.new.has j ≡ (eqb j i && ltb i self.old.size || self.old.has j) }
+        ensures size { self.new.size ≡ self.old.size }
+    {
+        if i < self.size {
+            return !put(self.words.as_mut_slice(), i);
+        }
+        false
+    }
+
+    /// Takes `i` out. It is true if `i` was there.
+    pub fn remove(&mut self, i: usize) -> bool
+        ensures value { result ≡ self.old.has i }
+        ensures has { (j : ℕ) → self.new.has j ≡ (not (eqb j i) && self.old.has j) }
+        ensures size { self.new.size ≡ self.old.size }
+    {
+        if i < self.size {
+            return cut(self.words.as_mut_slice(), i);
+        }
+        false
+    }
+
+    /// Takes every member out.
+    pub fn clear(&mut self)
+        ensures empty { (i : ℕ) → self.new.has i ≡ false }
+        ensures size { self.new.size ≡ self.old.size }
+    {
+        wipe(self.words.as_mut_slice(), 0);
+    }
+
+    /// How many members there are.
+    pub fn count(&self) -> usize
+        ensures { result ≡ count_below self.now.has self.now.size }
+    {
+        let words = self.words.as_slice();
+        let mut total = 0;
+        let mut i = 0;
+        while i < words.len() {
+            total += words[i].count_ones() as usize;
+            i += 1;
+        }
+        total
+    }
+
+    /// The least member that is at least `from`.
+    pub fn next(&self, from: usize) -> Option<usize>
+        ensures { IsNext self.now.has from result }
+    {
+        if from >= self.size {
+            return None;
+        }
+        let words = self.words.as_slice();
+        let mut at = from / 64;
+        let mut word = words[at] >> (from % 64) << (from % 64);
+        while word == 0 {
+            at += 1;
+            if at >= words.len() {
+                return None;
+            }
+            word = words[at];
+        }
+        Some(64 * at + word.trailing_zeros() as usize)
+    }
+
+    /// Adds the members of `other`, but for those that are too large for this set.
+    pub fn union_with(&mut self, other: &BitSet)
+        ensures has { (i : ℕ) → self.new.has i ≡ (self.old.has i || (ltb i self.old.size && other.now.has i)) }
+        ensures size { self.new.size ≡ self.old.size }
+    {
+        or_words(self.words.as_mut_slice(), other.words.as_slice());
+        trim(self.words.as_mut_slice(), self.size);
+    }
+
+    /// Keeps just the members that are in `other` too.
+    pub fn intersect_with(&mut self, other: &BitSet)
+        ensures has { (i : ℕ) → self.new.has i ≡ (self.old.has i && other.now.has i) }
+        ensures size { self.new.size ≡ self.old.size }
+    {
+        and_words(self.words.as_mut_slice(), other.words.as_slice());
+    }
+
+    /// Takes out the members that are in `other`.
+    pub fn subtract(&mut self, other: &BitSet)
+        ensures has { (i : ℕ) → self.new.has i ≡ (self.old.has i && not (other.now.has i)) }
+        ensures size { self.new.size ≡ self.old.size }
+    {
+        minus_words(self.words.as_mut_slice(), other.words.as_slice());
+    }
+}
+
+fn get(words: &[u64], i: usize) -> bool
+    requires { i / 64 < length words.now }
+    ensures { result ≡ bit_of words.now i }
+{
+    (words[i / 64] >> (i % 64)) & 1 == 1
+}
+
+/// Sets bit `i`, and says whether it was set.
+fn put(words: &mut [u64], i: usize) -> bool
+    requires { i / 64 < length words.old }
+    ensures value { result ≡ bit_of words.old i }
+    ensures bits { (j : ℕ) → bit_of words.new j ≡ (eqb j i || bit_of words.old j) }
+{
+    let word = words[i / 64];
+    words[i / 64] = word | (1 << (i % 64));
+    (word >> (i % 64)) & 1 == 1
+}
+
+/// Clears bit `i`, and says whether it was set.
+fn cut(words: &mut [u64], i: usize) -> bool
+    requires { i / 64 < length words.old }
+    ensures value { result ≡ bit_of words.old i }
+    ensures bits { (j : ℕ) → bit_of words.new j ≡ (not (eqb j i) && bit_of words.old j) }
+{
+    let word = words[i / 64];
+    words[i / 64] = word & !(1 << (i % 64));
+    (word >> (i % 64)) & 1 == 1
+}
+
+/// Sets each word from `start` on to 0.
+fn wipe(words: &mut [u64], start: usize)
+    ensures { (k : ℕ) → get_or words.new k 0 ≡ cond (ltb k start) (get_or words.old k 0) 0 }
+{
+    let mut i = start;
+    while i < words.len() {
+        words[i] = 0;
+        i += 1;
+    }
+}
+
+fn or_words(words: &mut [u64], other: &[u64])
+    ensures {
+        (k : ℕ) → get_or words.new k 0
+            ≡ cond (ltb k (length words.old)) (bit_or (get_or words.old k 0) (get_or other.now k 0)) 0
+    }
+{
+    let mut i = 0;
+    while i < words.len() && i < other.len() {
+        words[i] = words[i] | other[i];
+        i += 1;
+    }
+}
+
+fn and_words(words: &mut [u64], other: &[u64])
+    ensures { (k : ℕ) → get_or words.new k 0 ≡ bit_and (get_or words.old k 0) (get_or other.now k 0) }
+{
+    let mut i = 0;
+    while i < words.len() && i < other.len() {
+        words[i] = words[i] & other[i];
+        i += 1;
+    }
+    wipe(words, i);
+}
+
+fn minus_words(words: &mut [u64], other: &[u64])
+    ensures {
+        (k : ℕ) (i : ℕ) → i < 64 → test_bit (get_or words.new k 0) i
+            ≡ (test_bit (get_or words.old k 0) i && not (test_bit (get_or other.now k 0) i))
+    }
+{
+    let mut i = 0;
+    while i < words.len() && i < other.len() {
+        words[i] = words[i] & !other[i];
+        i += 1;
+    }
+}
+
+/// Clears the bits from `size` on, which are all in the last word.
+fn trim(words: &mut [u64], size: usize)
+    requires { length words.old ≡ size / 64 + 1 }
+    ensures { (i : ℕ) → bit_of words.new i ≡ (ltb i size && bit_of words.old i) }
+{
+    let last = size / 64;
+    words[last] = words[last] & ((1 << (size % 64)) - 1);
+}
