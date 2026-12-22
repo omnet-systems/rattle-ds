@@ -19,6 +19,7 @@ mod gap_buffer;
 mod gcd;
 mod graph;
 mod grid;
+mod hashing;
 mod heap;
 mod heap_sort;
 mod increasing;
@@ -80,6 +81,7 @@ fn main() {
     support::run("gcd", &only, gcd::test);
     support::run("graph", &only, graph::test);
     support::run("grid", &only, grid::test);
+    support::run("hashing", &only, hashing::test);
     support::run("heap", &only, heap::test);
     support::run("heap_sort", &only, heap_sort::test);
     support::run("increasing", &only, increasing::test);

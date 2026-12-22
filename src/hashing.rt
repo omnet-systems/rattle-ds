@@ -1,0 +1,51 @@
+//! Hashes that are the same on every machine and in every run, for the structures here that take a hash:
+//! `bloom_filter` and `count_min`. They spread well, but an attacker can find keys that collide.
+//!
+//! ```
+//! let user = hash_bytes(b"ada");             // for text and other bytes
+//! let order = hash_number(1042);             // for a number
+//! place(user, 0, 1000);                      // a number below 1000
+//! place(user, 1, 1000);                      // and another one, for a second table
+//! ```
+//!
+//! The contracts say exactly which function each one is, so equal keys always give equal hashes.
+
+ghost { from Rattle.rattle_ds.specs.Hashing use absorbed, place_of, scrambled };
+
+/// Mixes the bits of a number, so that near numbers land far apart. Different numbers may collide only
+/// once they are cut down to a place.
+pub fn hash_number(number: u64) -> u64
+    ensures { result ≡ scrambled number }
+{
+    let a = number.wrapping_add(0x9e3779b97f4a7c15);
+    let b = (a ^ (a >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    let c = (b ^ (b >> 27)).wrapping_mul(0x94d049bb133111eb);
+    c ^ (c >> 31)
+}
+
+/// A hash of bytes, in time proportional to how many there are.
+pub fn hash_bytes(bytes: &[u8]) -> u64
+    ensures { result ≡ scrambled (absorbed 14695981039346656037 bytes.now) }
+{
+    let mut hash: u64 = 14695981039346656037;
+    let mut i = 0;
+    while i < bytes.len() {
+        hash = (hash ^ bytes[i] as u64).wrapping_mul(1099511628211);
+        i += 1;
+    }
+    hash_number(hash)
+}
+
+/// The place of a hash in table number `table`, where each table has `size` places. Different tables give
+/// places that hardly depend on each other. It is 0 if `size` is.
+pub fn place(hash: u64, table: usize, size: usize) -> usize
+    ensures is { result ≡ place_of hash table size }
+    ensures inside { 0 < size → result < size }
+{
+    if size == 0 {
+        return 0;
+    }
+    let step = (hash >> 32) | 1;
+    let mixed = hash.wrapping_add(step.wrapping_mul(table as u64));
+    (mixed % size as u64) as usize
+}
