@@ -1,0 +1,119 @@
+//! Compact directed graphs with weights, for the graph algorithms in this library.
+//!
+//! The nodes are the numbers `0..len`. A graph is built once from a list of edges, in time proportional
+//! to the nodes and edges, and then lends the arcs that leave a node as one slice.
+//!
+//! ```text
+//! let roads = Graph::from_edges(3, &[(0, 1, 5), (1, 2, 7)]);
+//! for &(to, weight) in roads.arcs(0) { .. }   // (1, 5)
+//! ```
+//!
+//! For an undirected graph, give each edge in both directions.
+
+use std::vec::Vec;
+use core::marker::Model;
+
+ghost { from Rattle.rattle_ds.specs.Graph use Net, net, Stored, leaving, Points, leaves, Filling };
+ghost { from native.List use get_or, replicate };
+ghost { from native.List use get_elem? as item_at };
+
+/// A directed graph. Contracts see it as its size and the list of arcs that leaves each node.
+#[derive(Drop)]
+pub struct Graph {
+    start: Vec<usize>,
+    arcs: Vec<(usize, u64)>,
+    ghost stored: { Stored start arcs },
+}
+
+impl Model for Graph {
+    ghost Value = { Net };
+    ghost Graph = { λ start arcs. net start arcs };
+}
+
+impl Graph {
+    /// The graph of the nodes `0..len` and an arc for each edge `(from, to, weight)`. An edge with an end
+    /// that isn't a node is left out. The arcs that leave a node keep the order of the list.
+    pub fn from_edges(len: usize, edges: &[(usize, usize, u64)]) -> Graph
+        ensures size { result.size ≡ len }
+        ensures rows { (u : ℕ) → result.row u ≡ leaving len u edges.now }
+    {
+        let mut first = filled(len, edges.len());
+        let mut next = filled(edges.len(), 0);
+        chain(len, edges, first.as_mut_slice(), next.as_mut_slice());
+        let mut start = Vec::with_capacity(len);
+        let mut arcs = Vec::with_capacity(edges.len());
+        start.push(0);
+        for u in 0..len {
+            follow(len, u, edges, next.as_slice(), first.as_slice()[u], &mut arcs);
+            start.push(arcs.len());
+        }
+        Graph { start, arcs }
+    }
+
+    /// How many nodes there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ self.now.size }
+    {
+        self.start.len() - 1
+    }
+
+    /// The arcs that leave `u`: where each leads, and its weight. There are none if `u` isn't a node.
+    pub fn arcs(&self, u: usize) -> &[(usize, u64)]
+        ensures value { result.now ≡ self.now.row u }
+        ensures inside { (k : ℕ) (arc : ℕ × ℕ) → item_at (self.now.row u) k ≡ Some arc → arc.0 < self.now.size }
+        ensures outside { self.now.size ≤ u → self.now.row u ≡ [] }
+    {
+        if u < self.start.len() - 1 {
+            return &self.arcs[self.start[u]..self.start[u + 1]];
+        }
+        &[]
+    }
+}
+
+/// Gives each node its first edge, and each edge the next one that leaves the same node. The number of edges
+/// stands for none.
+fn chain(len: usize, edges: &[(usize, usize, u64)], first: &mut [usize], next: &mut [usize])
+    requires firsts { first.old ≡ replicate len (length edges.now) }
+    requires nexts { length next.old ≡ length edges.now }
+    ensures first { (u : ℕ) → u < len → Points len edges.now u 0 (get_or first.new u 0) }
+    ensures next {
+        (k u : ℕ) (e : ℕ × ℕ × ℕ) → item_at edges.now k ≡ Some e → leaves len u e ≡ true
+        → Points len edges.now u (k + 1) (get_or next.new k 0)
+    }
+{
+    let mut i = edges.len();
+    while i > 0 {
+        i -= 1;
+        let (from, to, _) = edges[i];
+        if from >= len || to >= len {
+            continue;
+        }
+        next[i] = first[from];
+        first[from] = i;
+    }
+}
+
+/// `count` times `value`.
+fn filled(count: usize, value: usize) -> Vec<usize>
+    ensures { result ≡ replicate count value }
+{
+    vec![value; count]
+}
+
+/// Adds the arcs that leave `u` to `arcs`, from the edge `at` on.
+fn follow(len: usize, u: usize, edges: &[(usize, usize, u64)], next: &[usize], from: usize, arcs: &mut Vec<(usize, u64)>)
+    requires long { length next.now ≡ length edges.now }
+    requires from { Points len edges.now u 0 from }
+    requires next {
+        (k : ℕ) (e : ℕ × ℕ × ℕ) → item_at edges.now k ≡ Some e → leaves len u e ≡ true
+        → Points len edges.now u (k + 1) (get_or next.now k 0)
+    }
+    ensures { arcs.new ≡ arcs.old ++ leaving len u edges.now }
+{
+    let mut at = from;
+    while at < edges.len() {
+        let (_, to, weight) = edges[at];
+        arcs.push((to, weight));
+        at = next[at];
+    }
+}

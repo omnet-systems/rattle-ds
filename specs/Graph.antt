@@ -1,0 +1,68 @@
+-- Directed graphs with weights, and the paths through them.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, length, ltb, ℕ, ◌&&◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌≢◌, true
+from native.List use drop, get_elem?, get_or, take
+
+-- The numbers `0..size`, and the arcs that leave each: where one leads, and its weight.
+pub record Net : Type 0 where
+  pub size : ℕ
+  pub row : ℕ → List (ℕ × ℕ)
+
+-- An arc leads from `u` to `v` with weight `w`.
+abbrev pub Joins : Net → (u v w : ℕ) → Type 0
+Joins net u v w = (k : ℕ) × (get_elem? (net.row u) k ≡ Some (v, w))
+
+-- `path` leads from `from` to `to`. It lists where each arc leads, and its weight.
+abbrev pub Leads : Net → (from : ℕ) → (path : List (ℕ × ℕ)) → (to : ℕ) → Type 0
+Leads _ from [] to = from ≡ to
+Leads net from (arc ∷ rest) to = Joins net from arc.0 arc.1 × Leads net arc.0 rest to
+
+-- The sum of a path's weights. Its number of arcs is its `length`.
+abbrev pub cost : List (ℕ × ℕ) → ℕ
+cost [] = 0
+cost (arc ∷ rest) = arc.1 + cost rest
+
+abbrev pub Reaches : Net → ℕ → ℕ → Type 0
+Reaches net from to = (path : List (ℕ × ℕ)) × Leads net from path to
+
+abbrev pub Unreachable : Net → ℕ → ℕ → Type 0
+Unreachable net from to = (path : List (ℕ × ℕ)) → ¬ (Leads net from path to)
+
+-- An edge whose ends both exist, and that leaves `u`.
+abbrev pub leaves : (len u : ℕ) → (ℕ × ℕ × ℕ) → Bool
+leaves len u edge = eqb edge.0 u && (ltb edge.0 len && ltb edge.1 len)
+
+-- The arcs that a list of edges gives `u`, in the list's order.
+abbrev pub leaving : (len u : ℕ) → List (ℕ × ℕ × ℕ) → List (ℕ × ℕ)
+leaving _ _ [] = []
+leaving len u (edge ∷ rest) =
+    cond (leaves len u edge) ((edge.1, edge.2) ∷ leaving len u rest) (leaving len u rest)
+
+-- ---- How a graph is stored: `start` says where each number's arcs begin in `arcs`.
+
+abbrev pub row_of : List ℕ → List (ℕ × ℕ) → ℕ → List (ℕ × ℕ)
+row_of start arcs u = take (get_or start (suc u) 0 - get_or start u 0) (drop (get_or start u 0) arcs)
+
+abbrev pub net : List ℕ → List (ℕ × ℕ) → Net
+net start arcs = record { size = length start - 1; row = row_of start arcs }
+
+pub record Stored (start : List ℕ) (arcs : List (ℕ × ℕ)) : Type 0 where
+  pub some : 0 < length start
+  pub grows : (u : ℕ) → suc u < length start
+      → (get_or start u 0 ≤ get_or start (suc u) 0) × (get_or start (suc u) 0 ≤ length arcs)
+  pub inside : (k : ℕ) (arc : ℕ × ℕ) → get_elem? arcs k ≡ Some arc → arc.0 < length start - 1
+
+-- Of the edges from number `from` on, `to` is the first that leaves `u`, or their number if none does.
+pub record Points (len : ℕ) (edges : List (ℕ × ℕ × ℕ)) (u from to : ℕ) : Type 0 where
+  pub least : from ≤ to
+  pub most : to ≤ length edges
+  pub skips : leaving len u (drop from edges) ≡ leaving len u (drop to edges)
+  pub leaves_u : (e : ℕ × ℕ × ℕ) → get_elem? edges to ≡ Some e → leaves len u e ≡ true
+
+-- What a graph under construction holds, once the rows of the nodes below `u` are in.
+pub record Filling (len : ℕ) (edges : List (ℕ × ℕ × ℕ)) (u : ℕ) (start : List ℕ) (arcs : List (ℕ × ℕ)) : Type 0 where
+  pub long : length start ≡ suc u
+  pub last : get_or start u 0 ≡ length arcs
+  pub grows : (v : ℕ) → v < u → (get_or start v 0 ≤ get_or start (suc v) 0) × (get_or start (suc v) 0 ≤ length arcs)
+  pub rows : (v : ℕ) → v < u → row_of start arcs v ≡ leaving len v edges
+  pub inside : (k : ℕ) (arc : ℕ × ℕ) → get_elem? arcs k ≡ Some arc → arc.0 < len

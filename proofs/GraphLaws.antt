@@ -1,0 +1,183 @@
+-- Lists of edges, how a graph is stored, and paths.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, refl, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_drop, at_back, at_bound, at_front, at_take, drop_next, has_some
+from Rattle.rattle_ds.specs.Graph use Filling, Joins, Leads, Net, Points, Stored, cost, leaves, leaving, net, row_of
+from native.List use drop, drop-append_of_le, drop_of_length-le, get_elem?, get_or, get_or-append, get_or-append_right, drop_left, length-append, length-drop, length-take, drop-drop, get_or-eq_default, take, take-append_of_le, take-length
+from std.List use append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+pub Edge : Type 0
+Edge = ℕ × ℕ × ℕ
+
+pub tested : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+tested true = inl refl
+tested false = inr refl
+
+pub leaving_yes : (len u : ℕ) (edges : List (ℕ × ℕ × ℕ)) (k : ℕ) (e : ℕ × ℕ × ℕ)
+    → get_elem? edges k ≡ Some e → leaves len u e ≡ true
+    → leaving len u (drop k edges) ≡ (e.1, e.2) ∷ leaving len u (drop (k + 1) edges)
+leaving_yes len u edges k e at so = ap (leaving len u) (drop_next edges k at)
+    ∙ ap (λ b. cond b ((e.1, e.2) ∷ leaving len u (drop (k + 1) edges)) (leaving len u (drop (k + 1) edges))) so
+
+pub leaving_no : (len u : ℕ) (edges : List (ℕ × ℕ × ℕ)) (k : ℕ) (e : ℕ × ℕ × ℕ)
+    → get_elem? edges k ≡ Some e → leaves len u e ≡ false
+    → leaving len u (drop k edges) ≡ leaving len u (drop (k + 1) edges)
+leaving_no len u edges k e at un = ap (leaving len u) (drop_next edges k at)
+    ∙ ap (λ b. cond b ((e.1, e.2) ∷ leaving len u (drop (k + 1) edges)) (leaving len u (drop (k + 1) edges))) un
+
+mod _ (len u : ℕ) (edges : List (ℕ × ℕ × ℕ)) where
+  pub points_end : Points len edges u (length edges) (length edges)
+  points_end = record {
+    least = omega; most = omega; skips = refl;
+    leaves_u = λ e at. absurd (omega (at_bound edges (length edges) at));
+  }
+
+  pub points_here : (k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? edges k ≡ Some e → leaves len u e ≡ true → Points len edges u k k
+  points_here k e at so = record {
+    least = omega; most = omega (at_bound edges k at); skips = refl;
+    leaves_u = λ other also. grind_qf only (at, also, so);
+  }
+
+  pub points_past : (k to : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? edges k ≡ Some e → leaves len u e ≡ false
+      → Points len edges u (k + 1) to → Points len edges u k to
+  points_past k to e at un past = record {
+    least = omega (past.least); most = past.most; skips = leaving_no len u edges k e at un ∙ past.skips;
+    leaves_u = past.leaves_u;
+  }
+
+pub leaves_ends : (len u : ℕ) (e : ℕ × ℕ × ℕ) → leaves len u e ≡ true → (e.0 ≡ u) × (e.0 < len) × (e.1 < len)
+leaves_ends len u e so = grind_qf
+
+pub leaves_other : (len u : ℕ) (e : ℕ × ℕ × ℕ) → ((e.0 ≢ u) ⊎ ((len ≤ e.0) ⊎ (len ≤ e.1))) → leaves len u e ≡ false
+leaves_other len u e why = elim (tested (leaves len u e)) [
+    inr un ↦ un
+  | inl so ↦ let is = leaves_ends len u e so in
+      elim why [ inl a ↦ absurd (a is.0) | inr r ↦ elim r [ inl a ↦ absurd (omega (is.1)) | inr a ↦ absurd (omega (is.2)) ] ]
+  ]
+
+pub leaves_mine : (len : ℕ) (e : ℕ × ℕ × ℕ) → e.0 < len → e.1 < len → leaves len e.0 e ≡ true
+leaves_mine len e a b = grind
+
+-- A node past the end has un arcs.
+pub leaving_none : (len u : ℕ) (edges : List (ℕ × ℕ × ℕ)) → len ≤ u → leaving len u edges ≡ []
+leaving_none len u [] _ = refl
+leaving_none len u (e ∷ rest) far =
+  let un : leaves len u e ≡ false = elim (tested (leaves len u e)) [
+      inr un ↦ un | inl so ↦ let is = leaves_ends len u e so in absurd (omega (is.0, is.1)) ] in
+  ap (λ b. cond b ((e.1, e.2) ∷ leaving len u rest) (leaving len u rest)) un ∙ leaving_none len u rest far
+
+-- Every arc that a list of edges gives leads to a node.
+pub leaving_inside : (len u : ℕ) (edges : List (ℕ × ℕ × ℕ)) (k : ℕ) (arc : ℕ × ℕ)
+    → get_elem? (leaving len u edges) k ≡ Some arc → arc.0 < len
+leaving_inside len u [] k arc at = grind_qf
+leaving_inside len u (e ∷ rest) k arc at = go (λ j. leaving_inside len u rest j arc) (leaves len u e) refl k at
+  where
+    go : ((k : ℕ) → get_elem? (leaving len u rest) k ≡ Some arc → arc.0 < len) → (b : Bool) → leaves len u e ≡ b → (k : ℕ)
+        → get_elem? (cond b ((e.1, e.2) ∷ leaving len u rest) (leaving len u rest)) k ≡ Some arc → arc.0 < len
+    go deeper false _ k at = deeper k at
+    go _ true so zero at = let is = leaves_ends len u e so in grind_qf only (at, is.2)
+    go deeper true so (suc k) at = deeper k at
+
+mod _ (len : ℕ) (edges : List (ℕ × ℕ × ℕ)) (u : ℕ) (start : List ℕ) (arcs : List (ℕ × ℕ))
+    (small : u < len) (it : Filling len edges u start arcs) where
+  abbrev pub more : List (ℕ × ℕ)
+  more = leaving len u edges
+  abbrev pub start' : List ℕ
+  start' = start ++ [ length (arcs ++ more) ]
+
+  old_start : (v : ℕ) → v ≤ u → get_or start' v 0 ≡ get_or start v 0
+  old_start v le = get_or-append start [ length (arcs ++ more) ] 0 v (omega (it.long))
+
+  new_start : get_or start' (suc u) 0 ≡ length (arcs ++ more)
+  new_start = let zeroed : suc u - length start ≡ 0 = omega (it.long) in
+      get_or-append_right start [ length (arcs ++ more) ] 0 (suc u) (omega (it.long))
+      ∙ ap (λ i. get_or [ length (arcs ++ more) ] i 0) (zeroed)
+
+  pub filling_next : Filling len edges (suc u) start' (arcs ++ more)
+  filling_next = record {
+    long = omega (length-append start [ length (arcs ++ more) ], it.long);
+    last = new_start;
+    grows = λ v lt. elim (below v lt) [
+        inl old ↦ let g = it.grows v old in
+          let a = old_start v (omega only (old)) in let b = old_start (suc v) (omega only (old)) in
+          let n = length-append arcs more in (omega, omega)
+      | inr e ↦ let a = old_start u omega in let n = length-append arcs more in
+          let b = ap (λ i. get_or start' i 0) e in let c = ap (λ i. get_or start' (suc i) 0) e in
+          (omega (it.last, new_start), omega (new_start))
+      ];
+    rows = λ v lt. elim (below v lt) [
+        inl old ↦ kept v old ∙ it.rows v old
+      | inr e ↦ ap (row_of start' (arcs ++ more)) e ∙ fresh ∙ ap (λ i. leaving len i edges) (sym e)
+      ];
+    inside = λ k arc at. elim (split k) [
+        inl low ↦ it.inside k arc (sym (at_front arcs more k low) ∙ at)
+      | inr high ↦ leaving_inside len u edges (k - length arcs) arc
+          (sym (at_back arcs more k (k - length arcs) (omega only (high))) ∙ at)
+      ];
+  }
+    where
+      below : (v : ℕ) → v < suc u → (v < u) ⊎ (v ≡ u)
+      below v lt = omega
+      split : (k : ℕ) → (k < length arcs) ⊎ (length arcs ≤ k)
+      split k = omega
+      kept : (v : ℕ) → v < u → row_of start' (arcs ++ more) v ≡ row_of start arcs v
+      kept v lt =
+        let g = it.grows v lt in
+        let a = old_start v (omega only (lt)) in let b = old_start (suc v) (omega only (lt)) in
+        ap (λ j. take (j - get_or start' v 0) (drop (get_or start' v 0) (arcs ++ more))) b
+          ∙ ap (λ j. take (get_or start (suc v) 0 - j) (drop j (arcs ++ more))) a
+          ∙ ap (take (get_or start (suc v) 0 - get_or start v 0)) (drop-append_of_le (get_or start v 0) arcs more omega)
+          ∙ take-append_of_le _ (drop (get_or start v 0) arcs) more (omega (length-drop (get_or start v 0) arcs))
+      fresh : row_of start' (arcs ++ more) u ≡ more
+      fresh =
+        let a : get_or start' u 0 ≡ length arcs = old_start u omega ∙ it.last in
+        let n : length (arcs ++ more) - length arcs ≡ length more = omega (length-append arcs more) in
+        ap (λ j. take (j - get_or start' u 0) (drop (get_or start' u 0) (arcs ++ more))) new_start
+          ∙ ap (λ j. take (length (arcs ++ more) - j) (drop j (arcs ++ more))) a
+          ∙ ap (λ j. take j (drop (length arcs) (arcs ++ more))) n
+          ∙ ap (take (length more)) (drop_left arcs more) ∙ take-length more
+
+nothing : (n : ℕ) → 0 - n ≡ 0
+nothing n = omega
+
+-- A finished graph holds each node's row, and is stored as it should be.
+pub filled_rows : (len : ℕ) (edges : List (ℕ × ℕ × ℕ)) (start : List ℕ) (arcs : List (ℕ × ℕ))
+    → Filling len edges len start arcs → (u : ℕ) → row_of start arcs u ≡ leaving len u edges
+filled_rows len edges start arcs it u = elim split [
+    inl low ↦ it.rows u low
+  | inr high ↦ past high ∙ sym (leaving_none len u edges high)
+  ]
+  where
+    split : (u < len) ⊎ (len ≤ u)
+    split = omega
+    past : len ≤ u → row_of start arcs u ≡ []
+    past high = let e = get_or-eq_default start 0 {n = suc u} (omega (it.long, high)) in
+      ap (λ j. take (j - get_or start u 0) (drop (get_or start u 0) arcs)) e
+        ∙ ap (λ j. take j (drop (get_or start u 0) arcs)) (nothing (get_or start u 0))
+
+pub filled_stored : (len : ℕ) (edges : List (ℕ × ℕ × ℕ)) (start : List ℕ) (arcs : List (ℕ × ℕ))
+    → Filling len edges len start arcs → Stored start arcs
+filled_stored len edges start arcs it = record {
+  some = omega (it.long);
+  grows = λ u lt. it.grows u (omega (it.long, lt));
+  inside = λ k arc at. omega (it.inside k arc at, it.long);
+}
+
+at_dropped : (list : List (ℕ × ℕ)) (n k : ℕ) → get_elem? (drop n list) k ≡ get_elem? list (n + k)
+at_dropped list n k = sym (at_drop (drop n list) k) ∙ ap (λ l. get_elem? l 0) (drop-drop k n list) ∙ at_drop list (n + k)
+
+-- What a row holds comes from the arcs that are stored.
+pub row_at : (start : List ℕ) (arcs : List (ℕ × ℕ)) (u k : ℕ) (arc : ℕ × ℕ)
+    → get_elem? (row_of start arcs u) k ≡ Some arc → get_elem? arcs (get_or start u 0 + k) ≡ Some arc
+row_at start arcs u k arc at =
+  let from = get_or start u 0 in let n = get_or start (suc u) 0 - from in
+  let lt = at_bound (take n (drop from arcs)) k at in
+  let small : k < n = omega (lt, length-take n (drop from arcs)) in
+  sym (at_dropped arcs from k) ∙ sym (at_take (drop from arcs) n k small) ∙ at
+
+pub filling_start : (len : ℕ) (edges : List (ℕ × ℕ × ℕ)) → Filling len edges 0 [ 0 ] []
+filling_start len edges = record {
+  long = refl; last = refl; grows = λ v lt. absurd omega; rows = λ v lt. absurd omega;
+  inside = λ k arc at. absurd (omega (at_bound [] k at));
+}

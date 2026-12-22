@@ -1,0 +1,168 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Graph ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleLanguage.Target use address_space
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], false, inl, inr, length, refl, true, ℕ, ◌%◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.rattle_ds.crate.proofs.GraphLaws use
+    filled_rows, filled_stored, filling_next, filling_start, leaves_ends, leaves_mine, leaves_other, leaving_no, leaving_none,
+    leaving_yes, points_end, points_here, points_past, row_at, tested
+from Rattle.rattle_ds.specs.Graph use Filling, Net, Points, Stored, leaves, leaving, net, row_of
+from native.List use
+    drop, drop-take, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, get_or-replicate,
+    get_or-set-ne, get_or-set_same, length-replicate, length-set, set, take
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub got : (l : List ℕ) (i : ℕ) {v : ℕ} → get_elem? l i ≡ Some v → get_or l i 0 ≡ v
+got l i at = let b = at_bound l i at in let e = get_elem?-eq-get_or l 0 b in grind_qf only (at, e)
+
+pub next_up : {t : ℕ} (u n : ℕ) → u < n → n < t → (u + 1) % t ≡ suc u
+next_up u n a b = grind
+
+same_or_past : (i k : ℕ) → i ≤ k → (i ≡ k) ⊎ (i < k)
+same_or_past i k le = omega
+
+-- ---- follow
+
+pub graph-follow-loop-at-preserved {𝓁} : needs.graph-follow-loop-at-preserved-goal {𝓁}
+graph-follow-loop-at-preserved known =
+  let old = known.loop-at.invariant in let at = known.loop-at.at in
+  let edges = known.args.edges.now in let e = known.element-edges.value in let u = known.args.u in let len = known.args.len in
+  let so = old.1 e known.element-edges.is in
+  let nx = got known.args.next.now at known.element-next.is in
+  let p = subst (λ n. Points len edges u (at + 1) n) nx (known.requires.next at e known.element-edges.is so) in
+  (p.most, p.leaves_u,
+    ap (λ l. l ++ leaving len u (drop known.element-next.value edges)) known.push.ensures.value
+      ∙ append_assoc known.loop-at.arcs [ (e.1, e.2) ] (leaving len u (drop known.element-next.value edges))
+      ∙ ap (λ l. known.loop-at.arcs ++ ((e.1, e.2) ∷ l)) (sym p.skips)
+      ∙ ap (λ l. known.loop-at.arcs ++ l) (sym (leaving_yes len u edges at e known.element-edges.is so))
+      ∙ old.2)
+
+pub graph-follow-returns {𝓁} : needs.graph-follow-returns-goal {𝓁}
+graph-follow-returns known =
+  let old = known.loop-at.invariant in let edges = known.args.edges.now in
+  let none = drop_of_length-le edges {i = known.loop-at.at} (omega (known.loop-at-test.is, known.len.ensures.value)) in
+  let u = known.args.u in let len = known.args.len in
+  known.end-arcs ∙ sym (append-nil known.loop-at.arcs)
+    ∙ ap (λ l. known.loop-at.arcs ++ leaving len u l) (sym none) ∙ old.2
+
+-- ---- chain
+
+pub graph-chain-loop-i-init {𝓁} : needs.graph-chain-loop-i-init-goal {𝓁}
+graph-chain-loop-i-init known =
+  let edges = known.args.edges.now in let len = known.args.len in let full = known.len-i.ensures.value in
+  (omega (full), ap length known.requires.firsts ∙ length-replicate len (length edges), known.requires.nexts,
+    (λ u lt. let g = ap (λ l. get_or l u 0) known.requires.firsts ∙ get_or-replicate (length edges) 0 len lt in
+      subst (λ n. Points len edges u known.len-i.result n) (sym g)
+        (subst (λ n. Points len edges u n (length edges)) (sym full) (points_end len u edges))),
+    (λ k u e le at _. absurd (omega (at_bound edges k at))))
+
+pub graph-chain-loop-i-preserved {𝓁} : needs.graph-chain-loop-i-preserved-goal {𝓁}
+graph-chain-loop-i-preserved known =
+  let old = known.loop-i.invariant in let edges = known.args.edges.now in let len = known.args.len in
+  let i = known.i.result in let e = known.element-edges.value in let at = known.element-edges.is in
+  let next : known.loop-i.i ≡ i + 1 = omega in
+  let not_edge : (u : ℕ) → leaves len u e ≡ false = λ u. leaves_other len u e
+      (elim known.after-if-from-len-2.branch [ inl w ↦ inr (inl w.if-from-len.is) | inr w ↦ inr (inr w.if-to-len.is) ]) in
+  (omega, old.1, old.2,
+    (λ u lt. points_past len u edges i _ e at (not_edge u) (subst (λ j. Points len edges u j (get_or known.loop-i.first u 0)) next (old.3 u lt))),
+    (λ k u e2 le at2 so. elim (same_or_past i k le) [
+        inl is ↦ absurd (let a : get_elem? edges i ≡ Some e2 = ap (get_elem? edges) is ∙ at2 in let n = not_edge u in grind_qf only (a, at, n, so))
+      | inr past ↦ old.4 k u e2 (omega only (next, past)) at2 so
+      ]))
+
+pub graph-chain-loop-i-preserved-2 {𝓁} : needs.graph-chain-loop-i-preserved-2-goal {𝓁}
+graph-chain-loop-i-preserved-2 known =
+  let old = known.loop-i.invariant in let edges = known.args.edges.now in let len = known.args.len in
+  let i = known.i.result in let e = known.element-edges.value in let at = known.element-edges.is in
+  let first = known.loop-i.first in let nexts = known.loop-i.next in
+  let next : known.loop-i.i ≡ i + 1 = omega in
+  let mine = leaves_mine len e known.if-from-len.is known.if-to-len.is in
+  let in_first : e.0 < length first = omega (old.1, known.if-from-len.is) in
+  let in_nexts : i < length nexts = omega (old.2, at_bound edges i at) in
+  let was = got first e.0 known.element-first.is in
+  let after : (u : ℕ) → u < len → Points len edges u (i + 1) (get_or first u 0) =
+    λ u lt. subst (λ j. Points len edges u j (get_or first u 0)) next (old.3 u lt) in
+  (omega, length-set first e.0 i ∙ old.1, length-set nexts i known.element-first.value ∙ old.2,
+    (λ u lt. elim (same_or_not e.0 u) [
+        inl is ↦ subst (λ v. Points len edges v i (get_or (set first e.0 i) v 0)) is
+          (subst (Points len edges e.0 i) (sym (get_or-set_same first e.0 i 0 in_first)) (points_here len e.0 edges i e at mine))
+      | inr other ↦ subst (Points len edges u i) (sym (get_or-set-ne first e.0 u i 0 other))
+          (points_past len u edges i _ e at (leaves_other len u e (inl other)) (after u lt))
+      ]),
+    (λ k u e2 le at2 so. elim (same_or_past i k le) [
+        inl is ↦
+          let same : e2 ≡ e = (let a : get_elem? edges i ≡ Some e2 = ap (get_elem? edges) is ∙ at2 in grind_qf only (a, at)) in
+          let from : e.0 ≡ u = ap (λ x. x.0) (sym same) ∙ (leaves_ends len u e2 so).0 in
+          let value : get_or (set nexts i known.element-first.value) k 0 ≡ get_or first u 0 =
+            ap (λ j. get_or (set nexts i known.element-first.value) j 0) (sym is)
+              ∙ get_or-set_same nexts i known.element-first.value 0 in_nexts ∙ sym was ∙ ap (λ v. get_or first v 0) from in
+          subst (Points len edges u (k + 1)) (sym value) (subst (λ j. Points len edges u (j + 1) (get_or first u 0)) is
+            (after u (subst (λ v. v < len) from known.if-from-len.is)))
+      | inr past ↦ subst (Points len edges u (k + 1))
+          (sym (get_or-set-ne nexts i k known.element-first.value 0 (λ is. omega only (is, past))))
+          (old.4 k u e2 (omega only (next, past)) at2 so)
+      ]))
+
+-- ---- from_edges
+
+pub graph-impl-Graph-from_edges-loop-u-init {𝓁} : needs.graph-impl-Graph-from_edges-loop-u-init-goal {𝓁}
+graph-impl-Graph-from_edges-loop-u-init known =
+  let s : known.borrow-push.new ≡ [ 0 ] = grind_qf only (known.push.ensures.value, known.with_capacity-start.ensures.value) in
+  subst (λ l. Filling known.args.len known.args.edges.now 0 l known.with_capacity-arcs.result) (sym s)
+    (subst (Filling known.args.len known.args.edges.now 0 [ 0 ]) (sym known.with_capacity-arcs.ensures.value) (filling_start known.args.len known.args.edges.now))
+
+pub graph-impl-Graph-from_edges-follow-requires-clause-from {𝓁} : needs.graph-impl-Graph-from_edges-follow-requires-clause-from-goal {𝓁}
+graph-impl-Graph-from_edges-follow-requires-clause-from known =
+  let u = known.loop-u.u in let len = known.args.len in let edges = known.args.edges.now in
+  subst (Points len edges u 0)
+    (got _ u (ap (λ l. get_elem? l u) (sym known.end-value-2 ∙ sym known.as_mut_slice.ensures.after ∙ sym known.as_slice-2.ensures.value) ∙ known.element-value.is))
+    (known.chain.ensures.first u known.loop-u-test.is)
+
+pub graph-impl-Graph-from_edges-loop-u-preserved {𝓁} : needs.graph-impl-Graph-from_edges-loop-u-preserved-goal {𝓁}
+graph-impl-Graph-from_edges-loop-u-preserved known =
+  let u = known.loop-u.u in let len = known.args.len in let edges = known.args.edges.now in
+  let step = next_up {t = address_space known.target} u len known.loop-u-test.is known.ranges.len in
+  let arcs = known.follow.ensures.value in
+  let start : known.borrow-push-2.new ≡ known.loop-u.start ++ [ length (known.loop-u.arcs ++ leaving len u edges) ] =
+    known.push-2.ensures.value ∙ ap (λ n. known.loop-u.start ++ [ n ]) (known.len-4.ensures.value ∙ ap length arcs) in
+  subst (λ n. Filling len edges n known.borrow-push-2.new known.borrow-follow.new) (sym step)
+    (subst (λ s. Filling len edges (suc u) s known.borrow-follow.new) (sym start)
+      (subst (Filling len edges (suc u) _) (sym arcs)
+        (filling_next len edges u known.loop-u.start known.loop-u.arcs known.loop-u-test.is known.loop-u.invariant)))
+
+pub graph-impl-Graph-from_edges-returns-clause-rows {𝓁} : needs.graph-impl-Graph-from_edges-returns-clause-rows-goal {𝓁}
+graph-impl-Graph-from_edges-returns-clause-rows known u =
+  let done : known.loop-u.u ≡ known.args.len = omega (known.loop-u.is-between, known.loop-u-test.is) in
+  filled_rows known.args.len known.args.edges.now known.loop-u.start known.loop-u.arcs
+    (subst (λ n. Filling known.args.len known.args.edges.now n known.loop-u.start known.loop-u.arcs) done known.loop-u.invariant) u
+
+pub graph-impl-Graph-from_edges-invariant_of-result {𝓁} : needs.graph-impl-Graph-from_edges-invariant_of-result-goal {𝓁}
+graph-impl-Graph-from_edges-invariant_of-result known =
+  let done : known.loop-u.u ≡ known.args.len = omega (known.loop-u.is-between, known.loop-u-test.is) in
+  record { stored = filled_stored known.args.len known.args.edges.now known.loop-u.start known.loop-u.arcs
+    (subst (λ n. Filling known.args.len known.args.edges.now n known.loop-u.start known.loop-u.arcs) done known.loop-u.invariant) }
+
+-- ---- arcs
+
+pub graph-impl-Graph-arcs-returns-then-u-len {𝓁} : needs.graph-impl-Graph-arcs-returns-then-u-len-goal {𝓁}
+graph-impl-Graph-arcs-returns-then-u-len known =
+  let self = known.fields_of-self in let u = known.args.u in
+  let is : known.args.self.now ≡ net self.start self.arcs = known.fields_of-self.is in
+  let from = got self.start u (ap (λ l. get_elem? l u) (sym known.deref-then-u-len.ensures.value) ∙ known.element-value.is) in
+  let past : suc u ≡ u + 1 = omega in
+  let to = ap (λ n. get_or self.start n 0) past ∙ got self.start (u + 1) (ap (λ l. get_elem? l (u + 1)) (sym known.deref-then-u-len-2.ensures.value) ∙ known.element-value-2.is) in
+  known.index.ensures.value
+    ∙ ap (λ l. drop known.element-value.value (take known.element-value-2.value l)) known.deref.ensures.value
+    ∙ drop-take known.element-value.value known.element-value-2.value self.arcs
+    ∙ ap (λ a. take (known.element-value-2.value - a) (drop a self.arcs)) (sym from)
+    ∙ ap (λ b. take (b - get_or self.start u 0) (drop (get_or self.start u 0) self.arcs)) (sym to)
+    ∙ ap (λ n. n.row u) (sym is)
+
+pub graph-impl-Graph-arcs-returns-then-u-len-clause-inside {𝓁} : needs.graph-impl-Graph-arcs-returns-then-u-len-clause-inside-goal {𝓁}
+graph-impl-Graph-arcs-returns-then-u-len-clause-inside known k arc at =
+  subst (λ n. arc.0 < n.size) (sym known.fields_of-self.is) (known.invariant_of-self.stored.inside (get_or known.fields_of-self.start known.args.u 0 + k) arc
+    (row_at known.fields_of-self.start known.fields_of-self.arcs known.args.u k arc (subst (λ n. get_elem? (n.row known.args.u) k ≡ Some arc) known.fields_of-self.is at)))

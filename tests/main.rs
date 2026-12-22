@@ -1,6 +1,7 @@
 // Written by scripts/index.
 mod support;
 mod gcd;
+mod graph;
 mod min_stack;
 mod mod_pow;
 mod prefix_sum;
@@ -12,6 +13,7 @@ mod union_find;
 fn main() {
     let only = std::env::args().nth(1);
     support::run("gcd", &only, gcd::test);
+    support::run("graph", &only, graph::test);
     support::run("min_stack", &only, min_stack::test);
     support::run("mod_pow", &only, mod_pow::test);
     support::run("prefix_sum", &only, prefix_sum::test);
