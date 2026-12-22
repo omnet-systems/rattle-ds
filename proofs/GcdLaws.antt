@@ -1,0 +1,44 @@
+-- Why Euclid's algorithm and `a / gcd a b * b` are right.
+from Prim.Native.Nat use ◌∣◌, suc, zero
+from RattleGenerated.Prelude use ℕ, ◌%◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌↔◌
+from native.Gcd use Coprime, dvd_of_Coprime
+from native.Nat use
+    div-mul_cancel, dvd-mod_iff, dvd-mul_left, dvd-mul_right_of_dvd, dvd-one, dvd_of_mul-dvd-mul_right,
+    dvd_refl, dvd_trans, le_of_dvd, mul-dvd-mul_right, mul_assoc, mul_comm, one-mul, pos_of_dvd_of_pos, eq-one_of_dvd-one
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The common divisors of `x` and `y` are those of `y` and `x % y`.
+pub turn : (x y d : ℕ) → ((d ∣ y) × (d ∣ x % y)) ↔ ((d ∣ x) × (d ∣ y))
+turn x y d = (
+  (λ both. ((dvd-mod_iff d both.0).0 both.1, both.0)),
+  (λ both. (both.1, (dvd-mod_iff d both.1).1 both.0)))
+
+mod _ (a b g : ℕ) (left : g ∣ a) (right : g ∣ b) (greatest : (d : ℕ) → d ∣ a → d ∣ b → d ∣ g) (positive : 0 < a) where
+  pub g_positive : 0 < g
+  g_positive = pos_of_dvd_of_pos left positive
+
+  scaled : (d n : ℕ) → g ∣ n → d ∣ n / g → d * g ∣ n
+  scaled d n divides part = subst (λ m. d * g ∣ m) (div-mul_cancel g divides) (mul-dvd-mul_right d part g)
+
+  parts_coprime : Coprime (b / g) (a / g)
+  parts_coprime d of_b of_a =
+    let whole : d * g ∣ 1 * g = subst (λ m. d * g ∣ m) (sym (one-mul g)) (greatest (d * g) (scaled d a left of_a) (scaled d b right of_b)) in
+    eq-one_of_dvd-one (dvd_of_mul-dvd-mul_right d g_positive whole)
+
+  pub common : (a ∣ a / g * b) × (b ∣ a / g * b)
+  common =
+    let same : a / g * b ≡ a * (b / g) =
+      ap (λ n. a / g * n) (sym (div-mul_cancel g right))
+      ∙ grind only (mul_assoc, mul_comm)
+      ∙ ap (λ n. n * (b / g)) (div-mul_cancel g left) in
+    (subst (λ m. a ∣ m) (sym same) (dvd-mul_right_of_dvd a (dvd_refl a) (b / g)), dvd-mul_left b (a / g))
+
+  pub least : (k : ℕ) → a ∣ k → b ∣ k → a / g * b ∣ k
+  least k of_a of_b =
+    let t : ℕ = k / b in
+    let whole : t * b ≡ k = div-mul_cancel b of_b in
+    let step : (a / g) * g ∣ (b / g * t) * g =
+      subst (λ m. m ∣ (b / g * t) * g) (sym (div-mul_cancel g left))
+        (subst (λ m. a ∣ m) (sym whole ∙ ap (λ n. t * n) (sym (div-mul_cancel g right)) ∙ grind only (mul_assoc, mul_comm)) of_a) in
+    let into : a / g ∣ t = dvd_of_Coprime (b / g) (a / g) t parts_coprime (dvd_of_mul-dvd-mul_right (a / g) g_positive step) in
+    subst (λ m. a / g * b ∣ m) whole (mul-dvd-mul_right (a / g) into b)
