@@ -31,6 +31,7 @@ mod merge_sort;
 mod min_queue;
 mod min_stack;
 mod mod_pow;
+mod multiset;
 mod prefix_sum;
 mod primality;
 mod quick_sort;
@@ -81,6 +82,7 @@ fn main() {
     support::run("min_queue", &only, min_queue::test);
     support::run("min_stack", &only, min_stack::test);
     support::run("mod_pow", &only, mod_pow::test);
+    support::run("multiset", &only, multiset::test);
     support::run("prefix_sum", &only, prefix_sum::test);
     support::run("primality", &only, primality::test);
     support::run("quick_sort", &only, quick_sort::test);

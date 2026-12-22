@@ -1,0 +1,174 @@
+//! A set that remembers how many times each thing was put in: word counts, votes, an inventory, or the
+//! sorted contents of a window that slides over a list.
+//!
+//! `count` takes O(log n) comparisons for n different members, and `len` constant time. So does `insert`
+//! of what is there already. `insert` of a new member and taking out the last copy of one also move every
+//! later member. The members are kept in order, so `as_slice` gives a histogram that is sorted.
+//!
+//! ```
+//! let mut words = Multiset::new();
+//! words.insert("tea");           // true
+//! words.insert("milk");          // true
+//! words.insert("tea");           // true
+//! words.count(&"tea");           // 2
+//! words.as_slice();              // [("milk", 1), ("tea", 2)]
+//! words.remove(&"tea");          // true, and one is left
+//! words.len();                   // 2
+//! ```
+
+use core::cmp::Ord;
+use core::marker::Model;
+use crate::flat_map::FlatMap;
+
+ghost { from Rattle.std.specs.Collections.BTree use Alters, Ascends, BTreeMap, Each, has };
+ghost { from Rattle.rattle_ds.specs.Multiset use copies, counted, times };
+
+/// Each different member with how many times it is there, in order of the members.
+#[derive(Drop)]
+#[keyed_by(Ord)]
+pub struct Multiset<T: Ord> {
+    counts: FlatMap<T, usize>,
+    total: usize,
+    ghost ascends: { Ascends T-Ord.cmp counts },
+    ghost total: { total ≡ copies counts },
+    ghost some: { Each (λ it. 0 < it.1) counts },
+}
+
+impl<T: Ord> Model for Multiset<T> {
+    ghost Value = { BTreeMap T ℕ };
+    ghost Multiset = { λ counts total. counts };
+}
+
+impl<T: Ord> Multiset<T> {
+    /// A multiset of nothing.
+    pub fn new() -> Multiset<T>
+        ensures { result ≡ [] }
+    {
+        Multiset { counts: FlatMap::new(), total: 0 }
+    }
+
+    /// How many members there are, where each copy counts.
+    pub fn len(&self) -> usize
+        ensures { result ≡ copies self.now }
+    {
+        self.total
+    }
+
+    /// How many different members there are.
+    pub fn distinct(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.counts.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.counts.is_empty()
+    }
+
+    /// How many copies of `item` there are.
+    pub fn count(&self, item: &T) -> usize
+        ensures { result ≡ times (T-Ord.cmp item.now) self.now }
+    {
+        match self.counts.get(item) {
+            Some(count) => return *count,
+            None => return 0,
+        }
+    }
+
+    /// Whether there is a copy of `item`.
+    pub fn contains(&self, item: &T) -> bool
+        ensures { result ≡ has (T-Ord.cmp item.now) self.now }
+    {
+        self.counts.contains_key(item)
+    }
+
+    /// Puts in one more copy of `item`. It is false, and nothing changes, only if a `usize` can't count
+    /// that many members.
+    pub fn insert(&mut self, item: T) -> bool
+    where
+        T: Drop,
+        ensures room { result ≡ ltb (copies self.old + 1) (2 ^ usize_bits) }
+        ensures added {
+            result ≡ true
+                → Alters T-Ord.cmp self.old self.new (T-Ord.cmp item) (Some (item, 1))
+                    (Some (times (T-Ord.cmp item) self.old + 1))
+        }
+        ensures full { result ≡ false → self.new ≡ self.old }
+    {
+        if self.total == usize::MAX {
+            return false;
+        }
+        self.total += 1;
+        match self.counts.get_mut(&item) {
+            Some(count) => {
+                *count += 1;
+                return true;
+            }
+            None => {}
+        }
+        self.counts.insert(item, 1);
+        true
+    }
+
+    /// Takes out one copy of `item`. It is true if there was one.
+    pub fn remove(&mut self, item: &T) -> bool
+    where
+        T: Drop,
+        ensures there { result ≡ has (T-Ord.cmp item.now) self.old }
+        ensures alters {
+            Alters T-Ord.cmp self.old self.new (T-Ord.cmp item.now) None
+                (counted (times (T-Ord.cmp item.now) self.old - 1))
+        }
+    {
+        let left = match self.counts.get_mut(item) {
+            Some(count) => {
+                *count -= 1;
+                *count
+            }
+            None => return false,
+        };
+        self.total -= 1;
+        if left == 0 {
+            self.counts.remove(item);
+        }
+        true
+    }
+
+    /// Takes out every copy of `item`, and returns how many there were.
+    pub fn remove_all(&mut self, item: &T) -> usize
+    where
+        T: Drop,
+        ensures count { result ≡ times (T-Ord.cmp item.now) self.old }
+        ensures alters { Alters T-Ord.cmp self.old self.new (T-Ord.cmp item.now) None None }
+    {
+        match self.counts.remove(item) {
+            Some(count) => {
+                self.total -= count;
+                return count;
+            }
+            None => return 0,
+        }
+    }
+
+    /// Each different member with how many copies of it there are, in order of the members.
+    pub fn as_slice(&self) -> &[(T, usize)]
+        ensures entries { result.now ≡ self.now }
+        ensures ascends { Ascends T-Ord.cmp self.now }
+        ensures some { Each (λ it. 0 < it.1) self.now }
+    {
+        self.counts.as_slice()
+    }
+
+    /// Takes every member out.
+    pub fn clear(&mut self)
+    where
+        T: Drop,
+        ensures { self.new ≡ [] }
+    {
+        self.counts.clear();
+        self.total = 0;
+    }
+}

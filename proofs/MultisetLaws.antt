@@ -1,0 +1,151 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
+from Rattle.std.specs.Collections.BTree use Alters, Each, altered, keyed, lookup, put
+from Rattle.rattle_ds.specs.Multiset use copies, counted, times
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, refl, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub by_order : (r : Ordering) → (r ≡ Less) ⊎ ((r ≡ Equal) ⊎ (r ≡ Greater))
+by_order Less = inl refl
+by_order Equal = inr (inl refl)
+by_order Greater = inr (inr refl)
+
+-- ---- Changing the entry that a query finds, or the place where it finds none.
+mod _ {K V : Type 0} (query : K → Ordering) where
+  later : (first : K × V) (rest : List (K × V)) (o : Option V) → query first.0 ≡ Greater → lookup query (first ∷ rest) ≡ o → lookup query rest ≡ o
+  later first rest o e at = grind_qf only (e, at)
+
+  -- What would be added doesn't matter if something is found.
+  pub any_added : (a b : Option (K × V)) (value : Option V) (c : V) (entries : List (K × V)) → lookup query entries ≡ Some c
+      → altered query a value entries ≡ altered query b value entries
+  any_added a b value c [] at = absurd (grind_qf only (at))
+  any_added a b value c (first ∷ rest) at = elim (by_order (query first.0)) [
+      inl e ↦ absurd (grind_qf only (e, at))
+    | inr (inl e) ↦ grind_qf only (e)
+    | inr (inr e) ↦ let more = any_added a b value c rest (later first rest (Some c) e at) in grind_qf only (e, more)
+    ]
+
+  -- And the value doesn't if nothing is.
+  pub any_value : (added : Option (K × V)) (v w : Option V) (entries : List (K × V)) → lookup query entries ≡ None
+      → altered query added v entries ≡ altered query added w entries
+  any_value added v w [] at = refl
+  any_value added v w (first ∷ rest) at = elim (by_order (query first.0)) [
+      inl e ↦ grind_qf only (e)
+    | inr (inl e) ↦ absurd (grind_qf only (e, at))
+    | inr (inr e) ↦ let more = any_value added v w rest (later first rest None e at) in grind_qf only (e, more)
+    ]
+
+  pub nothing_there : (value : Option V) (entries : List (K × V)) → lookup query entries ≡ None → altered query None value entries ≡ entries
+  nothing_there value [] at = refl
+  nothing_there value (first ∷ rest) at = elim (by_order (query first.0)) [
+      inl e ↦ grind_qf only (e)
+    | inr (inl e) ↦ absurd (grind_qf only (e, at))
+    | inr (inr e) ↦ let more = nothing_there value rest (later first rest None e at) in grind_qf only (e, more)
+    ]
+
+  -- Giving an entry a value and then taking it out is taking it out.
+  pub then_out : (value : V) (c : V) (entries : List (K × V)) → lookup query entries ≡ Some c
+      → altered query None None (altered query None (Some value) entries) ≡ altered query None None entries
+  then_out value c [] at = absurd (grind_qf only (at))
+  then_out value c (first ∷ rest) at = elim (by_order (query first.0)) [
+      inl e ↦ absurd (grind_qf only (e, at))
+    | inr (inl e) ↦ grind_qf only (e)
+    | inr (inr e) ↦ let more = then_out value c rest (later first rest (Some c) e at) in grind_qf only (e, more)
+    ]
+
+  -- What holds for every entry still does if it holds for the new one.
+  pub each_kept : {P : K × V → Type 0} (added : Option (K × V)) (value : Option V)
+      → ((it : K × V) → added ≡ Some it → P it) → ((key : K) (v : V) → value ≡ Some v → P (key, v))
+      → (entries : List (K × V)) → Each P entries → Each P (altered query added value entries)
+  each_kept None value new given [] each = tt
+  each_kept (Some it) value new given [] each = (new it refl, tt)
+  each_kept {P} added value new given (first ∷ rest) each = elim (by_order (query first.0)) [
+      inl e ↦ subst (Each P) (sym (at_less e)) (start added new)
+    | inr (inl e) ↦ subst (Each P) (sym (at_same e)) (kept value given)
+    | inr (inr e) ↦ subst (Each P) (sym (at_more e)) (each.0, each_kept added value new given rest each.1)
+    ]
+    where
+      at_less : query first.0 ≡ Less → altered query added value (first ∷ rest) ≡ put added (first ∷ rest)
+      at_less e = grind_qf only (e)
+      at_same : query first.0 ≡ Equal → altered query added value (first ∷ rest) ≡ put (keyed first.0 value) rest
+      at_same e = grind_qf only (e)
+      at_more : query first.0 ≡ Greater → altered query added value (first ∷ rest) ≡ first ∷ altered query added value rest
+      at_more e = grind_qf only (e)
+      start : (added : Option (K × V)) → ((it : K × V) → added ≡ Some it → P it) → Each P (put added (first ∷ rest))
+      start None _ = each
+      start (Some it) new = (new it refl, each)
+      kept : (value : Option V) → ((key : K) (v : V) → value ≡ Some v → P (key, v)) → Each P (put (keyed first.0 value) rest)
+      kept None _ = each.1
+      kept (Some v) given = (given first.0 v refl, each.1)
+
+-- ---- How many copies there are after a change.
+mod _ {T : Type 0} (query : T → Ordering) where
+  pub copies_new : (key : T) (n : ℕ) (value : Option ℕ) (entries : List (T × ℕ)) → lookup query entries ≡ None
+      → copies (altered query (Some (key, n)) value entries) ≡ copies entries + n
+  copies_new key n value [] at = omega
+  copies_new key n value (first ∷ rest) at = elim (by_order (query first.0)) [
+      inl e ↦ (let is : altered query (Some (key, n)) value (first ∷ rest) ≡ (key, n) ∷ (first ∷ rest) = grind_qf only (e) in ap copies is ∙ omega)
+    | inr (inl e) ↦ absurd (grind_qf only (e, at))
+    | inr (inr e) ↦ (let is : altered query (Some (key, n)) value (first ∷ rest) ≡ first ∷ altered query (Some (key, n)) value rest = grind_qf only (e) in
+        let more = copies_new key n value rest (later query first rest None e at) in ap copies is ∙ omega)
+    ]
+
+  pub copies_changed : (added : Option (T × ℕ)) (n c : ℕ) (entries : List (T × ℕ)) → lookup query entries ≡ Some c
+      → copies (altered query added (Some n) entries) + c ≡ copies entries + n
+  copies_changed added n c [] at = absurd (grind_qf only (at))
+  copies_changed added n c (first ∷ rest) at = elim (by_order (query first.0)) [
+      inl e ↦ absurd (grind_qf only (e, at))
+    | inr (inl e) ↦ (let is : altered query added (Some n) (first ∷ rest) ≡ (first.0, n) ∷ rest = grind_qf only (e) in
+        let was : first.1 ≡ c = grind_qf only (e, at) in ap (λ it. copies it + c) is ∙ omega)
+    | inr (inr e) ↦ (let is : altered query added (Some n) (first ∷ rest) ≡ first ∷ altered query added (Some n) rest = grind_qf only (e) in
+        let more = copies_changed added n c rest (later query first rest (Some c) e at) in ap (λ it. copies it + c) is ∙ omega)
+    ]
+
+  pub copies_out : (added : Option (T × ℕ)) (c : ℕ) (entries : List (T × ℕ)) → lookup query entries ≡ Some c
+      → copies (altered query added None entries) + c ≡ copies entries
+  copies_out added c [] at = absurd (grind_qf only (at))
+  copies_out added c (first ∷ rest) at = elim (by_order (query first.0)) [
+      inl e ↦ absurd (grind_qf only (e, at))
+    | inr (inl e) ↦ (let is : altered query added None (first ∷ rest) ≡ rest = grind_qf only (e) in
+        let was : first.1 ≡ c = grind_qf only (e, at) in ap (λ it. copies it + c) is ∙ omega)
+    | inr (inr e) ↦ (let is : altered query added None (first ∷ rest) ≡ first ∷ altered query added None rest = grind_qf only (e) in
+        let more = copies_out added c rest (later query first rest (Some c) e at) in ap (λ it. copies it + c) is ∙ omega)
+    ]
+
+  pub some_there : (c : ℕ) (entries : List (T × ℕ)) → Each (λ it. 0 < it.1) entries → lookup query entries ≡ Some c → 0 < c
+  some_there c [] _ at = absurd (grind_qf only (at))
+  some_there c (first ∷ rest) each at = elim (by_order (query first.0)) [
+      inl e ↦ absurd (grind_qf only (e, at))
+    | inr (inl e) ↦ (let was : first.1 ≡ c = grind_qf only (e, at) in subst (λ n. 0 < n) was each.0)
+    | inr (inr e) ↦ some_there c rest each.1 (later query first rest (Some c) e at)
+    ]
+
+  pub counted_some : (n : ℕ) → n ≢ 0 → counted n ≡ Some n
+  counted_some zero some = absurd omega
+  counted_some (suc n) _ = refl
+
+  pub counted_more : (n v : ℕ) → counted n ≡ Some v → 0 < v
+  counted_more zero v is = absurd (grind_qf only (is))
+  counted_more (suc n) v is = let same : suc n ≡ v = grind_qf only (is) in omega
+
+  -- Taking one copy out.
+  pub copies_less : (c : ℕ) (entries : List (T × ℕ)) → lookup query entries ≡ Some c → 0 < c
+      → copies (altered query None (counted (c - 1)) entries) + 1 ≡ copies entries
+  copies_less zero entries at some = absurd omega
+  copies_less (suc zero) entries at _ = copies_out None 1 entries at
+  copies_less (suc (suc n)) entries at _ = 
+      let more : copies (altered query None (counted (suc (suc n) - 1)) entries) + suc (suc n) ≡ copies entries + suc n =
+        (let less : suc (suc n) - 1 ≡ suc n = omega in ap (λ n_. copies (altered query None (counted n_) entries) + suc (suc n)) less
+          ∙ copies_changed None (suc n) (suc (suc n)) entries at) in omega
+
+  -- What `remove` leaves, whether or not that was the last copy.
+  pub one_less : (c : ℕ) (old mid : List (T × ℕ)) → lookup query old ≡ Some c → mid ≡ altered query None (Some (c - 1)) old
+      → (new : List (T × ℕ)) → ((c - 1 ≡ 0) × (new ≡ altered query None None mid)) ⊎ ((c - 1 ≢ 0) × (new ≡ mid))
+      → new ≡ altered query None (counted (times query old - 1)) old
+  one_less c old mid at is new way =
+      let same : counted (c - 1) ≡ counted (times query old - 1) = grind_qf only (at) in
+      elim way [
+        inl last ↦ last.1 ∙ ap (altered query None None) is ∙ then_out query (c - 1) c old at
+          ∙ ap (λ v. altered query None v old) (ap counted (sym last.0) ∙ same)
+      | inr more ↦ more.1 ∙ is ∙ ap (λ v. altered query None v old) (sym (counted_some (c - 1) more.0) ∙ same)
+      ]
