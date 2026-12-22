@@ -1,0 +1,81 @@
+//! All the primes below a limit, by the sieve of Eratosthenes.
+//!
+//! `prime_table` takes O(n log log n) steps and one byte for each number, and `primes_below` a list on top.
+//!
+//! ```text
+//! use rattle_ds::sieve::{prime_table, primes_below};
+//!
+//! primes_below(12)         // [2, 3, 5, 7, 11]
+//! prime_table(12)[9]       // false
+//! ```
+
+use std::vec::Vec;
+
+ghost { from native.List use get_elem? as item_at };
+ghost { from Rattle.rattle_ds.specs.Sieve use Prime, NotPrime, Marked };
+
+/// For each number below `limit`, whether it is prime.
+///
+/// Proved: the table has exactly `limit` entries, and entry `k` is true just when `k` is prime.
+pub fn prime_table(limit: usize) -> Vec<bool>
+    ensures size { length result ≡ limit }
+    ensures right { (k : ℕ) → k < limit → item_at result k ≡ Some true → Prime k }
+    ensures complete { (k : ℕ) → k < limit → Prime k → item_at result k ≡ Some true }
+{
+    let mut table = Vec::with_capacity(limit);
+    for i in 0..limit {
+        table.push(i >= 2);
+    }
+    if limit > 0 {
+        cross_out(table.as_mut_slice());
+    }
+    table
+}
+
+/// The primes below `limit`, in order.
+///
+/// Proved: the list ascends, has only primes below `limit`, and has all of them.
+pub fn primes_below(limit: usize) -> Vec<usize>
+    ensures ascending { (i j p q : ℕ) → i < j → item_at result i ≡ Some p → item_at result j ≡ Some q → p < q }
+    ensures right { (i p : ℕ) → item_at result i ≡ Some p → (p < limit) × Prime p }
+    ensures complete { (p : ℕ) → p < limit → Prime p → (i : ℕ) × (item_at result i ≡ Some p) }
+{
+    let table = prime_table(limit);
+    let mut primes = Vec::new();
+    for k in 0..table.len() {
+        if table[k] {
+            primes.push(k);
+        }
+    }
+    primes
+}
+
+/// Leaves true just the primes, in a table where all but 0 and 1 are true.
+fn cross_out(table: &mut [bool])
+    requires some { 0 < length table.old }
+    requires fresh { (k : ℕ) → k < length table.old → item_at table.old k ≡ Some (leb 2 k) }
+    ensures right { (k : ℕ) → item_at table.new k ≡ Some true → Prime k }
+    ensures complete { (k : ℕ) → k < length table.old → Prime k → item_at table.new k ≡ Some true }
+{
+    let last = table.len() - 1;
+    let mut i = 2;
+    while i <= last / i {
+        if table[i] {
+            cross_multiples(table, i);
+        }
+        i += 1;
+    }
+}
+
+/// Marks `i * i` and each later multiple of `i`.
+fn cross_multiples(table: &mut [bool], i: usize)
+    requires two { 2 ≤ i }
+    requires square { i * i < length table.old }
+    ensures marks { (k : ℕ) → item_at table.new k ≡ Marked i (item_at table.old k) k }
+{
+    let mut j = i * i;
+    while j < table.len() {
+        table[j] = false;
+        j += i;
+    }
+}

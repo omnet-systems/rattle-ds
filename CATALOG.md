@@ -1,6 +1,6 @@
 # Catalog
 
-7 modules with 39 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+8 modules with 41 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -33,3 +33,4 @@
 |---|---|---|
 | [`gcd`](src/gcd.rt) | Greatest common divisor and least common multiple. | `gcd`, `coprime`, `lcm` |
 | [`mod_pow`](src/mod_pow.rt) | Arithmetic modulo a number: products and powers that never overflow. | `mod_mul`, `mod_pow` |
+| [`sieve`](src/sieve.rt) | All the primes below a limit, by the sieve of Eratosthenes. | `prime_table`, `primes_below` |

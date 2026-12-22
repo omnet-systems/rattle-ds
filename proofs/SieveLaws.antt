@@ -1,0 +1,93 @@
+-- Why crossing out multiples leaves the primes.
+from Prim.Native.Nat use ◌∣◌, suc, zero
+from RattleGenerated.Prelude use
+    Bool, Option, Some, None, cond, eqb, false, inl, inr, leb, ltb, true, ℕ, refl, List, length,
+    ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Sieve use Composite, Marked, NotPrime, PartlyMarked, Prime
+from native.Nat use
+    add-mod_right, div-mul_cancel, dvd-mul_right, dvd-sub, dvd_of_mod-eq-zero, dvd_trans, eq-zero_of_zero-dvd,
+    le_of_dvd, mod-eq-zero_of_dvd, mul-le-mul, mul_comm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub same_or : (x y : ℕ) → (x ≡ y) ⊎ (x ≢ y)
+same_or x y = let cases : (x ≡ y) ⊎ ((x < y) ⊎ (y < x)) = omega in
+  elim cases [ inl e ↦ inl e | inr other ↦ inr (λ e. omega) ]
+
+pub below_or : (x y : ℕ) → (x < y) ⊎ (y ≤ x)
+below_or x y = omega
+
+-- Two multiples of `i` are at least `i` apart.
+pub apart : (i j k : ℕ) → i ∣ j → i ∣ k → j < k → j + i ≤ k
+apart i j k of_j of_k less = let gap = le_of_dvd {m = i} {n = k - j} omega (dvd-sub i of_k of_j) in omega
+
+-- A number between 1 and `k` that divides it has a partner, and one of the two is less than `i` if k < i * i.
+pub small_divisor : (k i : ℕ) → k < i * i → Composite k → (d : ℕ) × (1 < d) × (d < i) × (d < k) × (d ∣ k)
+small_divisor k i small (d, more, less, divides) =
+  let e : ℕ = k / d in
+  let whole : e * d ≡ k = div-mul_cancel d divides in
+  let not_zero : e ≢ 0 = λ is. let z = ap (λ n. n * d) is in omega (z, whole, less) in
+  let not_one : e ≢ 1 = λ is. let z = ap (λ n. n * d) is in omega (z, whole, less) in
+  let e_more : 1 < e = omega in
+  let e_divides : e ∣ k = subst (λ n. e ∣ n) whole (dvd-mul_right e d) in
+  let e_least : e * 2 ≤ e * d = let self : e ≤ e = omega in mul-le-mul self more in
+  elim (below_or d i) [
+    inl yes_d ↦ (d, more, yes_d, less, divides)
+  | inr no_d ↦ elim (below_or e i) [
+      inl yes_e ↦ (e, e_more, yes_e, omega, e_divides)
+    | inr no_e ↦ let large : i * i ≤ e * d = mul-le-mul no_e no_d in absurd omega
+    ]
+  ]
+
+pub prime_not : (k : ℕ) → Prime k → NotPrime k → ⊥
+prime_not k (more, only) (inl small) = omega
+prime_not k (more, only) (inr (d, above, below, divides)) = elim (only d divides) [ inl a ↦ omega | inr b ↦ omega ]
+
+-- What nothing between 1 and `k` divides is prime.
+pub prime_if : (k : ℕ) → 1 < k → (Composite k → ⊥) → Prime k
+prime_if k more none = (more, λ d divides.
+  let least = le_of_dvd {m = d} {n = k} omega divides in
+  let not_zero : d ≢ 0 = λ is. let z = eq-zero_of_zero-dvd (subst (λ n. n ∣ k) is divides) in omega in
+  let cases : (d ≡ 1) ⊎ ((d ≡ k) ⊎ ((1 < d) × (d < k))) = omega in
+  elim cases [ inl a ↦ inl a | inr rest ↦ elim rest [ inl b ↦ inr b | inr c ↦ absurd (none (d, c.0, c.1, divides)) ] ])
+
+mod _ (i : ℕ) (k : ℕ) where
+  pub marked_keeps : (o : Option Bool) → o ≡ Some false → Marked i o k ≡ Some false
+  marked_keeps None is = absurd (grind_qf only is)
+  marked_keeps (Some true) is = absurd (grind_qf only is)
+  marked_keeps (Some false) _ = grind_qf
+
+  pub marked_hits : (o : Option Bool) (b : Bool) → o ≡ Some b → i * i ≤ k → i ∣ k → Marked i o k ≡ Some false
+  marked_hits None b is _ _ = absurd (grind_qf only is)
+  marked_hits (Some x) b _ large divides = let z = mod-eq-zero_of_dvd i divides in grind only (z, large)
+
+  pub marked_false : (o : Option Bool) → Marked i o k ≡ Some false → (o ≡ Some false) ⊎ ((i * i ≤ k) × (i ∣ k))
+  marked_false None is = absurd (grind_qf only is)
+  marked_false (Some false) _ = inl refl
+  marked_false (Some true) is =
+    let both : (i * i ≤ k) × (k % i ≡ 0) = grind_qf only is in inr (both.0, dvd_of_mod-eq-zero i both.1)
+
+-- Once `j` is past the end, the partly marked table is the marked one.
+pub all_marked : (i j k : ℕ) (o : Option Bool) → (o ≡ None) ⊎ (k < j) → PartlyMarked i j o k ≡ Marked i o k
+all_marked i j k None _ = refl
+all_marked i j k (Some x) (inl gone) = absurd (grind_qf only gone)
+all_marked i j k (Some x) (inr less) = grind_qf only less
+
+pub none_marked : (i k : ℕ) (o : Option Bool) → PartlyMarked i (i * i) o k ≡ o
+none_marked i k None = refl
+none_marked i k (Some x) = grind_qf
+
+mod _ (i j k : ℕ) (j_large : i * i ≤ j) (positive : 0 < i) (j_zero : j % i ≡ 0) where
+  pub mark_here : (x : Bool) → k ≡ j → Some false ≡ PartlyMarked i (j + i) (Some x) k
+  mark_here x is = let z = ap (λ n. n % i) is ∙ j_zero in grind_qf only (z, is, j_large, positive)
+
+  pub mark_other : (o : Option Bool) → k ≢ j → PartlyMarked i j o k ≡ PartlyMarked i (j + i) o k
+  mark_other None _ = refl
+  mark_other (Some x) other =
+    let cases : (k % i ≡ 0) ⊎ (k % i ≢ 0) = same_or (k % i) 0 in
+    elim cases [
+      inl z ↦ let order : (k < j) ⊎ (j < k) = omega in elim order [
+          inl less ↦ grind_qf only (less)
+        | inr more ↦ let far = apart i j k (dvd_of_mod-eq-zero i j_zero) (dvd_of_mod-eq-zero i z) more in grind_qf only (far, more)
+        ]
+    | inr n ↦ grind_qf only n
+    ]

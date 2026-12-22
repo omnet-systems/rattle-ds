@@ -1,0 +1,192 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Sieve ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use ◌∣◌, suc
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], false, inl, inr, leb, length, true, ℕ,
+    ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.crate.proofs.SieveLaws use
+    all_marked, below_or, mark_here, mark_other, marked_false, marked_hits, marked_keeps, none_marked,
+    prime_if, prime_not, same_or, small_divisor
+from Rattle.rattle_ds.specs.Sieve use Composite, Marked, NotPrime, PartlyMarked, Prime
+from RattleLanguage.Target use address_space
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_end, at_front, at_set_other, at_set_same, has_some
+from native.List use set, get_elem?, get_elem?-eq-none, lengths, length-set
+from native.Nat use add-mod_right, div-mul_cancel, dvd-mul_right, dvd_trans, le-div_iff_mul-le, mod-eq_of_lt, mod-lt, dvd_of_mod-eq-zero, mul-le-mul, mul_comm, one-mul, zero-mul, mul-mod_left
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- An element of a list with one more at its end.
+pub at_pushed : {A : Type 0} (list : List A) (x : A) (i : ℕ) (y : A) → get_elem? (list ++ [ x ]) i ≡ Some y
+    → ((i < length list) × (get_elem? list i ≡ Some y)) ⊎ ((i ≡ length list) × (y ≡ x))
+at_pushed list x i y found =
+  let bound = at_bound (list ++ [ x ]) i found in
+  let cases : (i < length list) ⊎ (i ≡ length list) = grind only (bound, lengths) in
+  elim cases [
+    inl less ↦ inl (less, sym (at_front list [ x ] i less) ∙ found)
+  | inr is ↦ let e = at_end list x in inr (is, grind only (is, e, found))
+  ]
+
+pub sieve-prime_table-loop-i-preserved {𝓁} : needs.sieve-prime_table-loop-i-preserved-goal {𝓁}
+sieve-prime_table-loop-i-preserved known =
+  let old = known.loop-i.invariant in let list = known.loop-i.table in let i = known.loop-i.i in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let new = known.push.ensures.value in
+  (grind (with_elements), λ k less.
+    let cases : (k < i) ⊎ (k ≡ i) = omega in
+    ap (λ l. get_elem? l k) new ∙ elim cases [
+      inl before ↦ at_front list _ k omega ∙ old.1 k before
+    | inr is ↦ ap (λ n. get_elem? (list ++ [ leb 2 i ]) n) (is ∙ sym old.0) ∙ at_end list _ ∙ ap (λ n. Some (leb 2 n)) (sym is)
+    ])
+
+pub sieve-cross_multiples-loop-j-preserved {𝓁} : needs.sieve-cross_multiples-loop-j-preserved-goal {𝓁}
+sieve-cross_multiples-loop-j-preserved known =
+  let old = known.loop-j.invariant in let t = known.loop-j.table in let j = known.loop-j.j in let i = known.args.i in
+  let two = known.requires.two in
+  let start = known.args.table.old in
+  let positive : 0 < i = omega in
+  let next = known.j-2.is in
+  let here = known.loop-j-test.is in
+  (length-set t j false ∙ old.0, ap (λ n. n % i) next ∙ add-mod_right j i ∙ old.1, omega only (next, old.2),
+   λ k. subst (λ n. get_elem? (set t j false) k ≡ PartlyMarked i n (get_elem? start k) k) (sym next)
+     (elim (same_or k j) [
+       inl is ↦
+         let inside : j < length t = omega in
+         let some = has_some start k (omega only (is, old.0, inside)) in
+         ap (get_elem? (set t j false)) is ∙ at_set_same t j false inside
+           ∙ mark_here i j k old.2 positive old.1 some.0 is
+           ∙ ap (λ o. PartlyMarked i (j + i) o k) (sym some.1)
+     | inr other ↦ at_set_other t j k false other ∙ old.3 k ∙ mark_other i j k old.2 positive old.1 (get_elem? start k) other
+     ]))
+
+pub sieve-cross_multiples-returns-clause-marks {𝓁} : needs.sieve-cross_multiples-returns-clause-marks-goal {𝓁}
+sieve-cross_multiples-returns-clause-marks known k =
+  let old = known.loop-j.invariant in let j = known.loop-j.j in let start = known.args.table.old in
+  let far : length start ≤ j = omega (known.loop-j-test.is, old.0) in
+  let cases : (k < j) ⊎ (length start ≤ k) = omega in
+  ap (λ l. get_elem? l k) known.end-table ∙ old.3 k ∙ all_marked known.args.i j k (get_elem? start k) (elim cases [
+    inl less ↦ inr less | inr beyond ↦ inl (get_elem?-eq-none start beyond) ])
+
+pub sieve-cross_out-loop-i-init {𝓁} : needs.sieve-cross_out-loop-i-init-goal {𝓁}
+sieve-cross_out-loop-i-init known =
+  let fresh = known.requires.fresh in let t = known.args.table.old in
+  (grind_qf, omega,
+   (λ k is. let f = fresh k (at_bound t k is) in inl (grind_qf only (is, f))),
+   (λ k small inside. let f = fresh k inside in grind_qf only (f, small)),
+   (λ k d inside a b. absurd omega))
+
+pub sieve-cross_out-loop-i-preserved {𝓁} : needs.sieve-cross_out-loop-i-preserved-goal {𝓁}
+sieve-cross_out-loop-i-preserved known =
+  let old = known.loop-i.invariant in let i = known.loop-i.i in let t = known.loop-i.table in
+  let next = known.i.is in let two = old.1 in
+  elim known.if-table.branch [
+    inl way ↦
+      let marks : (k : ℕ) → get_elem? known.if-table.table k ≡ Marked i (get_elem? t k) k =
+        λ k. ap (λ l. get_elem? l k) way.table-is ∙ way.cross_multiples.ensures.marks k in
+      (ap length way.table-is ∙ way.borrow-cross_multiples.length ∙ old.0, omega,
+       (λ k is. elim (marked_false i k (get_elem? t k) (sym (marks k) ∙ is)) [
+          inl before ↦ old.2 k before
+        | inr hit ↦ let larger : i * 2 ≤ i * i = let self : i ≤ i = omega in mul-le-mul self two in inr (i, omega, omega, hit.1) ]),
+       (λ k small inside. marks k ∙ marked_keeps i k (get_elem? t k) (old.3 k small inside)),
+       (λ k d inside more less below divides. marks k ∙ elim (below_or d i) [
+          inl before ↦ marked_keeps i k (get_elem? t k) (old.4 k d inside more before below divides)
+        | inr after ↦
+            let is : d ≡ i = omega in
+            let i_divides : i ∣ k = subst (λ n. n ∣ k) is divides in
+            let some = has_some t k (omega only (inside, old.0)) in
+            elim (below_or k (i * i)) [
+              inr large ↦ marked_hits i k (get_elem? t k) some.0 some.1 large i_divides
+            | inl small ↦
+                let (e, a, b, c, f) = small_divisor k i small (i, omega, omega, i_divides) in
+                marked_keeps i k (get_elem? t k) (old.4 k e inside a b c f)
+            ] ]))
+  | inr way ↦
+      let same = way.table-is in
+      let i_not = old.2 i (known.element-table.is ∙ ap Some way.if-table.is) in
+      (ap length same ∙ old.0, omega,
+       (λ k is. old.2 k (sym (ap (λ l. get_elem? l k) same) ∙ is)),
+       (λ k small inside. ap (λ l. get_elem? l k) same ∙ old.3 k small inside),
+       (λ k d inside more less below divides. ap (λ l. get_elem? l k) same ∙ elim (below_or d i) [
+          inl before ↦ old.4 k d inside more before below divides
+        | inr after ↦
+            let is : d ≡ i = omega in
+            elim i_not [
+              inl small ↦ absurd omega
+            | inr found ↦ let (e, a, b, f) = found in
+                old.4 k e inside a b omega (dvd_trans e f (subst (λ n. n ∣ k) is divides))
+            ] ]))
+  ]
+
+-- Past the loop, the square of `i` is out of the table.
+past : (i last : ℕ) → 0 < i → last / i < i → last < i * i
+past i last positive over = elim (below_or last (i * i)) [
+    inl yes_ ↦ yes_
+  | inr large ↦ absurd (let le = (le-div_iff_mul-le {k = i} {x = i} {y = last} positive).1 large in omega)
+  ]
+
+pub sieve-cross_out-returns-clause-right {𝓁} : needs.sieve-cross_out-returns-clause-right-goal {𝓁}
+sieve-cross_out-returns-clause-right known k is =
+  let old = known.loop-i.invariant in let i = known.loop-i.i in let t = known.loop-i.table in
+  let two = old.1 in
+  let now : get_elem? t k ≡ Some true = sym (ap (λ l. get_elem? l k) known.end-table) ∙ is in
+  let inside : k < length known.args.table.old = omega only (at_bound t k now, old.0) in
+  let square = past i known.last.result omega omega in
+  let clash : get_elem? t k ≡ Some false → ⊥ = λ other. grind_qf only (now, other) in
+  prime_if k (elim (below_or k 2) [ inl small ↦ absurd (clash (old.3 k small inside)) | inr large ↦ omega ])
+    (λ composite. let (d, a, b, c, f) = small_divisor k i (omega (known.last.is, known.len.ensures.value)) composite in clash (old.4 k d inside a b c f))
+
+pub sieve-cross_out-returns-clause-complete {𝓁} : needs.sieve-cross_out-returns-clause-complete-goal {𝓁}
+sieve-cross_out-returns-clause-complete known k inside prime =
+  let old = known.loop-i.invariant in let t = known.loop-i.table in
+  let some = has_some t k (omega only (inside, old.0)) in
+  ap (λ l. get_elem? l k) known.end-table ∙ some.1 ∙ ap Some (must some.0 (λ is. prime_not k prime (old.2 k (some.1 ∙ ap Some is))))
+  where
+    must : (b : Bool) → (b ≡ false → ⊥) → b ≡ true
+    must true _ = grind_qf
+    must false never = absurd (never (grind_qf))
+
+-- What holds of the list when every number below `k` has been looked at.
+abbrev State : ℕ → ℕ → List ℕ → Type 0
+State limit k list =
+  ((i j p q : ℕ) → i < j → get_elem? list i ≡ Some p → get_elem? list j ≡ Some q → p < q)
+  × ((i p : ℕ) → get_elem? list i ≡ Some p → (p < k) × Prime p)
+  × ((p : ℕ) → p < k → Prime p → (x : ℕ) × (get_elem? list x ≡ Some p))
+
+pub sieve-primes_below-loop-k-preserved {𝓁} : needs.sieve-primes_below-loop-k-preserved-goal {𝓁}
+sieve-primes_below-loop-k-preserved known =
+  let old = known.loop-k.invariant in let k = known.loop-k.k in let list = known.loop-k.primes in
+  let table = known.prime_table-table.ensures in
+  let inside : k < known.args.limit = omega (known.loop-k-test.is, known.len.ensures.value, table.size) in
+  let next : (k + 1) % address_space known.target ≡ k + 1 = grind_qf in
+  let entry : get_elem? known.prime_table-table.result k ≡ Some known.element-value.value = grind_qf only (known.element-value.is, known.deref.ensures.value) in
+  subst (λ n. State known.args.limit n known.if-deref.primes) (sym next) (elim known.if-deref.branch [
+    inl way ↦
+      let same = way.push.ensures.value in
+      let prime = table.right k inside (entry ∙ ap Some way.if-deref.is) in
+      subst (State known.args.limit (k + 1)) (sym (way.primes-is ∙ same)) (
+        (λ i j p q less a b. elim (at_pushed list k j q b) [
+            inl before ↦ elim (at_pushed list k i p a) [
+                inl first ↦ old.0 i j p q less first.1 before.1
+              | inr last ↦ absurd (omega only (last.0, less, before.0)) ]
+          | inr last ↦ elim (at_pushed list k i p a) [
+                inl first ↦ omega only (last.1, (old.1 i p first.1).0)
+              | inr also ↦ absurd (omega only (last.0, less, also.0)) ] ]),
+        (λ i p a. elim (at_pushed list k i p a) [
+            inl first ↦ let (small, it) = old.1 i p first.1 in (omega only (small), it)
+          | inr last ↦ (omega only (last.1), subst Prime (sym last.1) prime) ]),
+        (λ p small it. elim (below_or p k) [
+            inl less ↦ let (x, is) = old.2 p less it in (x, at_front list [ k ] x (at_bound list x is) ∙ is)
+          | inr more ↦ let same_p : p ≡ k = omega only (small, more) in
+              (length list, at_end list k ∙ ap Some (sym same_p)) ]))
+  | inr way ↦
+      let not_prime : Prime k → ⊥ = λ it.
+        let yes_ = table.complete k inside it in grind_qf only (yes_, entry, way.if-deref.is) in
+      subst (State known.args.limit (k + 1)) (sym way.primes-is) (
+        old.0,
+        (λ i p a. let (small, it) = old.1 i p a in (omega only (small), it)),
+        (λ p small it. elim (below_or p k) [
+            inl less ↦ old.2 p less it
+          | inr more ↦ let same_p : p ≡ k = omega only (small, more) in absurd (not_prime (subst Prime same_p it)) ]))
+  ])

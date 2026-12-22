@@ -6,6 +6,7 @@ mod mod_pow;
 mod prefix_sum;
 mod ring_buffer;
 mod search;
+mod sieve;
 mod union_find;
 
 fn main() {
@@ -16,5 +17,6 @@ fn main() {
     support::run("prefix_sum", &only, prefix_sum::test);
     support::run("ring_buffer", &only, ring_buffer::test);
     support::run("search", &only, search::test);
+    support::run("sieve", &only, sieve::test);
     support::run("union_find", &only, union_find::test);
 }
