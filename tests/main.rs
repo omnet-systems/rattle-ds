@@ -1,5 +1,6 @@
 // Written by scripts/index.
 mod support;
+mod adler32;
 mod aho_corasick;
 mod ancestry;
 mod base64;
@@ -82,6 +83,7 @@ mod z_function;
 
 fn main() {
     let only = std::env::args().nth(1);
+    support::run("adler32", &only, adler32::test);
     support::run("aho_corasick", &only, aho_corasick::test);
     support::run("ancestry", &only, ancestry::test);
     support::run("base64", &only, base64::test);

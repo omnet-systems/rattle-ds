@@ -1,0 +1,74 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Adler32 ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use List, refl, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, length
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.rattle_ds.crate.proofs.Adler32Laws use first_append, first_mod, joined_same, second_append, second_mod
+from Rattle.rattle_ds.crate.proofs.ReadLaws use apart
+from Rattle.rattle_ds.specs.Adler32 use adler_of, first, joined, second
+from RattleLanguage.Target use address_space
+from native.List use drop, drop-drop, take, take-append-drop
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub adler32-block-overflow_add-b {𝓁} : needs.adler32-block-overflow_add-b-goal {𝓁}
+adler32-block-overflow_add-b known =
+  omega only (known.loop-k.invariant.0, known.loop-k.invariant.1, known.a.is, known.loop-k-test.is, known.len.ensures.value, known.requires.2,
+    known.ranges.bytes-items known.loop-k.k known.element-bytes.value known.element-bytes.is)
+
+pub adler32-block-loop-k-preserved {𝓁} : needs.adler32-block-loop-k-preserved-goal {𝓁}
+adler32-block-loop-k-preserved known =
+  let k = known.loop-k.k in let bytes = known.args.bytes.now in let x = known.element-bytes.value in
+  let (low, high, one, two) = known.loop-k.invariant in
+  let small = known.ranges.bytes-items k x known.element-bytes.is in
+  let next : (k + 1) % address_space known.target ≡ k + 1 = grind_qf in
+  let here = drop_next bytes k known.element-bytes.is in let rest = drop (k + 1) bytes in
+  subst (λ n. (known.a.result ≤ 65535 + 255 * n) × (known.b.result ≤ 65535 + 587775 * n)
+      × (first known.a.result (drop n bytes) ≡ first known.args.low bytes)
+      × (second known.a.result known.b.result (drop n bytes) ≡ second known.args.low known.args.high bytes)) (sym next)
+    (omega only (low, small, known.a.is),
+     omega only (low, high, small, known.a.is, known.b.is, known.loop-k-test.is, known.len.ensures.value, known.requires.2),
+     ap (λ a. first a rest) known.a.is ∙ sym (ap (first known.loop-k.a) here) ∙ one,
+     ap (λ a. second a known.b.result rest) known.a.is ∙ ap (λ b. second (known.loop-k.a + x) b rest) (known.b.is ∙ ap (λ a. known.loop-k.b + a) known.a.is)
+       ∙ sym (ap (second known.loop-k.a known.loop-k.b) here) ∙ two)
+
+pub adler32-extend-loop-i-preserved {𝓁} : needs.adler32-extend-loop-i-preserved-goal {𝓁}
+adler32-extend-loop-i-preserved known =
+  let bytes = known.args.bytes.now in let i = known.loop-i.i in let a = known.loop-i.a in let b = known.loop-i.b in
+  let low = known.args.adler % 65536 in let high = known.args.adler / 65536 in
+  let (_, _, one, two) = known.loop-i.invariant in let part = known.index.result.now in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let rest = drop (2048 * (i + 1)) bytes in
+  let here : drop (2048 * i) bytes ≡ part ++ rest =
+    apart bytes (2048 * i) (2048 * i + 2048) omega ∙ ap (λ p. p ++ drop (2048 * i + 2048) bytes) (sym known.index.ensures.value)
+      ∙ ap (λ n. part ++ drop n bytes) (let e : 2048 * i + 2048 ≡ 2048 * (i + 1) = omega in e) in
+  let x_is : known.block-x.result.0 ≡ first a part % 65521 = ap (λ p. p.0) known.block-x.ensures.value in
+  let y_is : known.block-x.result.1 ≡ second a b part % 65521 = ap (λ p. p.1) known.block-x.ensures.value in
+  let x = known.block-x.result.0 in let y = known.block-x.result.1 in
+  subst (λ n. (x < 65536) × (y < 65536) × (first x (drop (2048 * n) bytes) % 65521 ≡ first low bytes % 65521)
+      × (second x y (drop (2048 * n) bytes) % 65521 ≡ second low high bytes % 65521)) (sym next)
+    (omega only (x_is), omega only (y_is),
+     first_mod x (first a part) rest (omega only (x_is)) ∙ ap (λ s. s % 65521) (sym (ap (first a) here ∙ first_append a part rest)) ∙ one,
+     second_mod x y (first a part) (second a b part) rest (omega only (x_is)) (omega only (y_is))
+       ∙ ap (λ s. s % 65521) (sym (ap (second a b) here ∙ second_append a b part rest)) ∙ two)
+
+pub adler32-extend-returns-clause-is {𝓁} : needs.adler32-extend-returns-clause-is-goal {𝓁}
+adler32-extend-returns-clause-is known =
+  let bytes = known.args.bytes.now in let a = known.loop-i.a in let b = known.loop-i.b in let n = known.len-n.result in
+  let (_, _, one, two) = known.loop-i.invariant in let part = known.index-2.result.now in
+  let here : part ≡ drop (2048 * known.loop-i.i) bytes = known.index-2.ensures.value
+    ∙ ap (λ n. drop n bytes) (let e : n / 2048 * 2048 ≡ 2048 * known.loop-i.i = omega only (known.loop-i-test.is, known.loop-i.is-between) in e) in
+  let x_is : known.block-x-2.result.0 ≡ _ = ap (λ p. p.0) known.block-x-2.ensures.value ∙ ap (λ p. first a p % 65521) here ∙ one in
+  let y_is : known.block-x-2.result.1 ≡ _ = ap (λ p. p.1) known.block-x-2.ensures.value ∙ ap (λ p. second a b p % 65521) here ∙ two in
+  ap (λ y. y * 65536 + known.block-x-2.result.0) y_is
+    ∙ ap (λ x. second (known.args.adler % 65536) (known.args.adler / 65536) bytes % 65521 * 65536 + x) x_is
+
+pub adler32-extend-returns-clause-joined {𝓁} : needs.adler32-extend-returns-clause-joined-goal {𝓁}
+adler32-extend-returns-clause-joined known before is =
+  let bytes = known.args.bytes.now in let adler = known.args.adler in
+  let a = first 1 before in let b = second 1 0 before in
+  let low : adler % 65536 ≡ a % 65521 = omega only (is) in let high : adler / 65536 ≡ b % 65521 = omega only (is) in
+  adler32-extend-returns-clause-is known ∙ joined_same (first (adler % 65536) bytes) (second (adler % 65536) (adler / 65536) bytes) (first a bytes) (second a b bytes)
+      (first_mod (adler % 65536) a bytes (omega only (low)))
+      (second_mod (adler % 65536) (adler / 65536) a b bytes (omega only (low)) (omega only (high)))
+    ∙ sym (ap (λ s. joined s (second 1 0 (before ++ bytes))) (first_append 1 before bytes) ∙ ap (joined (first a bytes)) (second_append 1 0 before bytes))
