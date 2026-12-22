@@ -174,15 +174,31 @@ fn locate<K: Ord, V>(entries: &[(K, V)], key: &K) -> Result<usize, usize>
     requires ascends { Ascends K-Ord.cmp entries.now }
     ensures { Located (K-Ord.cmp key.now) entries.now result }
 {
+    // Each step halves what is left with a move and not a jump, as no jump here could be foreseen.
     let mut low = 0;
-    let mut high = entries.len();
-    while low < high {
-        let middle = low + (high - low) / 2;
-        match key.cmp(&entries[middle].0) {
-            Ordering::Less => high = middle,
-            Ordering::Equal => return Ok(middle),
-            Ordering::Greater => low = middle + 1,
-        }
+    let mut size = entries.len();
+    while size > 1 {
+        let half = size / 2;
+        let next = low + half;
+        low = if before(key, &entries[next].0) { low } else { next };
+        size -= half;
     }
-    Err(low)
+    if size == 0 {
+        return Err(low);
+    }
+    match key.cmp(&entries[low].0) {
+        Ordering::Less => Err(low),
+        Ordering::Equal => Ok(low),
+        Ordering::Greater => Err(low + 1),
+    }
+}
+
+fn before<K: Ord>(key: &K, other: &K) -> bool
+    ensures yes { result ≡ true → K-Ord.cmp key.now other.now ≡ specs.Less }
+    ensures no { result ≡ false → K-Ord.cmp key.now other.now ≢ specs.Less }
+{
+    match key.cmp(other) {
+        Ordering::Less => true,
+        _ => false,
+    }
 }
