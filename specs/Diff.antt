@@ -1,0 +1,71 @@
+-- Scripts that turn the lines of one text into those of another. A text and a line are lists of bytes.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, length, min, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.rattle_ds.types use Insert, Keep, Remove, diff-Edit
+from native.List use drop, get_elem?
+
+abbrev pub Script : Type 0
+Script = List (diff-Edit)
+
+-- The lines of a text, each with the line feed (10) that ends it. The last one may have none.
+abbrev pub on_first : (c : ℕ) (lines : List (List ℕ)) → List (List ℕ)
+on_first c [] = [ [ c ] ]
+on_first c (line ∷ lines) = (c ∷ line) ∷ lines
+
+abbrev pub split : (text : List ℕ) → List (List ℕ)
+split [] = []
+split (c ∷ text) = cond (eqb c 10) ([ c ] ∷ split text) (on_first c (split text))
+
+abbrev pub joined : (lines : List (List ℕ)) → List ℕ
+joined [] = []
+joined (line ∷ lines) = line ++ joined lines
+
+abbrev pub before : (line : List ℕ) → Option (List (List ℕ)) → Option (List (List ℕ))
+before line (Some lines) = Some (line ∷ lines)
+before line None = None
+
+-- The lines that a script makes of the old ones, or `None` if it doesn't use up just these.
+abbrev pub applied : (old : List (List ℕ)) (script : Script) → Option (List (List ℕ))
+applied [] [] = Some []
+applied (line ∷ old) [] = None
+applied old (Insert line ∷ script) = before line (applied old script)
+applied [] (Keep ∷ script) = None
+applied (line ∷ old) (Keep ∷ script) = before line (applied old script)
+applied [] (Remove ∷ script) = None
+applied (line ∷ old) (Remove ∷ script) = applied old script
+
+abbrev pub text_of : Option (List (List ℕ)) → Option (List ℕ)
+text_of (Some lines) = Some (joined lines)
+text_of None = None
+
+-- How many lines the script removes and inserts.
+abbrev pub changes : (script : Script) → ℕ
+changes [] = 0
+changes (Keep ∷ script) = changes script
+changes (Remove ∷ script) = suc (changes script)
+changes (Insert _ ∷ script) = suc (changes script)
+
+-- The rest is for the parts of the program.
+abbrev pub kept : (count : ℕ) → Script
+kept zero = []
+kept (suc count) = Keep ∷ kept count
+
+abbrev pub line_size : (text : List ℕ) → ℕ
+line_size [] = 0
+line_size (c ∷ text) = cond (eqb c 10) 1 (suc (line_size text))
+
+abbrev pub alike : (one other : List ℕ) → Bool
+alike [] [] = true
+alike [] (d ∷ other) = false
+alike (c ∷ one) [] = false
+alike (c ∷ one) (d ∷ other) = eqb c d && alike one other
+
+-- The recurrence that the program computes. `DiffLaws` proves that it is the least number of changes.
+abbrev pub distance : (old new : List (List ℕ)) → ℕ
+distance [] new = length new
+distance (x ∷ old) [] = suc (length old)
+distance (x ∷ old) (y ∷ new) = cond (alike x y) (distance old new) (suc (min (distance old (y ∷ new)) (distance (x ∷ old) new)))
+
+-- Entry `k` is for what follows `k` in the new lines.
+abbrev pub IsRow : (old new : List (List ℕ)) (row : List ℕ) → Type 0
+IsRow old new row = (length row ≡ length new + 1) × ((k : ℕ) → k ≤ length new → get_elem? row k ≡ Some (distance old (drop k new)))

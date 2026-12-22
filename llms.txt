@@ -3353,6 +3353,37 @@ A longest common subsequence, as the index of each of its items in the one list 
     ensures common { IsCommon T-PartialEq.eq one.now other.now 0 0 result }
     ensures most { (pairs : List (ℕ × ℕ)) → IsCommon T-PartialEq.eq one.now other.now 0 0 pairs → length pairs ≤ length result }
 
+## rattle_ds::diff
+
+What changed between two texts, line by line: `diff` finds a shortest script, and `apply` carries it out.
+
+A line is what ends with a line feed, and it includes that. What comes after the last line feed is a line too, so
+nothing of a text is lost, and a text without a line feed at its end differs from one with it.
+
+`diff` first leaves out the lines that both texts begin and end with. For the n and m lines that are left it takes
+O(n m) comparisons of lines and memory for n m numbers: 1000 changed lines among 1000 take 8 MB. Mind that
+when others choose the texts. `apply` takes one pass.
+
+```text
+use rattle_ds::diff::{apply, diff};
+
+let script = diff(b"a\nb\nc\n", b"a\nx\nc\n");   // [Keep, Remove, Insert(b"x\n"), Keep]
+apply(b"a\nb\nc\n", &script)                     // Some(b"a\nx\nc\n")
+```
+
+pub enum Edit
+What to do with the next line of the old text.
+
+pub fn diff(old: &[u8], new: &[u8]) -> Vec<Edit>
+A script that makes the new text of the old one.  Proved: carried out on the lines of the old text, it gives those of the new one, so `apply` gives the new text. No script that gives those lines, with one line in each `Insert`, removes and inserts fewer lines in all.
+    ensures right { applied (split old.now) result ≡ Some (split new.now) }
+    ensures back { text_of (applied (split old.now) result) ≡ Some new.now }
+    ensures least { (script : _) → applied (split old.now) script ≡ Some (split new.now) → changes result ≤ changes script }
+
+pub fn apply(old: &[u8], script: &[Edit]) -> Option<Vec<u8>>
+Carries the script out on a text. It is `None` just when the script doesn't fit the text: it keeps or removes more lines than there are, or fewer.  Proved: it is what `applied` in `specs/Diff.antt` says.
+    ensures { result ≡ text_of (applied (split old.now) script.now) }
+
 # Run a service
 
 ## rattle_ds::rate_limiter
@@ -4233,11 +4264,13 @@ Its value. It is `None` just when it has a point or an exponent, or doesn't fit,
 
 Decimal: pub fn from_u64(value: u64) -> Decimal
 The number whose text is this value's digits.
-    ensures { IsInteger result (pos value) }
+    ensures value { IsInteger result (pos value) }
+    ensures number { IsNumber result }
 
 Decimal: pub fn from_i64(value: i64) -> Decimal
 The number whose text is this value's digits, after a minus sign if it is negative.
-    ensures { IsInteger result value }
+    ensures value { IsInteger result value }
+    ensures number { IsNumber result }
 
 pub enum Json
 A JSON value.
@@ -4293,6 +4326,75 @@ Json: pub fn print(&self) -> String
 A text of the value, without spaces between its parts. In strings only quotes, backslashes and control characters are escaped.  Proved: it is the text that `printed` in `specs/Json.antt` says, and the value is one that this text stands for.
     ensures same { result ≡ printed self.now }
     ensures right { IsJson self.now result }
+
+## rattle_ds::csv
+
+Tables as comma-separated values (CSV), after RFC 4180: `parse` and `write`.
+
+A table is a list of records, and a record a list of fields, each of them bytes. The text isn't checked for
+UTF-8, so files in other encodings that extend ASCII pass through unharmed.
+
+What `parse` takes, exactly: records that end with a line feed, with a carriage return before it or not, and the
+last also with the end of the text. Fields have commas between them. A field with a comma, a quote or an end of a
+line in it has to be in quotes, with each quote in it doubled, and any field may be. Nothing may stand between a
+closing quote and the comma, and a carriage return alone outside of quotes is refused. Spaces belong to their field.
+Records may have different numbers of fields, and an empty line is a record with one empty field.
+
+`write` puts only those fields into quotes that need it, and ends each record with a carriage return and a line
+feed. Every table comes back from it, except that a record without any fields, which no text stands for, comes
+back with one empty field. A spreadsheet may take a field that begins with `=` for a formula: nothing here
+prevents that.
+
+Both take one pass.
+
+```text
+use rattle_ds::csv::{parse, write};
+
+let table = parse(b"name,said\nAnn,\"Hi, \"\"Bo\"\"\"\n").unwrap();
+table[1][1]      // b"Hi, \"Bo\""
+write(&table)    // b"name,said\r\nAnn,\"Hi, \"\"Bo\"\"\"\r\n"
+```
+
+pub fn parse(text: &[u8]) -> Option<Vec<Vec<Vec<u8>>>>
+The records that a text stands for, or `None` if it isn't CSV.  Proved: `Some` is a table that the text stands for, by the grammar in `specs/Csv.antt`. If it stands for a table, that is the answer, so no text stands for two, and `None` means that it stands for none.
+    ensures right { elim result [ Some records ↦ IsCsv records text.now | None ↦ ⊤ ] }
+    ensures complete { (records : _) → IsCsv records text.now → result ≡ Some records }
+
+pub fn write(records: &[Vec<Vec<u8>>]) -> Vec<u8>
+The text of a table.  Proved: it is what `written` in `specs/Csv.antt` says. If each record has a field, the text stands for the table, so `parse` gives it back.
+    ensures same { result ≡ written records.now }
+    ensures right { HasFields records.now → IsCsv records.now result }
+
+## rattle_ds::html_escape
+
+Text in HTML pages: `escape` makes a text safe to put into one, and `unescape` gives it back.
+
+`escape` writes `&`, `<`, `>`, `"` and `'` as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&#39;`, and leaves all else
+alone. Its output can't open or close a tag, or end an attribute's value that has quotes around it. That doesn't
+make it safe in every place: inside `<script>` or `<style>`, in an attribute without quotes, or as the address
+of a link, where `javascript:` works too, other rules hold.
+
+`unescape` replaces these five, and `&apos;` and `&#x27;`, which others write for `'`. HTML has two thousand more
+names for characters, and `unescape` leaves them as they are.
+
+Both take one pass.
+
+```text
+use rattle_ds::html_escape::{escape, unescape};
+
+escape("<b>Ann's</b>")            // "&lt;b&gt;Ann&#39;s&lt;/b&gt;"
+unescape("1 &lt; 2 &amp;&amp; x") // "1 < 2 && x"
+```
+
+pub fn escape(text: &str) -> String
+The text with its five active characters replaced.  Proved: `<`, `>`, `"` and `'` aren't in the answer, each `&` in it begins one of the seven names that `unescape` knows, and `unescape` of it is the text again.
+    ensures same { result ≡ escaped text.now }
+    ensures inert { IsInert result }
+    ensures back { unescaped result ≡ text.now }
+
+pub fn unescape(text: &str) -> String
+The text with the seven names replaced by the characters that they stand for. It goes once from the start to the end, so `&amp;lt;` becomes `&lt;`.  Proved: it is what `unescaped` in `specs/HtmlEscape.antt` says, for every text.
+    ensures { result ≡ unescaped text.now }
 
 ## rattle_ds::hashing
 

@@ -1,0 +1,77 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Diff ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.given as given
+from RattleGenerated.Prelude use List, Some, [], length, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from Rattle.rattle_ds.specs.Diff use IsRow, Script, applied, changes, distance, joined, kept, line_size, split
+from Rattle.rattle_ds.crate.proofs.DiffLaws use Ahead, Walk
+from native.List use drop, get_elem?, take
+
+abbrev pub diff-diff {𝓁} : given.diff-diff-given {𝓁, _}
+diff-diff = record {
+  loop-start = λ now. (now.start ≤ length now.old) × (now.start ≤ length now.new) × (take now.start now.old ≡ take now.start now.new);
+  loop-start-measure = λ now. length now.old - now.start;
+  loop-old_end = λ now. (now.start ≤ now.old_end) × (now.old_end ≤ length now.old) × (now.start ≤ now.new_end) × (now.new_end ≤ length now.new)
+    × (drop now.old_end now.old ≡ drop now.new_end now.new);
+  loop-old_end-measure = λ now. now.old_end;
+}
+
+abbrev pub diff-apply {𝓁} : given.diff-apply-given {𝓁, _}
+diff-apply = record {
+  loop-i = λ now. (now.i ≤ length now.args.script.now) × (now.at ≤ length now.old)
+    × Ahead now.text (applied (drop now.at now.old) (drop now.i now.args.script.now)) (applied now.old now.args.script.now);
+  loop-i-measure = λ now. length now.args.script - now.i;
+}
+
+abbrev pub diff-lines {𝓁} : given.diff-lines-given {𝓁, _}
+diff-lines = record {
+  loop-at = λ now. (now.at ≤ length now.args.text.now) × (now.lines ++ split (drop now.at now.args.text.now) ≡ split now.args.text.now);
+  loop-at-measure = λ now. length now.args.text - now.at;
+}
+
+abbrev pub diff-line_end {𝓁} : given.diff-line_end-given {𝓁, _}
+diff-line_end = record {
+  loop-end = λ now. (now.args.at ≤ now.end) × (now.end ≤ length now.args.text.now)
+    × (now.end + line_size (drop now.end now.args.text.now) ≡ now.args.at + line_size (drop now.args.at now.args.text.now));
+  loop-end-measure = λ now. length now.args.text - now.end;
+}
+
+abbrev pub diff-same {𝓁} : given.diff-same-given {𝓁, _}
+diff-same = record {
+  loop-i = λ now. (now.i ≤ length now.args.one.now) × (length now.args.one.now ≡ length now.args.other.now)
+    × (take now.i now.args.one.now ≡ take now.i now.args.other.now);
+  loop-i-measure = λ now. length now.args.one - now.i;
+}
+
+abbrev pub diff-keep {𝓁} : given.diff-keep-given {𝓁, _}
+diff-keep = record { loop-_k = λ now. now.script.old ≡ now.args.script.old ++ kept now._k; }
+
+abbrev pub diff-counts {𝓁} : given.diff-counts-given {𝓁, _}
+diff-counts = record {
+  loop-k = λ now. (length now.row ≡ now.k) × ((i : ℕ) → i < now.k → get_elem? now.row i ≡ Some (length now.args.lines.now - i));
+}
+
+abbrev pub diff-step {𝓁} : given.diff-step-given {𝓁, _}
+diff-step = record {
+  loop-j = λ now. let a = drop now.args.i now.args.old.now in let below = drop (now.args.i + 1) now.args.old.now in let b = now.args.new.now in
+    (now.j ≤ length b) × (length now.row.old ≡ length b + 1) × (now.right ≡ distance a (drop now.j b)) × (now.diagonal ≡ distance below (drop now.j b))
+    × ((k : ℕ) → k < now.j → get_elem? now.row.old k ≡ Some (distance below (drop k b)))
+    × ((k : ℕ) → now.j ≤ k → k ≤ length b → get_elem? now.row.old k ≡ Some (distance a (drop k b)));
+  loop-j-measure = λ now. now.j;
+}
+
+abbrev Walked : (old new : List (List ℕ)) (first script : Script) (i j : ℕ) → Type 0
+Walked old new first script i j =
+  (i ≤ length old) × (j ≤ length new) × ((part : Script) × (script ≡ first ++ part) × Walk old new part (drop i old) (drop j new))
+
+abbrev pub diff-between {𝓁} : given.diff-between-given {𝓁, _}
+diff-between = record {
+  loop-left = λ now. let a = now.args.old.now in let b = now.args.new.now in
+    (now.left ≤ length a) × IsRow (drop now.left a) b now.row × (length now.rows + now.left ≡ length a + 1)
+    × ((k : ℕ) → k + now.left ≤ length a → (row : List ℕ) × (get_elem? now.rows k ≡ Some row) × IsRow (drop (length a - k) a) b row);
+  loop-left-measure = λ now. now.left;
+  loop-i = λ now. Walked now.args.old.now now.args.new.now now.args.script.old now.script.old now.i now.j;
+  loop-i-measure = λ now. (length now.args.old - now.i) + (length now.args.new - now.j);
+  loop-j = λ now. Walked now.args.old.now now.args.new.now now.args.script.old now.script.old now.i now.j;
+  loop-j-measure = λ now. length now.args.new - now.j;
+}

@@ -1,0 +1,425 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Diff ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, min, refl, true, ℕ, ⊤, ◌%◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use with_exact_clones
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, drop_next
+from Rattle.rattle_ds.crate.proofs.DiffLaws use
+    Ahead, Walk, ahead_line, at_most, best_step, joined_split, kept_more, new_entry, no_new, onto, split_next, take_more, walk_insert, walk_keep, walk_remove, whole_script
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or, same_some
+from Rattle.rattle_ds.crate.proofs.Lz77Laws use between_is
+from Rattle.rattle_ds.specs.Diff use IsRow, Script, applied, before, changes, distance, joined, kept, line_size, split, text_of
+from Rattle.rattle_ds.types use Insert, Keep, Remove
+from RattleLanguage.Target use address_space
+from native.List use drop, drop-drop, drop-length, drop_of_length-le, get_elem?, length-append, length-drop, length-set, set, take, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- the lines of a text
+
+line_next : (text : List ℕ) (at c : ℕ) → get_elem? text at ≡ Some c → line_size (drop at text) ≡ cond (eqb c 10) 1 (1 + line_size (drop (at + 1) text))
+line_next text at c is = ap line_size (drop_next text at is) ∙ grind_qf
+
+pub diff-line_end-loop-end-preserved {𝓁} : needs.diff-line_end-loop-end-preserved-goal {𝓁}
+diff-line_end-loop-end-preserved known =
+  let text = known.args.text.now in let end = known.loop-end.end in let next = line_next text end known.element-text.value known.element-text.is in
+  let inv = known.loop-end.invariant in let more : line_size (drop end text) ≡ 1 + line_size (drop (end + 1) text) = grind only (next, known.if-text-eq10.is) in
+  let here = ap (λ n. line_size (drop n text)) known.end.is in let b = at_bound text end known.element-text.is in
+  (omega only (inv.0, known.end.is), omega only (known.end.is, b), omega only (inv.0, inv.2, more, here, known.end.is))
+
+pub diff-line_end-returns-then-text-eq10 {𝓁} : needs.diff-line_end-returns-then-text-eq10-goal {𝓁}
+diff-line_end-returns-then-text-eq10 known =
+  let text = known.args.text.now in let end = known.loop-end.end in let next = line_next text end known.element-text.value known.element-text.is in
+  let one : line_size (drop end text) ≡ 1 = grind only (next, known.if-text-eq10.is) in let inv = known.loop-end.invariant in omega only (one, inv.2)
+
+pub diff-lines-loop-at-preserved {𝓁} : needs.diff-lines-loop-at-preserved-goal {𝓁}
+diff-lines-loop-at-preserved known =
+  let text = known.args.text.now in let at = known.loop-at.at in let end = known.line_end-end.result in let left = drop at text in let n = line_size left in
+  let lines = known.loop-at.lines in
+  let copy : known.to_vec.result ≡ known.index.result.now = grind with_exact_clones in
+  let line : known.to_vec.result ≡ take n left = copy ∙ known.index.ensures.value ∙ ap (λ m. drop at (take m text)) known.line_end-end.ensures.value ∙ between_is text at n in
+  let some : 0 < length left = let l = length-drop at text in omega only (l, known.loop-at-test.is, known.len.ensures.value) in
+  (known.line_end-end.ensures.inside.1,
+    ap (λ l. l ++ split (drop end text)) (known.push.ensures.value ∙ ap (λ l. lines ++ [ l ]) line) ∙ append_assoc lines [ take n left ] (split (drop end text))
+      ∙ ap (λ l. lines ++ (take n left ∷ split l)) (ap (λ m. drop m text) known.line_end-end.ensures.value ∙ sym (drop-drop n at text))
+      ∙ ap (λ l. lines ++ l) (sym (split_next left some)) ∙ known.loop-at.invariant.1)
+
+pub diff-lines-returns {𝓁} : needs.diff-lines-returns-goal {𝓁}
+diff-lines-returns known =
+  let text = known.args.text.now in let lines = known.loop-at.lines in
+  sym (append-nil lines) ∙ ap (λ l. lines ++ split l) (sym (drop_of_length-le text {i = known.loop-at.at} (omega only (known.loop-at-test.is, known.len.ensures.value)))) ∙ known.loop-at.invariant.1
+
+-- ---- equal lines
+
+pub diff-same-loop-i-preserved {𝓁} : needs.diff-same-loop-i-preserved-goal {𝓁}
+diff-same-loop-i-preserved known =
+  let one = known.args.one.now in let other = known.args.other.now in let i = known.loop-i.i in let inv = known.loop-i.invariant in let b = at_bound one i known.element-one.is in
+  (omega only (known.i.is, b), inv.1,
+    ap (λ n. take n one) known.i.is ∙ take_more one i known.element-one.value known.element-one.is
+      ∙ (λ k. inv.2 k ++ [ known.if-one-other.is k ]) ∙ sym (ap (λ n. take n other) known.i.is ∙ take_more other i known.element-other.value known.element-other.is))
+
+pub diff-same-returns {𝓁} : needs.diff-same-returns-goal {𝓁}
+diff-same-returns known =
+  let one = known.args.one.now in let other = known.args.other.now in let i = known.loop-i.i in let inv = known.loop-i.invariant in
+  let over : length one ≤ i = omega only (known.loop-i-test.is, known.len-3.ensures.value) in
+  ((λ _. sym (take_of_length-le one {i = i} over) ∙ inv.2 ∙ take_of_length-le other {i = i} (omega only (over, inv.1))), (λ _. refl))
+
+pub diff-keep-loop-_k-init {𝓁} : needs.diff-keep-loop-_k-init-goal {𝓁}
+diff-keep-loop-_k-init known = sym (append-nil known.args.script.old)
+
+pub diff-keep-loop-_k-preserved {𝓁} : needs.diff-keep-loop-_k-preserved-goal {𝓁}
+diff-keep-loop-_k-preserved known =
+  let n = known.loop-_k._k in let next : (n + 1) % address_space known.target ≡ n + 1 = grind_qf in
+  known.push.ensures.value ∙ ap (λ l. l ++ [ Keep ]) known.loop-_k.invariant ∙ append_assoc known.args.script.old (kept n) [ Keep ]
+    ∙ ap (λ l. known.args.script.old ++ l) (sym (ap kept next ∙ kept_more n))
+
+-- ---- carrying a script out
+
+nothing_fits : (rest : Script) (e : _) (more : Script) → rest ≡ e ∷ more → (e ≡ Keep) ⊎ (e ≡ Remove) → text_of (applied [] rest) ≡ None
+nothing_fits rest e more is (inl k) = ap (λ r. text_of (applied [] r)) (is ∙ ap (λ e. e ∷ more) k)
+nothing_fits rest e more is (inr k) = ap (λ r. text_of (applied [] r)) (is ∙ ap (λ e. e ∷ more) k)
+
+pub diff-apply-returns-then-at-len {𝓁} : needs.diff-apply-returns-then-at-len-goal {𝓁}
+diff-apply-returns-then-at-len known =
+  let script = known.args.script.now in let i = known.loop-i.i in let old = known.lines-old.result in let e = known.element-script.value in
+  let none = drop_of_length-le old {i = known.loop-i.at} (omega only (known.if-at-len.is, known.len-in-Keep.ensures.value)) in
+  sym (ap (λ o. text_of (applied o script)) (sym known.lines-old.ensures.value) ∙ known.loop-i.invariant.2
+    ∙ ap (λ o. onto known.loop-i.text (text_of (applied o (drop i script)))) none
+    ∙ ap (onto known.loop-i.text) (nothing_fits (drop i script) e (drop (i + 1) script) (drop_next script i known.element-script.is) (inl known.in-Keep.is)))
+
+pub diff-apply-returns-then-at-len-2 {𝓁} : needs.diff-apply-returns-then-at-len-2-goal {𝓁}
+diff-apply-returns-then-at-len-2 known =
+  let script = known.args.script.now in let i = known.loop-i.i in let old = known.lines-old.result in let e = known.element-script.value in
+  let none = drop_of_length-le old {i = known.loop-i.at} (omega only (known.if-at-len-in-Remove.is, known.len-in-Remove.ensures.value)) in
+  sym (ap (λ o. text_of (applied o script)) (sym known.lines-old.ensures.value) ∙ known.loop-i.invariant.2
+    ∙ ap (λ o. onto known.loop-i.text (text_of (applied o (drop i script)))) none
+    ∙ ap (onto known.loop-i.text) (nothing_fits (drop i script) e (drop (i + 1) script) (drop_next script i known.element-script.is) (inr known.in-Remove.is)))
+
+insert_next : (old : List (List ℕ)) (line : List ℕ) (rest : Script) → applied old (Insert line ∷ rest) ≡ before line (applied old rest)
+insert_next [] line rest = refl
+insert_next (x ∷ old) line rest = refl
+
+-- One step on from `(at, i)` to `(at', i')`.
+abbrev Going : (old : List (List ℕ)) (script : Script) (at i : ℕ) (text : List ℕ) → Type 0
+Going old script at i text = (at ≤ length old) × Ahead text (applied (drop at old) (drop i script)) (applied old script)
+
+pub diff-apply-loop-i-preserved {𝓁} : needs.diff-apply-loop-i-preserved-goal {𝓁}
+diff-apply-loop-i-preserved known =
+  let script = known.args.script.now in let i = known.loop-i.i in let old = known.lines-old.result in let at = known.loop-i.at in let text = known.loop-i.text in
+  let e = known.element-script.value in let more = drop (i + 1) script in let (_, bound, inv) = known.loop-i.invariant in
+  let here : drop i script ≡ e ∷ more = drop_next script i known.element-script.is in
+  let going : Going old script known.match-script.at (i + 1) known.match-script.text = elim known.match-script.branch [
+      inl a ↦
+        let deref : a.deref.result.now ≡ old = grind_qf in let line = a.element-value.value in
+        let is : get_elem? old at ≡ Some line = ap (λ l. get_elem? l at) (sym deref) ∙ a.element-value.is in
+        let new : known.match-script.text ≡ text ++ line = a.text-is ∙ grind with_exact_clones in
+        let next = a.at-is ∙ a.at.is in let b = at_bound old at is in
+        (omega only (next, b),
+          inv ∙ ap (λ s. onto text (text_of (applied (drop at old) s))) (here ∙ ap (λ e. e ∷ more) a.in-Keep.is)
+            ∙ ap (λ o. onto text (text_of (applied o (Keep ∷ more)))) (drop_next old at is) ∙ ahead_line text line (applied (drop (at + 1) old) more)
+            ∙ (λ k. onto (sym new k) (text_of (applied (drop (sym next k) old) more))))
+    | inr (inl a) ↦
+        let next = a.at-is ∙ a.at.is in let less : at < length old = omega only (a.if-at-len-in-Remove.is, a.len-in-Remove.ensures.value) in
+        let (line, is) = some old at less in
+        (omega only (next, less),
+          inv ∙ ap (λ s. onto text (text_of (applied (drop at old) s))) (here ∙ ap (λ e. e ∷ more) a.in-Remove.is)
+            ∙ ap (λ o. onto text (text_of (applied o (Remove ∷ more)))) (drop_next old at is)
+            ∙ (λ k. onto (sym a.text-is k) (text_of (applied (drop (sym next k) old) more))))
+    | inr (inr a) ↦
+        let line = a.in-Insert.field-0 in let new : known.match-script.text ≡ text ++ line = a.text-is ∙ grind with_exact_clones in
+        (omega only (a.at-is, bound),
+          inv ∙ ap (λ s. onto text (text_of (applied (drop at old) s))) (here ∙ ap (λ e. e ∷ more) a.in-Insert.is)
+            ∙ ap (λ r. onto text (text_of r)) (insert_next (drop at old) line more) ∙ ahead_line text line (applied (drop at old) more)
+            ∙ (λ k. onto (sym new k) (text_of (applied (drop (sym a.at-is k) old) more)))) ] in
+  let b = at_bound script i known.element-script.is in
+  let all = subst (λ i. Going old script known.match-script.at i known.match-script.text) (sym known.i.is) going in
+  (omega only (known.i.is, b), all.0, all.1)
+  where
+    some : (l : List (List ℕ)) (n : ℕ) → n < length l → (x : List ℕ) × (get_elem? l n ≡ Some x)
+    some [] n less = absurd (omega only (less))
+    some (x ∷ l) zero _ = (x, refl)
+    some (x ∷ l) (suc n) less = some l n (omega only (less))
+
+all_used : (old : List (List ℕ)) (script : Script) (at i : ℕ) (text : List ℕ) → Ahead text (applied (drop at old) (drop i script)) (applied old script)
+    → length script ≤ i → Ahead text (applied (drop at old) []) (applied old script)
+all_used old script at i text inv over = inv ∙ ap (λ s. onto text (text_of (applied (drop at old) s))) (drop_of_length-le script {i = i} over)
+
+pub diff-apply-returns {𝓁} : needs.diff-apply-returns-goal {𝓁}
+diff-apply-returns known =
+  let script = known.args.script.now in let old = known.lines-old.result in let text = known.loop-i.text in
+  let none = drop_of_length-le old {i = known.loop-i.at} (omega only (known.if-at-len-2.is, known.len-2.ensures.value)) in
+  sym (ap (λ o. text_of (applied o script)) (sym known.lines-old.ensures.value)
+    ∙ all_used old script known.loop-i.at known.loop-i.i text known.loop-i.invariant.2 (omega only (known.loop-i-test.is, known.len.ensures.value))
+    ∙ ap (λ o. onto text (text_of (applied o []))) none ∙ ap Some (append-nil text))
+
+-- ---- the rows
+
+pub diff-counts-loop-k-preserved {𝓁} : needs.diff-counts-loop-k-preserved-goal {𝓁}
+diff-counts-loop-k-preserved known =
+  let lines = known.args.lines.now in let k = known.loop-k.k in let row = known.loop-k.row in let (size, old) = known.loop-k.invariant in
+  let value = known.len-2.result - k in let next : (k + 1) % address_space known.target ≡ k + 1 = grind_qf in let push = known.push.ensures.value in
+  (ap length push ∙ length-append row [ value ] ∙ ap (λ n. n + 1) size ∙ sym next,
+    λ i less. ap (λ l. get_elem? l i) push ∙ elim (below_or i k) [
+        inl before_ ↦ at_front row [ value ] i (omega only (before_, size)) ∙ old i before_
+      | inr last ↦ let e : i ≡ k = omega only (less, last, next) in
+          ap (get_elem? (row ++ [ value ])) (e ∙ sym size) ∙ at_end row value ∙ ap Some (let l = known.len-2.ensures.value in omega only (l, e)) ])
+
+pub diff-counts-returns {𝓁} : needs.diff-counts-returns-goal {𝓁}
+diff-counts-returns known =
+  let lines = known.args.lines.now in let k = known.loop-k.k in let row = known.loop-k.row in let (size, old) = known.loop-k.invariant in let push = known.push-2.ensures.value in
+  let end : k ≡ length lines = omega only (known.loop-k-test.is, known.loop-k.is-between, known.len.ensures.value) in
+  (ap length push ∙ length-append row [ 0 ] ∙ ap (λ n. n + 1) (size ∙ end),
+    λ i less. ap (λ l. get_elem? l i) push ∙ elim (below_or i k) [
+        inl before_ ↦ at_front row [ 0 ] i (omega only (before_, size)) ∙ old i before_ ∙ ap Some (sym (length-drop i lines))
+      | inr last ↦ let e : i ≡ k = omega only (less, last, end) in
+          ap (get_elem? (row ++ [ 0 ])) (e ∙ sym size) ∙ at_end row 0 ∙ ap Some (let l = length-drop i lines in omega only (l, e, end)) ])
+
+pub diff-step-loop-j-init {𝓁} : needs.diff-step-loop-j-init-goal {𝓁}
+diff-step-loop-j-init known =
+  let old = known.args.old.now in let new = known.args.new.now in let i = known.args.i in let j = known.len-j.result in let (size, row) = known.requires.row in
+  let j_is : j ≡ length new = known.len-j.ensures.value in let right = known.right.result in
+  let none : drop j new ≡ [] = drop_of_length-le new {i = j} (omega only (j_is)) in
+  let count : right ≡ distance (drop i old) (drop j new) =
+    known.right.is ∙ ap (λ n. n - i) known.len.ensures.value ∙ sym (ap (distance (drop i old)) none ∙ no_new (drop i old) ∙ length-drop i old) in
+  let first : Some known.element-row.value ≡ Some (distance (drop (i + 1) old) (drop j new)) = sym known.element-row.is ∙ row j (omega only (j_is)) in
+  (omega only (j_is), length-set known.args.row.old j right ∙ size, count, same_some _ _ first,
+    (λ k less. at_set_other known.args.row.old j k right (omega only (less)) ∙ row k (omega only (less, j_is))),
+    (λ k more small. let e : k ≡ j = omega only (more, small, j_is) in
+      ap (get_elem? (set known.args.row.old j right)) e ∙ at_set_same known.args.row.old j right (omega only (j_is, size)) ∙ ap Some (count ∙ ap (λ n. distance (drop i old) (drop n new)) (sym e))))
+
+pub diff-step-overflow_add-right-else-below-right {𝓁} : needs.diff-step-overflow_add-right-else-below-right-goal {𝓁}
+diff-step-overflow_add-right-else-below-right known =
+  let old = known.args.old.now in let new = known.args.new.now in let i = known.args.i in let j = known.loop-j.j in
+  let (inside, _, right, _, _, _) = known.loop-j.invariant in let most = at_most (drop i old) (drop j new) in
+  let a = length-drop i old in let b = length-drop j new in
+  omega only (right, most, a, b, inside, known.loop-j-test.is, known.requires.small, known.requires.inside, known.ranges.total)
+
+pub diff-step-loop-j-preserved {𝓁} : needs.diff-step-loop-j-preserved-goal {𝓁}
+diff-step-loop-j-preserved known =
+  let old = known.args.old.now in let new = known.args.new.now in let i = known.args.i in let j = known.j.result in let row = known.loop-j.row in
+  let A = drop i old in let a = drop (i + 1) old in let b = drop (j + 1) new in let x = known.element-old.value in let y = known.element-new.value in
+  let value = known.if-same.right in let below = known.element-row-2.value in
+  let (inside, size, right_is, diagonal_is, before_, after) = known.loop-j.invariant in
+  let was : known.loop-j.j ≡ j + 1 = omega only (known.j.is, known.loop-j-test.is) in
+  let from_a : A ≡ x ∷ a = drop_next old i known.element-old.is in
+  let from_b : drop j new ≡ y ∷ b = drop_next new j known.element-new.is in
+  let below_is : below ≡ distance a (drop j new) = same_some _ _ (sym known.element-row-2.is ∙ before_ j (omega only (was))) in
+  let same = known.same.ensures.value in
+  let is : value ≡ distance A (drop j new) =
+    new_entry x y a b known.same.result known.loop-j.diagonal below known.loop-j.right value
+      ((λ t. sym known.as_slice.ensures.value ∙ same.0 t ∙ known.as_slice-2.ensures.value), (λ e. same.1 (known.as_slice.ensures.value ∙ e ∙ sym known.as_slice-2.ensures.value)))
+      (diagonal_is ∙ ap (λ n. distance a (drop n new)) was) (below_is ∙ ap (distance a) from_b)
+      (right_is ∙ ap (λ n. distance A (drop n new)) was ∙ ap (λ l. distance l b) from_a)
+      (elim known.if-same.branch [
+          inl w ↦ inl (w.if-same.is, w.right-is)
+        | inr w ↦ inr (w.if-same.is, elim w.if-below-right.branch [
+              inl v ↦ inl (v.if-below-right.is, w.right-is ∙ v.right-is ∙ v.right-2.is)
+            | inr v ↦ inr (v.if-below-right.is, w.right-is ∙ v.right-is ∙ v.right-2.is) ]) ])
+      ∙ (λ k. distance (sym from_a k) (sym from_b k)) in
+  (omega only (was, inside), length-set row j value ∙ size, is, below_is,
+    (λ k less. at_set_other row j k value (omega only (less)) ∙ before_ k (omega only (less, was))),
+    (λ k more small. let cases : (k ≡ j) ⊎ (j < k) = omega only (more) in elim cases [
+        inl e ↦ ap (get_elem? (set row j value)) e ∙ at_set_same row j value (omega only (was, inside, size)) ∙ ap Some (is ∙ ap (λ n. distance A (drop n new)) (sym e))
+      | inr later ↦ at_set_other row j k value (omega only (later)) ∙ after k (omega only (later, was)) small ]))
+
+pub diff-between-loop-left-init {𝓁} : needs.diff-between-loop-left-init-goal {𝓁}
+diff-between-loop-left-init known =
+  let old = known.args.old.now in let new = known.args.new.now in let n = known.len-left.result in let whole : n ≡ length old = known.len-left.ensures.value in
+  let first = known.counts-row.result in let copy : known.clone.result ≡ first = grind with_exact_clones in
+  let row : IsRow (drop (length old) old) new first = subst (λ l. IsRow l new first) (sym (drop-length old)) known.counts-row.ensures.value in
+  let rows : known.borrow-push.new ≡ [ first ] = known.push.ensures.value ∙ ap (λ l. l ++ [ known.clone.result ]) known.new-rows.ensures.value ∙ ap (λ r. [ r ]) copy in
+  (omega only (whole), subst (λ n. IsRow (drop n old) new first) (sym whole) row,
+    (let e : 1 + n ≡ length old + 1 = omega only (whole) in ap (λ l. length l + n) rows ∙ e),
+    (λ k small. let e : 0 ≡ k = omega only (small, whole) in
+      (first, ap (λ l. get_elem? l k) rows ∙ ap (get_elem? [ first ]) (sym e),
+        subst (λ n. IsRow (drop n old) new first) (let f : length old ≡ length old - k = omega only (e) in f) row)))
+
+pub diff-between-loop-left-preserved {𝓁} : needs.diff-between-loop-left-preserved-goal {𝓁}
+diff-between-loop-left-preserved known =
+  let a = known.args.old.now in let b = known.args.new.now in let (inside, _, count, kept_) = known.loop-left.invariant in
+  let n = known.left.result in let rows = known.loop-left.rows in let now = known.borrow-as_mut_slice.new in
+  let copy : known.clone-2.result ≡ now = grind with_exact_clones in
+  let was : known.loop-left.left ≡ n + 1 = omega only (known.left.is, known.loop-left-test.is) in
+  let row : IsRow (drop n a) b now = subst (IsRow (drop n a) b) (sym (known.as_mut_slice.ensures.after ∙ known.end-value)) known.step.ensures.row in
+  let pushed : known.borrow-push-2.new ≡ rows ++ [ now ] = known.push-2.ensures.value ∙ ap (λ r. rows ++ [ r ]) copy in
+  let size = ap length pushed ∙ length-append rows [ now ] in
+  (omega only (was, inside), row, omega only (size, was, count),
+    (λ k small. let cases : (k + known.loop-left.left ≤ length a) ⊎ (k ≡ length rows) = omega only (small, was, count) in elim cases [
+        inl earlier ↦ let (r, at, is) = kept_ k earlier in
+          (r, ap (λ l. get_elem? l k) pushed ∙ at_front rows [ now ] k (at_bound rows k at) ∙ at, is)
+      | inr last ↦ (now, ap (λ l. get_elem? l k) pushed ∙ ap (get_elem? (rows ++ [ now ])) last ∙ at_end rows now,
+          subst (λ m. IsRow (drop m a) b now) (let e : n ≡ length a - k = omega only (last, was, count, inside) in e) row) ]))
+
+entry : (a b : List (List ℕ)) (left : ℕ) (rows : List (List ℕ)) → left ≤ 0
+    → ((k : ℕ) → k + left ≤ length a → (row : List ℕ) × (get_elem? rows k ≡ Some row) × IsRow (drop (length a - k) a) b row)
+    → (k i j : ℕ) (row : List ℕ) (value : ℕ) → k + i ≡ length a → j ≤ length b → get_elem? rows k ≡ Some row → get_elem? row j ≡ Some value
+    → value ≡ distance (drop i a) (drop j b)
+entry a b left rows done kept_ k i j row value is small at_row at_value =
+  let (r, at, (_, all)) = kept_ k (omega only (done, is)) in let same : row ≡ r = same_some row r (sym at_row ∙ at) in
+  same_some value _ (sym at_value ∙ ap (λ l. get_elem? l j) same ∙ all j small)
+    ∙ ap (λ n. distance (drop n a) (drop j b)) (let e : length a - k ≡ i = omega only (is) in e)
+
+pub diff-between-loop-i-init {𝓁} : needs.diff-between-loop-i-init-goal {𝓁}
+diff-between-loop-i-init known = (omega, omega, ([], sym (append-nil known.args.script.old), ((λ rest is. is), omega)))
+
+-- One more step after `part`.
+stepped : (first part script new : Script) (e : _) → script ≡ first ++ part → new ≡ script ++ [ e ] → new ≡ first ++ (part ++ [ e ])
+stepped first part script new e is then = then ∙ ap (λ l. l ++ [ e ]) is ∙ append_assoc first part [ e ]
+
+abbrev Placed : (a b : List (List ℕ)) (first script : Script) (i j : ℕ) → Type 0
+Placed a b first script i j = (i ≤ length a) × (j ≤ length b) × ((part : Script) × (script ≡ first ++ part) × Walk a b part (drop i a) (drop j b))
+
+some_at : (l : List (List ℕ)) (n : ℕ) → n < length l → (x : List ℕ) × (get_elem? l n ≡ Some x)
+some_at [] n less = absurd (omega only (less))
+some_at (x ∷ l) zero _ = (x, refl)
+some_at (x ∷ l) (suc n) less = some_at l n (omega only (less))
+
+keep_place : (a b : List (List ℕ)) (first script new : Script) (i j : ℕ) (x y : List ℕ) → get_elem? a i ≡ Some x → get_elem? b j ≡ Some y → x ≡ y
+    → Placed a b first script i j → new ≡ script ++ [ Keep ] → Placed a b first new (i + 1) (j + 1)
+keep_place a b first script new i j x y at_x at_y same (_, _, (part, is, walk)) then =
+  let p = at_bound a i at_x in let q = at_bound b j at_y in
+  (omega only (p), omega only (q), (part ++ [ Keep ], stepped first part script new Keep is then,
+    walk_keep a b part x y (drop (i + 1) a) (drop (j + 1) b) same
+      (subst (λ l. Walk a b part l (y ∷ drop (j + 1) b)) (drop_next a i at_x) (subst (Walk a b part (drop i a)) (drop_next b j at_y) walk))))
+
+remove_place : (a b : List (List ℕ)) (first script new : Script) (i j : ℕ) (x : List ℕ) → get_elem? a i ≡ Some x
+    → distance (x ∷ drop (i + 1) a) (drop j b) ≡ 1 + distance (drop (i + 1) a) (drop j b)
+    → Placed a b first script i j → new ≡ script ++ [ Remove ] → Placed a b first new (i + 1) j
+remove_place a b first script new i j x at_x less (_, jb, (part, is, walk)) then =
+  let p = at_bound a i at_x in
+  (omega only (p), jb, (part ++ [ Remove ], stepped first part script new Remove is then,
+    walk_remove a b part x (drop (i + 1) a) (drop j b) less (subst (λ l. Walk a b part l (drop j b)) (drop_next a i at_x) walk)))
+
+insert_place : (a b : List (List ℕ)) (first script new : Script) (i j : ℕ) (y line : List ℕ) → get_elem? b j ≡ Some y → line ≡ y
+    → distance (drop i a) (y ∷ drop (j + 1) b) ≡ 1 + distance (drop i a) (drop (j + 1) b)
+    → Placed a b first script i j → new ≡ script ++ [ Insert line ] → Placed a b first new i (j + 1)
+insert_place a b first script new i j y line at_y copy less (ia, _, (part, is, walk)) then =
+  let q = at_bound b j at_y in
+  (ia, omega only (q), (part ++ [ Insert y ], stepped first part script new (Insert y) is (then ∙ ap (λ l. script ++ [ Insert l ]) copy),
+    walk_insert a b part y (drop i a) (drop (j + 1) b) less (subst (Walk a b part (drop i a)) (drop_next b j at_y) walk)))
+
+abbrev At : (a b : List (List ℕ)) (first script : Script) (i j : ℕ) {i' j' : ℕ} {script' : Script} → script' ≡ script → i' ≡ i → j' ≡ j → Placed a b first script i j → Placed a b first script' i' j'
+At a b first script i j s_is i_is j_is place = subst (λ s. Placed a b first s _ _) (sym s_is) (subst (λ i. Placed a b first script i _) (sym i_is) (subst (Placed a b first script i) (sym j_is) place))
+
+pub diff-between-loop-i-preserved {𝓁} : needs.diff-between-loop-i-preserved-goal {𝓁}
+diff-between-loop-i-preserved known =
+  let a = known.args.old.now in let b = known.args.new.now in let first = known.args.script.old in let i = known.loop-i.i in let j = known.loop-i.j in
+  let script = known.loop-i.script in let place : Placed a b first script i j = known.loop-i.invariant in let new = known.if-j-len.script in
+  let less : i < length a = omega only (known.loop-i-test.is, known.len.ensures.value) in let kept_ = known.loop-left.invariant.3 in
+  let next : Placed a b first new known.if-j-len.i known.if-j-len.j = elim known.if-j-len.branch [
+      inl w ↦
+        let over : drop j b ≡ [] = drop_of_length-le b {i = j} (omega only (w.if-j-len.is, known.len-2.ensures.value)) in let (x, is) = some_at a i less in
+        let rest = drop (i + 1) a in
+        let one : distance (x ∷ rest) (drop j b) ≡ 1 + distance rest (drop j b) =
+          (let e = ap (distance (x ∷ rest)) over in let f = ap (distance rest) over ∙ no_new rest in omega only (e, f)) in
+        At a b first w.borrow-push-then-j-len.new (i + 1) j w.script-is (w.i-is ∙ w.i.is) w.j-is
+          (remove_place a b first script _ i j x is one place w.push-then-j-len.ensures.value)
+    | inr w ↦
+        let x = w.element-old.value in let y = w.element-new.value in let same = w.same.ensures.value in elim w.if-same.branch [
+          inl v ↦
+            let e : x ≡ y = sym w.as_slice.ensures.value ∙ same.0 v.if-same.is ∙ w.as_slice-else-j-len.ensures.value in
+            At a b first v.borrow-push-then-same.new (i + 1) (j + 1) (w.script-is ∙ v.script-is) (w.i-is ∙ v.i-is ∙ v.i.is) (w.j-is ∙ v.j-is ∙ v.j.is)
+              (keep_place a b first script _ i j x y w.element-old.is w.element-new.is e place v.push-then-same.ensures.value)
+        | inr v ↦
+            let n : x ≢ y = λ e. absurd (let t = same.1 (w.as_slice.ensures.value ∙ e ∙ sym w.as_slice-else-j-len.ensures.value) in grind only (t, v.if-same.is)) in
+            let rows = known.loop-left.rows in let rest = drop (i + 1) a in let more = drop (j + 1) b in
+            let d1 : v.deref.result.now ≡ rows = grind_qf in let d2 : v.deref-else-same.result.now ≡ v.element-value.value = grind_qf in
+            let d3 : v.deref-else-same-2.result.now ≡ rows = grind_qf in let d4 : v.deref-else-same-3.result.now ≡ v.element-value-3.value = grind_qf in
+            let bound = at_bound b j w.element-new.is in
+            let without : v.element-value-2.value ≡ distance rest (y ∷ more) =
+              entry a b known.loop-left.left rows known.loop-left-test.is kept_ ((v.len-else-same.result - i) - 1) (i + 1) j v.element-value.value v.element-value-2.value
+                (omega only (less, v.len-else-same.ensures.value)) (omega only (bound)) (ap (λ l. get_elem? l ((v.len-else-same.result - i) - 1)) (sym d1) ∙ v.element-value.is)
+                (ap (λ l. get_elem? l j) (sym d2) ∙ v.element-value-2.is) ∙ ap (distance rest) (drop_next b j w.element-new.is) in
+            let with_ : v.element-value-4.value ≡ distance (x ∷ rest) more =
+              entry a b known.loop-left.left rows known.loop-left-test.is kept_ (v.len-else-same-2.result - i) i (j + 1) v.element-value-3.value v.element-value-4.value
+                (omega only (less, v.len-else-same-2.ensures.value)) (omega only (bound)) (ap (λ l. get_elem? l (v.len-else-same-2.result - i)) (sym d3) ∙ v.element-value-3.is)
+                (ap (λ l. get_elem? l (j + 1)) (sym d4) ∙ v.element-value-4.is) ∙ ap (λ l. distance l more) (drop_next a i w.element-old.is) in
+            let (out, in_) = best_step x y rest more v.element-value-2.value v.element-value-4.value n without with_ in
+            elim v.if-deref-deref.branch [
+              inl u ↦
+                At a b first u.borrow-push-then-deref-deref.new (i + 1) j (w.script-is ∙ v.script-is ∙ u.script-is) (w.i-is ∙ v.i-is ∙ u.i-is ∙ u.i.is) (w.j-is ∙ v.j-is ∙ u.j-is)
+                  (remove_place a b first script _ i j x w.element-old.is
+                    (subst (λ l. distance (x ∷ rest) l ≡ 1 + distance rest l) (sym (drop_next b j w.element-new.is)) (out u.if-deref-deref.is)) place u.push-then-deref-deref.ensures.value)
+            | inr u ↦
+                let copy : u.to_vec.result ≡ y = grind with_exact_clones in
+                At a b first u.borrow-push-else-deref-deref.new i (j + 1) (w.script-is ∙ v.script-is ∙ u.script-is) (w.i-is ∙ v.i-is ∙ u.i-is) (w.j-is ∙ v.j-is ∙ u.j-is ∙ u.j.is)
+                  (insert_place a b first script _ i j y u.to_vec.result w.element-new.is copy
+                    (subst (λ l. distance l (y ∷ more) ≡ 1 + distance l more) (sym (drop_next a i w.element-old.is)) (in_ u.if-deref-deref.is)) place u.push-else-deref-deref.ensures.value) ] ] ] in
+  next
+
+pub diff-between-loop-j-preserved {𝓁} : needs.diff-between-loop-j-preserved-goal {𝓁}
+diff-between-loop-j-preserved known =
+  let a = known.args.old.now in let b = known.args.new.now in let first = known.args.script.old in let i = known.loop-i.i in let j = known.loop-j.j in let y = known.element-new.value in
+  let none : drop i a ≡ [] = drop_of_length-le a {i = i} (omega only (known.loop-i-test.is, known.len.ensures.value)) in
+  let copy : known.to_vec-2.result ≡ y = grind with_exact_clones in
+  At a b first known.borrow-push-3.new i (j + 1) refl refl known.j.is
+    (insert_place a b first known.loop-j.script _ i j y known.to_vec-2.result known.element-new.is copy
+      (subst (λ l. distance l (y ∷ drop (j + 1) b) ≡ 1 + distance l (drop (j + 1) b)) (sym none) omega) known.loop-j.invariant known.push-3.ensures.value)
+
+pub diff-between-returns {𝓁} : needs.diff-between-returns-goal {𝓁}
+diff-between-returns known =
+  let a = known.args.old.now in let b = known.args.new.now in let (_, _, (part, is, (right, count))) = known.loop-j.invariant in
+  let none = drop_of_length-le a {i = known.loop-i.i} (omega only (known.loop-i-test.is, known.len.ensures.value)) in
+  let none' = drop_of_length-le b {i = known.loop-j.j} (omega only (known.loop-j-test.is, known.len-3.ensures.value)) in
+  let d : distance (drop known.loop-i.i a) (drop known.loop-j.j b) ≡ 0 = (λ k. distance (none k) (none' k)) in
+  (part, known.end-script ∙ is, ap (applied a) (sym (append-nil part)) ∙ right [] (ap (λ l. applied l []) none ∙ ap Some (sym none')), omega only (count, d))
+
+-- ---- all of it
+
+pub diff-diff-loop-start-preserved {𝓁} : needs.diff-diff-loop-start-preserved-goal {𝓁}
+diff-diff-loop-start-preserved known =
+  let old = known.lines-old.result in let new = known.lines-new.result in let p = known.loop-start.start in let inv = known.loop-start.invariant in
+  let x = known.element-value.value in let y = known.element-value-2.value in
+  let at_x : get_elem? old p ≡ Some x = ap (λ l. get_elem? l p) (let e : old ≡ known.deref.result.now = grind_qf in e) ∙ known.element-value.is in
+  let at_y : get_elem? new p ≡ Some y = ap (λ l. get_elem? l p) (let e : new ≡ known.deref-then-start-len.result.now = grind_qf in e) ∙ known.element-value-2.is in
+  let same : x ≡ y = sym known.as_slice.ensures.value ∙ known.same.ensures.value.0 known.if-same.is ∙ known.as_slice-then-start-len.ensures.value in
+  let bx = at_bound old p at_x in let by = at_bound new p at_y in
+  (omega only (known.start.is, bx), omega only (known.start.is, by),
+    ap (λ n. take n old) known.start.is ∙ take_more old p x at_x ∙ (λ k. inv.2 k ++ [ same k ]) ∙ sym (ap (λ n. take n new) known.start.is ∙ take_more new p y at_y))
+
+pub diff-diff-loop-old_end-preserved {𝓁} : needs.diff-diff-loop-old_end-preserved-goal {𝓁}
+diff-diff-loop-old_end-preserved known =
+  let old = known.lines-old.result in let new = known.lines-new.result in let e = known.old_end.result in let f = known.new_end.result in
+  let (pe, eo, pf, fn, same_end) = known.loop-old_end.invariant in
+  let x = known.element-value.value in let y = known.element-value-2.value in
+  let at_x : get_elem? old e ≡ Some x =
+    ap (get_elem? old) known.old_end.is ∙ ap (λ l. get_elem? l (known.loop-old_end.old_end - 1)) (let q : old ≡ known.deref-then-new_end-start.result.now = grind_qf in q) ∙ known.element-value.is in
+  let at_y : get_elem? new f ≡ Some y =
+    ap (get_elem? new) known.new_end.is ∙ ap (λ l. get_elem? l (known.loop-old_end.new_end - 1)) (let q : new ≡ known.deref-then-new_end-start-2.result.now = grind_qf in q) ∙ known.element-value-2.is in
+  let same : x ≡ y = sym known.as_slice-then-new_end-start.ensures.value ∙ known.same-then-new_end-start.ensures.value.0 known.if-same-then-new_end-start.is
+    ∙ known.as_slice-then-new_end-start-2.ensures.value in
+  let e_was : e + 1 ≡ known.loop-old_end.old_end = omega only (known.old_end.is, known.if-old_end-start.is) in
+  let f_was : f + 1 ≡ known.loop-old_end.new_end = omega only (known.new_end.is, known.if-new_end-start.is) in
+  (omega only (e_was, known.if-old_end-start.is), omega only (e_was, eo), omega only (f_was, known.if-new_end-start.is), omega only (f_was, fn),
+    drop_next old e at_x ∙ ap (λ n. x ∷ drop n old) e_was ∙ (λ k. same k ∷ same_end k) ∙ sym (drop_next new f at_y ∙ ap (λ n. y ∷ drop n new) f_was))
+
+pub diff-diff-returns-clause-right {𝓁} : needs.diff-diff-returns-clause-right-goal {𝓁}
+diff-diff-returns-clause-right known =
+  let old = known.lines-old.result in let new = known.lines-new.result in let p = known.loop-start.start in let e = known.loop-old_end.old_end in let f = known.loop-old_end.new_end in
+  let (pe, eo, pf, fn, back) = known.loop-old_end.invariant in let (_, _, front) = known.loop-start.invariant in
+  let (part, part_is, right, count) = known.between.ensures.value in
+  let a : known.index.result.now ≡ drop p (take e old) = known.index.ensures.value ∙ ap (λ l. drop p (take e l)) (let q : known.deref-2.result.now ≡ old = grind_qf in q) in
+  let b : known.index-2.result.now ≡ drop p (take f new) = known.index-2.ensures.value ∙ ap (λ l. drop p (take f l)) (let q : known.deref-3.result.now ≡ new = grind_qf in q) in
+  let all = whole_script old new part known.borrow-keep-2.new p e f pe eo pf fn front back
+    (ap (λ l. applied l part) (sym a) ∙ right ∙ ap Some b) (count ∙ (λ k. distance (a k) (b k)))
+    (known.keep-2.ensures.value ∙ ap (λ n. known.borrow-between.new ++ kept (n - e)) known.len-4.ensures.value
+      ∙ ap (λ l. l ++ kept (length old - e)) (part_is ∙ ap (λ l. l ++ part) (known.keep.ensures.value ∙ ap (λ l. l ++ kept p) known.new-script.ensures.value))) in
+  ap (λ l. applied l known.borrow-keep-2.new) (sym known.lines-old.ensures.value) ∙ all.0 ∙ ap Some known.lines-new.ensures.value
+
+pub diff-diff-returns-clause-back {𝓁} : needs.diff-diff-returns-clause-back-goal {𝓁}
+diff-diff-returns-clause-back known = ap text_of (diff-diff-returns-clause-right known) ∙ ap Some (joined_split known.args.new.now)
+
+pub diff-diff-returns-clause-least {𝓁} : needs.diff-diff-returns-clause-least-goal {𝓁}
+diff-diff-returns-clause-least known other done =
+  let old = known.lines-old.result in let new = known.lines-new.result in let p = known.loop-start.start in let e = known.loop-old_end.old_end in let f = known.loop-old_end.new_end in
+  let (pe, eo, pf, fn, back) = known.loop-old_end.invariant in let (_, _, front) = known.loop-start.invariant in
+  let (part, part_is, right, count) = known.between.ensures.value in
+  let a : known.index.result.now ≡ drop p (take e old) = known.index.ensures.value ∙ ap (λ l. drop p (take e l)) (let q : known.deref-2.result.now ≡ old = grind_qf in q) in
+  let b : known.index-2.result.now ≡ drop p (take f new) = known.index-2.ensures.value ∙ ap (λ l. drop p (take f l)) (let q : known.deref-3.result.now ≡ new = grind_qf in q) in
+  let all = whole_script old new part known.borrow-keep-2.new p e f pe eo pf fn front back
+    (ap (λ l. applied l part) (sym a) ∙ right ∙ ap Some b) (count ∙ (λ k. distance (a k) (b k)))
+    (known.keep-2.ensures.value ∙ ap (λ n. known.borrow-between.new ++ kept (n - e)) known.len-4.ensures.value
+      ∙ ap (λ l. l ++ kept (length old - e)) (part_is ∙ ap (λ l. l ++ part) (known.keep.ensures.value ∙ ap (λ l. l ++ kept p) known.new-script.ensures.value))) in
+  all.1 other (ap (λ l. applied l other) known.lines-old.ensures.value ∙ done ∙ ap Some (sym known.lines-new.ensures.value))

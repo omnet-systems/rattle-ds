@@ -1,0 +1,71 @@
+-- Comma-separated values, as RFC 4180 describes them, with lines that may also end with a line feed alone.
+-- A text and a field are lists of bytes: 34 is a quote, 44 a comma, 13 a carriage return and 10 a line feed.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, length, true, ℕ, ⊤, ◌||◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+
+abbrev pub is_mark : (c : ℕ) → Bool
+is_mark c = eqb c 44 || (eqb c 34 || (eqb c 10 || eqb c 13))
+
+-- How many bytes from the start on are none of the four, and how many are no quotes.
+abbrev pub bare : (text : List ℕ) → ℕ
+bare [] = 0
+bare (c ∷ text) = cond (is_mark c) 0 (suc (bare text))
+
+abbrev pub bare_of_quotes : (text : List ℕ) → ℕ
+bare_of_quotes [] = 0
+bare_of_quotes (c ∷ text) = cond (eqb c 34) 0 (suc (bare_of_quotes text))
+
+-- Each quote twice.
+abbrev pub doubled : (field : List ℕ) → List ℕ
+doubled [] = []
+doubled (c ∷ field) = cond (eqb c 34) (34 ∷ 34 ∷ doubled field) (c ∷ doubled field)
+
+-- The text goes on with the field, its quotes doubled, and a closing quote, and then comes `after`.
+abbrev pub Doubled : (field text after : List ℕ) → Type 0
+Doubled field text after = text ≡ doubled field ++ (34 ∷ after)
+
+-- The text starts with the field, in quotes or as it is, and then comes `after`.
+abbrev pub Field : (field text after : List ℕ) → Type 0
+Field field text after =
+  ((rest : List ℕ) × (text ≡ 34 ∷ rest) × Doubled field rest after) ⊎ ((bare field ≡ length field) × (text ≡ field ++ after))
+
+-- What may follow a field: a comma, an end of a line or nothing. `Record` says so too, and the parser's parts use this.
+abbrev pub Follows : (after : List ℕ) → Type 0
+Follows [] = ⊤
+Follows (c ∷ after) = (is_mark c ≡ true) × (c ≢ 34)
+
+-- An end of a line, or of the text, and then comes `rest`.
+abbrev pub Ends : (text rest : List ℕ) → Type 0
+Ends text rest = (text ≡ 13 ∷ 10 ∷ rest) ⊎ ((text ≡ 10 ∷ rest) ⊎ ((text ≡ []) × (rest ≡ [])))
+
+-- One field or more, with commas between them, and an end. No text is a record without fields.
+abbrev pub Record : (fields : List (List ℕ)) (text rest : List ℕ) → Type 0
+Record [] text rest = ⊥
+Record (field ∷ fields) text rest =
+  (after : List ℕ) × Field field text after
+    × (((fields ≡ []) × Ends after rest) ⊎ ((left : List ℕ) × (after ≡ 44 ∷ left) × Record fields left rest))
+
+-- The text is these records, one after the other. After the last there is nothing, not a record with an empty field.
+abbrev pub IsCsv : (records : List (List (List ℕ))) (text : List ℕ) → Type 0
+IsCsv [] text = text ≡ []
+IsCsv (record_ ∷ records) text = (text ≢ []) × ((rest : List ℕ) × Record record_ text rest × IsCsv records rest)
+
+-- What is written: a field in quotes if it has one of the four, and 13 and 10 at the end of each record.
+abbrev pub field_written : (field : List ℕ) → List ℕ
+field_written field = cond (eqb (bare field) (length field)) field (34 ∷ (doubled field ++ [ 34 ]))
+
+abbrev pub more_written : (fields : List (List ℕ)) → List ℕ
+more_written [] = [ 13, 10 ]
+more_written (field ∷ fields) = 44 ∷ (field_written field ++ more_written fields)
+
+abbrev pub record_written : (fields : List (List ℕ)) → List ℕ
+record_written [] = [ 13, 10 ]
+record_written (field ∷ fields) = field_written field ++ more_written fields
+
+abbrev pub written : (records : List (List (List ℕ))) → List ℕ
+written [] = []
+written (record_ ∷ records) = record_written record_ ++ written records
+
+abbrev pub HasFields : (records : List (List (List ℕ))) → Type 0
+HasFields [] = ⊤
+HasFields (record_ ∷ records) = (record_ ≢ []) × HasFields records

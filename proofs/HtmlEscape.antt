@@ -1,0 +1,172 @@
+from RattleGenerated.Prelude use ThisTarget
+mod HtmlEscape ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use Err, List, Ok, Result, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_exact_clones
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.rattle_ds.crate.proofs.HtmlEscapeLaws use
+    escaped_inert, escaped_run, escaped_utf8, plain_stops, unescaped_escaped, unescaped_name, unescaped_plain, unescaped_utf8
+from Rattle.rattle_ds.crate.proofs.Lz77Laws use between_is
+from Rattle.rattle_ds.specs.HtmlEscape use IsInert, escaped, is_active, name, plain, replaced, starts, unescaped
+from native.List use drop, drop-drop, drop_of_length-le, get_elem?, length-drop, take
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+plain_next : (text : List ℕ) (at c : ℕ) → get_elem? text at ≡ Some c → plain (drop at text) ≡ cond (is_active c) 0 (1 + plain (drop (at + 1) text))
+plain_next text at c is = ap plain (drop_next text at is) ∙ grind_qf
+
+pub html_escape-skip_plain-loop-end-preserved {𝓁} : needs.html_escape-skip_plain-loop-end-preserved-goal {𝓁}
+html_escape-skip_plain-loop-end-preserved known =
+  let text = known.args.text.now in let end = known.loop-end.end in let next = plain_next text end known.element-text.value known.element-text.is in
+  let inv = known.loop-end.invariant in let mark = known.is_marked.ensures.value in
+  let more : plain (drop end text) ≡ 1 + plain (drop (end + 1) text) = grind only (next, mark, known.if-not-is_marked.is) in
+  let here = ap (λ n. plain (drop n text)) known.end.is in
+  (omega only (inv.0, known.end.is), omega only (known.end.is, known.if-end-len.is, known.len.ensures.value),
+    omega only (inv.0, inv.2, more, here, known.end.is))
+
+pub html_escape-skip_plain-returns {𝓁} : needs.html_escape-skip_plain-returns-goal {𝓁}
+html_escape-skip_plain-returns known =
+  let text = known.args.text.now in let end = known.loop-end.end in let inv = known.loop-end.invariant in
+  let none : plain (drop end text) ≡ 0 = elim known.not-then-end-len.branch [
+      inl a ↦ ap plain (drop_of_length-le text {i = end} (omega only (a.if-end-len.is, known.len.ensures.value)))
+    | inr a ↦ let next = plain_next text end a.element-text.value a.element-text.is in grind only (next, a.is_marked.ensures.value, a.if-not-is_marked.is) ] in
+  omega only (none, inv.0, inv.2)
+
+run : (text out part new : List ℕ) (at end : ℕ) → new ≡ out ++ part → part ≡ drop at (take end text) → end ≡ at + plain (drop at text)
+    → new ++ escaped (drop end text) ≡ out ++ escaped (drop at text)
+run text out part new at end is cut end_is =
+  let k = plain (drop at text) in
+  ap (λ l. l ++ escaped (drop end text)) (is ∙ ap (λ l. out ++ l) (cut ∙ ap (λ n. drop at (take n text)) end_is ∙ between_is text at k))
+    ∙ append_assoc out (take k (drop at text)) (escaped (drop end text))
+    ∙ ap (λ l. out ++ (take k (drop at text) ++ escaped l)) (ap (λ n. drop n text) end_is ∙ sym (drop-drop k at text))
+    ∙ ap (λ l. out ++ l) (sym (escaped_run (drop at text)))
+
+pub html_escape-escape-write_name-requires {𝓁} : needs.html_escape-escape-write_name-requires-goal {𝓁}
+html_escape-escape-write_name-requires known =
+  let bytes = known.as_bytes-bytes.result.now in let at = known.loop-end.at in let end = known.skip_plain-end.result in let c = known.element-bytes.value in
+  plain_stops (drop at bytes) c (drop (end + 1) bytes)
+    (drop-drop (plain (drop at bytes)) at bytes ∙ ap (λ n. drop n bytes) (sym known.skip_plain-end.ensures.value) ∙ drop_next bytes end known.element-bytes.is)
+
+pub html_escape-escape-loop-end-preserved {𝓁} : needs.html_escape-escape-loop-end-preserved-goal {𝓁}
+html_escape-escape-loop-end-preserved known =
+  let text = known.args.text.now in let bytes = known.as_bytes-bytes.result.now in let same : bytes ≡ text = known.as_bytes-bytes.ensures.same in
+  let at = known.loop-end.at in let end = known.skip_plain-end.result in let c = known.element-bytes.value in let new = known.borrow-extend_from_slice.new in
+  let now = run text known.loop-end.out known.index.result.now new at end (grind with_exact_clones)
+    (known.index.ensures.value ∙ ap (λ b. drop at (take end b)) same) (known.skip_plain-end.ensures.value ∙ ap (λ b. at + plain (drop at b)) same) in
+  let is : get_elem? text end ≡ Some c = ap (λ b. get_elem? b end) (sym same) ∙ known.element-bytes.is in
+  (same, (let b = at_bound text end is in omega only (b, known.at.is)),
+    ap (λ n. known.borrow-write_name.new ++ escaped (drop n text)) known.at.is
+      ∙ ap (λ l. l ++ escaped (drop (end + 1) text)) known.write_name.ensures.value ∙ append_assoc new (replaced c) (escaped (drop (end + 1) text))
+      ∙ ap (λ l. new ++ escaped l) (sym (drop_next text end is)) ∙ now ∙ known.loop-end.invariant.2)
+
+ended : (text bytes out part new : List ℕ) (at end : ℕ) → bytes ≡ text → out ++ escaped (drop at text) ≡ escaped text
+    → new ≡ out ++ part → part ≡ drop at (take end bytes) → end ≡ at + plain (drop at bytes) → length bytes ≤ end → new ≡ escaped text
+ended text bytes out part new at end same before is cut end_is over =
+  let now = run bytes out part new at end is cut end_is in
+  sym (append-nil new) ∙ ap (λ l. new ++ escaped l) (sym (drop_of_length-le bytes {i = end} over)) ∙ now
+    ∙ ap (λ b. out ++ escaped (drop at b)) same ∙ before
+
+pub html_escape-escape-finish-requires {𝓁} : needs.html_escape-escape-finish-requires-goal {𝓁}
+html_escape-escape-finish-requires known =
+  let text = known.args.text.now in let same = known.as_bytes-bytes.ensures.same in
+  let is = ended text known.as_bytes-bytes.result.now known.loop-end.out known.index.result.now known.borrow-extend_from_slice.new known.loop-end.at known.skip_plain-end.result
+    same known.loop-end.invariant.2 (grind with_exact_clones) known.index.ensures.value known.skip_plain-end.ensures.value (omega only (known.if-end-len.is, known.len-2.ensures.value)) in
+  subst IsUtf8 (sym is) (escaped_utf8 text known.as_bytes-bytes.ensures.is_utf8)
+
+pub html_escape-escape-returns-clause-same {𝓁} : needs.html_escape-escape-returns-clause-same-goal {𝓁}
+html_escape-escape-returns-clause-same known =
+  known.finish.ensures.value ∙ ended known.args.text.now known.as_bytes-bytes.result.now known.loop-end.out known.index.result.now known.borrow-extend_from_slice.new
+    known.loop-end.at known.skip_plain-end.result known.as_bytes-bytes.ensures.same known.loop-end.invariant.2 (grind with_exact_clones) known.index.ensures.value
+    known.skip_plain-end.ensures.value (omega only (known.if-end-len.is, known.len-2.ensures.value))
+
+pub html_escape-escape-returns-clause-inert {𝓁} : needs.html_escape-escape-returns-clause-inert-goal {𝓁}
+html_escape-escape-returns-clause-inert known = subst IsInert (sym (html_escape-escape-returns-clause-same known)) (escaped_inert known.args.text.now)
+
+pub html_escape-escape-returns-clause-back {𝓁} : needs.html_escape-escape-returns-clause-back-goal {𝓁}
+html_escape-escape-returns-clause-back known = ap unescaped (html_escape-escape-returns-clause-same known) ∙ unescaped_escaped known.args.text.now
+
+-- ---- unescape
+
+pub html_escape-unescape-loop-at-preserved {𝓁} : needs.html_escape-unescape-loop-at-preserved-goal {𝓁}
+html_escape-unescape-loop-at-preserved known =
+  let text = known.args.text.now in let bytes = known.as_bytes-bytes.result.now in let same : bytes ≡ text = known.as_bytes-bytes.ensures.same in
+  let at = known.loop-at.at in let out = known.loop-at.out in let c = known.element-bytes.value in let left = drop (at + 1) text in
+  let is : get_elem? text at ≡ Some c = ap (λ b. get_elem? b at) (sym same) ∙ known.element-bytes.is in
+  let here : drop at text ≡ c ∷ left = drop_next text at is in
+  let inv = known.loop-at.invariant in
+  let both : (known.if-c-eq38.at ≤ length text) × (known.if-c-eq38.out ++ unescaped (drop known.if-c-eq38.at text) ≡ unescaped text) = elim known.if-c-eq38.branch [
+      inl a ↦
+        let found = a.entity-character.result in
+        let named : found ≡ name left = a.entity-character.ensures.value ∙ ap (λ n. name (drop n bytes)) known.at.is ∙ ap (λ b. name (drop (at + 1) b)) same in
+        let n = found.1 in let next : known.if-c-eq38.at ≡ at + 1 + n = a.at-is ∙ a.at-2.is ∙ ap (λ k. k + n) known.at.is in
+        let bound = a.entity-character.ensures.inside in let long = ap length same in
+        (omega only (next, bound, known.at.is, long),
+          ap (λ n. known.if-c-eq38.out ++ unescaped (drop n text)) next
+            ∙ ap (λ l. l ++ unescaped (drop (at + 1 + n) text)) (a.out-is ∙ a.push.ensures.value)
+            ∙ append_assoc out [ found.0 ] (unescaped (drop (at + 1 + n) text))
+            ∙ ap (λ l. out ++ (found.0 ∷ unescaped l)) (sym (drop-drop n (at + 1) text))
+            ∙ ap (λ r. out ++ (r.0 ∷ unescaped (drop r.1 left))) named
+            ∙ ap (λ l. out ++ l) (sym (unescaped_name left) ∙ ap (λ c. unescaped (c ∷ left)) (sym a.if-c-eq38.is) ∙ ap unescaped (sym here)) ∙ inv.2)
+    | inr a ↦
+        let next : known.if-c-eq38.at ≡ at + 1 = a.at-is ∙ known.at.is in let bound = at_bound text at is in
+        (omega only (next, bound),
+          ap (λ n. known.if-c-eq38.out ++ unescaped (drop n text)) next
+            ∙ ap (λ l. l ++ unescaped left) (a.out-is ∙ a.push-else-c-eq38.ensures.value)
+            ∙ append_assoc out [ c ] (unescaped left)
+            ∙ ap (λ l. out ++ l) (sym (unescaped_plain c left a.if-c-eq38.is) ∙ ap unescaped (sym here)) ∙ inv.2) ] in
+  (same, both.0, both.1)
+
+unescape_ended : (text bytes out : List ℕ) (at : ℕ) → bytes ≡ text → length bytes ≤ at → out ++ unescaped (drop at text) ≡ unescaped text → out ≡ unescaped text
+unescape_ended text bytes out at same over before =
+  sym (append-nil out) ∙ ap (λ l. out ++ unescaped l) (sym (drop_of_length-le bytes {i = at} over) ∙ ap (drop at) same) ∙ before
+
+pub html_escape-unescape-finish-requires {𝓁} : needs.html_escape-unescape-finish-requires-goal {𝓁}
+html_escape-unescape-finish-requires known =
+  let text = known.args.text.now in
+  let is = unescape_ended text known.as_bytes-bytes.result.now known.loop-at.out known.loop-at.at known.as_bytes-bytes.ensures.same
+    (omega only (known.loop-at-test.is, known.len-2.ensures.value)) known.loop-at.invariant.2 in
+  subst IsUtf8 (sym is) (unescaped_utf8 text known.as_bytes-bytes.ensures.is_utf8)
+
+pub html_escape-unescape-returns {𝓁} : needs.html_escape-unescape-returns-goal {𝓁}
+html_escape-unescape-returns known =
+  known.finish.ensures.value ∙ unescape_ended known.args.text.now known.as_bytes-bytes.result.now known.loop-at.out known.loop-at.at known.as_bytes-bytes.ensures.same
+    (omega only (known.loop-at-test.is, known.len-2.ensures.value)) known.loop-at.invariant.2
+
+-- ---- the parts
+
+pub html_escape-begins-loop-i-preserved {𝓁} : needs.html_escape-begins-loop-i-preserved-goal {𝓁}
+html_escape-begins-loop-i-preserved known =
+  let text = known.args.text.now in let word = known.args.word.now in let at = known.args.at in let i = known.loop-i.i in
+  let c = known.element-text.value in let w = known.element-word.value in let next = known.i.is in let inv = known.loop-i.invariant in
+  let one : drop (at + i) text ≡ c ∷ drop (at + known.i.result) text =
+    drop_next text (at + i) known.element-text.is ∙ ap (λ n. c ∷ drop n text) (let e : at + i + 1 ≡ at + known.i.result = omega only (next) in e) in
+  let other : drop i word ≡ w ∷ drop known.i.result word = drop_next word i known.element-word.is ∙ ap (λ n. w ∷ drop n word) (sym next) in
+  let bound = at_bound word i known.element-word.is in
+  let equal : c ≡ w = known.if-text-word.is in
+  (omega only (next, bound), inv.1,
+    inv.2 ∙ ap (λ l. starts l (drop (at + i) text)) other ∙ ap (starts (w ∷ drop known.i.result word)) one
+      ∙ grind only (equal))
+
+pub html_escape-begins-returns-then-text-word {𝓁} : needs.html_escape-begins-returns-then-text-word-goal {𝓁}
+html_escape-begins-returns-then-text-word known =
+  let text = known.args.text.now in let word = known.args.word.now in let at = known.args.at in let i = known.loop-i.i in
+  let one = drop_next text (at + i) known.element-text.is in let other = drop_next word i known.element-word.is in
+  let inv = known.loop-i.invariant.2 in grind only (one, other, inv, known.if-text-word.is)
+
+starts_short : (word text : List ℕ) → length text < length word → starts word text ≡ false
+starts_short [] text less = absurd (omega only (less))
+starts_short (w ∷ word) [] less = refl
+starts_short (w ∷ word) (c ∷ text) less = let later = starts_short word text (omega only (less)) in grind only (later)
+
+pub html_escape-begins-returns-then-len-len {𝓁} : needs.html_escape-begins-returns-then-len-len-goal {𝓁}
+html_escape-begins-returns-then-len-len known =
+  sym (starts_short known.args.word.now (drop known.args.at known.args.text.now)
+    (omega only (known.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value, length-drop known.args.at known.args.text.now)))
+
+pub html_escape-begins-returns {𝓁} : needs.html_escape-begins-returns-goal {𝓁}
+html_escape-begins-returns known =
+  let text = known.args.text.now in let word = known.args.word.now in let i = known.loop-i.i in
+  let none = drop_of_length-le word {i = i} (omega only (known.loop-i-test.is, known.len-3.ensures.value)) in
+  sym (known.loop-i.invariant.2 ∙ ap (λ l. starts l (drop (known.args.at + i) text)) none)

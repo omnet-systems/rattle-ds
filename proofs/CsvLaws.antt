@@ -1,0 +1,337 @@
+-- Reading and writing comma-separated values.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ⊤, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.crate.proofs.HtmlEscapeLaws use either
+from Rattle.rattle_ds.crate.proofs.ListLaws use same_or
+from Rattle.rattle_ds.specs.Csv use
+    Doubled, Ends, Field, Follows, HasFields, IsCsv, Record, bare, bare_of_quotes, doubled, field_written, is_mark, more_written, record_written, written
+from Rattle.rattle_ds.crate.proofs.HuffmanReadLaws use next
+from Rattle.rattle_ds.crate.proofs.JsonNumberLaws use char_inside, front_dropped
+from Rattle.rattle_ds.crate.proofs.ReadLaws use Complete, Right, complete_more, right_more
+from Rattle.rattle_ds.specs.JsonNumber use char
+from native.List use drop, take
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- between quotes
+
+-- `out` is read of the field and `left` is what is left of the text.
+abbrev pub Reading : (text out left : List ℕ) → Type 0
+Reading text out left =
+  (text ≡ doubled out ++ left)
+    × ((field after : List ℕ) → Doubled field text after → Follows after → (more : List ℕ) × (field ≡ out ++ more) × Doubled more left after)
+
+pub reading_starts : (text : List ℕ) → Reading text [] text
+reading_starts text = (refl, λ field after it _. (field, refl, it))
+
+pub doubled_append : (a b : List ℕ) → doubled (a ++ b) ≡ doubled a ++ doubled b
+doubled_append [] b = refl
+doubled_append (c ∷ a) b = let later = doubled_append a b in elim (same_or c 34) [
+    inl e ↦ grind only (e, later)
+  | inr n ↦ grind only (n, later) ]
+
+pub plain_doubled : (c : ℕ) (rest : List ℕ) → c ≢ 34 → doubled (c ∷ rest) ≡ c ∷ doubled rest
+plain_doubled c rest n = grind only (n)
+
+pub quote_doubled : (c : ℕ) (rest : List ℕ) → c ≡ 34 → doubled (c ∷ rest) ≡ 34 ∷ 34 ∷ doubled rest
+quote_doubled c rest e = grind only (e)
+
+-- What a field is whose text starts with a byte that is no quote.
+one_plain : (c : ℕ) (left field after : List ℕ) → c ≢ 34 → Doubled field (c ∷ left) after → (more : List ℕ) × (field ≡ c ∷ more) × Doubled more left after
+one_plain c left [] after n it = absurd (grind only (it, n))
+one_plain c left (d ∷ field) after n it = elim (same_or d 34) [
+    inl e ↦ absurd (let q = quote_doubled d field e in grind only (it, q, n))
+  | inr m ↦ let q = plain_doubled d field m in (field, grind only (it, q), grind only (it, q)) ]
+
+pub run_out : (n : ℕ) (left : List ℕ) → n ≤ bare_of_quotes left → doubled (take n left) ≡ take n left
+run_out zero left _ = refl
+run_out (suc n) [] _ = refl
+run_out (suc n) (c ∷ left) less = elim (same_or c 34) [
+    inl e ↦ absurd (let z : bare_of_quotes (c ∷ left) ≡ 0 = grind only (e) in omega only (z, less))
+  | inr m ↦ let z : bare_of_quotes (c ∷ left) ≡ suc (bare_of_quotes left) = grind only (m) in
+      plain_doubled c (take n left) m ∙ ap (λ l. c ∷ l) (run_out n left (omega only (z, less))) ]
+
+run_in : (n : ℕ) (left field after : List ℕ) → n ≤ bare_of_quotes left → Doubled field left after
+    → (more : List ℕ) × (field ≡ take n left ++ more) × Doubled more (drop n left) after
+run_in zero left field after _ it = (field, refl, it)
+run_in (suc n) [] field after _ it = (field, refl, it)
+run_in (suc n) (c ∷ left) field after less it = elim (same_or c 34) [
+    inl e ↦ absurd (let z : bare_of_quotes (c ∷ left) ≡ 0 = grind only (e) in omega only (z, less))
+  | inr m ↦ let z : bare_of_quotes (c ∷ left) ≡ suc (bare_of_quotes left) = grind only (m) in
+      let (f, is, there) = one_plain c left field after m it in let (more, f_is, last) = run_in n left f after (omega only (z, less)) there in
+      (more, is ∙ ap (λ l. c ∷ l) f_is, last) ]
+
+pub take_drop : (n : ℕ) (list : List ℕ) → take n list ++ drop n list ≡ list
+take_drop zero list = refl
+take_drop (suc n) [] = refl
+take_drop (suc n) (c ∷ list) = ap (λ l. c ∷ l) (take_drop n list)
+
+pub reading_run : (text out left : List ℕ) (n : ℕ) → n ≤ bare_of_quotes left → Reading text out left → Reading text (out ++ take n left) (drop n left)
+reading_run text out left n less (right, complete) =
+  (right ∙ ap (λ l. doubled out ++ l) (sym (take_drop n left)) ∙ sym (append_assoc (doubled out) (take n left) (drop n left))
+      ∙ ap (λ l. (doubled out ++ l) ++ drop n left) (sym (run_out n left less)) ∙ ap (λ l. l ++ drop n left) (sym (doubled_append out (take n left))),
+    λ field after it follows. let (more, is, there) = complete field after it follows in let (rest, more_is, last) = run_in n left more after less there in
+      (rest, is ∙ ap (λ l. out ++ l) more_is ∙ sym (append_assoc out (take n left) rest), last))
+
+-- Two quotes are one of the field's.
+pub reading_quote : (text out left : List ℕ) → Reading text out (34 ∷ 34 ∷ left) → Reading text (out ++ [ 34 ]) left
+reading_quote text out left (right, complete) =
+  (right ∙ sym (append_assoc (doubled out) [ 34, 34 ] left) ∙ ap (λ l. l ++ left) (sym (doubled_append out [ 34 ])),
+    λ field after it follows. let (more, is, there) = complete field after it follows in go field more after is there follows)
+  where
+    go : (field more after : List ℕ) → field ≡ out ++ more → Doubled more (34 ∷ 34 ∷ left) after → Follows after
+        → (rest : List ℕ) × (field ≡ (out ++ [ 34 ]) ++ rest) × Doubled rest left after
+    go field [] after is there follows = absurd (closed after (grind only (there)) follows)
+      where
+        closed : (after : List ℕ) → after ≡ 34 ∷ left → Follows after → ⊥
+        closed [] e _ = grind only (e)
+        closed (c ∷ after) e (_, n) = n (grind only (e))
+    go field (d ∷ more) after is there follows = elim (same_or d 34) [
+        inl e ↦ let q = quote_doubled d more e in
+          (more, is ∙ ap (λ d. out ++ (d ∷ more)) e ∙ sym (append_assoc out [ 34 ] more), grind only (there, q))
+      | inr n ↦ absurd (let q = plain_doubled d more n in grind only (there, q, n)) ]
+
+-- A quote that no other follows closes the field.
+pub reading_closed : (text out left : List ℕ) → ((rest : List ℕ) → left ≢ 34 ∷ rest) → Reading text out (34 ∷ left)
+    → Doubled out text left × ((field after : List ℕ) → Doubled field text after → Follows after → (out ≡ field) × (after ≡ left))
+reading_closed text out left other (right, complete) =
+  (right, λ field after it follows. let (more, is, there) = complete field after it follows in go field more after is there)
+  where
+    go : (field more after : List ℕ) → field ≡ out ++ more → Doubled more (34 ∷ left) after → (out ≡ field) × (after ≡ left)
+    go field [] after is there = (sym (is ∙ append-nil out), sym (ap (drop 1) there))
+    go field (d ∷ more) after is there = elim (same_or d 34) [
+        inl e ↦ absurd (other (doubled more ++ (34 ∷ after)) (let q = quote_doubled d more e in grind only (there, q)))
+      | inr n ↦ absurd (let q = plain_doubled d more n in grind only (there, q, n)) ]
+
+pub reading_stuck : (text out : List ℕ) → Reading text out [] → (field after : List ℕ) → Doubled field text after → Follows after → ⊥
+reading_stuck text out (_, complete) field after it follows = let (more, _, there) = complete field after it follows in go more there
+  where
+    go : (more : List ℕ) → [] ≡ doubled more ++ (34 ∷ after) → ⊥
+    go [] e = grind only (e)
+    go (d ∷ more) e = elim (same_or d 34) [
+        inl q ↦ (let q = quote_doubled d more q in grind only (e, q))
+      | inr n ↦ (let q = plain_doubled d more n in grind only (e, q)) ]
+
+-- ---- without quotes
+
+pub bare_taken : (n : ℕ) (text : List ℕ) → n ≡ bare text → bare (take n text) ≡ length (take n text)
+bare_taken zero text _ = refl
+bare_taken (suc n) [] is = refl
+bare_taken (suc n) (c ∷ text) is = elim (either (is_mark c)) [
+    inl b ↦ absurd (let z : bare (c ∷ text) ≡ 0 = ap (λ b. cond b 0 (suc (bare text))) b in omega only (is, z))
+  | inr b ↦ let z : bare (c ∷ text) ≡ suc (bare text) = ap (λ b. cond b 0 (suc (bare text))) b in
+      ap (λ b. cond b 0 (suc (bare (take n text)))) b ∙ ap suc (bare_taken n text (omega only (is, z))) ]
+
+-- A field without quotes goes as far as it can.
+pub bare_whole : (field after : List ℕ) → bare field ≡ length field → Follows after → bare (field ++ after) ≡ length field
+bare_whole [] [] _ _ = refl
+bare_whole [] (c ∷ after) _ (mark, _) = ap (λ b. cond b 0 (suc (bare after))) mark
+bare_whole (c ∷ field) after is follows = elim (either (is_mark c)) [
+    inl b ↦ absurd (let z : bare (c ∷ field) ≡ 0 = ap (λ b. cond b 0 (suc (bare field))) b in omega only (is, z))
+  | inr b ↦ let z : bare (c ∷ field) ≡ suc (bare field) = ap (λ b. cond b 0 (suc (bare field))) b in
+      ap (λ b. cond b 0 (suc (bare (field ++ after)))) b ∙ ap suc (bare_whole field after (omega only (is, z)) follows) ]
+
+pub cut_at : (field after text : List ℕ) (n : ℕ) → text ≡ field ++ after → n ≡ length field → (take n text ≡ field) × (after ≡ drop n text)
+cut_at [] after text n is n_is = (ap (λ n. take n text) n_is, sym (ap (λ n. drop n text) n_is ∙ is))
+cut_at (c ∷ field) after [] n is n_is = absurd (grind only (is))
+cut_at (c ∷ field) after (d ∷ text) zero is n_is = absurd (omega only (n_is))
+cut_at (c ∷ field) after (d ∷ text) (suc n) is n_is =
+  let (one, other) = cut_at field after text n (ap (drop 1) is) (omega only (n_is)) in
+  let h : d ≡ c = grind only (is) in (ap (λ c. c ∷ take n text) h ∙ ap (λ l. c ∷ l) one, other)
+
+-- ---- writing
+
+pub field_right : (field after : List ℕ) → Field field (field_written field ++ after) after
+field_right field after = elim (either (eqb (bare field) (length field))) [
+    inl b ↦ inr (grind only (b), ap (λ b. cond b field (34 ∷ (doubled field ++ [ 34 ])) ++ after) b)
+  | inr b ↦ inl (doubled field ++ (34 ∷ after), ap (λ b. cond b field (34 ∷ (doubled field ++ [ 34 ])) ++ after) b
+      ∙ ap (λ l. 34 ∷ l) (append_assoc (doubled field) [ 34 ] after), refl) ]
+
+record_right : (field : List ℕ) (fields : List (List ℕ)) (rest : List ℕ) → Record (field ∷ fields) (record_written (field ∷ fields) ++ rest) rest
+record_right field [] rest =
+  (13 ∷ 10 ∷ rest, subst (λ t. Field field t (13 ∷ 10 ∷ rest)) (sym (append_assoc (field_written field) [ 13, 10 ] rest)) (field_right field (13 ∷ 10 ∷ rest)),
+    inl (refl, inl refl))
+record_right field (next ∷ fields) rest =
+  let left = record_written (next ∷ fields) ++ rest in
+  (44 ∷ left, subst (λ t. Field field t (44 ∷ left)) (sym (append_assoc (field_written field) (44 ∷ record_written (next ∷ fields)) rest)) (field_right field (44 ∷ left)),
+    inr (left, refl, record_right next fields rest))
+
+some_written : (fields : List (List ℕ)) (rest : List ℕ) → record_written fields ++ rest ≢ []
+some_written [] rest e = grind only (e)
+some_written (field ∷ fields) rest e = some (field_written field) (more_written fields) (more_some fields) (sym (append_assoc (field_written field) (more_written fields) rest) ∙ e)
+  where
+    more_some : (fields : List (List ℕ)) → 0 < length (more_written fields)
+    more_some [] = omega
+    more_some (f ∷ fields) = omega
+    some : (a b : List ℕ) → 0 < length b → a ++ (b ++ rest) ≡ [] → ⊥
+    some [] [] less e = omega only (less)
+    some [] (c ∷ b) less e = grind only (e)
+    some (c ∷ a) b less e = grind only (e)
+
+pub written_right : (records : List (List (List ℕ))) → HasFields records → IsCsv records (written records)
+written_right [] _ = refl
+written_right ([] ∷ records) (n, _) = absurd (n refl)
+written_right ((field ∷ fields) ∷ records) (_, more) =
+  (some_written (field ∷ fields) (written records), (written records, record_right field fields (written records), written_right records more))
+
+-- ---- what the parser's parts say
+
+pub here_is : (text : List ℕ) (i c : ℕ) → 0 < c → char text i ≡ c → drop i text ≡ c ∷ drop (i + 1) text
+here_is text i c some is = next text i 0 (char_inside text i (λ e. omega only (e, is, some))) ∙ ap (λ c. c ∷ drop (suc i) text) is ∙ ap (λ n. c ∷ drop n text) {x = suc i} {y = i + 1} omega
+
+pub at_front : (text : List ℕ) (i c : ℕ) (rest : List ℕ) → drop i text ≡ c ∷ rest → char text i ≡ c
+at_front text i c rest is = sym (front_dropped text i) ∙ ap (λ t. char t 0) is
+
+pub quote_stops : (text : List ℕ) (c : ℕ) (rest : List ℕ) → drop (bare_of_quotes text) text ≡ c ∷ rest → c ≡ 34
+quote_stops [] c rest is = absurd (grind only (is))
+quote_stops (x ∷ text) c rest is = elim (same_or x 34) [
+    inl e ↦ let z : bare_of_quotes (x ∷ text) ≡ 0 = grind only (e) in
+      let all : x ∷ text ≡ c ∷ rest = sym (ap (λ n. drop n (x ∷ text)) z) ∙ is in grind only (all, e)
+  | inr n ↦ let z : bare_of_quotes (x ∷ text) ≡ suc (bare_of_quotes text) = grind only (n) in
+      quote_stops text c rest (sym (ap (λ n. drop n (x ∷ text)) z) ∙ is) ]
+
+abbrev pub IsRight : (Reads : List ℕ → List ℕ → List ℕ → Type 0) (text : List ℕ) (at : ℕ) → Option (List ℕ × ℕ) → Type 0
+IsRight Reads text at result = elim result [ Some (field, end) ↦ (at ≤ end) × (end ≤ length text) × Reads field (drop at text) (drop end text) | None ↦ ⊤ ]
+
+abbrev pub IsComplete : (Reads : List ℕ → List ℕ → List ℕ → Type 0) (text : List ℕ) (at : ℕ) → Option (List ℕ × ℕ) → Type 0
+IsComplete Reads text at result = (field after : List ℕ) → Reads field (drop at text) after → Follows after
+  → elim result [ Some (found, end) ↦ (found ≡ field) × (after ≡ drop end text) | None ↦ ⊥ ]
+
+-- The text starts with this field and no other, and then comes `after`.
+abbrev pub Only : (text field after : List ℕ) → Type 0
+Only text field after = Field field text after × ((other rest : List ℕ) → Field other text rest → Follows rest → (field ≡ other) × (rest ≡ after))
+
+no_quote : (after left : List ℕ) → after ≡ 34 ∷ left → Follows after → ⊥
+no_quote [] left e _ = grind only (e)
+no_quote (c ∷ after) left e (_, n) = n (grind only (e))
+
+in_quotes : (field left text after : List ℕ) → text ≡ 34 ∷ left → Follows after → Field field text after → Doubled field left after
+in_quotes field left text after is _ (inl (rest, there, it)) = let e : rest ≡ left = ap (drop 1) (sym there ∙ is) in subst (λ t. Doubled field t after) e it
+in_quotes [] left text after is follows (inr (b, there)) = absurd (no_quote after left (sym there ∙ is) follows)
+in_quotes (c ∷ field) left text after is _ (inr (b, there)) =
+  absurd (let e : c ≡ 34 = grind only (is, there) in let z : bare (c ∷ field) ≡ 0 = grind only (e) in omega only (z, b))
+
+pub quoted_right : (text : List ℕ) (at : ℕ) (result : Option (List ℕ × ℕ)) → drop at text ≡ 34 ∷ drop (at + 1) text
+    → IsRight Doubled text (at + 1) result → IsRight Field text at result
+quoted_right text at None here _ = record {}
+quoted_right text at (Some (field, end)) here (order, inside, it) = (omega only (order), inside, inl (drop (at + 1) text, here, it))
+
+pub quoted_complete : (text : List ℕ) (at : ℕ) (result : Option (List ℕ × ℕ)) → drop at text ≡ 34 ∷ drop (at + 1) text
+    → IsComplete Doubled text (at + 1) result → IsComplete Field text at result
+quoted_complete text at result here complete field after it follows = complete field after (in_quotes field (drop (at + 1) text) (drop at text) after here follows it) follows
+
+pub bare_only : (text field after : List ℕ) (n : ℕ) → char text 0 ≢ 34 → n ≡ bare text → Field field text after → Follows after
+    → (take n text ≡ field) × (after ≡ drop n text)
+bare_only text field after n other is (inl (rest, there, _)) _ = absurd (other (ap (λ t. char t 0) there))
+bare_only text field after n other is (inr (b, there)) follows = cut_at field after text n there (is ∙ ap bare there ∙ bare_whole field after b follows)
+
+pub only_field : (text : List ℕ) (at : ℕ) (result : Option (List ℕ × ℕ)) (field : List ℕ) (end : ℕ) → result ≡ Some (field, end)
+    → IsRight Field text at result → IsComplete Field text at result → (at ≤ end) × (end ≤ length text) × Only (drop at text) field (drop end text)
+only_field text at result field end is right complete =
+  let (order, inside, it) = subst (IsRight Field text at) is right in
+  (order, inside, (it, λ other rest there follows. subst (IsComplete Field text at) is complete other rest there follows))
+
+ends_follows : (after rest : List ℕ) → Ends after rest → Follows after
+ends_follows [] rest _ = record {}
+ends_follows (c ∷ after) rest (inl e) = let h : c ≡ 13 = grind only (e) in (grind only (h), λ q. omega only (h, q))
+ends_follows (c ∷ after) rest (inr (inl e)) = let h : c ≡ 10 = grind only (e) in (grind only (h), λ q. omega only (h, q))
+ends_follows (c ∷ after) rest (inr (inr (e, _))) = absurd (grind only (e))
+
+comma_ends : (left rest : List ℕ) → Ends (44 ∷ left) rest → ⊥
+comma_ends left rest (inl e) = grind only (e)
+comma_ends left rest (inr (inl e)) = grind only (e)
+comma_ends left rest (inr (inr (e, _))) = grind only (e)
+
+abbrev pub Fields : (rest text : List ℕ) (fields : List (List ℕ)) → Type 0
+Fields rest text fields = Record fields text rest
+
+-- What a record is whose first field is known.
+first_field : (text field after rest : List ℕ) (more : List (List ℕ)) → Only text field after → Record more text rest
+    → (others : List (List ℕ)) × (more ≡ field ∷ others)
+      × (((others ≡ []) × Ends after rest) ⊎ ((left : List ℕ) × (after ≡ 44 ∷ left) × Record others left rest))
+first_field text field after rest [] _ it = elim it [ ]
+first_field text field after rest (f ∷ others) (_, only) (end, it, inl (none, ends)) =
+  let (same, end_is) = only f end it (ends_follows end rest ends) in
+  (others, ap (λ f. f ∷ others) (sym same), inl (none, subst (λ e. Ends e rest) end_is ends))
+first_field text field after rest (f ∷ others) (_, only) (end, it, inr (left, comma, more)) =
+  let (same, end_is) = only f end it (subst Follows (sym comma) (refl, λ q. omega only (q))) in
+  (others, ap (λ f. f ∷ others) (sym same), inr (left, sym end_is ∙ comma, more))
+
+pub record_more : (all text : List ℕ) (fields : List (List ℕ)) (field left : List ℕ) (rest : List ℕ) → Only text field (44 ∷ left)
+    → Right (Fields rest) all fields text × Complete (Fields rest) all fields text
+    → Right (Fields rest) all (fields ++ [ field ]) left × Complete (Fields rest) all (fields ++ [ field ]) left
+record_more all text fields field left rest one (right, complete) =
+  (right_more (Fields rest) all text left fields [ field ] (λ more it. (44 ∷ left, one.0, inr (left, refl, it))) right,
+    complete_more (Fields rest) all text left fields [ field ] (λ more it.
+      let (others, is, cont) = first_field text field (44 ∷ left) rest more one it in elim cont [
+          inl (_, ends) ↦ absurd (comma_ends left rest ends)
+        | inr (l, e, there) ↦ (others, is, subst (λ l. Record others l rest) (sym (ap (drop 1) e)) there) ]) complete)
+
+pub record_last : (all text : List ℕ) (fields : List (List ℕ)) (field after rest : List ℕ) → Only text field after → char after 0 ≢ 44
+    → Right (Fields rest) all fields text × Complete (Fields rest) all fields text
+    → (Ends after rest → Record (fields ++ [ field ]) all rest)
+      × ((found : List (List ℕ)) → Record found all rest → (fields ++ [ field ] ≡ found) × Ends after rest)
+record_last all text fields field after rest one other (right, complete) =
+  (λ ends. right [ field ] (after, one.0, inl (refl, ends)),
+    λ found it. let (more, is, there) = complete found it in let (others, more_is, cont) = first_field text field after rest more one there in elim cont [
+        inl (none, ends) ↦ (sym (is ∙ ap (λ m. fields ++ m) (more_is ∙ ap (λ o. field ∷ o) none)), ends)
+      | inr (l, e, _) ↦ absurd (other (ap (λ t. char t 0) e)) ])
+
+pub record_stuck : (text : List ℕ) (at start : ℕ) (fields found : List (List ℕ)) (rest : List ℕ) (result : Option (List ℕ × ℕ)) → result ≡ None
+    → IsComplete Field text at result → Complete (Fields rest) (drop start text) fields (drop at text) → Record found (drop start text) rest → ⊥
+record_stuck text at start fields found rest result none only complete it = let (more, _, there) = complete found it in go more there
+  where
+    go : (more : List (List ℕ)) → Record more (drop at text) rest → ⊥
+    go [] it = elim it [ ]
+    go (f ∷ others) (end, it, inl (_, ends)) = subst (IsComplete Field text at) none only f end it (ends_follows end rest ends)
+    go (f ∷ others) (end, it, inr (left, comma, _)) = subst (IsComplete Field text at) none only f end it (subst Follows (sym comma) (refl, λ q. omega only (q)))
+
+-- ---- records
+
+abbrev pub Records : (text : List ℕ) (records : List (List (List ℕ))) → Type 0
+Records text records = IsCsv records text
+
+abbrev pub RecordRight : (text : List ℕ) (start : ℕ) → Option (List (List ℕ) × ℕ) → Type 0
+RecordRight text start result = elim result [
+  Some (fields, next) ↦ (start < next) × (next ≤ length text) × Record fields (drop start text) (drop next text) | None ↦ ⊤ ]
+
+abbrev pub RecordComplete : (text : List ℕ) (start : ℕ) → Option (List (List ℕ) × ℕ) → Type 0
+RecordComplete text start result = (fields : List (List ℕ)) (rest : List ℕ) → Record fields (drop start text) rest
+  → elim result [ Some (found, next) ↦ (found ≡ fields) × (rest ≡ drop next text) | None ↦ ⊥ ]
+
+pub records_more : (all text : List ℕ) (records : List (List (List ℕ))) (fields : List (List ℕ)) (left : List ℕ) → text ≢ []
+    → Record fields text left → ((other : List (List ℕ)) (rest : List ℕ) → Record other text rest → (fields ≡ other) × (rest ≡ left))
+    → Right Records all records text × Complete Records all records text
+    → Right Records all (records ++ [ fields ]) left × Complete Records all (records ++ [ fields ]) left
+records_more all text records fields left some it only (right, complete) =
+  (right_more Records all text left records [ fields ] (λ more there. (some, (left, it, there))) right,
+    complete_more Records all text left records [ fields ] step complete)
+  where
+    step : (more : List (List (List ℕ))) → IsCsv more text → (later : List (List (List ℕ))) × (more ≡ [ fields ] ++ later) × IsCsv later left
+    step [] none = absurd (some none)
+    step (r ∷ later) (_, (rest, one, there)) = let (same, rest_is) = only r rest one in
+      (later, ap (λ r. r ∷ later) (sym same), subst (IsCsv later) rest_is there)
+
+pub records_stuck : (all text : List ℕ) (records found : List (List (List ℕ))) → text ≢ [] → ((other : List (List ℕ)) (rest : List ℕ) → Record other text rest → ⊥)
+    → Complete Records all records text → IsCsv found all → ⊥
+records_stuck all text records found some never complete it = let (more, _, there) = complete found it in go more there
+  where
+    go : (more : List (List (List ℕ))) → IsCsv more text → ⊥
+    go [] none = some none
+    go (r ∷ later) (_, (rest, one, _)) = never r rest one
+
+pub no_records : (more : List (List (List ℕ))) → IsCsv more [] → more ≡ []
+no_records [] _ = refl
+no_records (r ∷ more) (some, _) = absurd (some refl)
+
+-- A field up to its first quote, and one quote more.
+pub doubled_run : (left : List ℕ) → doubled left ≡ take (bare_of_quotes left) left ++ doubled (drop (bare_of_quotes left) left)
+doubled_run left = let n = bare_of_quotes left in
+  ap doubled (sym (take_drop n left)) ∙ doubled_append (take n left) (drop n left) ∙ ap (λ l. l ++ doubled (drop n left)) (run_out n left omega)
+
+pub record_only : (text : List ℕ) (start : ℕ) (result : Option (List (List ℕ) × ℕ)) (fields : List (List ℕ)) (next : ℕ) → result ≡ Some (fields, next)
+    → RecordRight text start result → RecordComplete text start result
+    → (start < next) × (next ≤ length text) × Record fields (drop start text) (drop next text)
+      × ((other : List (List ℕ)) (rest : List ℕ) → Record other (drop start text) rest → (fields ≡ other) × (rest ≡ drop next text))
+record_only text start result fields next is right complete =
+  let (order, inside, it) = subst (RecordRight text start) is right in (order, inside, it, subst (RecordComplete text start) is complete)

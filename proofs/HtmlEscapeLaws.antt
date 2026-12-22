@@ -1,0 +1,190 @@
+-- Escaped texts have no active characters, are UTF-8 and give the text back.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ⊤, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Text.Utf8 use utf8_append, utf8_encode
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsUtf8, encode, encode_all
+from Rattle.rattle_ds.crate.proofs.JsonUtf8Laws use AreHigh, IsAscii, after_one, ascii_utf8, encode_high
+from Rattle.rattle_ds.crate.proofs.ListLaws use same_or
+from Rattle.rattle_ds.specs.HtmlEscape use IsInert, escaped, is_active, name, plain, replaced, starts, unescaped, unescaped_from
+from native.List use drop, drop-drop, take
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub either : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+either true = inl refl
+either false = inr refl
+
+choose : {A : Type 0} (P : A → Type 0) (b : Bool) (one other : A) → (b ≡ true → P one) → (b ≡ false → P other) → P (cond b one other)
+choose P true one other then else = then refl
+choose P false one other then else = else refl
+
+-- ---- runs of bytes that stay
+
+pub kept : (c : ℕ) → is_active c ≡ false → replaced c ≡ [ c ]
+kept c is = grind only (is)
+
+pub escaped_run : (text : List ℕ) → escaped text ≡ take (plain text) text ++ escaped (drop (plain text) text)
+escaped_run [] = refl
+escaped_run (c ∷ text) =
+  let later = escaped_run text in let Goal = λ (n : ℕ). escaped (c ∷ text) ≡ take n (c ∷ text) ++ escaped (drop n (c ∷ text)) in
+  elim (either (is_active c)) [
+      inl is ↦ subst Goal (sym (ap (λ b. cond b 0 (suc (plain text))) is)) refl
+    | inr is ↦ subst Goal (sym (ap (λ b. cond b 0 (suc (plain text))) is)) (ap (λ l. l ++ escaped text) (kept c is) ∙ ap (λ l. c ∷ l) later) ]
+
+pub plain_stops : (text : List ℕ) (c : ℕ) (rest : List ℕ) → drop (plain text) text ≡ c ∷ rest → is_active c ≡ true
+plain_stops [] c rest is = absurd (grind only (is))
+plain_stops (x ∷ text) c rest is = elim (either (is_active x)) [
+    inl yes_ ↦ let e : x ∷ text ≡ c ∷ rest = sym (ap (λ b. drop (cond b 0 (suc (plain text))) (x ∷ text)) yes_) ∙ is in
+      subst (λ x. is_active x ≡ true) {x = x} {y = c} (grind_qf only (e)) yes_
+  | inr no_ ↦ plain_stops text c rest (sym (ap (λ b. drop (cond b 0 (suc (plain text))) (x ∷ text)) no_) ∙ is) ]
+
+-- ---- and back
+
+skip_all : (n : ℕ) (text : List ℕ) → unescaped_from n text ≡ unescaped_from 0 (drop n text)
+skip_all zero text = refl
+skip_all (suc n) [] = refl
+skip_all (suc n) (c ∷ text) = skip_all n text
+
+pub unescaped_name : (rest : List ℕ) → unescaped (38 ∷ rest) ≡ (name rest).0 ∷ unescaped (drop (name rest).1 rest)
+unescaped_name rest = ap (λ l. (name rest).0 ∷ l) (skip_all (name rest).1 rest)
+
+pub unescaped_plain : (c : ℕ) (rest : List ℕ) → c ≢ 38 → unescaped (c ∷ rest) ≡ c ∷ unescaped rest
+unescaped_plain c rest other = grind only (other)
+
+pub unescaped_escaped : (text : List ℕ) → unescaped (escaped text) ≡ text
+unescaped_escaped [] = refl
+unescaped_escaped (c ∷ text) =
+  let later = unescaped_escaped text in
+  let Goal = λ (c : ℕ). unescaped (replaced c ++ escaped text) ≡ c ∷ text in
+  elim (either (is_active c)) [
+      inr no_ ↦ ap (λ l. unescaped (l ++ escaped text)) (kept c no_) ∙ unescaped_plain c (escaped text) (grind only (no_)) ∙ ap (λ l. c ∷ l) later
+    | inl yes_ ↦ let cases : (c ≡ 38) ⊎ ((c ≡ 60) ⊎ ((c ≡ 62) ⊎ ((c ≡ 34) ⊎ (c ≡ 39)))) = grind only (yes_) in elim cases [
+          inl e ↦ subst Goal (sym e) (ap (λ l. 38 ∷ l) later)
+        | inr (inl e) ↦ subst Goal (sym e) (ap (λ l. 60 ∷ l) later)
+        | inr (inr (inl e)) ↦ subst Goal (sym e) (ap (λ l. 62 ∷ l) later)
+        | inr (inr (inr (inl e))) ↦ subst Goal (sym e) (ap (λ l. 34 ∷ l) later)
+        | inr (inr (inr (inr e))) ↦ subst Goal (sym e) (ap (λ l. 39 ∷ l) later) ] ]
+
+-- ---- no active characters
+
+letter : (c : ℕ) (rest : List ℕ) → is_active c ≡ false → IsInert rest → IsInert (c ∷ rest)
+letter c rest is later =
+  (grind only (is), grind only (is), grind only (is), grind only (is), (λ e. absurd (grind only (is, e))), later)
+
+named : (rest : List ℕ) → 0 < (name rest).1 → IsInert rest → IsInert (38 ∷ rest)
+named rest some later = (omega, omega, omega, omega, (λ _. some), later)
+
+pub escaped_inert : (text : List ℕ) → IsInert (escaped text)
+escaped_inert [] = record {}
+escaped_inert (c ∷ text) =
+  let later = escaped_inert text in
+  let Goal = λ (c : ℕ). IsInert (replaced c ++ escaped text) in
+  elim (either (is_active c)) [
+      inr no_ ↦ subst (λ l. IsInert (l ++ escaped text)) (sym (kept c no_)) (letter c (escaped text) no_ later)
+    | inl yes_ ↦ let cases : (c ≡ 38) ⊎ ((c ≡ 60) ⊎ ((c ≡ 62) ⊎ ((c ≡ 34) ⊎ (c ≡ 39)))) = grind only (yes_) in
+        let E = escaped text in let end = letter 59 E refl later in elim cases [
+          inl e ↦ subst Goal (sym e) (named (97 ∷ 109 ∷ 112 ∷ 59 ∷ E) omega (letter 97 (109 ∷ 112 ∷ 59 ∷ E) refl (letter 109 (112 ∷ 59 ∷ E) refl (letter 112 (59 ∷ E) refl end))))
+        | inr (inl e) ↦ subst Goal (sym e) (named (108 ∷ 116 ∷ 59 ∷ E) omega (letter 108 (116 ∷ 59 ∷ E) refl (letter 116 (59 ∷ E) refl end)))
+        | inr (inr (inl e)) ↦ subst Goal (sym e) (named (103 ∷ 116 ∷ 59 ∷ E) omega (letter 103 (116 ∷ 59 ∷ E) refl (letter 116 (59 ∷ E) refl end)))
+        | inr (inr (inr (inl e))) ↦ subst Goal (sym e) (named (113 ∷ 117 ∷ 111 ∷ 116 ∷ 59 ∷ E) omega (letter 113 (117 ∷ 111 ∷ 116 ∷ 59 ∷ E) refl (letter 117 (111 ∷ 116 ∷ 59 ∷ E) refl (letter 111 (116 ∷ 59 ∷ E) refl (letter 116 (59 ∷ E) refl end)))))
+        | inr (inr (inr (inr e))) ↦ subst Goal (sym e) (named (35 ∷ 51 ∷ 57 ∷ 59 ∷ E) omega (letter 35 (51 ∷ 57 ∷ 59 ∷ E) refl (letter 51 (57 ∷ 59 ∷ E) refl (letter 57 (59 ∷ E) refl end)))) ] ]
+
+-- ---- both are UTF-8
+
+escaped_append : (a b : List ℕ) → escaped (a ++ b) ≡ escaped a ++ escaped b
+escaped_append [] b = refl
+escaped_append (c ∷ a) b = ap (λ l. replaced c ++ l) (escaped_append a b) ∙ sym (append_assoc (replaced c) (escaped a) (escaped b))
+
+replaced_ascii : (c : ℕ) → c < 128 → IsAscii (replaced c)
+replaced_ascii c small =
+  let Goal = λ (c : ℕ). IsAscii (replaced c) in
+  elim (either (is_active c)) [
+      inr no_ ↦ subst IsAscii (sym (kept c no_)) (small, record {})
+    | inl yes_ ↦ let cases : (c ≡ 38) ⊎ ((c ≡ 60) ⊎ ((c ≡ 62) ⊎ ((c ≡ 34) ⊎ (c ≡ 39)))) = grind only (yes_) in elim cases [
+          inl e ↦ subst Goal (sym e) (omega, (omega, (omega, (omega, (omega, record {})))))
+        | inr (inl e) ↦ subst Goal (sym e) (omega, (omega, (omega, (omega, record {}))))
+        | inr (inr (inl e)) ↦ subst Goal (sym e) (omega, (omega, (omega, (omega, record {}))))
+        | inr (inr (inr (inl e))) ↦ subst Goal (sym e) (omega, (omega, (omega, (omega, (omega, (omega, record {}))))))
+        | inr (inr (inr (inr e))) ↦ subst Goal (sym e) (omega, (omega, (omega, (omega, (omega, record {}))))) ] ]
+
+high_escaped : (bytes : List ℕ) → AreHigh bytes → escaped bytes ≡ bytes
+high_escaped [] _ = refl
+high_escaped (c ∷ bytes) (high, rest) = ap (λ l. l ++ escaped bytes) (kept c (grind only (high))) ∙ ap (λ l. c ∷ l) (high_escaped bytes rest)
+
+ascii_encoded : (c : ℕ) → c < 128 → encode c ≡ [ c ]
+ascii_encoded c small = grind only (small)
+
+all_escaped_utf8 : (characters : List ℕ) → AreScalars characters → IsUtf8 (escaped (encode_all characters))
+all_escaped_utf8 [] _ = ([], record {}, refl)
+all_escaped_utf8 (c ∷ characters) (scalar, rest) =
+  subst IsUtf8 (sym (escaped_append (encode c) (encode_all characters)))
+    (utf8_append {front = escaped (encode c)} {back = escaped (encode_all characters)} one (all_escaped_utf8 characters rest))
+  where
+    one : IsUtf8 (escaped (encode c))
+    one = let cases : (c < 128) ⊎ (128 ≤ c) = omega in elim cases [
+        inl small ↦ subst IsUtf8 (sym (ap escaped (ascii_encoded c small) ∙ append-nil (replaced c))) (ascii_utf8 (replaced c) (replaced_ascii c small))
+      | inr high ↦ subst IsUtf8 (sym (high_escaped (encode c) (encode_high c high))) (utf8_encode c scalar) ]
+
+pub escaped_utf8 : (text : List ℕ) → IsUtf8 text → IsUtf8 (escaped text)
+escaped_utf8 text (characters, scalars, is) = subst (λ t. IsUtf8 (escaped t)) (sym is) (all_escaped_utf8 characters scalars)
+
+starts_ascii : (word text : List ℕ) → IsAscii word → starts word text ≡ true → IsAscii (take (length word) text)
+starts_ascii [] text _ _ = record {}
+starts_ascii (w ∷ word) [] _ _ = record {}
+starts_ascii (w ∷ word) (c ∷ text) (small, rest) is =
+  let e : c ≡ w = grind only (is) in (subst (λ c. c < 128) (sym e) small, starts_ascii word text rest (grind only (is)))
+
+name_ascii : (text : List ℕ) → ((name text).0 < 128) × IsAscii (take (name text).1 text)
+name_ascii text =
+  let Goal = λ (r : ℕ × ℕ). (r.0 < 128) × IsAscii (take r.1 text) in
+  choose Goal (starts [ 97, 109, 112, 59 ] text) _ _ (λ is. (omega, starts_ascii [ 97, 109, 112, 59 ] text (omega, (omega, (omega, (omega, record {})))) is))
+    (λ _. choose Goal (starts [ 108, 116, 59 ] text) _ _ (λ is. (omega, starts_ascii [ 108, 116, 59 ] text (omega, (omega, (omega, record {}))) is))
+      (λ _. choose Goal (starts [ 103, 116, 59 ] text) _ _ (λ is. (omega, starts_ascii [ 103, 116, 59 ] text (omega, (omega, (omega, record {}))) is))
+        (λ _. choose Goal (starts [ 113, 117, 111, 116, 59 ] text) _ _
+            (λ is. (omega, starts_ascii [ 113, 117, 111, 116, 59 ] text (omega, (omega, (omega, (omega, (omega, record {}))))) is))
+          (λ _. choose Goal (starts [ 35, 51, 57, 59 ] text) _ _ (λ is. (omega, starts_ascii [ 35, 51, 57, 59 ] text (omega, (omega, (omega, (omega, record {})))) is))
+            (λ _. choose Goal (starts [ 97, 112, 111, 115, 59 ] text) _ _
+                (λ is. (omega, starts_ascii [ 97, 112, 111, 115, 59 ] text (omega, (omega, (omega, (omega, (omega, record {}))))) is))
+              (λ _. choose Goal (starts [ 35, 120, 50, 55, 59 ] text) _ _
+                (λ is. (omega, starts_ascii [ 35, 120, 50, 55, 59 ] text (omega, (omega, (omega, (omega, (omega, record {}))))) is))
+                (λ _. (omega, record {}))))))))
+
+high_unescaped : (bytes rest : List ℕ) → AreHigh bytes → unescaped (bytes ++ rest) ≡ bytes ++ unescaped rest
+high_unescaped [] rest _ = refl
+high_unescaped (c ∷ bytes) rest (high, more) =
+  unescaped_plain c (bytes ++ rest) (λ e. absurd (omega only (high, e))) ∙ ap (λ l. c ∷ l) (high_unescaped bytes rest more)
+
+no_high : (n : ℕ) (bytes rest : List ℕ) → 1 ≤ length bytes → AreHigh bytes → IsAscii (take (suc n) (bytes ++ rest)) → ⊥
+no_high n [] rest some _ _ = omega only (some)
+no_high n (c ∷ bytes) rest some (high, _) (small, _) = omega only (high, small)
+
+encode_some : (c : ℕ) → 1 ≤ length (encode c)
+encode_some c = grind
+
+all_unescaped_utf8 : (characters : List ℕ) (n : ℕ) → AreScalars characters → IsAscii (take n (encode_all characters))
+    → IsUtf8 (unescaped_from n (encode_all characters))
+all_unescaped_utf8 [] n _ _ = ([], record {}, refl)
+all_unescaped_utf8 (c ∷ characters) n (scalar, rest) ahead =
+  let later = λ (n : ℕ) (a : IsAscii (take n (encode_all characters))). all_unescaped_utf8 characters n rest a in
+  let cases : (c < 128) ⊎ (128 ≤ c) = omega in elim cases [
+      inl small ↦ let is = ap (λ l. l ++ encode_all characters) (ascii_encoded c small) in
+        subst (λ t. IsUtf8 (unescaped_from n t)) (sym is) (short later n small (subst (λ t. IsAscii (take n t)) is ahead))
+    | inr high ↦ long later n high ahead ]
+  where
+    short : ((n : ℕ) → IsAscii (take n (encode_all characters)) → IsUtf8 (unescaped_from n (encode_all characters)))
+      → (n : ℕ) → c < 128 → IsAscii (take n (c ∷ encode_all characters)) → IsUtf8 (unescaped_from n (c ∷ encode_all characters))
+    short later (suc n) small (_, more) = later n more
+    short later zero small _ = let text = encode_all characters in elim (same_or c 38) [
+        inl e ↦ let (first, more) = name_ascii text in
+          subst (λ c. IsUtf8 (unescaped (c ∷ text))) (sym e)
+            (after_one (name text).0 (unescaped_from (name text).1 text) first (later (name text).1 more))
+      | inr other ↦ subst IsUtf8 (sym (unescaped_plain c text other)) (after_one c (unescaped text) small (later 0 (record {}))) ]
+
+    long : ((n : ℕ) → IsAscii (take n (encode_all characters)) → IsUtf8 (unescaped_from n (encode_all characters)))
+      → (n : ℕ) → 128 ≤ c → IsAscii (take n (encode c ++ encode_all characters)) → IsUtf8 (unescaped_from n (encode c ++ encode_all characters))
+    long later (suc n) high ahead = absurd (no_high n (encode c) (encode_all characters) (encode_some c) (encode_high c high) ahead)
+    long later zero high _ = subst IsUtf8 (sym (high_unescaped (encode c) (encode_all characters) (encode_high c high)))
+      (utf8_append {front = encode c} {back = unescaped (encode_all characters)} (utf8_encode c scalar) (later 0 (record {})))
+
+pub unescaped_utf8 : (text : List ℕ) → IsUtf8 text → IsUtf8 (unescaped text)
+unescaped_utf8 text (characters, scalars, is) = subst (λ t. IsUtf8 (unescaped t)) (sym is) (all_unescaped_utf8 characters 0 scalars (record {}))

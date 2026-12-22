@@ -1,0 +1,282 @@
+-- The least number of changes between two lists of lines, and lines and texts.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, min, refl, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.crate.proofs.HtmlEscapeLaws use either
+from Rattle.rattle_ds.crate.proofs.ListLaws use same_or, same_some
+from Rattle.rattle_ds.crate.proofs.ReadLaws use apart as cut_apart
+from Rattle.rattle_ds.specs.Diff use Script, alike, applied, before, changes, distance, joined, kept, line_size, on_first, split, text_of
+from Rattle.rattle_ds.types use Insert, Keep, Remove, diff-Edit
+from native.List use drop, get_elem?, length-append, length-drop, take, take-append-drop
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- lines
+
+pub joined_split : (text : List ℕ) → joined (split text) ≡ text
+joined_split [] = refl
+joined_split (c ∷ text) = let later = joined_split text in elim (either (eqb c 10)) [
+    inl b ↦ ap (λ b. joined (cond b ([ c ] ∷ split text) (on_first c (split text)))) b ∙ ap (λ l. c ∷ l) later
+  | inr b ↦ ap (λ b. joined (cond b ([ c ] ∷ split text) (on_first c (split text)))) b ∙ first c (split text) ∙ ap (λ l. c ∷ l) later ]
+  where
+    first : (c : ℕ) (lines : List (List ℕ)) → joined (on_first c lines) ≡ c ∷ joined lines
+    first c [] = refl
+    first c (line ∷ lines) = refl
+
+pub split_next : (text : List ℕ) → 0 < length text → split text ≡ take (line_size text) text ∷ split (drop (line_size text) text)
+split_next [] some = absurd (omega only (some))
+split_next (c ∷ []) some = elim (either (eqb c 10)) [
+    inl b ↦ grind only (b)
+  | inr b ↦ grind only (b) ]
+split_next (c ∷ d ∷ text) some = let later = split_next (d ∷ text) omega in let rest = d ∷ text in
+  let Goal = λ (n : ℕ) (l : List (List ℕ)). l ≡ take n (c ∷ rest) ∷ split (drop n (c ∷ rest)) in
+  elim (either (eqb c 10)) [
+      inl b ↦ subst (λ n. Goal n (split (c ∷ rest))) (sym (ap (λ b. cond b 1 (suc (line_size rest))) b)) (ap (λ b. cond b ([ c ] ∷ split rest) (on_first c (split rest))) b)
+    | inr b ↦ subst (λ n. Goal n (split (c ∷ rest))) (sym (ap (λ b. cond b 1 (suc (line_size rest))) b))
+        (ap (λ b. cond b ([ c ] ∷ split rest) (on_first c (split rest))) b ∙ ap (on_first c) later) ]
+
+pub split_length : (text : List ℕ) → length (split text) ≤ length text
+split_length [] = omega
+split_length (c ∷ text) = let later = split_length text in elim (either (eqb c 10)) [
+    inl b ↦ subst (λ b. length (cond b ([ c ] ∷ split text) (on_first c (split text))) ≤ suc (length text)) (sym b) (omega only (later))
+  | inr b ↦ subst (λ b. length (cond b ([ c ] ∷ split text) (on_first c (split text))) ≤ suc (length text)) (sym b) (first (split text) later) ]
+  where
+    first : (lines : List (List ℕ)) → length lines ≤ length text → length (on_first c lines) ≤ suc (length text)
+    first [] _ = omega
+    first (l ∷ lines) less = omega only (less)
+
+-- ---- equal lines
+
+pub alike_same : (x : List ℕ) → alike x x ≡ true
+alike_same [] = refl
+alike_same (c ∷ x) = let later = alike_same x in grind only (later)
+
+pub alike_is : (x y : List ℕ) → alike x y ≡ true → x ≡ y
+alike_is [] [] _ = refl
+alike_is [] (d ∷ y) e = absurd (grind only (e))
+alike_is (c ∷ x) [] e = absurd (grind only (e))
+alike_is (c ∷ x) (d ∷ y) e = let h : c ≡ d = grind only (e) in let t = alike_is x y (grind only (e)) in ap (λ c. c ∷ x) h ∙ ap (λ l. d ∷ l) t
+
+pub alike_not : (x y : List ℕ) → x ≢ y → alike x y ≡ false
+alike_not x y n = elim (either (alike x y)) [ inl b ↦ absurd (n (alike_is x y b)) | inr b ↦ b ]
+
+-- ---- the distance
+
+pub both : (x y : List ℕ) (a b : List (List ℕ)) → x ≡ y → distance (x ∷ a) (y ∷ b) ≡ distance a b
+both x y a b e = ap (λ t. cond t (distance a b) (suc (min (distance a (y ∷ b)) (distance (x ∷ a) b)))) (ap (alike x) (sym e) ∙ alike_same x)
+
+pub apart : (x y : List ℕ) (a b : List (List ℕ)) → x ≢ y → distance (x ∷ a) (y ∷ b) ≡ suc (min (distance a (y ∷ b)) (distance (x ∷ a) b))
+apart x y a b n = ap (λ t. cond t (distance a b) (suc (min (distance a (y ∷ b)) (distance (x ∷ a) b)))) (alike_not x y n)
+
+line_or : (x y : List ℕ) → (x ≡ y) ⊎ (x ≢ y)
+line_or x y = elim (either (alike x y)) [ inl b ↦ inl (alike_is x y b) | inr b ↦ inr (λ e. absurd (grind only (b, ap (alike x) (sym e) ∙ alike_same x))) ]
+
+pub no_new : (a : List (List ℕ)) → distance a [] ≡ length a
+no_new [] = refl
+no_new (x ∷ a) = refl
+
+-- One line more or less changes it by one at most.
+abbrev Near : (a b : List (List ℕ)) → Type 0
+Near a b = ((x : List ℕ) → (distance (x ∷ a) b ≤ 1 + distance a b) × (distance a b ≤ 1 + distance (x ∷ a) b))
+  × ((y : List ℕ) → (distance a (y ∷ b) ≤ 1 + distance a b) × (distance a b ≤ 1 + distance a (y ∷ b)))
+
+left_near : (x y : List ℕ) (a b : List (List ℕ)) → Near a b → (distance (x ∷ a) (y ∷ b) ≤ 1 + distance a (y ∷ b)) × (distance a (y ∷ b) ≤ 1 + distance (x ∷ a) (y ∷ b))
+left_near x y a b (one, other) = let (u, l) = other y in let (u', l') = one x in elim (line_or x y) [
+    inl e ↦ let is = both x y a b e in (omega only (is, l), omega only (is, u))
+  | inr n ↦ let is = apart x y a b n in (omega only (is), omega only (is, u, l')) ]
+
+right_near : (x y : List ℕ) (a b : List (List ℕ)) → Near a b → (distance (x ∷ a) (y ∷ b) ≤ 1 + distance (x ∷ a) b) × (distance (x ∷ a) b ≤ 1 + distance (x ∷ a) (y ∷ b))
+right_near x y a b (one, other) = let (u, l) = other y in let (u', l') = one x in elim (line_or x y) [
+    inl e ↦ let is = both x y a b e in (omega only (is, l'), omega only (is, u'))
+  | inr n ↦ let is = apart x y a b n in (omega only (is), omega only (is, u', l)) ]
+
+near : (a b : List (List ℕ)) → Near a b
+near [] [] = ((λ x. (omega, omega)), (λ y. (omega, omega)))
+near [] (z ∷ b) = let before_ = near [] b in ((λ x. left_near x z [] b before_), (λ y. (omega, omega)))
+near (w ∷ a) [] = let before_ = near a [] in ((λ x. (omega, omega)), (λ y. right_near w y a [] before_))
+near (w ∷ a) (z ∷ b) =
+  let one = near (w ∷ a) b in let other = near a (z ∷ b) in
+  ((λ x. left_near x z (w ∷ a) b one), (λ y. right_near w y a (z ∷ b) other))
+
+before_some : (line : List ℕ) (r : Option (List (List ℕ))) (new : List (List ℕ)) → before line r ≡ Some new → (rest : List (List ℕ)) × (r ≡ Some rest) × (new ≡ line ∷ rest)
+before_some line (Some rest) new e = (rest, refl, grind only (e))
+before_some line None new e = absurd (grind only (e))
+
+-- No script has fewer changes.
+pub least : (old : List (List ℕ)) (script : Script) (new : List (List ℕ)) → applied old script ≡ Some new → distance old new ≤ changes script
+least [] [] [] _ = omega
+least [] [] (y ∷ new) e = absurd (grind only (e))
+least (x ∷ old) [] new e = absurd (grind only (e))
+least [] (Insert line ∷ script) new e = let (rest, r, is) = before_some line (applied [] script) new e in
+  let later = least [] script rest r in let l = ap length is in omega only (later, l)
+least (x ∷ old) (Insert line ∷ script) new e = let (rest, r, is) = before_some line (applied (x ∷ old) script) new e in
+  let later = least (x ∷ old) script rest r in let (u, _) = (near (x ∷ old) rest).1 line in let d = ap (distance (x ∷ old)) is in omega only (later, u, d)
+least [] (Keep ∷ script) new e = absurd (grind only (e))
+least [] (Remove ∷ script) new e = absurd (grind only (e))
+least (x ∷ old) (Keep ∷ script) new e = let (rest, r, is) = before_some x (applied old script) new e in
+  let later = least old script rest r in let d = ap (distance (x ∷ old)) is ∙ both x x old rest refl in omega only (later, d)
+least (x ∷ old) (Remove ∷ script) new e = let later = least old script new e in let (u, _) = (near old new).0 x in omega only (later, u)
+
+-- ---- what both begin and end with
+
+pub same_front : (front a b : List (List ℕ)) → distance (front ++ a) (front ++ b) ≡ distance a b
+same_front [] a b = refl
+same_front (x ∷ front) a b = both x x (front ++ a) (front ++ b) refl ∙ same_front front a b
+
+pub far : (a b : List (List ℕ)) → (length a ≤ length b + distance a b) × (length b ≤ length a + distance a b)
+far [] b = (omega, omega)
+far (x ∷ a) [] = (omega, omega)
+far (x ∷ a) (y ∷ b) = let one = far a b in let two = far a (y ∷ b) in let three = far (x ∷ a) b in elim (line_or x y) [
+    inl e ↦ let is = both x y a b e in (omega only (one, is), omega only (one, is))
+  | inr n ↦ let is = apart x y a b n in (omega only (two, three, is), omega only (two, three, is)) ]
+
+pub at_most : (a b : List (List ℕ)) → distance a b ≤ length a + length b
+at_most [] b = omega
+at_most (x ∷ a) [] = omega
+at_most (x ∷ a) (y ∷ b) = let one = at_most a b in let two = at_most a (y ∷ b) in elim (line_or x y) [
+    inl e ↦ let is = both x y a b e in omega only (one, is)
+  | inr n ↦ let is = apart x y a b n in omega only (two, is) ]
+
+last_same : (z : List ℕ) (a b : List (List ℕ)) → distance a b ≤ distance (a ++ [ z ]) (b ++ [ z ])
+last_same z [] b = let f = (far [ z ] (b ++ [ z ])).1 in let l = length-append b [ z ] in omega only (f, l)
+last_same z (x ∷ a) [] = let f = (far ((x ∷ a) ++ [ z ]) [ z ]).0 in let l = length-append a [ z ] in omega only (f, l)
+last_same z (x ∷ a) (y ∷ b) = let one = last_same z a b in let two = last_same z a (y ∷ b) in let three = last_same z (x ∷ a) b in elim (line_or x y) [
+    inl e ↦ let is = both x y a b e in let is' = both x y (a ++ [ z ]) (b ++ [ z ]) e in omega only (one, is, is')
+  | inr n ↦ let is = apart x y a b n in let is' = apart x y (a ++ [ z ]) (b ++ [ z ]) n in omega only (two, three, is, is') ]
+
+pub same_back : (back a b : List (List ℕ)) → distance a b ≤ distance (a ++ back) (b ++ back)
+same_back [] a b = let l = append-nil a in let r = append-nil b in subst (λ a'. distance a b ≤ distance a' (b ++ [])) (sym l) (subst (λ b'. distance a b ≤ distance a b') (sym r) omega)
+same_back (z ∷ back) a b = let one = last_same z a b in let more = same_back back (a ++ [ z ]) (b ++ [ z ]) in
+  let is : distance ((a ++ [ z ]) ++ back) ((b ++ [ z ]) ++ back) ≡ distance (a ++ (z ∷ back)) (b ++ (z ∷ back)) =
+    (λ i. distance (append_assoc a [ z ] back i) (append_assoc b [ z ] back i)) in
+  omega only (one, more, is)
+
+-- ---- scripts one after the other
+
+pub after_some : (line : List ℕ) (r : Option (List (List ℕ))) (new : List (List ℕ)) → r ≡ Some new → before line r ≡ Some (line ∷ new)
+after_some line r new e = ap (before line) e
+
+pub inserted : (line : List ℕ) (old : List (List ℕ)) (s : Script) (new : List (List ℕ)) → applied old s ≡ Some new → applied old (Insert line ∷ s) ≡ Some (line ∷ new)
+inserted line [] s new e = ap (before line) e
+inserted line (x ∷ old) s new e = ap (before line) e
+
+pub applied_both : (a : List (List ℕ)) (s : Script) (b c : List (List ℕ)) (t : Script) (d : List (List ℕ)) → applied a s ≡ Some b → applied c t ≡ Some d
+    → applied (a ++ c) (s ++ t) ≡ Some (b ++ d)
+applied_both [] [] b c t d e f = f ∙ ap (λ b. Some (b ++ d)) (let is : [] ≡ b = grind only (e) in is)
+applied_both (x ∷ a) [] b c t d e f = absurd (grind only (e))
+applied_both [] (Insert line ∷ s) b c t d e f = let (rest, r, is) = before_some line (applied [] s) b e in
+  inserted line c (s ++ t) (rest ++ d) (applied_both [] s rest c t d r f) ∙ ap (λ b. Some (b ++ d)) (sym is)
+applied_both (x ∷ a) (Insert line ∷ s) b c t d e f = let (rest, r, is) = before_some line (applied (x ∷ a) s) b e in
+  ap (before line) (applied_both (x ∷ a) s rest c t d r f) ∙ ap (λ b. Some (b ++ d)) (sym is)
+applied_both [] (Keep ∷ s) b c t d e f = absurd (grind only (e))
+applied_both (x ∷ a) (Keep ∷ s) b c t d e f = let (rest, r, is) = before_some x (applied a s) b e in
+  ap (before x) (applied_both a s rest c t d r f) ∙ ap (λ b. Some (b ++ d)) (sym is)
+applied_both [] (Remove ∷ s) b c t d e f = absurd (grind only (e))
+applied_both (x ∷ a) (Remove ∷ s) b c t d e f = applied_both a s b c t d e f
+
+pub kept_same : (lines : List (List ℕ)) → applied lines (kept (length lines)) ≡ Some lines
+kept_same [] = refl
+kept_same (x ∷ lines) = ap (before x) (kept_same lines)
+
+pub kept_changes : (n : ℕ) → changes (kept n) ≡ 0
+kept_changes zero = refl
+kept_changes (suc n) = kept_changes n
+
+pub changes_append : (s t : Script) → changes (s ++ t) ≡ changes s + changes t
+changes_append [] t = omega
+changes_append (Keep ∷ s) t = changes_append s t
+changes_append (Remove ∷ s) t = let later = changes_append s t in omega only (later)
+changes_append (Insert line ∷ s) t = let later = changes_append s t in omega only (later)
+
+-- ---- what the program's loops know
+
+abbrev pub onto : (text : List ℕ) → Option (List ℕ) → Option (List ℕ)
+onto text (Some more) = Some (text ++ more)
+onto text None = None
+
+-- `text` is made, and the rest comes from `rest`.
+abbrev pub Ahead : (text : List ℕ) (rest all : Option (List (List ℕ))) → Type 0
+Ahead text rest all = text_of all ≡ onto text (text_of rest)
+
+pub ahead_line : (text line : List ℕ) (r : Option (List (List ℕ))) → onto text (text_of (before line r)) ≡ onto (text ++ line) (text_of r)
+ahead_line text line (Some lines) = ap Some (sym (append_assoc text line (joined lines)))
+ahead_line text line None = refl
+
+-- `part` is a script up to these places, with the changes that it should have.
+abbrev pub Walk : (old new : List (List ℕ)) (part : Script) (a b : List (List ℕ)) → Type 0
+Walk old new part a b =
+  ((rest : Script) → applied a rest ≡ Some b → applied old (part ++ rest) ≡ Some new) × (changes part + distance a b ≡ distance old new)
+
+walk_on : (old new : List (List ℕ)) (part : Script) (a b a' b' : List (List ℕ)) (edit : diff-Edit)
+    → ((rest : Script) → applied a' rest ≡ Some b' → applied a (edit ∷ rest) ≡ Some b) → distance a b ≡ changes [ edit ] + distance a' b'
+    → Walk old new part a b → Walk old new (part ++ [ edit ]) a' b'
+walk_on old new part a b a' b' edit step less (right, count) =
+  (λ rest is. ap (applied old) (append_assoc part [ edit ] rest) ∙ right (edit ∷ rest) (step rest is),
+    let c = changes_append part [ edit ] in omega only (c, less, count))
+
+pub walk_keep : (old new : List (List ℕ)) (part : Script) (x y : List ℕ) (a b : List (List ℕ)) → x ≡ y → Walk old new part (x ∷ a) (y ∷ b) → Walk old new (part ++ [ Keep ]) a b
+walk_keep old new part x y a b e = walk_on old new part (x ∷ a) (y ∷ b) a b Keep
+  (λ rest is. ap (before x) is ∙ ap (λ x. Some (x ∷ b)) e) (let d = both x y a b e in omega only (d))
+
+pub walk_remove : (old new : List (List ℕ)) (part : Script) (x : List ℕ) (a b : List (List ℕ)) → distance (x ∷ a) b ≡ 1 + distance a b
+    → Walk old new part (x ∷ a) b → Walk old new (part ++ [ Remove ]) a b
+walk_remove old new part x a b less = walk_on old new part (x ∷ a) b a b Remove (λ rest is. is) (omega only (less))
+
+pub walk_insert : (old new : List (List ℕ)) (part : Script) (y : List ℕ) (a b : List (List ℕ)) → distance a (y ∷ b) ≡ 1 + distance a b
+    → Walk old new part a (y ∷ b) → Walk old new (part ++ [ Insert y ]) a b
+walk_insert old new part y a b less = walk_on old new part a (y ∷ b) a b (Insert y) (λ rest is. inserted y a rest b is) (omega only (less))
+
+pub take_more : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → take (i + 1) list ≡ take i list ++ [ x ]
+take_more [] i x at = absurd (grind only (at))
+take_more (y ∷ list) zero x at = ap (λ y. [ y ]) (same_some y x at)
+take_more (y ∷ list) (suc i) x at = ap (λ n. take n (y ∷ list)) {x = suc i + 1} {y = suc (i + 1)} omega ∙ ap (λ l. y ∷ l) (take_more list i x at)
+
+pub kept_more : (n : ℕ) → kept (n + 1) ≡ kept n ++ [ Keep ]
+kept_more zero = refl
+kept_more (suc n) = ap kept {x = suc n + 1} {y = suc (n + 1)} omega ∙ ap (λ l. Keep ∷ l) (kept_more n)
+
+-- The front, what is between, and the back of a list.
+pub three_parts : (list : List (List ℕ)) (p e : ℕ) → p ≤ e → list ≡ take p list ++ (drop p (take e list) ++ drop e list)
+three_parts list p e less = sym (take-append-drop p list) ∙ ap (λ l. take p list ++ l) (cut_apart list p e less)
+
+taken_length : (list : List (List ℕ)) (p : ℕ) → p ≤ length list → length (take p list) ≡ p
+taken_length list zero _ = refl
+taken_length [] (suc p) less = absurd (omega only (less))
+taken_length (x ∷ list) (suc p) less = ap suc (taken_length list p (omega only (less)))
+
+pub whole_script : (old new : List (List ℕ)) (part script : Script) (p e f : ℕ) → p ≤ e → e ≤ length old → p ≤ f → f ≤ length new
+    → take p old ≡ take p new → drop e old ≡ drop f new
+    → applied (drop p (take e old)) part ≡ Some (drop p (take f new)) → changes part ≡ distance (drop p (take e old)) (drop p (take f new))
+    → script ≡ (kept p ++ part) ++ kept (length old - e)
+    → (applied old script ≡ Some new) × ((other : Script) → applied old other ≡ Some new → changes script ≤ changes other)
+whole_script old new part script p e f pe eo pf fn front back is count script_is =
+  let a = drop p (take e old) in let b = drop p (take f new) in let F = take p old in let B = drop e old in
+  let old_is : old ≡ F ++ (a ++ B) = three_parts old p e pe in
+  let new_is : new ≡ F ++ (b ++ B) = three_parts new p f pf ∙ ap (λ l. l ++ (b ++ drop f new)) (sym front) ∙ ap (λ l. F ++ (b ++ l)) (sym back) in
+  let fronts : applied F (kept p) ≡ Some F = ap (λ n. applied F (kept n)) (sym (taken_length old p (omega only (pe, eo)))) ∙ kept_same F in
+  let backs : applied B (kept (length old - e)) ≡ Some B = ap (λ n. applied B (kept n)) (sym (length-drop e old)) ∙ kept_same B in
+  let last = kept (length old - e) in
+  let shape : script ≡ kept p ++ (part ++ last) = script_is ∙ append_assoc (kept p) part last in
+  let small : changes script ≡ distance a b =
+    let one = changes_append (kept p) (part ++ last) in let two = changes_append part last in let none = kept_changes p in let none' = kept_changes (length old - e) in
+    let s = ap changes shape in omega only (one, two, none, none', s, count) in
+  (ap (applied old) shape ∙ ap (λ o. applied o (kept p ++ (part ++ last))) old_is
+      ∙ applied_both F (kept p) F (a ++ B) (part ++ last) (b ++ B) fronts (applied_both a part b B last B is backs) ∙ ap Some (sym new_is),
+    λ other done. let l = least old other new done in let m = same_back B a b in
+      let d : distance old new ≡ distance (a ++ B) (b ++ B) = (λ i. distance (old_is i) (new_is i)) ∙ same_front F (a ++ B) (b ++ B) in
+      omega only (l, m, d, small))
+
+-- ---- entries of the rows
+
+pub new_entry : (x y : List ℕ) (a b : List (List ℕ)) (t : Bool) (diagonal below right value : ℕ) → ((t ≡ true → x ≡ y) × (x ≡ y → t ≡ true))
+    → diagonal ≡ distance a b → below ≡ distance a (y ∷ b) → right ≡ distance (x ∷ a) b
+    → ((t ≡ true) × (value ≡ diagonal)) ⊎ ((t ≡ false) × (((below < right) × (value ≡ below + 1)) ⊎ ((right ≤ below) × (value ≡ right + 1))))
+    → value ≡ distance (x ∷ a) (y ∷ b)
+new_entry x y a b t diagonal below right value (there, back) d_is b_is r_is (inl (yes_, is)) = is ∙ d_is ∙ sym (both x y a b (there yes_))
+new_entry x y a b t diagonal below right value (there, back) d_is b_is r_is (inr (no_, cases)) =
+  let n = apart x y a b (λ e. absurd (let f = back e in grind only (f, no_))) in
+  elim cases [ inl (less, is) ↦ omega only (n, d_is, b_is, r_is, less, is) | inr (less, is) ↦ omega only (n, d_is, b_is, r_is, less, is) ]
+
+-- With other lines at the front, the best next step is the one whose entry is less.
+pub best_step : (x y : List ℕ) (a b : List (List ℕ)) (without with_ : ℕ) → x ≢ y → without ≡ distance a (y ∷ b) → with_ ≡ distance (x ∷ a) b
+    → (without ≤ with_ → distance (x ∷ a) (y ∷ b) ≡ 1 + distance a (y ∷ b)) × (with_ < without → distance (x ∷ a) (y ∷ b) ≡ 1 + distance (x ∷ a) b)
+best_step x y a b without with_ n o w = let is = apart x y a b n in ((λ less. omega only (is, o, w, less)), (λ less. omega only (is, o, w, less)))

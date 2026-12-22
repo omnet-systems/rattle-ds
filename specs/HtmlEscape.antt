@@ -1,0 +1,58 @@
+-- The characters that HTML gives a meaning, and the names that stand for them. A text is a list of bytes.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, ⊤, ◌&&◌, ◌||◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌
+
+-- & < > " '
+abbrev pub is_active : (c : ℕ) → Bool
+is_active c = eqb c 38 || (eqb c 60 || (eqb c 62 || (eqb c 34 || eqb c 39)))
+
+-- &amp; &lt; &gt; &quot; &#39;
+abbrev pub replaced : (c : ℕ) → List ℕ
+replaced c =
+  cond (eqb c 38) [ 38, 97, 109, 112, 59 ] (
+    cond (eqb c 60) [ 38, 108, 116, 59 ] (
+      cond (eqb c 62) [ 38, 103, 116, 59 ] (
+        cond (eqb c 34) [ 38, 113, 117, 111, 116, 59 ] (
+          cond (eqb c 39) [ 38, 35, 51, 57, 59 ] [ c ]))))
+
+abbrev pub escaped : (text : List ℕ) → List ℕ
+escaped [] = []
+escaped (c ∷ rest) = replaced c ++ escaped rest
+
+-- Whether the text starts with the word.
+abbrev pub starts : (word text : List ℕ) → Bool
+starts [] text = true
+starts (w ∷ word) [] = false
+starts (w ∷ word) (c ∷ text) = eqb c w && starts word text
+
+-- What comes after a & stands for: the character, and the length of its name. Without a name it is the & itself.
+-- The names are amp; lt; gt; quot; #39; apos; and #x27;
+abbrev pub name : (text : List ℕ) → ℕ × ℕ
+name text =
+  cond (starts [ 97, 109, 112, 59 ] text) (38, 4) (
+    cond (starts [ 108, 116, 59 ] text) (60, 3) (
+      cond (starts [ 103, 116, 59 ] text) (62, 3) (
+        cond (starts [ 113, 117, 111, 116, 59 ] text) (34, 5) (
+          cond (starts [ 35, 51, 57, 59 ] text) (39, 4) (
+            cond (starts [ 97, 112, 111, 115, 59 ] text) (39, 5) (
+              cond (starts [ 35, 120, 50, 55, 59 ] text) (39, 5) (38, 0)))))))
+
+-- `skipped` is how many bytes are left of a name that has already been replaced.
+abbrev pub unescaped_from : (skipped : ℕ) (text : List ℕ) → List ℕ
+unescaped_from skipped [] = []
+unescaped_from (suc skipped) (c ∷ rest) = unescaped_from skipped rest
+unescaped_from zero (c ∷ rest) =
+  cond (eqb c 38) ((name rest).0 ∷ unescaped_from ((name rest).1) rest) (c ∷ unescaped_from 0 rest)
+
+abbrev pub unescaped : (text : List ℕ) → List ℕ
+unescaped text = unescaped_from 0 text
+
+-- It has none of < > " ' and each & begins a name.
+abbrev pub IsInert : (text : List ℕ) → Type 0
+IsInert [] = ⊤
+IsInert (c ∷ rest) = (c ≢ 60) × (c ≢ 62) × (c ≢ 34) × (c ≢ 39) × (c ≡ 38 → 0 < (name rest).1) × IsInert rest
+
+-- How many bytes from the start on aren't active.
+abbrev pub plain : (text : List ℕ) → ℕ
+plain [] = 0
+plain (c ∷ text) = cond (is_active c) 0 (suc (plain text))

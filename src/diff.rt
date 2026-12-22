@@ -1,0 +1,229 @@
+//! What changed between two texts, line by line: `diff` finds a shortest script, and `apply` carries it out.
+//!
+//! A line is what ends with a line feed, and it includes that. What comes after the last line feed is a line too, so
+//! nothing of a text is lost, and a text without a line feed at its end differs from one with it.
+//!
+//! `diff` first leaves out the lines that both texts begin and end with. For the n and m lines that are left it takes
+//! O(n m) comparisons of lines and memory for n m numbers: 1000 changed lines among 1000 take 8 MB. Mind that
+//! when others choose the texts. `apply` takes one pass.
+//!
+//! ```text
+//! use rattle_ds::diff::{apply, diff};
+//!
+//! let script = diff(b"a\nb\nc\n", b"a\nx\nc\n");   // [Keep, Remove, Insert(b"x\n"), Keep]
+//! apply(b"a\nb\nc\n", &script)                     // Some(b"a\nx\nc\n")
+//! ```
+
+use std::vec::Vec;
+
+ghost { from native.List use drop, get_elem? };
+ghost { from Rattle.rattle_ds.specs.Diff use IsRow, applied, changes, distance, kept, line_size, split, text_of };
+
+/// What to do with the next line of the old text.
+#[derive(Drop)]
+pub enum Edit {
+    /// Take it over.
+    Keep,
+    /// Leave it out.
+    Remove,
+    /// Put this line before it.
+    Insert(Vec<u8>),
+}
+
+/// A script that makes the new text of the old one.
+///
+/// Proved: carried out on the lines of the old text, it gives those of the new one, so `apply` gives the new text.
+/// No script that gives those lines, with one line in each `Insert`, removes and inserts fewer lines in all.
+pub fn diff(old: &[u8], new: &[u8]) -> Vec<Edit>
+    ensures right { applied (split old.now) result ≡ Some (split new.now) }
+    ensures back { text_of (applied (split old.now) result) ≡ Some new.now }
+    ensures least { (script : _) → applied (split old.now) script ≡ Some (split new.now) → changes result ≤ changes script }
+{
+    let old = lines(old);
+    let new = lines(new);
+    let mut start = 0;
+    while start < old.len() && start < new.len() && same(old[start].as_slice(), new[start].as_slice()) {
+        start += 1;
+    }
+    let mut old_end = old.len();
+    let mut new_end = new.len();
+    while old_end > start && new_end > start && same(old[old_end - 1].as_slice(), new[new_end - 1].as_slice()) {
+        old_end -= 1;
+        new_end -= 1;
+    }
+    let mut script = Vec::new();
+    keep(start, &mut script);
+    between(&old[start..old_end], &new[start..new_end], old.len() + new.len(), &mut script);
+    keep(old.len() - old_end, &mut script);
+    script
+}
+
+/// Carries the script out on a text. It is `None` just when the script doesn't fit the text: it keeps or removes more
+/// lines than there are, or fewer.
+///
+/// Proved: it is what `applied` in `specs/Diff.antt` says.
+pub fn apply(old: &[u8], script: &[Edit]) -> Option<Vec<u8>>
+    ensures { result ≡ text_of (applied (split old.now) script.now) }
+{
+    let old = lines(old);
+    let mut text = Vec::new();
+    let mut at = 0;
+    let mut i = 0;
+    while i < script.len() {
+        match &script[i] {
+            Edit::Keep => {
+                if at >= old.len() {
+                    return None;
+                }
+                text.extend_from_slice(old[at].as_slice());
+                at += 1;
+            }
+            Edit::Remove => {
+                if at >= old.len() {
+                    return None;
+                }
+                at += 1;
+            }
+            Edit::Insert(line) => text.extend_from_slice(line.as_slice()),
+        }
+        i += 1;
+    }
+    if at < old.len() {
+        return None;
+    }
+    Some(text)
+}
+
+/// The lines of the text, each with its line feed.
+fn lines(text: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ split text.now }
+{
+    let mut lines = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        let end = line_end(text, at);
+        lines.push(text[at..end].to_vec());
+        at = end;
+    }
+    lines
+}
+
+/// Where the line that starts at `at` ends.
+fn line_end(text: &[u8], at: usize) -> usize
+    requires { at < length text.now }
+    ensures { result ≡ at + line_size (drop at text.now) }
+    ensures inside { (at < result) × (result ≤ length text.now) }
+{
+    let mut end = at;
+    while end < text.len() {
+        if text[end] == 10 {
+            return end + 1;
+        }
+        end += 1;
+    }
+    end
+}
+
+fn same(one: &[u8], other: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ (one.now ≡ other.now) }
+{
+    if one.len() != other.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < one.len() {
+        if one[i] != other[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn keep(count: usize, script: &mut Vec<Edit>)
+    ensures { script.new ≡ script.old ++ kept count }
+{
+    for _k in 0..count {
+        script.push(Edit::Keep);
+    }
+}
+
+/// The row for no old lines: how many new lines there are from each on.
+fn counts(lines: &[Vec<u8>]) -> Vec<usize>
+    ensures { IsRow [] lines.now result }
+{
+    let mut row = Vec::new();
+    for k in 0..lines.len() {
+        row.push(lines.len() - k);
+    }
+    row.push(0);
+    row
+}
+
+/// From the row for what follows line `i` of the old ones, makes the row for what starts with it.
+/// No entry is more than `total`.
+fn step(old: &[Vec<u8>], i: usize, new: &[Vec<u8>], total: usize, row: &mut [usize])
+    requires inside { i < length old.now }
+    requires small { length old.now + length new.now ≤ total }
+    requires row { IsRow (drop (i + 1) old.now) new.now row.old }
+    ensures row { IsRow (drop i old.now) new.now row.new }
+{
+    let mut j = new.len();
+    let mut diagonal = row[j];
+    let mut right = old.len() - i;
+    row[j] = right;
+    while j > 0 {
+        j -= 1;
+        let below = row[j];
+        if same(old[i].as_slice(), new[j].as_slice()) {
+            right = diagonal;
+        } else if below < right {
+            right = below + 1;
+        } else {
+            right += 1;
+        }
+        row[j] = right;
+        diagonal = below;
+    }
+}
+
+/// Appends a script for these lines.
+fn between(old: &[Vec<u8>], new: &[Vec<u8>], total: usize, script: &mut Vec<Edit>)
+    requires { length old.now + length new.now ≤ total }
+    ensures {
+        (part : _) × (script.new ≡ script.old ++ part) × (applied old.now part ≡ Some new.now) × (changes part ≡ distance old.now new.now)
+    }
+{
+    // `rows[k]` is the row for the last `k` lines of the old text.
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut row = counts(new);
+    rows.push(row.clone());
+    let mut left = old.len();
+    while left > 0 {
+        left -= 1;
+        step(old, left, new, total, row.as_mut_slice());
+        rows.push(row.clone());
+    }
+    let mut i = 0;
+    let mut j = 0;
+    while i < old.len() {
+        if j >= new.len() {
+            script.push(Edit::Remove);
+            i += 1;
+        } else if same(old[i].as_slice(), new[j].as_slice()) {
+            script.push(Edit::Keep);
+            i += 1;
+            j += 1;
+        } else if rows[old.len() - i - 1][j] <= rows[old.len() - i][j + 1] {
+            script.push(Edit::Remove);
+            i += 1;
+        } else {
+            script.push(Edit::Insert(new[j].as_slice().to_vec()));
+            j += 1;
+        }
+    }
+    while j < new.len() {
+        script.push(Edit::Insert(new[j].as_slice().to_vec()));
+        j += 1;
+    }
+}

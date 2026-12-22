@@ -1,6 +1,6 @@
 # Catalog
 
-113 modules with 546 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+116 modules with 552 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -103,6 +103,7 @@
 | [`suffix_array`](src/suffix_array.rt) | The suffix array: where each ending of a text starts, in the order of a dictionary. | `suffix_array`, `matches` |
 | [`edit_distance`](src/edit_distance.rt) | The edit distance of two lists: the fewest single items to change, remove or insert to get from one to the other. | `edit_distance` |
 | [`lcs`](src/lcs.rt) | A longest common subsequence of two lists: the most items that both have in the same order, though not always next to each other. | `lcs_length`, `lcs` |
+| [`diff`](src/diff.rt) | What changed between two texts, line by line: `diff` finds a shortest script, and `apply` carries it out. | `diff`, `apply` |
 
 ## Run a service
 
@@ -130,6 +131,8 @@
 | [`bits`](src/bits.rt) | Bits packed into bytes, eight to each, to store or send what a [`crate::huffman`] code gives. | `pack`, `unpack` |
 | [`lz77`](src/lz77.rt) | Compression by pointing back at what came before (LZ77), the idea behind gzip, LZ4 and Zstandard. | `compress`, `decompress` |
 | [`json`](src/json.rt) | JSON: a parser, a printer and the values between them, after RFC 8259. | `new`, `as_bytes`, `as_u64`, `as_i64`, `from_u64`, `from_i64`, `parse`, `is_null`, `as_bool`, `as_number`, `as_str`, `as_array`, `as_object`, `at`, `get`, `print` |
+| [`csv`](src/csv.rt) | Tables as comma-separated values (CSV), after RFC 4180: `parse` and `write`. | `parse`, `write` |
+| [`html_escape`](src/html_escape.rt) | Text in HTML pages: `escape` makes a text safe to put into one, and `unescape` gives it back. | `escape`, `unescape` |
 | [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter`, `count_min` and `hyper_log_log`. | `hash_number`, `hash_bytes`, `place` |
 
 ## Geometry

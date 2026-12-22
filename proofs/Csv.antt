@@ -1,0 +1,404 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Csv ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, false, eqb, inl, inr, length, refl, true, ℕ, ⊤, ◌%◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use with_exact_clones
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.rattle_ds.specs.Csv use Doubled, Ends, Field, Follows, IsCsv, Record, bare, bare_of_quotes, is_mark, written
+from Rattle.rattle_ds.crate.proofs.CsvLaws use
+    Fields, IsComplete, IsRight, Only, Reading, RecordComplete, RecordRight, Records, at_front, bare_only, bare_taken, here_is, no_records, only_field, quote_stops, quoted_complete,
+    quoted_right, reading_closed, reading_quote, reading_run, reading_starts, reading_stuck, record_last, record_more, record_stuck, records_more, records_stuck, doubled_run, record_only, take_drop,
+    written_right
+from Rattle.rattle_ds.crate.proofs.JsonNumberLaws use front_dropped, past
+from Rattle.rattle_ds.crate.proofs.ListLaws use or_at
+from Rattle.rattle_ds.crate.proofs.Lz77Laws use between_is
+from Rattle.rattle_ds.crate.proofs.ReadLaws use Complete, Right, complete_last, right_end
+from Rattle.rattle_ds.specs.Csv use HasFields, doubled, field_written, more_written, record_written
+from Rattle.rattle_ds.specs.JsonNumber use char
+from RattleLanguage.Target use address_space
+from native.List use drop, drop-drop, drop_of_length-le, get_elem?, length-drop, take
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+bare_next : (text : List ℕ) (at c : ℕ) → get_elem? text at ≡ Some c → bare (drop at text) ≡ cond (is_mark c) 0 (1 + bare (drop (at + 1) text))
+bare_next text at c is = ap bare (drop_next text at is) ∙ grind_qf
+
+pub csv-skip_bare-loop-end-preserved {𝓁} : needs.csv-skip_bare-loop-end-preserved-goal {𝓁}
+csv-skip_bare-loop-end-preserved known =
+  let text = known.args.text.now in let end = known.loop-end.end in let next = bare_next text end known.element-text.value known.element-text.is in
+  let inv = known.loop-end.invariant in
+  let more : bare (drop end text) ≡ 1 + bare (drop (end + 1) text) =
+    grind only (next, known.if-text-ne44.is, known.if-text-ne34.is, known.if-text-ne10.is, known.if-text-ne13.is) in
+  let here = ap (λ n. bare (drop n text)) known.end.is in
+  (omega only (inv.0, known.end.is), omega only (known.end.is, known.if-end-len.is, known.len.ensures.value),
+    omega only (inv.0, inv.2, more, here, known.end.is))
+
+quote_next : (text : List ℕ) (at c : ℕ) → get_elem? text at ≡ Some c → bare_of_quotes (drop at text) ≡ cond (eqb c 34) 0 (1 + bare_of_quotes (drop (at + 1) text))
+quote_next text at c is = ap bare_of_quotes (drop_next text at is) ∙ grind_qf
+
+pub csv-skip_to_quote-loop-end-preserved {𝓁} : needs.csv-skip_to_quote-loop-end-preserved-goal {𝓁}
+csv-skip_to_quote-loop-end-preserved known =
+  let text = known.args.text.now in let end = known.loop-end.end in let next = quote_next text end known.element-text.value known.element-text.is in
+  let inv = known.loop-end.invariant in
+  let more : bare_of_quotes (drop end text) ≡ 1 + bare_of_quotes (drop (end + 1) text) = grind only (next, known.if-text-ne34.is) in
+  let here = ap (λ n. bare_of_quotes (drop n text)) known.end.is in
+  (omega only (inv.0, known.end.is), omega only (known.end.is, known.if-end-len.is, known.len.ensures.value),
+    omega only (inv.0, inv.2, more, here, known.end.is))
+
+pub csv-skip_to_quote-returns {𝓁} : needs.csv-skip_to_quote-returns-goal {𝓁}
+csv-skip_to_quote-returns known =
+  let text = known.args.text.now in let end = known.loop-end.end in let inv = known.loop-end.invariant in
+  let none : bare_of_quotes (drop end text) ≡ 0 = elim known.not-then-end-len.branch [
+      inl a ↦ ap bare_of_quotes (drop_of_length-le text {i = end} (omega only (a.if-end-len.is, known.len.ensures.value)))
+    | inr a ↦ let next = quote_next text end a.element-text.value a.element-text.is in grind only (next, a.if-text-ne34.is) ] in
+  omega only (none, inv.0, inv.2)
+
+pub csv-skip_bare-returns {𝓁} : needs.csv-skip_bare-returns-goal {𝓁}
+csv-skip_bare-returns known =
+  let text = known.args.text.now in let end = known.loop-end.end in let inv = known.loop-end.invariant in
+  let next = λ (c : ℕ) (is : get_elem? text end ≡ Some c). bare_next text end c is in
+  let none : bare (drop end text) ≡ 0 = elim known.not-then-end-len.branch [
+      inl a ↦ ap bare (drop_of_length-le text {i = end} (omega only (a.if-end-len.is, known.len.ensures.value)))
+    | inr (inl a) ↦ (let e = next a.element-text.value a.element-text.is in grind only (e, a.if-text-ne44.is))
+    | inr (inr (inl a)) ↦ (let e = next a.element-text.value a.element-text.is in grind only (e, a.if-text-ne34.is))
+    | inr (inr (inr (inl a))) ↦ (let e = next a.element-text.value a.element-text.is in grind only (e, a.if-text-ne10.is))
+    | inr (inr (inr (inr a))) ↦ (let e = next a.element-text.value a.element-text.is in grind only (e, a.if-text-ne13.is)) ] in
+  omega only (none, inv.0, inv.2)
+
+-- ---- an end of a line
+
+here_at : (text : List ℕ) (at c d : ℕ) → get_elem? text at ≡ Some c → c ≡ d → drop at text ≡ d ∷ drop (at + 1) text
+here_at text at c d is e = drop_next text at is ∙ ap (λ c. c ∷ drop (at + 1) text) e
+
+pub csv-line_end-returns-then-first-eq10-clause-right {𝓁} : needs.csv-line_end-returns-then-first-eq10-clause-right-goal {𝓁}
+csv-line_end-returns-then-first-eq10-clause-right known =
+  let text = known.args.text.now in let at = known.args.at in let b = at_bound text at known.element-text.is in
+  (omega, (λ _. omega), omega only (b), inr (inl (here_at text at known.element-text.value 10 known.element-text.is known.if-first-eq10.is)))
+
+pub csv-line_end-returns-then-first-eq10-clause-complete {𝓁} : needs.csv-line_end-returns-then-first-eq10-clause-complete-goal {𝓁}
+csv-line_end-returns-then-first-eq10-clause-complete known rest ends =
+  let text = known.args.text.now in let here = here_at text known.args.at known.element-text.value 10 known.element-text.is known.if-first-eq10.is in elim ends [
+      inl e ↦ absurd (grind only (e, here))
+    | inr (inl e) ↦ ap (drop 1) (sym e ∙ here)
+    | inr (inr (e, _)) ↦ absurd (grind only (e, here)) ]
+
+line_two : (text : List ℕ) (at c : ℕ) (p : ℕ) → get_elem? text at ≡ Some c → c ≡ 13 → p ≡ char text (at + 1) → p ≡ 10 → drop at text ≡ 13 ∷ 10 ∷ drop (at + 2) text
+line_two text at c p is e p_is ten = here_at text at c 13 is e ∙ ap (λ l. 13 ∷ l) (here_is text (at + 1) 10 omega (sym p_is ∙ ten) ∙ ap (λ n. 10 ∷ drop n text) {x = at + 1 + 1} {y = at + 2} omega)
+
+pub csv-line_end-returns-then-peek-eq10-clause-right {𝓁} : needs.csv-line_end-returns-then-peek-eq10-clause-right-goal {𝓁}
+csv-line_end-returns-then-peek-eq10-clause-right known =
+  let text = known.args.text.now in let at = known.args.at in
+  let here = line_two text at known.element-text.value known.peek.result known.element-text.is known.if-first-eq13.is known.peek.ensures.value known.if-peek-eq10.is in
+  let l = ap length here in let k = length-drop at text in
+  (omega, (λ _. omega), omega only (l, k), inl here)
+
+pub csv-line_end-returns-then-peek-eq10-clause-complete {𝓁} : needs.csv-line_end-returns-then-peek-eq10-clause-complete-goal {𝓁}
+csv-line_end-returns-then-peek-eq10-clause-complete known rest ends =
+  let here = line_two known.args.text.now known.args.at known.element-text.value known.peek.result known.element-text.is known.if-first-eq13.is known.peek.ensures.value known.if-peek-eq10.is in
+  elim ends [
+      inl e ↦ ap (drop 2) (sym e ∙ here)
+    | inr (inl e) ↦ absurd (grind only (e, here))
+    | inr (inr (e, _)) ↦ absurd (grind only (e, here)) ]
+
+pub csv-line_end-returns-clause-complete {𝓁} : needs.csv-line_end-returns-clause-complete-goal {𝓁}
+csv-line_end-returns-clause-complete known rest ends =
+  let text = known.args.text.now in let at = known.args.at in let here = drop_next text at known.element-text.is in
+  elim ends [
+      inl e ↦ elim known.not-then-first-eq13.branch [
+          inl a ↦ a.if-first-eq13.is (grind only (e, here))
+        | inr a ↦ a.if-peek-eq10.is (a.peek.ensures.value ∙ at_front text (at + 1) 10 rest (ap (drop 1) (sym here ∙ e))) ]
+    | inr (inl e) ↦ known.if-first-eq10.is (grind only (e, here))
+    | inr (inr (e, _)) ↦ grind only (e, here) ]
+
+-- ---- a field
+
+pub csv-field-returns-then-peek-eq34-clause-right {𝓁} : needs.csv-field-returns-then-peek-eq34-clause-right-goal {𝓁}
+csv-field-returns-then-peek-eq34-clause-right known =
+  let text = known.args.text.now in let at = known.args.at in
+  quoted_right text at known.quoted.result (here_is text at 34 omega (sym known.peek.ensures.value ∙ known.if-peek-eq34.is)) known.quoted.ensures.right
+
+pub csv-field-returns-then-peek-eq34-clause-complete {𝓁} : needs.csv-field-returns-then-peek-eq34-clause-complete-goal {𝓁}
+csv-field-returns-then-peek-eq34-clause-complete known =
+  let text = known.args.text.now in let at = known.args.at in
+  quoted_complete text at known.quoted.result (here_is text at 34 omega (sym known.peek.ensures.value ∙ known.if-peek-eq34.is)) known.quoted.ensures.complete
+
+cut : (text part : List ℕ) (at end n : ℕ) → part ≡ drop at (take end text) → end ≡ at + n → part ≡ take n (drop at text)
+cut text part at end n is e = is ∙ ap (λ m. drop at (take m text)) e ∙ between_is text at n
+
+pub csv-field-returns-clause-right {𝓁} : needs.csv-field-returns-clause-right-goal {𝓁}
+csv-field-returns-clause-right known =
+  let text = known.args.text.now in let at = known.args.at in let end = known.skip_bare-end.result in let n = bare (drop at text) in
+  let copy : known.to_vec.result ≡ known.index.result.now = grind with_exact_clones in
+  let is = copy ∙ cut text known.index.result.now at end n known.index.ensures.value known.skip_bare-end.ensures.value in
+  (omega only (known.skip_bare-end.ensures.value), known.skip_bare-end.ensures.inside,
+    inr (subst (λ f. bare f ≡ length f) (sym is) (bare_taken n (drop at text) refl),
+      sym (ap (λ l. l ++ drop end text) is
+        ∙ ap (λ l. take n (drop at text) ++ l) (ap (λ m. drop m text) known.skip_bare-end.ensures.value ∙ sym (drop-drop n at text)) ∙ take_drop n (drop at text))))
+
+pub csv-field-returns-clause-complete {𝓁} : needs.csv-field-returns-clause-complete-goal {𝓁}
+csv-field-returns-clause-complete known field after it follows =
+  let text = known.args.text.now in let at = known.args.at in let end = known.skip_bare-end.result in let n = bare (drop at text) in
+  let copy : known.to_vec.result ≡ known.index.result.now = grind with_exact_clones in
+  let is = copy ∙ cut text known.index.result.now at end n known.index.ensures.value known.skip_bare-end.ensures.value in
+  let (one, other) = bare_only (drop at text) field after n (λ e. known.if-peek-eq34.is (known.peek.ensures.value ∙ sym (front_dropped text at) ∙ e)) refl it follows in
+  (is ∙ one, other ∙ drop-drop n at text ∙ ap (λ m. drop m text) (sym known.skip_bare-end.ensures.value))
+
+-- ---- a field in quotes
+
+pub csv-quoted-loop-end-init {𝓁} : needs.csv-quoted-loop-end-init-goal {𝓁}
+csv-quoted-loop-end-init known =
+  let text = known.args.text.now in let start = known.args.start in
+  (omega, known.requires, subst (λ l. Reading (drop start text) l (drop start text)) (sym known.new-out.ensures.value) (reading_starts (drop start text)))
+
+run_read : (all text out part new : List ℕ) (at end : ℕ) → Reading all out (drop at text) → new ≡ out ++ part → part ≡ drop at (take end text)
+    → end ≡ at + bare_of_quotes (drop at text) → Reading all new (drop end text)
+run_read all text out part new at end read is part_is end_is =
+  let n = bare_of_quotes (drop at text) in
+  subst (λ l. Reading all l (drop end text)) (sym (is ∙ ap (λ l. out ++ l) (cut text part at end n part_is end_is)))
+    (subst (Reading all (out ++ take n (drop at text))) (drop-drop n at text ∙ ap (λ m. drop m text) (sym end_is)) (reading_run all out (drop at text) n omega read))
+
+quote_here : (text : List ℕ) (at end : ℕ) → end < length text → end ≡ at + bare_of_quotes (drop at text) → drop end text ≡ 34 ∷ drop (end + 1) text
+quote_here text at end less end_is =
+  let (c, here) = some (drop end text) (let l = length-drop end text in omega only (l, less)) in
+  let e : c ≡ 34 = quote_stops (drop at text) c _ (drop-drop (bare_of_quotes (drop at text)) at text ∙ ap (λ m. drop m text) (sym end_is) ∙ here) in
+  here ∙ ap (λ c. c ∷ drop 1 (drop end text)) e ∙ ap (λ l. 34 ∷ l) (drop-drop 1 end text)
+  where
+    some : (l : List ℕ) → 0 < length l → (c : ℕ) × (l ≡ c ∷ drop 1 l)
+    some [] less = absurd (omega only (less))
+    some (c ∷ l) _ = (c, refl)
+
+pub csv-quoted-returns-then-end-len-clause-complete {𝓁} : needs.csv-quoted-returns-then-end-len-clause-complete-goal {𝓁}
+csv-quoted-returns-then-end-len-clause-complete known field after it follows =
+  let text = known.args.text.now in let all = drop known.args.start text in let end = known.skip_to_quote-end.result in let new = known.borrow-extend_from_slice.new in
+  let read = run_read all text known.loop-end.out known.index.result.now new known.loop-end.at end known.loop-end.invariant.2 (grind with_exact_clones) known.index.ensures.value known.skip_to_quote-end.ensures.value in
+  reading_stuck all new (subst (Reading all new) (drop_of_length-le text {i = end} (omega only (known.if-end-len.is, known.len.ensures.value))) read) field after it follows
+
+quoted_done : (all text new : List ℕ) (at end p : ℕ) → Reading all new (drop end text) → end < length text → end ≡ at + bare_of_quotes (drop at text) → p ≡ char text (end + 1) → p ≢ 34
+    → Doubled new all (drop (end + 1) text) × ((field after : List ℕ) → Doubled field all after → Follows after → (new ≡ field) × (after ≡ drop (end + 1) text))
+quoted_done all text new at end p read less end_is p_is other =
+  reading_closed all new (drop (end + 1) text) (λ rest e. other (p_is ∙ at_front text (end + 1) 34 rest e)) (subst (Reading all new) (quote_here text at end less end_is) read)
+
+pub csv-quoted-returns-then-peek-ne34-clause-right {𝓁} : needs.csv-quoted-returns-then-peek-ne34-clause-right-goal {𝓁}
+csv-quoted-returns-then-peek-ne34-clause-right known =
+  let text = known.args.text.now in let all = drop known.args.start text in let end = known.skip_to_quote-end.result in let new = known.borrow-extend_from_slice.new in
+  let read = run_read all text known.loop-end.out known.index.result.now new known.loop-end.at end known.loop-end.invariant.2 (grind with_exact_clones) known.index.ensures.value known.skip_to_quote-end.ensures.value in
+  let less : end < length text = omega only (known.if-end-len.is, known.len.ensures.value) in
+  (omega only (known.loop-end.invariant.0, known.skip_to_quote-end.ensures.value), omega only (less),
+    (quoted_done all text new known.loop-end.at end known.peek.result read less known.skip_to_quote-end.ensures.value known.peek.ensures.value known.if-peek-ne34.is).0)
+
+pub csv-quoted-returns-then-peek-ne34-clause-complete {𝓁} : needs.csv-quoted-returns-then-peek-ne34-clause-complete-goal {𝓁}
+csv-quoted-returns-then-peek-ne34-clause-complete known =
+  let text = known.args.text.now in let all = drop known.args.start text in let end = known.skip_to_quote-end.result in let new = known.borrow-extend_from_slice.new in
+  let read = run_read all text known.loop-end.out known.index.result.now new known.loop-end.at end known.loop-end.invariant.2 (grind with_exact_clones) known.index.ensures.value known.skip_to_quote-end.ensures.value in
+  let less : end < length text = omega only (known.if-end-len.is, known.len.ensures.value) in
+  (quoted_done all text new known.loop-end.at end known.peek.result read less known.skip_to_quote-end.ensures.value known.peek.ensures.value known.if-peek-ne34.is).1
+
+pub csv-quoted-loop-end-preserved {𝓁} : needs.csv-quoted-loop-end-preserved-goal {𝓁}
+csv-quoted-loop-end-preserved known =
+  let text = known.args.text.now in let all = drop known.args.start text in let end = known.skip_to_quote-end.result in let new = known.borrow-extend_from_slice.new in
+  let read = run_read all text known.loop-end.out known.index.result.now new known.loop-end.at end known.loop-end.invariant.2 (grind with_exact_clones) known.index.ensures.value known.skip_to_quote-end.ensures.value in
+  let less : end < length text = omega only (known.if-end-len.is, known.len.ensures.value) in
+  let two = here_is text (end + 1) 34 omega (sym known.peek.ensures.value ∙ known.if-peek-ne34.is) in
+  let to : end + 1 + 1 ≡ known.at.result = omega only (known.at.is) in
+  let here : drop end text ≡ 34 ∷ 34 ∷ drop known.at.result text =
+    quote_here text known.loop-end.at end less known.skip_to_quote-end.ensures.value ∙ ap (λ l. 34 ∷ l) (two ∙ ap (λ n. 34 ∷ drop n text) to) in
+  let l = ap length two in let k = length-drop (end + 1) text in
+  (omega only (known.at.is, known.loop-end.invariant.0, known.skip_to_quote-end.ensures.value), omega only (l, k, known.at.is),
+    subst (λ o. Reading all o (drop known.at.result text)) (sym known.push.ensures.value) (reading_quote all new (drop known.at.result text) (subst (Reading all new) here read)))
+
+-- ---- a record
+
+pub csv-record-loop-text-init {𝓁} : needs.csv-record-loop-text-init-goal {𝓁}
+csv-record-loop-text-init known =
+  let text = known.args.text.now in let all = drop known.args.start text in
+  (omega, omega only (known.requires),
+    λ rest. subst (λ f. Right (Fields rest) all f all × Complete (Fields rest) all f all) (sym known.new-fields.ensures.value)
+      ((λ more it. it), λ found it. (found, refl, it)))
+
+pub csv-record-returns-else-field-clause-complete {𝓁} : needs.csv-record-returns-else-field-clause-complete-goal {𝓁}
+csv-record-returns-else-field-clause-complete known found rest it =
+  record_stuck known.args.text.now known.loop-text.at known.args.start known.loop-text.fields found rest known.field-item.result known.in-None.is
+    known.field-item.ensures.complete (known.loop-text.invariant.2 rest).1 it
+
+pub csv-record-loop-text-preserved {𝓁} : needs.csv-record-loop-text-preserved-goal {𝓁}
+csv-record-loop-text-preserved known =
+  let text = known.args.text.now in let start = known.args.start in let at = known.loop-text.at in let (field, end) = known.in-Some.field-0 in
+  let (order, inside, only) = only_field text at known.field-item.result field end known.in-Some.is known.field-item.ensures.right known.field-item.ensures.complete in
+  let here : drop end text ≡ 44 ∷ drop known.at.result text =
+    here_is text end 44 omega (sym known.peek.ensures.value ∙ known.if-peek-ne44.is) ∙ ap (λ n. 44 ∷ drop n text) (sym known.at.is) in
+  let l = ap length here in let k = length-drop end text in
+  (omega only (known.loop-text.invariant.0, order, known.at.is), omega only (l, k, known.at.is),
+    λ rest. subst (λ f. Right (Fields rest) (drop start text) f (drop known.at.result text) × Complete (Fields rest) (drop start text) f (drop known.at.result text))
+      (sym known.push.ensures.value)
+      (record_more (drop start text) (drop at text) known.loop-text.fields field (drop known.at.result text) rest
+        (subst (Only (drop at text) field) here only) (known.loop-text.invariant.2 rest)))
+
+not_comma : (text : List ℕ) (end p : ℕ) → p ≡ char text end → p ≢ 44 → char (drop end text) 0 ≢ 44
+not_comma text end p is n e = n (is ∙ sym (front_dropped text end) ∙ e)
+
+abbrev EndRight : (text : List ℕ) (at : ℕ) → Option ℕ → Type 0
+EndRight text at result = elim result [ Some next ↦ (at ≤ next) × (at < length text → at < next) × (next ≤ length text) × Ends (drop at text) (drop next text) | None ↦ ⊤ ]
+
+abbrev EndComplete : (text : List ℕ) (at : ℕ) → Option ℕ → Type 0
+EndComplete text at result = (rest : List ℕ) → Ends (drop at text) rest → elim result [ Some next ↦ rest ≡ drop next text | None ↦ ⊥ ]
+
+pub csv-record-returns-else-line_end-clause-complete {𝓁} : needs.csv-record-returns-else-line_end-clause-complete-goal {𝓁}
+csv-record-returns-else-line_end-clause-complete known found rest it =
+  let text = known.args.text.now in let start = known.args.start in let at = known.loop-text.at in let (field, end) = known.in-Some.field-0 in
+  let (_, _, only) = only_field text at known.field-item.result field end known.in-Some.is known.field-item.ensures.right known.field-item.ensures.complete in
+  let (_, all) = record_last (drop start text) (drop at text) known.loop-text.fields field (drop end text) rest only
+    (not_comma text end known.peek.result known.peek.ensures.value known.if-peek-ne44.is) (known.loop-text.invariant.2 rest) in
+  let (_, ends) = all found it in subst (EndComplete text end) known.in-None-line_end.is known.line_end-next.ensures.complete rest ends
+
+pub csv-record-returns-then-peek-ne44-clause-right {𝓁} : needs.csv-record-returns-then-peek-ne44-clause-right-goal {𝓁}
+csv-record-returns-then-peek-ne44-clause-right known =
+  let text = known.args.text.now in let start = known.args.start in let at = known.loop-text.at in let (field, end) = known.in-Some.field-0 in
+  let next = known.in-Some-line_end.field-0 in
+  let (order, _, only) = only_field text at known.field-item.result field end known.in-Some.is known.field-item.ensures.right known.field-item.ensures.complete in
+  let (one, other, inside, ends) = subst (EndRight text end) known.in-Some-line_end.is known.line_end-next.ensures.right in
+  let (all, _) = record_last (drop start text) (drop at text) known.loop-text.fields field (drop end text) (drop next text) only
+    (not_comma text end known.peek.result known.peek.ensures.value known.if-peek-ne44.is) (known.loop-text.invariant.2 (drop next text)) in
+  let cases : (end < length text) ⊎ (length text ≤ end) = omega in
+  ((elim cases [ inl less ↦ (let l = other less in omega only (l, order, known.loop-text.invariant.0)) | inr over ↦ omega only (over, one, known.requires) ]),
+    inside, subst (λ f. Record f (drop start text) (drop next text)) (sym known.push.ensures.value) (all ends))
+
+pub csv-record-returns-then-peek-ne44-clause-complete {𝓁} : needs.csv-record-returns-then-peek-ne44-clause-complete-goal {𝓁}
+csv-record-returns-then-peek-ne44-clause-complete known found rest it =
+  let text = known.args.text.now in let start = known.args.start in let at = known.loop-text.at in let (field, end) = known.in-Some.field-0 in
+  let (_, _, only) = only_field text at known.field-item.result field end known.in-Some.is known.field-item.ensures.right known.field-item.ensures.complete in
+  let (_, all) = record_last (drop start text) (drop at text) known.loop-text.fields field (drop end text) rest only
+    (not_comma text end known.peek.result known.peek.ensures.value known.if-peek-ne44.is) (known.loop-text.invariant.2 rest) in
+  let (same, ends) = all found it in
+  (known.push.ensures.value ∙ same, subst (EndComplete text end) known.in-Some-line_end.is known.line_end-next.ensures.complete rest ends)
+
+-- ---- a table
+
+pub csv-parse-loop-at-init {𝓁} : needs.csv-parse-loop-at-init-goal {𝓁}
+csv-parse-loop-at-init known =
+  let text = known.args.text.now in
+  (let all = subst (λ r. Right Records text r text × Complete Records text r text) (sym known.new-records.ensures.value) ((λ more it. it), λ found it. (found, refl, it)) in
+    (omega, all.0, all.1))
+
+some_left : (text : List ℕ) (at : ℕ) → at < length text → drop at text ≢ []
+some_left text at less e = let l = ap length e in let k = length-drop at text in omega only (l, k, less)
+
+pub csv-parse-returns-else-record-clause-complete {𝓁} : needs.csv-parse-returns-else-record-clause-complete-goal {𝓁}
+csv-parse-returns-else-record-clause-complete known found it =
+  let text = known.args.text.now in let at = known.loop-at.at in
+  absurd (records_stuck text (drop at text) known.loop-at.records found (some_left text at (omega only (known.loop-at-test.is, known.len.ensures.value)))
+    (λ other rest one. subst (RecordComplete text at) known.in-None.is known.record-fields.ensures.complete other rest one) known.loop-at.invariant.2 it)
+
+pub csv-parse-loop-at-preserved {𝓁} : needs.csv-parse-loop-at-preserved-goal {𝓁}
+csv-parse-loop-at-preserved known =
+  let text = known.args.text.now in let at = known.loop-at.at in let (fields, next) = known.in-Some.field-0 in let old = known.loop-at.invariant in
+  let (_, inside, it, only) = record_only text at known.record-fields.result fields next known.in-Some.is known.record-fields.ensures.right known.record-fields.ensures.complete in
+  let all = subst (λ r. Right Records text r (drop next text) × Complete Records text r (drop next text)) (sym known.push.ensures.value)
+    (records_more text (drop at text) known.loop-at.records fields (drop next text) (some_left text at (omega only (known.loop-at-test.is, known.len.ensures.value)))
+      it only (old.1, old.2)) in
+  (inside, all.0, all.1)
+
+pub csv-parse-returns-clause-right {𝓁} : needs.csv-parse-returns-clause-right-goal {𝓁}
+csv-parse-returns-clause-right known =
+  let text = known.args.text.now in let at = known.loop-at.at in
+  right_end Records text (drop at text) known.loop-at.records
+    (drop_of_length-le text {i = at} (omega only (known.loop-at-test.is, known.len.ensures.value))) known.loop-at.invariant.1
+
+pub csv-parse-returns-clause-complete {𝓁} : needs.csv-parse-returns-clause-complete-goal {𝓁}
+csv-parse-returns-clause-complete known found it =
+  let text = known.args.text.now in let at = known.loop-at.at in let out = known.loop-at.records in
+  let none = drop_of_length-le text {i = at} (omega only (known.loop-at-test.is, known.len.ensures.value)) in
+  ap Some (sym (append-nil out) ∙ complete_last Records text (drop at text) out [] (λ more it. no_records more (subst (IsCsv more) none it)) known.loop-at.invariant.2 found it)
+
+-- ---- writing
+
+pub csv-write-loop-i-preserved {𝓁} : needs.csv-write-loop-i-preserved-goal {𝓁}
+csv-write-loop-i-preserved known =
+  let all = known.args.records.now in let i = known.loop-i.i in let one = known.element-records.value in let out = known.loop-i.out in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  ap (λ n. known.borrow-write_record.new ++ written (drop n all)) next
+    ∙ ap (λ l. l ++ written (drop (i + 1) all)) (known.write_record.ensures.value ∙ ap (λ f. out ++ record_written f) known.as_slice.ensures.value)
+    ∙ append_assoc out (record_written one) (written (drop (i + 1) all))
+    ∙ ap (λ l. out ++ written l) (sym (drop_next all i known.element-records.is)) ∙ known.loop-i.invariant
+
+pub csv-write-returns-clause-same {𝓁} : needs.csv-write-returns-clause-same-goal {𝓁}
+csv-write-returns-clause-same known =
+  let all = known.args.records.now in let i = known.loop-i.i in let out = known.loop-i.out in
+  sym (append-nil out) ∙ ap (λ l. out ++ written l) (sym (drop_of_length-le all {i = i} (omega only (known.loop-i-test.is, known.len.ensures.value)))) ∙ known.loop-i.invariant
+
+pub csv-write-returns-clause-right {𝓁} : needs.csv-write-returns-clause-right-goal {𝓁}
+csv-write-returns-clause-right known some = subst (IsCsv known.args.records.now) (sym (csv-write-returns-clause-same known)) (written_right known.args.records.now some)
+
+-- The rest of the fields when `i` of them are written.
+abbrev Left : (fields : List (List ℕ)) (out first : List ℕ) (i : ℕ) → Type 0
+Left fields out first i = (i ≡ 0 × (out ≡ first)) ⊎ ((0 < i) × (out ++ more_written (drop i fields) ≡ first ++ record_written fields))
+
+pub csv-write_record-loop-i-preserved {𝓁} : needs.csv-write_record-loop-i-preserved-goal {𝓁}
+csv-write_record-loop-i-preserved known =
+  let fields = known.args.fields.now in let i = known.loop-i.i in let f = known.element-fields.value in let out = known.loop-i.out in let first = known.args.out.old in
+  let new = known.borrow-write_field.new in let more = more_written (drop (i + 1) fields) in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let wrote : new ≡ known.if-i-gt0.out ++ field_written f = known.write_field.ensures.value ∙ ap (λ t. known.if-i-gt0.out ++ field_written t) known.as_slice.ensures.value in
+  let here = drop_next fields i known.element-fields.is in
+  subst (Left fields new first) (sym next) (inr (omega, elim known.if-i-gt0.branch [
+      inl a ↦ elim known.loop-i.invariant [
+          inl (zero_is, _) ↦ absurd (omega only (zero_is, a.if-i-gt0.is))
+        | inr (_, old) ↦ ap (λ l. l ++ more) (wrote ∙ ap (λ o. o ++ field_written f) (a.out-is ∙ a.push.ensures.value))
+            ∙ ap (λ l. l ++ more) (append_assoc out [ 44 ] (field_written f)) ∙ append_assoc out (44 ∷ field_written f) more
+            ∙ ap (λ l. out ++ more_written l) (sym here) ∙ old ]
+    | inr a ↦ elim known.loop-i.invariant [
+          inl (zero_is, same) ↦ ap (λ l. l ++ more) (wrote ∙ ap (λ o. o ++ field_written f) (a.out-is ∙ same)) ∙ append_assoc first (field_written f) more
+            ∙ ap (λ l. first ++ record_written l) (sym here) ∙ ap (λ n. first ++ record_written (drop n fields)) zero_is
+        | inr (some, _) ↦ absurd (omega only (some, a.if-i-gt0.is)) ] ]))
+
+pub csv-write_record-returns {𝓁} : needs.csv-write_record-returns-goal {𝓁}
+csv-write_record-returns known =
+  let fields = known.args.fields.now in let i = known.loop-i.i in let out = known.loop-i.out in let first = known.args.out.old in
+  let over : length fields ≤ i = omega only (known.loop-i-test.is, known.len.ensures.value) in
+  let none = drop_of_length-le fields {i = i} over in
+  let end : known.args.out.new ≡ out ++ [ 13, 10 ] = known.push-3.ensures.value ∙ ap (λ l. l ++ [ 10 ]) known.push-2.ensures.value ∙ append_assoc out [ 13 ] [ 10 ] in
+  end ∙ elim known.loop-i.invariant [
+      inl (zero_is, same) ↦ ap (λ o. o ++ [ 13, 10 ]) same ∙ ap (λ l. first ++ record_written l) (sym none ∙ ap (λ n. drop n fields) zero_is)
+    | inr (_, old) ↦ ap (λ l. out ++ more_written l) (sym none) ∙ old ]
+
+pub csv-write_field-returns-then-skip_bare-len {𝓁} : needs.csv-write_field-returns-then-skip_bare-len-goal {𝓁}
+csv-write_field-returns-then-skip_bare-len known =
+  let field = known.args.field.now in
+  let same : bare field ≡ length field = omega only (known.if-skip_bare-len.is, known.skip_bare.ensures.value, known.len.ensures.value) in
+  let is : field_written field ≡ field = grind only (same) in
+  let copy : known.args.out.new ≡ known.args.out.old ++ field = grind with_exact_clones in
+  copy ∙ ap (λ l. known.args.out.old ++ l) (sym is)
+
+pub csv-write_field-loop-end-init {𝓁} : needs.csv-write_field-loop-end-init-goal {𝓁}
+csv-write_field-loop-end-init known =
+  (omega, ap (λ l. l ++ doubled known.args.field.now) known.push.ensures.value ∙ append_assoc known.args.out.old [ 34 ] (doubled known.args.field.now))
+
+wrote_run : (field out part new : List ℕ) (at end : ℕ) → new ≡ out ++ part → part ≡ drop at (take end field) → end ≡ at + bare_of_quotes (drop at field)
+    → new ++ doubled (drop end field) ≡ out ++ doubled (drop at field)
+wrote_run field out part new at end is part_is end_is =
+  let left = drop at field in let n = bare_of_quotes left in
+  ap (λ l. l ++ doubled (drop end field)) (is ∙ ap (λ l. out ++ l) (cut field part at end n part_is end_is)) ∙ append_assoc out (take n left) (doubled (drop end field))
+    ∙ ap (λ l. out ++ (take n left ++ doubled l)) (ap (λ m. drop m field) end_is ∙ sym (drop-drop n at field))
+    ∙ ap (λ l. out ++ l) (sym (doubled_run left))
+
+pub csv-write_field-loop-end-preserved {𝓁} : needs.csv-write_field-loop-end-preserved-goal {𝓁}
+csv-write_field-loop-end-preserved known =
+  let field = known.args.field.now in let at = known.loop-end.at in let end = known.skip_to_quote-end.result in let new = known.borrow-extend_from_slice-2.new in
+  let run = wrote_run field known.loop-end.out known.index.result.now new at end (grind with_exact_clones) known.index.ensures.value known.skip_to_quote-end.ensures.value in
+  let less : end < length field = omega only (known.if-end-len.is, known.len-2.ensures.value) in
+  let rest = drop (end + 1) field in
+  let here : drop end field ≡ 34 ∷ rest = quote_here field at end less known.skip_to_quote-end.ensures.value in
+  (omega only (less, known.at.is),
+    ap (λ n. known.borrow-push-3.new ++ doubled (drop n field)) known.at.is
+      ∙ ap (λ l. l ++ doubled rest) (known.push-3.ensures.value ∙ ap (λ l. l ++ [ 34 ]) known.push-2.ensures.value ∙ append_assoc new [ 34 ] [ 34 ])
+      ∙ append_assoc new [ 34, 34 ] (doubled rest) ∙ ap (λ l. new ++ doubled l) (sym here) ∙ run ∙ known.loop-end.invariant.1)
+
+pub csv-write_field-returns {𝓁} : needs.csv-write_field-returns-goal {𝓁}
+csv-write_field-returns known =
+  let field = known.args.field.now in let at = known.loop-end.at in let end = known.skip_to_quote-end.result in let new = known.borrow-extend_from_slice-2.new in
+  let run = wrote_run field known.loop-end.out known.index.result.now new at end (grind with_exact_clones) known.index.ensures.value known.skip_to_quote-end.ensures.value in
+  let none = drop_of_length-le field {i = end} (omega only (known.if-end-len.is, known.len-2.ensures.value)) in
+  let all : new ≡ known.args.out.old ++ (34 ∷ doubled field) = sym (append-nil new) ∙ ap (λ l. new ++ doubled l) (sym none) ∙ run ∙ known.loop-end.invariant.1 in
+  let other : bare field ≢ length field = λ e. known.if-skip_bare-len.is (omega only (e, known.skip_bare.ensures.value, known.len.ensures.value)) in
+  let is : field_written field ≡ 34 ∷ (doubled field ++ [ 34 ]) = grind only (other) in
+  known.push-4.ensures.value ∙ ap (λ l. l ++ [ 34 ]) all ∙ append_assoc known.args.out.old (34 ∷ doubled field) [ 34 ] ∙ ap (λ l. known.args.out.old ++ l) (sym is)

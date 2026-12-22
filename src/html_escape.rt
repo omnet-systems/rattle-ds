@@ -1,0 +1,166 @@
+//! Text in HTML pages: `escape` makes a text safe to put into one, and `unescape` gives it back.
+//!
+//! `escape` writes `&`, `<`, `>`, `"` and `'` as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&#39;`, and leaves all else
+//! alone. Its output can't open or close a tag, or end an attribute's value that has quotes around it. That doesn't
+//! make it safe in every place: inside `<script>` or `<style>`, in an attribute without quotes, or as the address
+//! of a link, where `javascript:` works too, other rules hold.
+//!
+//! `unescape` replaces these five, and `&apos;` and `&#x27;`, which others write for `'`. HTML has two thousand more
+//! names for characters, and `unescape` leaves them as they are.
+//!
+//! Both take one pass.
+//!
+//! ```text
+//! use rattle_ds::html_escape::{escape, unescape};
+//!
+//! escape("<b>Ann's</b>")            // "&lt;b&gt;Ann&#39;s&lt;/b&gt;"
+//! unescape("1 &lt; 2 &amp;&amp; x") // "1 < 2 && x"
+//! ```
+
+use std::string::String;
+use std::vec::Vec;
+
+ghost { from native.List use drop };
+ghost { from Rattle.core.specs.Text.Utf8 use IsUtf8 };
+ghost { from Rattle.rattle_ds.specs.HtmlEscape use IsInert, escaped, is_active, name, plain, replaced, starts, unescaped };
+
+/// The text with its five active characters replaced.
+///
+/// Proved: `<`, `>`, `"` and `'` aren't in the answer, each `&` in it begins one of the seven names that `unescape`
+/// knows, and `unescape` of it is the text again.
+pub fn escape(text: &str) -> String
+    ensures same { result ≡ escaped text.now }
+    ensures inert { IsInert result }
+    ensures back { unescaped result ≡ text.now }
+{
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    loop {
+        let end = skip_plain(bytes, at);
+        out.extend_from_slice(&bytes[at..end]);
+        if end >= bytes.len() {
+            break;
+        }
+        write_name(bytes[end], &mut out);
+        at = end + 1;
+    }
+    finish(out)
+}
+
+/// The text with the seven names replaced by the characters that they stand for. It goes once from the start to the
+/// end, so `&amp;lt;` becomes `&lt;`.
+///
+/// Proved: it is what `unescaped` in `specs/HtmlEscape.antt` says, for every text.
+pub fn unescape(text: &str) -> String
+    ensures { result ≡ unescaped text.now }
+{
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let c = bytes[at];
+        at += 1;
+        if c == 38 {
+            let (character, size) = entity(bytes, at);
+            out.push(character);
+            at += size;
+        } else {
+            out.push(c);
+        }
+    }
+    finish(out)
+}
+
+fn finish(out: Vec<u8>) -> String
+    requires { IsUtf8 out }
+    ensures { result ≡ out }
+{
+    match String::from_utf8(out) {
+        Ok(text) => text,
+        // This can't be.
+        Err(_) => String::new(),
+    }
+}
+
+/// Appends the name of an active character.
+fn write_name(c: u8, out: &mut Vec<u8>)
+    requires { is_active c ≡ true }
+    ensures { out.new ≡ out.old ++ replaced c }
+{
+    if c == 38 {
+        out.extend_from_slice(&[38, 97, 109, 112, 59]);
+    } else if c == 60 {
+        out.extend_from_slice(&[38, 108, 116, 59]);
+    } else if c == 62 {
+        out.extend_from_slice(&[38, 103, 116, 59]);
+    } else if c == 34 {
+        out.extend_from_slice(&[38, 113, 117, 111, 116, 59]);
+    } else {
+        out.extend_from_slice(&[38, 35, 51, 57, 59]);
+    }
+}
+
+/// The first byte from `at` on that `escape` replaces, or the end.
+fn skip_plain(text: &[u8], at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures { result ≡ at + plain (drop at text.now) }
+    ensures inside { result ≤ length text.now }
+{
+    let mut end = at;
+    while end < text.len() && !is_marked(text[end]) {
+        end += 1;
+    }
+    end
+}
+
+#[inline(always)]
+fn is_marked(c: u8) -> bool
+    ensures { result ≡ is_active c }
+{
+    c == 38 || c == 60 || c == 62 || c == 34 || c == 39
+}
+
+/// What the name after a `&` stands for, and its length. Without a name it is the `&` itself.
+fn entity(text: &[u8], at: usize) -> (u8, usize)
+    requires { at ≤ length text.now }
+    ensures { result ≡ name (drop at text.now) }
+    ensures inside { at + result.1 ≤ length text.now }
+{
+    if begins(text, at, &[97, 109, 112, 59]) {
+        (38, 4)
+    } else if begins(text, at, &[108, 116, 59]) {
+        (60, 3)
+    } else if begins(text, at, &[103, 116, 59]) {
+        (62, 3)
+    } else if begins(text, at, &[113, 117, 111, 116, 59]) {
+        (34, 5)
+    } else if begins(text, at, &[35, 51, 57, 59]) {
+        (39, 4)
+    } else if begins(text, at, &[97, 112, 111, 115, 59]) {
+        (39, 5)
+    } else if begins(text, at, &[35, 120, 50, 55, 59]) {
+        (39, 5)
+    } else {
+        (38, 0)
+    }
+}
+
+/// Whether the word is what the text goes on with from `at` on.
+fn begins(text: &[u8], at: usize, word: &[u8]) -> bool
+    requires { at ≤ length text.now }
+    ensures { result ≡ starts word.now (drop at text.now) }
+    ensures inside { result ≡ true → at + length word.now ≤ length text.now }
+{
+    if text.len() - at < word.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < word.len() {
+        if text[at + i] != word[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
