@@ -1,0 +1,128 @@
+//! A queue that always knows its least item, such as for the least of the last hundred readings.
+//!
+//! `push`, `min`, `oldest` and `newest` take constant time. So does `pop` on average: now and then it
+//! moves the items from one stack to another, but each item moves just once.
+//!
+//! ```
+//! let mut window = MinQueue::new();
+//! for reading in readings {
+//!     window.push(reading);
+//!     if window.len() > 100 {
+//!         window.pop();
+//!     }
+//!     // window.min() is the least of the last 100.
+//! }
+//! ```
+
+use core::cmp::{Ord, Ordering};
+use core::marker::Model;
+use crate::min_stack::MinStack;
+
+ghost { from Rattle.rattle_ds.specs.Heap use Peeks };
+ghost { from Rattle.rattle_ds.specs.Reads use Reads };
+ghost { from native.List use get_elem? as item_at };
+ghost { from std.List use reverse };
+
+/// Items, oldest first. The older ones are in `front` with the oldest on top, and the newer ones are in
+/// `back`.
+#[derive(Drop)]
+#[keyed_by(Ord)]
+pub struct MinQueue<T: Ord> {
+    front: MinStack<T>,
+    back: MinStack<T>,
+}
+
+impl<T: Ord> Model for MinQueue<T> {
+    ghost Value = { List T };
+    ghost MinQueue = { λ front back. reverse front ++ back };
+}
+
+impl<T: Ord> MinQueue<T> {
+    /// A queue of nothing.
+    pub fn new() -> MinQueue<T>
+        ensures { result ≡ [] }
+    {
+        MinQueue { front: MinStack::new(), back: MinStack::new() }
+    }
+
+    /// How many items there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.front.len() + self.back.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.front.is_empty() && self.back.is_empty()
+    }
+
+    /// Puts `value` at the end.
+    pub fn push(&mut self, value: T)
+        ensures { self.new ≡ self.old ++ [ value ] }
+    {
+        self.back.push(value);
+    }
+
+    /// Takes the oldest item out.
+    pub fn pop(&mut self) -> Option<T>
+        ensures first { result ≡ item_at self.old 0 }
+        ensures rest { self.new ≡ drop 1 self.old }
+    {
+        if self.front.is_empty() {
+            pour(&mut self.back, &mut self.front);
+        }
+        self.front.pop()
+    }
+
+    /// The oldest item, which `pop` would take.
+    pub fn oldest(&self) -> Option<&T>
+        ensures { Reads self.now 0 result }
+    {
+        if self.front.is_empty() {
+            return self.back.get(0);
+        }
+        self.front.top()
+    }
+
+    /// The item that was pushed last.
+    pub fn newest(&self) -> Option<&T>
+        ensures { Reads self.now (length self.now - 1) result }
+    {
+        if self.back.is_empty() {
+            return self.front.get(0);
+        }
+        self.back.top()
+    }
+
+    /// The least item: it is in the queue, and none is less. There is none only if the queue is empty.
+    pub fn min(&self) -> Option<&T>
+        ensures { Peeks T-Ord.cmp self.now result }
+    {
+        let old = match self.front.min() {
+            Some(old) => old,
+            None => return self.back.min(),
+        };
+        let new = match self.back.min() {
+            Some(new) => new,
+            None => return Some(old),
+        };
+        match new.cmp(old) {
+            Ordering::Less => return Some(new),
+            _ => return Some(old),
+        }
+    }
+}
+
+/// Moves every item, so that the first is on top.
+fn pour<T: Ord>(from: &mut MinStack<T>, to: &mut MinStack<T>)
+    requires { to.old ≡ [] }
+    ensures left { from.new ≡ [] }
+    ensures moved { to.new ≡ reverse from.old }
+{
+    while let Some(item) = from.pop() {
+        to.push(item);
+    }
+}

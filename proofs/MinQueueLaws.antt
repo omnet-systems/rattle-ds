@@ -1,0 +1,122 @@
+from Prim.Native.Nat use suc
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_trans, at_most_unless_less, less_of_at_most
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_reverse, with_last
+from Rattle.core.specs.Traits.Cmp use Greater, IsAtMost, IsTotalOrder, Less, Ordering
+from Rattle.rattle_ds.crate.proofs.HeapLaws use has_at, somewhere
+from Rattle.rattle_ds.specs.Heap use IsLeast, Peeks
+from Rattle.rattle_ds.specs.MinStack use IsLow
+use Rattle.rattle_ds.specs.MinStack as stack
+from Rattle.rattle_ds.specs.Reads use Reads
+from RattleGenerated.Prelude use List, None, Option, Some, [], drop, inl, inr, length, refl, take, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, length-reverse, lengths
+from std.HLevel use ⊥_prop
+from std.List use Mem, append-nil, append_assoc, mem-append, mem-append_left, mem-append_right, mem-reverse, reverse, reverse-append, reverse-reverse
+from std.Logic use ∥∥₁_elim
+use std.Logic.Or
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} where
+  pub none_left : (xs : List A) → length xs ≡ 0 → xs ≡ []
+  none_left [] _ = refl
+  none_left (x ∷ xs) none = absurd omega
+
+  -- What is last in a list is first in its reverse.
+  pub last_first : (xs : List A) (x : A) → get_elem? xs (length xs - 1) ≡ Some x → reverse xs ≡ x ∷ reverse (take (length xs - 1) xs)
+  last_first xs x at = ap reverse (with_last xs (length xs - 1) omega at) ∙ reverse-append (take (length xs - 1) xs) [ x ]
+
+  pub nothing_last : (xs : List A) → get_elem? xs (length xs - 1) ≡ None → xs ≡ []
+  nothing_last [] _ = refl
+  nothing_last (x ∷ xs) none = absurd (let e = get_elem?-eq-get_or (x ∷ xs) x {n = length (x ∷ xs) - 1} omega in grind_qf only (e, none))
+
+  pub poured_one : (xs ys all : List A) (x : A) → xs ++ reverse ys ≡ all → get_elem? xs (length xs - 1) ≡ Some x
+      → take (length xs - 1) xs ++ reverse (ys ++ [ x ]) ≡ all
+  poured_one xs ys all x is at =
+      ap (λ it. take (length xs - 1) xs ++ it) (reverse-append ys [ x ])
+      ∙ sym (append_assoc (take (length xs - 1) xs) [ x ] (reverse ys))
+      ∙ ap (λ it. it ++ reverse ys) (sym (with_last xs (length xs - 1) omega at)) ∙ is
+
+  -- What a pop gives, when the first stack has something or both are empty.
+  pub popped : (front back : List A) → (length front ≡ 0 → back ≡ []) → (item : Option A) → item ≡ get_elem? front (length front - 1)
+      → (item ≡ get_elem? (reverse front ++ back) 0)
+        × (reverse (take (length front - 1) front) ++ back ≡ drop 1 (reverse front ++ back))
+  popped front back ready None at =
+      let empty = nothing_last front (sym at) in let gone = ready (ap length empty) in
+      let is : reverse front ++ back ≡ [] = ap (λ it. reverse it ++ back) empty ∙ gone in
+      (ap (λ it. get_elem? it 0) (sym is),
+       ap (λ it. reverse (take (length it - 1) it) ++ back) empty ∙ gone ∙ ap (drop 1) (sym is))
+  popped front back ready (Some x) at =
+      let is : reverse front ++ back ≡ x ∷ (reverse (take (length front - 1) front) ++ back) = ap (λ it. it ++ back) (last_first front x (sym at)) in
+      (ap (λ it. get_elem? it 0) (sym is), ap (drop 1) (sym is))
+
+  -- The whole pop, from what the two stacks are after the move.
+  pub popped_whole : (old front back : List A) → reverse front ++ back ≡ old → (length front ≡ 0 → back ≡ [])
+      → (item : Option A) → item ≡ get_elem? front (length front - 1) → (rest : List A) → rest ≡ take (length front - 1) front
+      → (item ≡ get_elem? old 0) × (reverse rest ++ back ≡ drop 1 old)
+  popped_whole old front back same ready item at rest is =
+      let pop = popped front back ready item at in
+      (pop.0 ∙ ap (λ it. get_elem? it 0) same, ap (λ it. reverse it ++ back) is ∙ pop.1 ∙ ap (drop 1) same)
+
+  -- Where things are in the whole queue.
+  pub first_at : (front back : List A) → length front ≢ 0 → get_elem? (reverse front ++ back) 0 ≡ get_elem? front (length front - 1)
+  first_at front back some = let e = length-reverse front in
+      at_front (reverse front) back 0 omega ∙ at_reverse front 0 (length front - 1) omega
+
+  pub last_at : (front back : List A) → length back ≢ 0
+      → get_elem? (reverse front ++ back) (length (reverse front ++ back) - 1) ≡ get_elem? back (length back - 1)
+  last_at front back some =
+      let e : length (reverse front ++ back) ≡ length (reverse front) + length back = grind only (lengths) in
+      at_back (reverse front) back _ (length back - 1) omega
+
+  pub last_of_front : (front back : List A) → length back ≡ 0
+      → get_elem? (reverse front ++ back) (length (reverse front ++ back) - 1) ≡ get_elem? front 0
+  last_of_front front back none =
+      let gone = none_left back none in
+      ap (λ it. get_elem? it (length it - 1)) (ap (λ it. reverse front ++ it) gone ∙ append-nil (reverse front))
+      ∙ (let e = length-reverse front in let cases : (length front ≡ 0) ⊎ (length front ≢ 0) = grind in
+         elim cases [
+           inl zero_ ↦ get_elem?-eq-none (reverse front) omega ∙ sym (get_elem?-eq-none front omega)
+         | inr some ↦ at_reverse front (length (reverse front) - 1) 0 omega
+         ])
+
+  pub reads_same : (xs ys : List A) (i j : ℕ) → get_elem? xs i ≡ get_elem? ys j → (r : Option (RefValue A)) → Reads xs i r → Reads ys j r
+  reads_same _ _ _ _ same None is = sym same ∙ is
+  reads_same _ _ _ _ same (Some it) is = sym same ∙ is
+
+  mod _ {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
+    pub low_member : (xs : List A) (low : ℕ) (x : A) → IsLow cmp xs (length xs) low x → Mem x xs
+    low_member xs low x is = has_at xs low is.there
+
+    pub low_least : (xs : List A) (low : ℕ) (x : A) → IsLow cmp xs (length xs) low x → IsLeast cmp xs x
+    low_least xs low x is y member greater = ∥∥₁_elim (somewhere xs member) (λ it. absurd it) (λ at.
+        at_most_unless_less order x y (is.least at.0 y (at_bound xs at.0 at.1) at.1) greater)
+
+    joined_least : (front back : List A) (x : A) → IsLeast cmp front x → IsLeast cmp back x → IsLeast cmp (reverse front ++ back) x
+    joined_least front back x in_front in_back y member greater = Or.elim ⊥_prop (mem-append.0 member)
+        (λ m. in_front y (mem-reverse.0 m) greater) (λ m. in_back y m greater)
+
+    in_front_ : (front back : List A) (x : A) → Mem x front → Mem x (reverse front ++ back)
+    in_front_ front back x m = mem-append_left back (mem-reverse.1 m)
+
+    lower : (xs : List A) (x y : A) → IsAtMost cmp x y → IsLeast cmp xs y → IsLeast cmp xs x
+    lower xs x y le least z member = at_most_trans order x y z le (least z member)
+
+    pub old_least : (front back : List A) (x y : A) → Mem x front → IsLeast cmp front x → IsLeast cmp back y → IsAtMost cmp x y
+        → Mem x (reverse front ++ back) × IsLeast cmp (reverse front ++ back) x
+    old_least front back x y m f b le = (in_front_ front back x m, joined_least front back x f (lower back x y le b))
+
+    pub new_least : (front back : List A) (x y : A) → Mem y back → IsLeast cmp front x → IsLeast cmp back y → IsAtMost cmp y x
+        → Mem y (reverse front ++ back) × IsLeast cmp (reverse front ++ back) y
+    new_least front back x y m f b le = (mem-append_right (reverse front) m, joined_least front back y (lower front y x le f) b)
+
+    pub only_front : (front back : List A) (x : A) → Mem x front → IsLeast cmp front x → back ≡ []
+        → Mem x (reverse front ++ back) × IsLeast cmp (reverse front ++ back) x
+    only_front front back x m f none = subst (λ back. Mem x (reverse front ++ back) × IsLeast cmp (reverse front ++ back) x) (sym none)
+        (in_front_ front [] x m, joined_least front [] x f (λ y member. absurd (none_in member)))
+      where
+        none_in : {y : A} → Mem y [] → ⊥
+        none_in member = ∥∥₁_elim (somewhere [] member) (λ it. absurd it) (λ at. let b = at_bound [] at.0 at.1 in omega)
+
+    pub only_back : (back : List A) (r : Option (RefValue A)) → stack.IsLeast cmp back r → Peeks cmp back r
+    only_back back None none = none
+    only_back back (Some it) is = (low_member back is.0 it.now is.1, low_least back is.0 it.now is.1)

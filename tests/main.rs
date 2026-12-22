@@ -9,6 +9,7 @@ mod graph;
 mod heap;
 mod kmp;
 mod max_subarray;
+mod min_queue;
 mod min_stack;
 mod mod_pow;
 mod prefix_sum;
@@ -29,6 +30,7 @@ fn main() {
     support::run("heap", &only, heap::test);
     support::run("kmp", &only, kmp::test);
     support::run("max_subarray", &only, max_subarray::test);
+    support::run("min_queue", &only, min_queue::test);
     support::run("min_stack", &only, min_stack::test);
     support::run("mod_pow", &only, mod_pow::test);
     support::run("prefix_sum", &only, prefix_sum::test);

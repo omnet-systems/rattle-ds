@@ -1,0 +1,139 @@
+from RattleGenerated.Prelude use ThisTarget
+mod MinQueue ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_unless_less, less_of_at_most
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Traits.Cmp use Greater, IsAtMost, Less
+from Rattle.rattle_ds.crate.proofs.MinQueueLaws use first_at, last_at, last_first, last_of_front, low_least, low_member, new_least, none_left, nothing_last, old_least, only_back, only_front, popped_whole, poured_one, reads_same
+from Rattle.rattle_ds.specs.Heap use Peeks
+from Rattle.rattle_ds.specs.MinStack use IsLeast
+from Rattle.rattle_ds.specs.Reads use Reads
+from RattleGenerated.Prelude use List, None, Some, [], drop, eqb, inl, inr, length, refl, take, ℕ, ◌++◌, ◌-◌, ◌∷◌, ◌≡◌, ◌≢◌
+from native.List use get_elem?, lengths
+from std.List use append-nil, append_assoc, reverse, reverse-reverse
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub min_queue-pour-loop-from-init {𝓁} : needs.min_queue-pour-loop-from-init-goal {𝓁}
+min_queue-pour-loop-from-init g known = ap (λ to. known.args.from.old ++ reverse to) known.requires ∙ append-nil known.args.from.old
+
+pub min_queue-pour-loop-from-preserved {𝓁} : needs.min_queue-pour-loop-from-preserved-goal {𝓁}
+min_queue-pour-loop-from-preserved g known =
+  let at = sym known.pop.ensures.last ∙ known.in-Some.is in
+  ap (λ from. from ++ reverse known.borrow-push.new) known.pop.ensures.rest
+    ∙ ap (λ to. take (length known.loop-from.from - 1) known.loop-from.from ++ reverse to) known.push.ensures.value
+    ∙ poured_one known.loop-from.from known.loop-from.to _ known.in-Some.field-0 known.loop-from.invariant at
+
+pub min_queue-pour-loop-from-smaller {𝓁} : needs.min_queue-pour-loop-from-smaller-goal {𝓁}
+min_queue-pour-loop-from-smaller g known =
+  let at = at_bound known.loop-from.from _ (sym known.pop.ensures.last ∙ known.in-Some.is) in
+  let rest = known.pop.ensures.rest in grind only (at, rest, lengths)
+
+pub min_queue-pour-returns-clause-left {𝓁} : needs.min_queue-pour-returns-clause-left-goal {𝓁}
+min_queue-pour-returns-clause-left g known =
+  let gone = nothing_last known.loop-from.from (sym known.pop.ensures.last ∙ known.in-None.is) in
+  known.end-from ∙ known.pop.ensures.rest ∙ ap (λ it. take (length it - 1) it) gone
+
+pub min_queue-pour-returns-clause-moved {𝓁} : needs.min_queue-pour-returns-clause-moved-goal {𝓁}
+min_queue-pour-returns-clause-moved g known =
+  let gone = nothing_last known.loop-from.from (sym known.pop.ensures.last ∙ known.in-None.is) in
+  known.end-to ∙ sym (reverse-reverse known.loop-from.to)
+    ∙ ap reverse (sym (ap (λ it. it ++ reverse known.loop-from.to) gone) ∙ known.loop-from.invariant)
+
+pub min_queue-impl-MinQueue-T-len-overflow_add-result {𝓁} : needs.min_queue-impl-MinQueue-T-len-overflow_add-result-goal {𝓁}
+min_queue-impl-MinQueue-T-len-overflow_add-result g known =
+  let a = known.len.ensures.fits in let b = known.len-2.ensures.fits in omega
+
+pub min_queue-impl-MinQueue-T-push-returns {𝓁} : needs.min_queue-impl-MinQueue-T-push-returns-goal {𝓁}
+min_queue-impl-MinQueue-T-push-returns g known =
+  known.end-self ∙ ap (λ it. reverse known.fields_of-self.front ++ it) known.push.ensures.value
+    ∙ sym (append_assoc (reverse known.fields_of-self.front) known.fields_of-self.back [ known.args.value ])
+    ∙ ap (λ it. it ++ [ known.args.value ]) (sym known.fields_of-self.is)
+
+-- After the move, if there is one, the two stacks hold the same queue, and only an empty one has nothing in front.
+ready {𝓁} : (g : _) (known : needs.min_queue-impl-MinQueue-T-pop-known-3 {𝓁} g)
+    → (reverse known.if-is_empty.self-front ++ known.if-is_empty.self-back ≡ known.args.self.old)
+      × (length known.if-is_empty.self-front ≡ 0 → known.if-is_empty.self-back ≡ [])
+ready g known = let whole = sym known.fields_of-self.is in elim known.if-is_empty.branch [
+    inl way ↦
+      let none = none_left known.fields_of-self.front (let a = known.is_empty.ensures.value in let b = way.if-is_empty.is in grind_qf only (a, b)) in
+      let front = way.self-front-is ∙ way.pour.ensures.moved in let back = way.self-back-is ∙ way.pour.ensures.left in
+      (ap (λ it. reverse it ++ known.if-is_empty.self-back) front
+        ∙ ap (λ it. reverse (reverse known.fields_of-self.back) ++ it) back ∙ append-nil _ ∙ reverse-reverse known.fields_of-self.back
+        ∙ ap (λ it. reverse it ++ known.fields_of-self.back) (sym none) ∙ whole,
+       λ _. back)
+  | inr way ↦
+      (ap (λ it. reverse it ++ known.if-is_empty.self-back) way.self-front-is
+        ∙ ap (λ it. reverse known.fields_of-self.front ++ it) way.self-back-is ∙ whole,
+       λ none. absurd (let a = known.is_empty.ensures.value in let b = way.if-is_empty.is in let c = way.self-front-is in grind_qf only (a, b, c, none)))
+  ]
+
+pub min_queue-impl-MinQueue-T-pop-returns-clause-first {𝓁} : needs.min_queue-impl-MinQueue-T-pop-returns-clause-first-goal {𝓁}
+min_queue-impl-MinQueue-T-pop-returns-clause-first g known =
+  let is = ready g known in
+  (popped_whole _ known.if-is_empty.self-front known.if-is_empty.self-back is.0 is.1 known.pop.result known.pop.ensures.last _ known.pop.ensures.rest).0
+
+pub min_queue-impl-MinQueue-T-pop-returns-clause-rest {𝓁} : needs.min_queue-impl-MinQueue-T-pop-returns-clause-rest-goal {𝓁}
+min_queue-impl-MinQueue-T-pop-returns-clause-rest g known =
+  let is = ready g known in
+  known.end-self
+    ∙ (popped_whole _ known.if-is_empty.self-front known.if-is_empty.self-back is.0 is.1 known.pop.result known.pop.ensures.last _ known.pop.ensures.rest).1
+
+pub min_queue-impl-MinQueue-T-oldest-returns {𝓁} : needs.min_queue-impl-MinQueue-T-oldest-returns-goal {𝓁}
+min_queue-impl-MinQueue-T-oldest-returns g known =
+  let front = known.fields_of-self.front in let back = known.fields_of-self.back in
+  let some : length front ≢ 0 = (let a = known.is_empty.ensures.value in let b = known.if-is_empty.is in λ none. grind_qf only (a, b, none)) in
+  reads_same front known.args.self.now (length front - 1) 0 (sym (first_at front back some) ∙ ap (λ it. get_elem? it 0) (sym known.fields_of-self.is)) known.top.result known.top.ensures.value
+
+pub min_queue-impl-MinQueue-T-newest-returns-then-is_empty {𝓁} : needs.min_queue-impl-MinQueue-T-newest-returns-then-is_empty-goal {𝓁}
+min_queue-impl-MinQueue-T-newest-returns-then-is_empty g known =
+  let front = known.fields_of-self.front in let back = known.fields_of-self.back in
+  let none : length back ≡ 0 = (let a = known.is_empty.ensures.value in let b = known.if-is_empty.is in grind_qf only (a, b)) in
+  reads_same front known.args.self.now 0 (length known.args.self.now - 1) (sym (last_of_front front back none) ∙ ap (λ it. get_elem? it (length it - 1)) (sym known.fields_of-self.is)) known.get.result known.get.ensures.value
+
+pub min_queue-impl-MinQueue-T-newest-returns {𝓁} : needs.min_queue-impl-MinQueue-T-newest-returns-goal {𝓁}
+min_queue-impl-MinQueue-T-newest-returns g known =
+  let front = known.fields_of-self.front in let back = known.fields_of-self.back in
+  let some : length back ≢ 0 = (let a = known.is_empty.ensures.value in let b = known.if-is_empty.is in λ none. grind_qf only (a, b, none)) in
+  reads_same back known.args.self.now (length back - 1) (length known.args.self.now - 1) (sym (last_at front back some) ∙ ap (λ it. get_elem? it (length it - 1)) (sym known.fields_of-self.is)) known.top.result known.top.ensures.value
+
+pub min_queue-impl-MinQueue-T-min-returns-in-None {𝓁} : needs.min_queue-impl-MinQueue-T-min-returns-in-None-goal {𝓁}
+min_queue-impl-MinQueue-T-min-returns-in-None g known =
+  let cmp = g.T-Ord.cmp in let back = known.fields_of-self.back in
+  let none = subst (IsLeast cmp known.fields_of-self.front) known.in-None.is known.min.ensures.value in
+  let r = known.min-in-None.result in
+  subst (λ it. Peeks cmp it r) (ap (λ it. reverse it ++ back) (sym none) ∙ sym known.fields_of-self.is)
+    (only_back g.T-Ord.total back r known.min-in-None.ensures.value)
+
+pub min_queue-impl-MinQueue-T-min-returns-in-None-2 {𝓁} : needs.min_queue-impl-MinQueue-T-min-returns-in-None-2-goal {𝓁}
+min_queue-impl-MinQueue-T-min-returns-in-None-2 g known =
+  let cmp = g.T-Ord.cmp in let front = known.fields_of-self.front in let back = known.fields_of-self.back in let x = known.in-Some.field-0 in
+  let a = subst (IsLeast cmp front) known.in-Some.is known.min.ensures.value in
+  let none = subst (IsLeast cmp back) known.in-None-min.is known.min-2.ensures.value in
+  subst (λ it. Peeks cmp it (Some x)) (sym known.fields_of-self.is)
+    (only_front g.T-Ord.total front back x.now (low_member g.T-Ord.total front a.0 x.now a.1) (low_least g.T-Ord.total front a.0 x.now a.1) none)
+
+pub min_queue-impl-MinQueue-T-min-returns-in-Less {𝓁} : needs.min_queue-impl-MinQueue-T-min-returns-in-Less-goal {𝓁}
+min_queue-impl-MinQueue-T-min-returns-in-Less g known =
+  let cmp = g.T-Ord.cmp in let order = g.T-Ord.total in
+  let front = known.fields_of-self.front in let back = known.fields_of-self.back in
+  let x = known.in-Some.field-0 in let y = known.in-Some-min.field-0 in
+  let a = subst (IsLeast cmp front) known.in-Some.is known.min.ensures.value in
+  let b = subst (IsLeast cmp back) known.in-Some-min.is known.min-2.ensures.value in
+  let less = sym known.cmp.ensures.value ∙ known.in-Less.is in
+  subst (λ it. Peeks cmp it (Some y)) (sym known.fields_of-self.is)
+    (new_least order front back x.now y.now (low_member order back b.0 y.now b.1) (low_least order front a.0 x.now a.1) (low_least order back b.0 y.now b.1)
+      (λ greater. grind_qf only (less, greater)))
+
+pub min_queue-impl-MinQueue-T-min-returns-in_default {𝓁} : needs.min_queue-impl-MinQueue-T-min-returns-in_default-goal {𝓁}
+min_queue-impl-MinQueue-T-min-returns-in_default g known =
+  let cmp = g.T-Ord.cmp in let order = g.T-Ord.total in
+  let front = known.fields_of-self.front in let back = known.fields_of-self.back in
+  let x = known.in-Some.field-0 in let y = known.in-Some-min.field-0 in
+  let a = subst (IsLeast cmp front) known.in-Some.is known.min.ensures.value in
+  let b = subst (IsLeast cmp back) known.in-Some-min.is known.min-2.ensures.value in
+  let is = known.cmp.ensures.value in
+  subst (λ it. Peeks cmp it (Some x)) (sym known.fields_of-self.is)
+    (old_least order front back x.now y.now (low_member order front a.0 x.now a.1) (low_least order front a.0 x.now a.1) (low_least order back b.0 y.now b.1)
+      (at_most_unless_less order x.now y.now (λ less. elim known.in_default.is [
+          inl e ↦ (let e = e.is in grind_qf only (is, e, less)) | inr e ↦ (let e = e.is in grind_qf only (is, e, less)) ])))
