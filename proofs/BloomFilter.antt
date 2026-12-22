@@ -1,0 +1,82 @@
+from RattleGenerated.Prelude use ThisTarget
+mod BloomFilter ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc
+use Rattle.rattle_ds.crate.needs as needs
+from Rattle.rattle_ds.crate.proofs.BloomFilterLaws use all_set_more, all_touched, held_next, one_missing, still_new
+from Rattle.rattle_ds.specs.BloomFilter use all_set, may_hold, touched
+from Rattle.rattle_ds.specs.Hashing use place_of
+from RattleGenerated.Prelude use eqb, inl, inr, ltb, not, refl, false, true, ℕ, ◌&&◌, ◌<◌, ◌||◌, ◌≡◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub bloom_filter-impl-BloomFilter-insert-loop-i-preserved {𝓁} : needs.bloom_filter-impl-BloomFilter-insert-loop-i-preserved-goal {𝓁}
+bloom_filter-impl-BloomFilter-insert-loop-i-preserved known =
+  let old = known.args.self.old in let hash = known.args.hash in let n = known.loop-i.i in let inv = known.loop-i.invariant in
+  let now = known.loop-i.self-bits in let next = known.borrow-insert.new in let is = known.fields_of-self.is in
+  let size : known.size-size.result ≡ old.size = known.size-size.ensures.value ∙ ap (λ it. it.size) (sym is) in
+  let at : known.place.result ≡ place_of hash n old.size = known.place.ensures.is ∙ ap (place_of hash n) size in
+  let some : 0 < known.size-size.result = (let r = known.invariant_of-self.room in let e = known.size-size.ensures.value in omega) in
+  let inside : place_of hash n old.size < old.size = (let e = known.place.ensures.inside some in omega) in
+  let set : known.insert.result ≡ (ltb (place_of hash n old.size) old.size && not (now.has (place_of hash n old.size))) =
+    known.insert.ensures.value ∙ ap (λ p. ltb p now.size && not (now.has p)) at ∙ ap (λ s. ltb (place_of hash n old.size) s && not (now.has (place_of hash n old.size))) inv.1 in
+  let bits : (j : ℕ) → next.has j ≡ (eqb j (place_of hash n old.size) && ltb (place_of hash n old.size) old.size || now.has j) =
+    λ j. known.insert.ensures.has j ∙ ap (λ p. eqb j p && ltb p now.size || now.has j) at
+      ∙ ap (λ s. eqb j (place_of hash n old.size) && ltb (place_of hash n old.size) s || now.has j) inv.1 in
+  let step : known.i.result ≡ suc n = (let e = known.i.is in omega) in
+  let fresh : known.if-insert.new ≡ not (all_set old.has old.size hash (suc n)) =
+    still_new old.size hash old.has now.has n known.loop-i.new known.insert.result known.if-insert.new inside inv.2 inv.3 set
+      (elim known.if-insert.branch [ inl way ↦ inl (way.if-insert.is, way.new-is) | inr way ↦ inr (way.if-insert.is, way.new-is) ]) in
+  ((let lt = known.loop-i-test.is in let t = ap (λ it. it.tables) is in omega),
+   known.insert.ensures.size ∙ inv.1,
+   (λ j. held_next old.size hash old.has now.has next.has n inside inv.2 bits j ∙ ap (λ n. touched hash old.size n j || old.has j) (sym step)),
+   fresh ∙ ap (λ n. not (all_set old.has old.size hash n)) (sym step))
+
+pub bloom_filter-impl-BloomFilter-insert-returns-clause-there {𝓁} : needs.bloom_filter-impl-BloomFilter-insert-returns-clause-there-goal {𝓁}
+bloom_filter-impl-BloomFilter-insert-returns-clause-there known =
+  let old = known.args.self.old in let now = known.loop-i.self-bits in let hash = known.args.hash in let inv = known.loop-i.invariant in
+  let count = ap (λ it. it.tables) known.fields_of-self.is in let done = known.loop-i-test.is in let all : known.loop-i.i ≡ old.tables = (let le = inv.0 in omega) in
+  let set : (i : ℕ) → touched hash old.size old.tables i ≡ true → now.has i ≡ true =
+    λ i some. (let a = inv.2 i ∙ ap (λ n. touched hash old.size n i || old.has i) all in grind_qf only (a, some)) in
+  ap (λ it. may_hold it hash) known.end-self ∙ ap (λ s. all_set now.has s hash known.fields_of-self.tables) inv.1
+    ∙ ap (all_set now.has old.size hash) (sym count) ∙ all_touched old.size hash now.has old.tables set old.tables omega
+
+pub bloom_filter-impl-BloomFilter-insert-returns-clause-kept {𝓁} : needs.bloom_filter-impl-BloomFilter-insert-returns-clause-kept-goal {𝓁}
+bloom_filter-impl-BloomFilter-insert-returns-clause-kept known other held =
+  let old = known.args.self.old in let now = known.loop-i.self-bits in let inv = known.loop-i.invariant in
+  let count = ap (λ it. it.tables) known.fields_of-self.is in
+  ap (λ it. may_hold it other) known.end-self ∙ ap (λ s. all_set now.has s other known.fields_of-self.tables) inv.1
+    ∙ ap (all_set now.has old.size other) (sym count)
+    ∙ all_set_more old.size other (let r = known.invariant_of-self.room in let e = ap (λ it. it.size) known.fields_of-self.is in omega) old.has now.has old.tables (λ i _ set. let a = inv.2 i in grind_qf only (a, set)) held
+
+pub bloom_filter-impl-BloomFilter-contains-returns-then-not-contains {𝓁} : needs.bloom_filter-impl-BloomFilter-contains-returns-then-not-contains-goal {𝓁}
+bloom_filter-impl-BloomFilter-contains-returns-then-not-contains known =
+  let now = known.args.self.now in let is = known.fields_of-self.is in
+  let size : known.size-size.result ≡ known.fields_of-self.bits.size = known.size-size.ensures.value in
+  let at : known.place.result ≡ place_of known.args.hash known.loop-i.i known.fields_of-self.bits.size = known.place.ensures.is ∙ ap (place_of known.args.hash known.loop-i.i) size in
+  let unset = ap known.fields_of-self.bits.has (sym at) ∙ sym known.contains.ensures.value ∙ known.if-not-contains.is in
+  sym (ap (λ it. may_hold it known.args.hash) is
+    ∙ one_missing known.fields_of-self.bits.size known.args.hash known.fields_of-self.bits.has known.fields_of-self.tables known.loop-i.i known.loop-i-test.is unset)
+
+pub bloom_filter-impl-BloomFilter-merge-returns-clause-ours {𝓁} : needs.bloom_filter-impl-BloomFilter-merge-returns-clause-ours-goal {𝓁}
+bloom_filter-impl-BloomFilter-merge-returns-clause-ours known hash held =
+  let mine = known.fields_of-self.bits in let new = known.borrow-union_with.new in let u = known.union_with.ensures in
+  let was = ap (λ it. may_hold it hash) (sym known.fields_of-self.is) ∙ held in
+  ap (λ it. may_hold it hash) known.end-self ∙ ap (λ s. all_set new.has s hash known.fields_of-self.tables) u.size
+    ∙ all_set_more mine.size hash known.invariant_of-self.room mine.has new.has known.fields_of-self.tables (λ i _ set. let a = u.has i in grind_qf only (a, set)) was
+
+pub bloom_filter-impl-BloomFilter-contains-returns {𝓁} : needs.bloom_filter-impl-BloomFilter-contains-returns-goal {𝓁}
+bloom_filter-impl-BloomFilter-contains-returns known =
+  let now = known.args.self.now in let inv = known.loop-i.invariant in
+  let all : known.loop-i.i ≡ now.tables = (let a = inv.0 in let b = known.loop-i-test.is in let c = ap (λ it. it.tables) known.fields_of-self.is in omega) in
+  sym (ap (all_set now.has now.size known.args.hash) (sym all) ∙ inv.1)
+
+pub bloom_filter-impl-BloomFilter-merge-returns-clause-theirs {𝓁} : needs.bloom_filter-impl-BloomFilter-merge-returns-clause-theirs-goal {𝓁}
+bloom_filter-impl-BloomFilter-merge-returns-clause-theirs known _ hash held =
+  let mine = known.fields_of-self.bits in let theirs = known.fields_of-other.bits in let new = known.borrow-union_with.new in let u = known.union_with.ensures in
+  let sizes : theirs.size ≡ mine.size = sym (sym known.size.ensures.value ∙ known.if-size-size.is ∙ known.size-2.ensures.value) in
+  let was : all_set theirs.has mine.size hash known.fields_of-self.tables ≡ true =
+    ap (λ n. all_set theirs.has mine.size hash n) known.if-tables-tables.is ∙ ap (λ s. all_set theirs.has s hash known.fields_of-other.tables) (sym sizes)
+      ∙ ap (λ it. may_hold it hash) (sym known.fields_of-other.is) ∙ held in
+  ap (λ it. may_hold it hash) known.end-self ∙ ap (λ s. all_set new.has s hash known.fields_of-self.tables) u.size
+    ∙ all_set_more mine.size hash known.invariant_of-self.room theirs.has new.has known.fields_of-self.tables
+        (λ i lt set. let a = u.has i in let room : ltb i mine.size ≡ true = grind only (lt) in grind_qf only (a, set, room)) was

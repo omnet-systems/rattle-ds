@@ -1,0 +1,77 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.rattle_ds.specs.BloomFilter use all_set, touched
+from Rattle.rattle_ds.specs.Hashing use place_of
+from RattleGenerated.Prelude use Bool, bit_or, cond, eqb, false, inl, inr, ltb, not, refl, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌, ◌<◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.Nat use mod-lt
+from std.Path use ap, subst, sym, ◌∙◌
+
+by_bool : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+by_bool true = inl refl
+by_bool false = inr refl
+
+mod _ (size hash : ℕ) where
+  -- One place that isn't set is enough.
+  pub one_missing : (has : ℕ → Bool) (n i : ℕ) → i < n → has (place_of hash i size) ≡ false → all_set has size hash n ≡ false
+  one_missing has zero i lt _ = absurd omega
+  one_missing has (suc n) i lt no_ =
+      let cases : (i ≡ n) ⊎ (i < n) = omega in elim cases [
+        inl is ↦ (let e = subst (λ i. has (place_of hash i size) ≡ false) is no_ in grind_qf only (e))
+      | inr less ↦ (let more = one_missing has n i less no_ in grind_qf only (more))
+      ]
+
+  pub is_touched : (n i : ℕ) → i < n → touched hash size n (place_of hash i size) ≡ true
+  is_touched zero i lt = absurd omega
+  is_touched (suc n) i lt =
+      let cases : (i ≡ n) ⊎ (i < n) = omega in elim cases [
+        inl is ↦ subst (λ j. (eqb (place_of hash i size) (place_of hash j size) || touched hash size n (place_of hash i size)) ≡ true) is grind_qf
+      | inr less ↦ (let more = is_touched n i less in grind_qf only (more))
+      ]
+
+  place_inside : (n : ℕ) → 0 < size → place_of hash n size < size
+  place_inside n some =
+      let e : eqb size 0 ≡ false = grind only (some) in
+      let r = mod-lt ((hash + (bit_or (hash / 2 ^ 32) 1 * n) % 2 ^ 64) % 2 ^ 64) some in
+      subst (λ b. cond b 0 (((hash + (bit_or (hash / 2 ^ 32) 1 * n) % 2 ^ 64) % 2 ^ 64) % size) < size) (sym e) r
+
+  -- What stays set for one filter stays so for a fuller one.
+  pub all_set_more : 0 < size → (has more : ℕ → Bool) (n : ℕ) → ((i : ℕ) → i < size → has i ≡ true → more i ≡ true) → all_set has size hash n ≡ true → all_set more size hash n ≡ true
+  all_set_more some has more zero fuller _ = refl
+  all_set_more some has more (suc n) fuller all =
+      let here : has (place_of hash n size) ≡ true = grind_qf only (all) in
+      let rest : all_set has size hash n ≡ true = grind_qf only (all) in
+      let a = fuller (place_of hash n size) (place_inside n some) here in let b = all_set_more some has more n fuller rest in grind_qf only (a, b)
+
+  pub all_touched : (has : ℕ → Bool) (tables : ℕ) → ((i : ℕ) → touched hash size tables i ≡ true → has i ≡ true) → (n : ℕ) → n ≤ tables → all_set has size hash n ≡ true
+  all_touched has tables set zero _ = refl
+  all_touched has tables set (suc n) le =
+      let a = set (place_of hash n size) (is_touched tables n omega) in let b = all_touched has tables set n omega in grind_qf only (a, b)
+
+  touched_missing : (has : ℕ → Bool) (n i : ℕ) → touched hash size n i ≡ true → has i ≡ false → all_set has size hash n ≡ false
+  touched_missing has zero i never _ = absurd (grind_qf only (never))
+  touched_missing has (suc n) i some no_ = elim (by_bool (eqb i (place_of hash n size))) [
+      inl is ↦ (let same : i ≡ place_of hash n size = grind in let e = subst (λ i. has i ≡ false) same no_ in grind_qf only (e))
+    | inr isnt ↦ (let more = touched_missing has n i (grind_qf only (some, isnt)) no_ in grind_qf only (more))
+    ]
+
+  -- Whether `insert` has set a new bit, after one more table.
+  pub still_new : (has now : ℕ → Bool) (n : ℕ) (new set next : Bool) → place_of hash n size < size
+      → ((i : ℕ) → now i ≡ (touched hash size n i || has i)) → new ≡ not (all_set has size hash n)
+      → set ≡ (ltb (place_of hash n size) size && not (now (place_of hash n size)))
+      → ((set ≡ true) × (next ≡ true)) ⊎ ((set ≡ false) × (next ≡ new)) → next ≡ not (all_set has size hash (suc n))
+  still_new has now n new set next inside held is did way =
+      let p = place_of hash n size in let here = held p in let room : ltb p size ≡ true = grind only (inside) in
+      elim way [
+        inl it ↦ (let a = it.0 in let b = it.1 in grind_qf only (here, did, a, b, room))
+      | inr it ↦ elim (by_bool (has p)) [
+          inl old ↦ (let b = it.1 in grind_qf only (old, b, is))
+        | inr no_ ↦ (let a = it.0 in let b = it.1 in
+            let before : touched hash size n p ≡ true = grind_qf only (here, did, a, no_, room) in
+            let gone = touched_missing has n p before no_ in grind_qf only (gone, b, is, no_))
+        ]
+      ]
+
+  pub held_next : (has now next : ℕ → Bool) (n : ℕ) → place_of hash n size < size → ((i : ℕ) → now i ≡ (touched hash size n i || has i))
+      → ((i : ℕ) → next i ≡ (eqb i (place_of hash n size) && ltb (place_of hash n size) size || now i))
+      → (i : ℕ) → next i ≡ (touched hash size (suc n) i || has i)
+  held_next has now next n inside held is i =
+      let a = held i in let b = is i in let room : ltb (place_of hash n size) size ≡ true = grind only (inside) in grind_qf only (a, b, room)

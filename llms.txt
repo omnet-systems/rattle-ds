@@ -944,6 +944,62 @@ PersistentStack: pub fn clear(&mut self) where T: Drop,
 Forgets every version but the empty one.
     ensures { self.new ≡ [ [] ] }
 
+## rattle_ds::bloom_filter
+
+A set in very little memory that may be wrong in one direction: `contains` is always true for what was
+put in, and sometimes true for something that wasn't. Ask it before a slow look-up on disk or over the
+network, and skip the look-up when it says no.
+
+With 10 bits for each item and 7 tables, about 1 answer in 100 is a false yes; with 15 bits and 10
+tables, 1 in 1000. Both functions take one step for each table, whatever the number of items.
+An item is given by its hash, from `hash_bytes` or `hash_number` in `hashing`, or your own.
+
+```
+let mut seen = BloomFilter::new(10_000, 7);        // for a thousand items
+seen.insert(hash_bytes(b"/home"));                 // true: it was surely not there
+seen.contains(hash_bytes(b"/home"));               // true, always
+seen.contains(hash_bytes(b"/about"));              // false, very likely
+```
+
+pub struct BloomFilter
+The bits, and how many of them each item sets.
+
+BloomFilter: pub fn new(bits: usize, tables: usize) -> BloomFilter
+A filter with nothing in it, of this many bits, where each item sets as many as there are tables. It has at least one bit and one table.
+    ensures empty { (hash : ℕ) → may_hold result hash ≡ false }
+    ensures size { result.size ≡ cond (eqb bits 0) 1 bits }
+    ensures tables { result.tables ≡ cond (eqb tables 0) 1 tables }
+
+BloomFilter: pub fn insert(&mut self, hash: u64) -> bool
+Puts in the item with this hash. From now on `contains` is true for it, and it stays true for all that it was true for. The answer is true if the item was surely not there before.
+    ensures new { result ≡ not (may_hold self.old hash) }
+    ensures there { may_hold self.new hash ≡ true }
+    ensures kept { (other : ℕ) → may_hold self.old other ≡ true → may_hold self.new other ≡ true }
+    ensures bits {
+        (i : ℕ) → self.new.has i ≡ (touched hash self.old.size self.old.tables i || self.old.has i)
+    }
+    ensures size { self.new.size ≡ self.old.size }
+    ensures tables { self.new.tables ≡ self.old.tables }
+
+BloomFilter: pub fn contains(&self, hash: u64) -> bool
+Whether the item with this hash may have been put in. If it is false, it surely wasn't.
+    ensures { result ≡ may_hold self.now hash }
+
+BloomFilter: pub fn merge(&mut self, other: &BloomFilter) -> bool
+Puts in all that `other` holds. It is false, and nothing changes, unless both have the same number of bits and of tables.
+    ensures fits { result ≡ (eqb self.old.size other.now.size && eqb self.old.tables other.now.tables) }
+    ensures ours { (hash : ℕ) → may_hold self.old hash ≡ true → may_hold self.new hash ≡ true }
+    ensures theirs {
+        result ≡ true → (hash : ℕ) → may_hold other.now hash ≡ true → may_hold self.new hash ≡ true
+    }
+    ensures unfit { result ≡ false → self.new ≡ self.old }
+
+BloomFilter: pub fn clear(&mut self)
+Takes everything out.
+    ensures empty { (hash : ℕ) → may_hold self.new hash ≡ false }
+    ensures size { self.new.size ≡ self.old.size }
+    ensures tables { self.new.tables ≡ self.old.tables }
+
 # Put things in order
 
 ## rattle_ds::search

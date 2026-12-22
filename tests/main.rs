@@ -5,6 +5,7 @@ mod bi_map;
 mod binomial;
 mod bipartite;
 mod bit_set;
+mod bloom_filter;
 mod coin_change;
 mod components;
 mod counting_sort;
@@ -67,6 +68,7 @@ fn main() {
     support::run("binomial", &only, binomial::test);
     support::run("bipartite", &only, bipartite::test);
     support::run("bit_set", &only, bit_set::test);
+    support::run("bloom_filter", &only, bloom_filter::test);
     support::run("coin_change", &only, coin_change::test);
     support::run("components", &only, components::test);
     support::run("counting_sort", &only, counting_sort::test);
