@@ -27,6 +27,7 @@ mod ring_buffer;
 mod search;
 mod segment_tree;
 mod sieve;
+mod slab;
 mod sparse_set;
 mod sparse_table;
 mod union_find;
@@ -61,6 +62,7 @@ fn main() {
     support::run("search", &only, search::test);
     support::run("segment_tree", &only, segment_tree::test);
     support::run("sieve", &only, sieve::test);
+    support::run("slab", &only, slab::test);
     support::run("sparse_set", &only, sparse_set::test);
     support::run("sparse_table", &only, sparse_table::test);
     support::run("union_find", &only, union_find::test);

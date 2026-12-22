@@ -165,6 +165,72 @@ Takes out the members that are in `other`.
     ensures has { (i : ℕ) → self.new.has i ≡ (self.old.has i && not (other.now.has i)) }
     ensures size { self.new.size ≡ self.old.size }
 
+## rattle_ds::slab
+
+Storage that gives each value a small number as its key: for nodes that point to one another, open
+connections, or anything that needs a stable handle.
+
+`insert`, `get`, `get_mut` and `remove` each take constant time, but for the times when `insert` must
+grow the memory. A key stays good until its value is removed, and then a later `insert` may give it
+out again.
+
+```
+let mut slab = Slab::new();
+let a = slab.insert("first");  // 0
+let b = slab.insert("second"); // 1
+slab.remove(a);                // Some("first")
+slab.get(a);                   // None
+slab.insert("third");          // 0 again
+slab.get(b);                   // Some(&"second")
+```
+
+pub struct Slab<T>
+`free` lists the slots that hold nothing.
+
+Slab: pub fn new() -> Slab<T>
+A slab of nothing.
+    ensures { result ≡ [] }
+
+Slab: pub fn len(&self) -> usize
+How many values there are.
+    ensures { result ≡ occupied self.now }
+
+Slab: pub fn is_empty(&self) -> bool
+Whether there are none.
+    ensures { result ≡ eqb (occupied self.now) 0 }
+
+Slab: pub fn slots(&self) -> usize
+Every key is less than this. To visit all the values, call `get` with each number below it.
+    ensures count { result ≡ length self.now }
+    ensures past { (key : ℕ) → result ≤ key → held self.now key ≡ None }
+
+Slab: pub fn get(&self, key: usize) -> Option<&T>
+The value that `key` stands for, if there is one.
+    ensures { seen result ≡ held self.now key }
+
+Slab: pub fn get_mut(&mut self, key: usize) -> Option<&mut T>
+The value that `key` stands for, to change in place.
+    ensures { Lends self.old self.new key result }
+
+Slab: pub fn contains(&self, key: usize) -> bool
+Whether `key` stands for a value.
+    ensures { result ≡ elim (held self.now key) [ Some _ ↦ true | None ↦ false ] }
+
+Slab: pub fn insert(&mut self, value: T) -> usize where T: Drop,
+Puts `value` in, and returns its key, which stood for nothing before.
+    ensures was_free { held self.old result ≡ None }
+    ensures small { result ≤ length self.old }
+    ensures held { (key : ℕ) → held self.new key ≡ cond (eqb key result) (Some value) (held self.old key) }
+
+Slab: pub fn remove(&mut self, key: usize) -> Option<T>
+Takes out the value that `key` stands for.
+    ensures value { result ≡ held self.old key }
+    ensures held { (other : ℕ) → held self.new other ≡ cond (eqb other key) None (held self.old other) }
+
+Slab: pub fn clear(&mut self) where T: Drop,
+Takes everything out.
+    ensures { self.new ≡ [] }
+
 ## rattle_ds::sparse_set
 
 A set of numbers below a fixed limit that is fast to clear and to walk through.

@@ -1,0 +1,37 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Slab ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.contracts use option-Option-read
+from RattleGenerated.Logic.Types.Forms use read_code
+from RattleOwnership.Ends use Ends
+from RattleOwnership.Model use Model, left_of, number, pair, right_of, unlisted
+from Rattle.rattle_ds.crate.given use slab-Slab-is_parametric-goal
+from Rattle.rattle_ds.specs.Slab use Free, filled, full
+from RattleGenerated.Prelude use ℕ, List, [], ◌∷◌, Option, refl, ◌≡◌
+from std.List use map
+from std.Path use subst
+
+mod _ {M A B : Type 0} (one : M → Option A) (two : M → Option B) where
+  pub same_full : ((m : M) → filled (one m) ≡ filled (two m)) → (models : List M) → full (map one models) ≡ full (map two models)
+  same_full same [] = refl
+  same_full same (m ∷ rest) = let a = same m in let b = same_full same rest in grind_qf only (a, b)
+
+-- How a slot is read makes no difference to whether it holds something.
+pub same_slot {𝓁} : (D : _) (A B : Type 0) (ends : Ends) (one : _) (two : _) (m : Model)
+    → filled (option-Option-read {𝓁} D A ends one m) ≡ filled (option-Option-read {𝓁} D B ends two m)
+same_slot D A B ends one two (pair (number zero) _) = refl
+same_slot D A B ends one two (pair (number (suc _)) _) = refl
+same_slot D A B ends one two (pair (pair _ _) _) = refl
+same_slot D A B ends one two (number _) = refl
+
+pub same_free {𝓁} : (D : _) (A B : Type 0) (ends : Ends) (one : _) (two : _) (models : List Model) (free : List ℕ)
+    → Free (full (map (option-Option-read {𝓁} D A ends one) models)) free → Free (full (map (option-Option-read {𝓁} D B ends two) models)) free
+same_free D A B ends one two models free is =
+  subst (λ marks. Free marks free) (same_full (option-Option-read {𝓁} D A ends one) (option-Option-read {𝓁} D B ends two)
+    (λ m. same_slot {𝓁} D A B ends one two m) models) is
+
+abbrev pub slab-Slab-is_parametric {𝓁} : slab-Slab-is_parametric-goal {𝓁}
+slab-Slab-is_parametric D T ends read m =
+  (λ it. record { lower = record { free = same_free {𝓁} D Model T ends (read_code {𝓁}) read (unlisted (left_of (right_of m))) _ it.lower.free } },
+   λ it. record { lower = record { free = same_free {𝓁} D T Model ends read (read_code {𝓁}) (unlisted (left_of (right_of m))) _ it.lower.free } })

@@ -1,0 +1,40 @@
+-- Slots by number, some of which hold a value.
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, length, true, ℕ, ◌+◌, ◌∷◌, ◌≡◌
+from Rattle.rattle_ds.specs.SparseSet use Distinct
+from RattleOwnership.References use MutValue
+from native.List use get_elem?, get_or
+
+abbrev pub trues : List Bool → ℕ
+trues [] = 0
+trues (true ∷ rest) = 1 + trues rest
+trues (false ∷ rest) = trues rest
+
+-- `free` has every slot that holds nothing, once.
+pub record Free (full : List Bool) (free : List ℕ) : Type 0 where
+  pub empty : (i key : ℕ) → get_elem? free i ≡ Some key → get_elem? full key ≡ Some false
+  pub distinct : Distinct free
+  pub all : trues full + length free ≡ length full
+
+mod _ {A : Type 0} where
+  -- What a key stands for.
+  abbrev pub held : List (Option A) → ℕ → Option A
+  held slots key = get_or slots key None
+
+  abbrev pub filled : Option A → Bool
+  filled None = false
+  filled (Some _) = true
+
+  -- Which slots hold a value.
+  abbrev pub full : List (Option A) → List Bool
+  full [] = []
+  full (slot ∷ rest) = filled slot ∷ full rest
+
+  -- How many slots hold a value.
+  abbrev pub occupied : List (Option A) → ℕ
+  occupied slots = trues (full slots)
+
+  -- What a look at a value to change it gives: only what `key` stands for may change.
+  abbrev pub Lends : (old new : List (Option A)) → ℕ → Option (MutValue A) → Type 0
+  Lends old new key None = (held old key ≡ None) × (new ≡ old)
+  Lends old new key (Some value) = (held old key ≡ Some value.old)
+      × ((other : ℕ) → held new other ≡ cond (eqb other key) (Some value.new) (held old other))

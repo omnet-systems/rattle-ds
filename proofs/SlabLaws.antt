@@ -1,0 +1,144 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_front, at_set_other, at_set_same, at_take
+from Rattle.rattle_ds.crate.proofs.MinStackLaws use at_pushed_or
+from Rattle.rattle_ds.specs.Slab use Free, Lends, filled, full, held, occupied, trues
+from Rattle.rattle_ds.specs.SparseSet use Distinct
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, take, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, get_or-append, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} where
+  pub value_at : (items : List A) (d : A) (k : ℕ) (x : A) → get_elem? items k ≡ Some x → get_or items k d ≡ x
+  value_at items d k x at = let e = get_elem?-eq-get_or items d (at_bound items k at) in grind_qf only (e, at)
+
+  pub value_set : (items : List A) (d x : A) (k j : ℕ) → k < length items → get_or (set items k x) j d ≡ cond (eqb j k) x (get_or items j d)
+  value_set items d x k j lt =
+      let cases : (j ≡ k) ⊎ (j ≢ k) = grind in
+      elim cases [
+        inl is ↦ subst (λ j. get_or (set items k x) j d ≡ cond (eqb j k) x (get_or items j d)) (sym is)
+          (let e = get_or-set_same items k x d lt in grind_qf only (e))
+      | inr isnt ↦ (let e = get_or-set-ne items k j x d (λ e. isnt (sym e)) in grind_qf only (e, isnt))
+      ]
+
+  pub value_push : (items : List A) (d x : A) (j : ℕ) → get_or (items ++ [ x ]) j d ≡ cond (eqb j (length items)) x (get_or items j d)
+  value_push [] d x zero = refl
+  value_push [] d x (suc j) = grind
+  value_push (first ∷ rest) d x zero = grind
+  value_push (first ∷ rest) d x (suc j) = let more = value_push rest d x j in let same : eqb (suc j) (suc (length rest)) ≡ eqb j (length rest) = grind in more ∙ ap (λ b. cond b x (get_or rest j d)) (sym same)
+
+  pub set_same : (items : List A) (k : ℕ) (x : A) → get_elem? items k ≡ Some x → set items k x ≡ items
+  set_same [] k x at = refl
+  set_same (first ∷ rest) zero x at = let is : first ≡ x = grind_qf only (at) in ap (λ it. it ∷ rest) (sym is)
+  set_same (first ∷ rest) (suc k) x at = ap (λ it. first ∷ it) (set_same rest k x at)
+
+  pub full_at : (slots : List (Option A)) (k : ℕ) (slot : Option A) → get_elem? slots k ≡ Some slot → get_elem? (full slots) k ≡ Some (filled slot)
+  full_at [] k slot at = absurd (grind only (at))
+  full_at (first ∷ rest) zero slot at = let is : first ≡ slot = grind_qf only (at) in ap (λ it. Some (filled it)) is
+  full_at (first ∷ rest) (suc k) slot at = full_at rest k slot at
+
+  pub full_len : (slots : List (Option A)) → length (full slots) ≡ length slots
+  full_len [] = refl
+  full_len (_ ∷ rest) = ap suc (full_len rest)
+
+  pub full_push : (slots : List (Option A)) (slot : Option A) → full (slots ++ [ slot ]) ≡ full slots ++ [ filled slot ]
+  full_push [] slot = refl
+  full_push (first ∷ rest) slot = ap (λ it. filled first ∷ it) (full_push rest slot)
+
+  pub full_set : (slots : List (Option A)) (k : ℕ) (slot : Option A) → full (set slots k slot) ≡ set (full slots) k (filled slot)
+  full_set [] k slot = refl
+  full_set (first ∷ rest) zero slot = refl
+  full_set (first ∷ rest) (suc k) slot = ap (λ it. filled first ∷ it) (full_set rest k slot)
+
+  -- A slot that is marked empty holds nothing.
+  pub empty_slot : (slots : List (Option A)) (k : ℕ) → get_elem? (full slots) k ≡ Some false → held slots k ≡ None
+  empty_slot [] k at = refl
+  empty_slot (None ∷ rest) zero at = refl
+  empty_slot (Some _ ∷ rest) zero at = absurd (grind_qf only (at))
+  empty_slot (_ ∷ rest) (suc k) at = empty_slot rest k at
+
+pub trues_push : (marks : List Bool) → trues (marks ++ [ true ]) ≡ 1 + trues marks
+trues_push [] = refl
+trues_push (true ∷ rest) = let more = trues_push rest in grind_qf only (more)
+trues_push (false ∷ rest) = trues_push rest
+
+pub trues_fill : (marks : List Bool) (k : ℕ) → get_elem? marks k ≡ Some false → trues (set marks k true) ≡ 1 + trues marks
+trues_fill [] k at = absurd (grind only (at))
+trues_fill (true ∷ rest) zero at = absurd (grind_qf only (at))
+trues_fill (false ∷ rest) zero at = refl
+trues_fill (true ∷ rest) (suc k) at = let more = trues_fill rest k at in grind_qf only (more)
+trues_fill (false ∷ rest) (suc k) at = trues_fill rest k at
+
+pub trues_empty : (marks : List Bool) (k : ℕ) → get_elem? marks k ≡ Some true → 1 + trues (set marks k false) ≡ trues marks
+trues_empty [] k at = absurd (grind only (at))
+trues_empty (false ∷ rest) zero at = absurd (grind_qf only (at))
+trues_empty (true ∷ rest) zero at = refl
+trues_empty (true ∷ rest) (suc k) at = let more = trues_empty rest k at in grind_qf only (more)
+trues_empty (false ∷ rest) (suc k) at = trues_empty rest k at
+
+-- Taking the last free slot to fill it.
+pub free_take : (marks : List Bool) (free : List ℕ) (k : ℕ) → Free marks free → get_elem? free (length free - 1) ≡ Some k
+    → Free (set marks k true) (take (length free - 1) free)
+free_take marks free k is at = record {
+    empty = λ i j there.
+      let b = at_bound (take (length free - 1) free) i there in
+      let less : i < length free - 1 = grind only (b, lengths) in
+      let old = sym (at_take free (length free - 1) i less) ∙ there in
+      let ne : j ≢ k = λ e. (let same = is.distinct i (length free - 1) k (old ∙ ap Some e) at in omega) in
+      at_set_other marks k j true ne ∙ is.empty i j old;
+    distinct = λ i j x a b.
+      let p = at_bound (take (length free - 1) free) i a in let q = at_bound (take (length free - 1) free) j b in
+      let less : i < length free - 1 = grind only (p, lengths) in let less2 : j < length free - 1 = grind only (q, lengths) in
+      is.distinct i j x (sym (at_take free (length free - 1) i less) ∙ a) (sym (at_take free (length free - 1) j less2) ∙ b);
+    all = let more = trues_fill marks k (is.empty (length free - 1) k at) in let all = is.all in let some = at_bound free (length free - 1) at in
+      grind only (more, all, some, lengths);
+  }
+
+pub free_give : (marks : List Bool) (free : List ℕ) (k : ℕ) → Free marks free → get_elem? marks k ≡ Some true
+    → Free (set marks k false) (free ++ [ k ])
+free_give marks free k is at = record {
+    empty = λ i j there. elim (at_pushed_or free k i j there) [
+        inl old ↦ at_set_other marks k j false (other i j old.1) ∙ is.empty i j old.1
+      | inr last ↦ subst (λ j. get_elem? (set marks k false) j ≡ Some false) (sym last.1) (at_set_same marks k false (at_bound marks k at))
+      ];
+    distinct = λ i j x a b. elim (at_pushed_or free k i x a) [
+        inl old ↦ elim (at_pushed_or free k j x b) [
+            inl old2 ↦ is.distinct i j x old.1 old2.1
+          | inr last ↦ absurd (other i x old.1 last.1)
+          ]
+      | inr last ↦ elim (at_pushed_or free k j x b) [
+            inl old2 ↦ absurd (other j x old2.1 last.1)
+          | inr last2 ↦ last.0 ∙ sym last2.0
+          ]
+      ];
+    all = let more = trues_empty marks k at in let all = is.all in grind only (more, all, lengths);
+  }
+  where
+    other : (i j : ℕ) → get_elem? free i ≡ Some j → j ≢ k
+    other i j there e = let a = is.empty i j there in let b = subst (λ j. get_elem? marks j ≡ Some false) e a in grind_qf only (b, at)
+
+pub free_push : (marks : List Bool) (free : List ℕ) → Free marks free → Free (marks ++ [ true ]) free
+free_push marks free is = record {
+    empty = λ i j there. (let a = is.empty i j there in at_front marks [ true ] j (at_bound marks j a) ∙ a);
+    distinct = is.distinct;
+    all = let more = trues_push marks in let all = is.all in grind only (more, all, lengths);
+  }
+
+mod _ {A : Type 0} where
+  -- A slot that changes what it holds, but not whether it holds something.
+  pub free_same : (slots : List (Option A)) (free : List ℕ) (k : ℕ) (old new : Option A) → get_elem? slots k ≡ Some old
+      → filled new ≡ filled old → Free (full slots) free → Free (full (set slots k new)) free
+  free_same slots free k old new at same is = subst (λ marks. Free marks free)
+      (sym (full_set slots k new ∙ ap (set (full slots) k) same ∙ set_same (full slots) k (filled old) (full_at slots k old at))) is
+
+  pub free_out : (slots : List (Option A)) (free : List ℕ) (k : ℕ) (old : Option A) → get_elem? slots k ≡ Some old
+      → filled old ≡ true → Free (full slots) free → Free (full (set slots k None)) (free ++ [ k ])
+  free_out slots free k old at some is = subst (λ marks. Free marks (free ++ [ k ])) (sym (full_set slots k None))
+      (free_give (full slots) free k is (full_at slots k old at ∙ ap Some some))
+
+  pub free_in : (slots : List (Option A)) (free : List ℕ) (k : ℕ) (x : A) → get_elem? free (length free - 1) ≡ Some k
+      → Free (full slots) free → Free (full (set slots k (Some x))) (take (length free - 1) free)
+  free_in slots free k x at is = subst (λ marks. Free marks (take (length free - 1) free)) (sym (full_set slots k (Some x)))
+      (free_take (full slots) free k is at)
+
+  pub free_more : (slots : List (Option A)) (free : List ℕ) (x : A) → Free (full slots) free → Free (full (slots ++ [ Some x ])) free
+  free_more slots free x is = subst (λ marks. Free marks free) (sym (full_push slots (Some x))) (free_push (full slots) free is)

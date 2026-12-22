@@ -1,6 +1,6 @@
 # Catalog
 
-32 modules with 163 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+33 modules with 173 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -8,6 +8,7 @@
 |---|---|---|
 | [`ring_buffer`](src/ring_buffer.rt) | A queue of fixed size. | `new`, `capacity`, `len`, `is_empty`, `is_full`, `push`, `pop`, `get`, `oldest`, `newest`, `as_slices`, `clear` |
 | [`bit_set`](src/bit_set.rt) | A set of numbers below a fixed size, with one bit for each. | `new`, `size`, `contains`, `insert`, `remove`, `clear`, `count`, `next`, `union_with`, `intersect_with`, `subtract` |
+| [`slab`](src/slab.rt) | Storage that gives each value a small number as its key: for nodes that point to one another, open connections, or anything that needs a stable handle. | `new`, `len`, `is_empty`, `slots`, `get`, `get_mut`, `contains`, `insert`, `remove`, `clear` |
 | [`sparse_set`](src/sparse_set.rt) | A set of numbers below a fixed limit that is fast to clear and to walk through. | `new`, `limit`, `len`, `is_empty`, `contains`, `insert`, `remove`, `clear`, `as_slice` |
 | [`flat_map`](src/flat_map.rt) | A map kept as one sorted list of entries: the smallest and the fastest to read of the ordered maps. | `new`, `len`, `is_empty`, `get`, `get_mut`, `contains_key`, `insert`, `remove`, `rank`, `first`, `last`, `as_slice`, `clear` |
 | [`flat_set`](src/flat_set.rt) | A set kept as one sorted list: the smallest and the fastest to read of the ordered sets. | `new`, `len`, `is_empty`, `contains`, `insert`, `remove`, `rank`, `get`, `first`, `last`, `clear` |
