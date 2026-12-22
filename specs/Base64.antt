@@ -1,0 +1,52 @@
+-- Base64, as in sections 4 and 5 of RFC 4648.
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, eqb, length, ltb, ℕ, ⊤, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from native.List use get_elem?
+
+-- The character for a number below 64: A to Z, a to z, 0 to 9, and then + and /, or - and _ in URLs.
+abbrev pub digit : (for_urls : Bool) (value : ℕ) → ℕ
+digit for_urls value =
+  cond (ltb value 26) (65 + value)
+    (cond (ltb value 52) (71 + value)
+      (cond (ltb value 62) (value - 4)
+        (cond (eqb value 62) (cond for_urls 45 43) (cond for_urls 95 47))))
+
+-- Each three bytes are 24 bits, and each character stands for the next 6 of them. After the last one or two
+-- bytes the bits that are missing are zeros, and characters without any of the bytes' bits are left out.
+abbrev pub encoded : (digit : ℕ → ℕ) (bytes : List ℕ) → List ℕ
+encoded digit [] = []
+encoded digit (a ∷ []) = digit (a / 4) ∷ digit (a % 4 * 16) ∷ []
+encoded digit (a ∷ b ∷ []) = digit (a / 4) ∷ digit (a % 4 * 16 + b / 16) ∷ digit (b % 16 * 4) ∷ []
+encoded digit (a ∷ b ∷ c ∷ rest) =
+  digit (a / 4) ∷ digit (a % 4 * 16 + b / 16) ∷ digit (b % 16 * 4 + c / 64) ∷ digit (c % 64) ∷ encoded digit rest
+
+-- An = for each character that was left out.
+abbrev pub padding : (bytes : List ℕ) → List ℕ
+padding [] = []
+padding (a ∷ []) = 61 ∷ 61 ∷ []
+padding (a ∷ b ∷ []) = 61 ∷ []
+padding (a ∷ b ∷ c ∷ rest) = padding rest
+
+abbrev pub IsBytes : (bytes : List ℕ) → Type 0
+IsBytes [] = ⊤
+IsBytes (byte ∷ rest) = (byte < 256) × IsBytes rest
+
+-- The characters are the ones for these bytes.
+abbrev pub IsThree : (digit : ℕ → ℕ) (w x y z a b c : ℕ) → Type 0
+IsThree digit w x y z a b c =
+  (a < 256) × (b < 256) × (c < 256) × (w ≡ digit (a / 4)) × (x ≡ digit (a % 4 * 16 + b / 16))
+    × (y ≡ digit (b % 16 * 4 + c / 64)) × (z ≡ digit (c % 64))
+
+abbrev pub IsTwo : (digit : ℕ → ℕ) (w x y a b : ℕ) → Type 0
+IsTwo digit w x y a b =
+  (a < 256) × (b < 256) × (w ≡ digit (a / 4)) × (x ≡ digit (a % 4 * 16 + b / 16)) × (y ≡ digit (b % 16 * 4))
+
+abbrev pub IsOne : (digit : ℕ → ℕ) (w x a : ℕ) → Type 0
+IsOne digit w x a = (a < 256) × (w ≡ digit (a / 4)) × (x ≡ digit (a % 4 * 16))
+
+-- How many = are at the end of the text, up to two.
+abbrev pub Strips : (text : List ℕ) (end : ℕ) → Type 0
+Strips text end =
+  ((end ≡ length text) × ((v : ℕ) → get_elem? text (length text - 1) ≡ Some v → v ≢ 61))
+  ⊎ (((end + 1 ≡ length text) × (get_elem? text end ≡ Some 61) × ((v : ℕ) → get_elem? text (end - 1) ≡ Some v → v ≢ 61))
+  ⊎ ((end + 2 ≡ length text) × (get_elem? text end ≡ Some 61) × (get_elem? text (end + 1) ≡ Some 61)))

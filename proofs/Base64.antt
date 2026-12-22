@@ -1,0 +1,325 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Base64 {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.rattle_ds.crate.needs {𝓁} as needs
+from Prim.Native.Nat use zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, leb, length, refl, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ⊤
+from RattleGenerated.Source use bool_parameter
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.rattle_ds.crate.contracts {𝓁} use base64-STANDARD_VALUES-value, base64-URL_VALUES-value
+from Rattle.rattle_ds.crate.proofs.Base64Laws use
+    Spells, last_one, last_two, last_three, never_one, next_four, next_three, none_spelled, one_spelled, padded_whole, padding_is,
+    spells_one, spells_three, spells_two, strip_complete, strip_right, three_spelled, two_spelled
+from Rattle.rattle_ds.crate.proofs.ReadLaws use Complete, Right, complete_last, complete_more, complete_none, right_end, right_more
+from Rattle.rattle_ds.specs.Base64 use IsBytes, IsOne, IsThree, IsTwo, digit, encoded, padding
+from RattleLanguage.Target use address_space
+from native.Bool use eq_of_all_below
+from native.List use drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev misread : (for_urls : Bool) (values : List ℕ) (c : ℕ) → ℕ
+misread for_urls values c = cond (leb (get_or values c 0) 63) (cond (eqb c (digit for_urls (get_or values c 0))) 0 1) 0
+
+standard_right : (c : ℕ) → c < 256 → misread false base64-STANDARD_VALUES-value.now c ≡ zero
+standard_right = eq_of_all_below 256 (misread false base64-STANDARD_VALUES-value.now) (λ _. 0) refl
+
+url_right : (c : ℕ) → c < 256 → misread true base64-URL_VALUES-value.now c ≡ zero
+url_right = eq_of_all_below 256 (misread true base64-URL_VALUES-value.now) (λ _. 0) refl
+
+standard_worth : (d : ℕ) → d < 64 → get_or base64-STANDARD_VALUES-value.now (digit false d) 0 ≡ d
+standard_worth = eq_of_all_below 64 (λ d. get_or base64-STANDARD_VALUES-value.now (digit false d) 0) (λ d. d) refl
+
+url_worth : (d : ℕ) → d < 64 → get_or base64-URL_VALUES-value.now (digit true d) 0 ≡ d
+url_worth = eq_of_all_below 64 (λ d. get_or base64-URL_VALUES-value.now (digit true d) 0) (λ d. d) refl
+
+value_at : (values : List ℕ) (c v : ℕ) → get_elem? values c ≡ Some v → get_or values c 0 ≡ v
+value_at values c v is = grind only (is, get_elem?-eq-get_or values 0 (at_bound values c is))
+
+read_right : (kind : Bool) (values : List ℕ) (c v : ℕ) → misread kind values c ≡ zero → get_elem? values c ≡ Some v → v ≤ 63
+    → c ≡ digit kind v
+read_right kind values c v right is small =
+  let e = value_at values c v is in
+  subst (λ v. c ≡ digit kind v) e (grind only (right, small, e))
+
+on : (bits : ℕ) → bits ≢ 0 → true ≡ bool_parameter {𝓁} bits
+on bits is = grind only (is)
+
+off : (bits : ℕ) → bits ≡ 0 → false ≡ bool_parameter {𝓁} bits
+off bits is = grind only (is)
+
+pub base64-value-returns-clause-right : needs.base64-value-returns-clause-right-goal
+base64-value-returns-clause-right g known small =
+  let c = known.args.character in elim known.if-ne0.branch [
+    inl way ↦
+      subst (λ v. c ≡ digit (bool_parameter {𝓁} g.URL) v) (sym way.value-is)
+        (subst (λ k. c ≡ digit k way.element-value.value) (on g.URL way.if-ne0.is)
+          (read_right true base64-URL_VALUES-value.now c way.element-value.value (url_right c known.ranges.character)
+            way.element-value.is (let e = way.value-is in omega only (e, small))))
+  | inr way ↦
+      subst (λ v. c ≡ digit (bool_parameter {𝓁} g.URL) v) (sym way.value-is)
+        (subst (λ k. c ≡ digit k way.element-value.value) (off g.URL way.if-ne0.is)
+          (read_right false base64-STANDARD_VALUES-value.now c way.element-value.value (standard_right c known.ranges.character)
+            way.element-value.is (let e = way.value-is in omega only (e, small)))) ]
+
+pub base64-value-returns-clause-complete : needs.base64-value-returns-clause-complete-goal
+base64-value-returns-clause-complete g known v small is =
+  let c = known.args.character in elim known.if-ne0.branch [
+    inl way ↦
+      let there : c ≡ digit true v = is ∙ ap (λ k. digit k v) (sym (on g.URL way.if-ne0.is)) in
+      way.value-is ∙ sym (value_at base64-URL_VALUES-value.now c way.element-value.value way.element-value.is)
+        ∙ ap (λ c. get_or base64-URL_VALUES-value.now c 0) there ∙ url_worth v small
+  | inr way ↦
+      let there : c ≡ digit false v = is ∙ ap (λ k. digit k v) (sym (off g.URL way.if-ne0.is)) in
+      way.value-is ∙ sym (value_at base64-STANDARD_VALUES-value.now c way.element-value.value way.element-value.is)
+        ∙ ap (λ c. get_or base64-STANDARD_VALUES-value.now c 0) there ∙ standard_worth v small ]
+
+pub base64-pad-returns-then-left-eq1 : needs.base64-pad-returns-then-left-eq1-goal
+base64-pad-returns-then-left-eq1 known =
+  let bytes = known.args.bytes.now in
+  let left : length bytes % 3 ≡ 1 = omega only (known.left.is, known.len.ensures.value, known.if-left-eq1.is) in
+  grind only (known.push.ensures.value, known.push-then-left-eq1.ensures.value, padding_is bytes 1 left,
+    append_assoc known.args.text.old [ 61 ] [ 61 ])
+
+pub base64-pad-returns : needs.base64-pad-returns-goal
+base64-pad-returns known =
+  let bytes = known.args.bytes.now in let old = known.args.text.old in
+  elim known.if-left-eq2.branch [
+    inl way ↦
+      let left : length bytes % 3 ≡ 2 = let e = way.if-left-eq2.is in omega only (known.left.is, known.len.ensures.value, e) in
+      way.push-then-left-eq2.ensures.value ∙ ap (λ l. old ++ l) (sym (padding_is bytes 2 left))
+  | inr way ↦
+      let left : length bytes % 3 ≡ 0 = let e = way.if-left-eq2.is in
+        omega only (known.left.is, known.len.ensures.value, known.if-left-eq1.is, e) in
+      way.end-text ∙ sym (append-nil old) ∙ ap (λ l. old ++ l) (sym (padding_is bytes 0 left)) ]
+
+-- ---- Writing
+
+-- Four more characters are written, and the bytes that they stand for are gone from the rest.
+four_pushed : (o a b c d e : List ℕ) (w x y z : ℕ) → a ≡ o ++ [ w ] → b ≡ a ++ [ x ] → c ≡ b ++ [ y ] → d ≡ c ++ [ z ]
+    → d ++ e ≡ o ++ (w ∷ x ∷ y ∷ z ∷ e)
+four_pushed o a b c d e w x y z ai bi ci di =
+  ap (λ l. l ++ e) di ∙ append_assoc c [ z ] e ∙ ap (λ l. l ++ (z ∷ e)) ci ∙ append_assoc b [ y ] (z ∷ e)
+    ∙ ap (λ l. l ++ (y ∷ z ∷ e)) bi ∙ append_assoc a [ x ] (y ∷ z ∷ e) ∙ ap (λ l. l ++ (x ∷ y ∷ z ∷ e)) ai
+    ∙ append_assoc o [ w ] (x ∷ y ∷ z ∷ e)
+
+pub base64-write-loop-i-preserved : needs.base64-write-loop-i-preserved-goal
+base64-write-loop-i-preserved g known =
+  let bytes = known.args.bytes.now in let i = known.loop-i.i in let d = digit (bool_parameter {𝓁} g.URL) in
+  let a = known.element-bytes.value in let b = known.element-bytes-2.value in let c = known.element-bytes-3.value in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let here = next_three bytes i a b c known.element-bytes.is known.element-bytes-2.is known.element-bytes-3.is in
+  let rest = drop (3 * (i + 1)) bytes in
+  subst (λ n. known.borrow-push-4.new ++ encoded d (drop (3 * n) bytes) ≡ encoded d bytes) (sym next)
+    (four_pushed known.loop-i.text known.borrow-push.new known.borrow-push-2.new known.borrow-push-3.new known.borrow-push-4.new
+        (encoded d rest) (d (a / 4)) (d (a % 4 * 16 + b / 16)) (d (b % 16 * 4 + c / 64)) (d (c % 64))
+        (known.push.ensures.value ∙ ap (λ v. known.loop-i.text ++ [ v ]) known.character.ensures.value)
+        (known.push-2.ensures.value ∙ ap (λ v. known.borrow-push.new ++ [ v ]) known.character-2.ensures.value)
+        (known.push-3.ensures.value ∙ ap (λ v. known.borrow-push-2.new ++ [ v ]) known.character-3.ensures.value)
+        (known.push-4.ensures.value ∙ ap (λ v. known.borrow-push-3.new ++ [ v ]) known.character-4.ensures.value)
+      ∙ ap (λ l. known.loop-i.text ++ encoded d l) (sym here) ∙ known.loop-i.invariant)
+
+pub base64-write-returns-then-n-eq1 : needs.base64-write-returns-then-n-eq1-goal
+base64-write-returns-then-n-eq1 g known =
+  let bytes = known.args.bytes.now in let i = known.loop-i.i in let d = digit (bool_parameter {𝓁} g.URL) in
+  let a = known.element-bytes.value in let at = known.at.result in let out = known.loop-i.text in
+  let w = d (a / 4) in let x = d (a % 4 * 16) in
+  let end : at ≡ 3 * i =
+    omega only (known.at.is, known.loop-i-test.is, known.loop-i.is-between, known.len-n.ensures.value) in
+  let last : drop (3 * i) bytes ≡ [ a ] = ap (λ n. drop n bytes) (sym end)
+    ∙ last_one bytes at a known.element-bytes.is (omega only (known.at.is, known.len-n.ensures.value, known.if-n-eq1.is)) in
+  let one : known.borrow-push-then-n-eq1.new ≡ out ++ [ w ] =
+    known.push-then-n-eq1.ensures.value ∙ ap (λ v. out ++ [ v ]) known.character-then-n-eq1.ensures.value in
+  let two : known.borrow-push-then-n-eq1-2.new ≡ known.borrow-push-then-n-eq1.new ++ [ x ] =
+    known.push-then-n-eq1-2.ensures.value ∙ ap (λ v. known.borrow-push-then-n-eq1.new ++ [ v ]) known.character-then-n-eq1-2.ensures.value in
+  two ∙ ap (λ l. l ++ [ x ]) one ∙ append_assoc out [ w ] [ x ] ∙ ap (λ l. out ++ encoded d l) (sym last) ∙ known.loop-i.invariant
+
+pub base64-write-returns-then-n-eq2 : needs.base64-write-returns-then-n-eq2-goal
+base64-write-returns-then-n-eq2 g known =
+  let bytes = known.args.bytes.now in let i = known.loop-i.i in let d = digit (bool_parameter {𝓁} g.URL) in
+  let a = known.element-bytes.value in let b = known.element-bytes-2.value in
+  let at = known.at.result in let out = known.loop-i.text in
+  let w = d (a / 4) in let x = d (a % 4 * 16 + b / 16) in let y = d (b % 16 * 4) in
+  let end : at ≡ 3 * i =
+    omega only (known.at.is, known.loop-i-test.is, known.loop-i.is-between, known.len-n.ensures.value) in
+  let last : drop (3 * i) bytes ≡ a ∷ b ∷ [] = ap (λ n. drop n bytes) (sym end)
+    ∙ last_two bytes at a b known.element-bytes.is known.element-bytes-2.is
+        (omega only (known.at.is, known.len-n.ensures.value, known.if-n-eq2.is)) in
+  let one : known.borrow-push-then-n-eq2.new ≡ out ++ [ w ] =
+    known.push-then-n-eq2.ensures.value ∙ ap (λ v. out ++ [ v ]) known.character-then-n-eq2.ensures.value in
+  let two : known.borrow-push-then-n-eq2-2.new ≡ known.borrow-push-then-n-eq2.new ++ [ x ] =
+    known.push-then-n-eq2-2.ensures.value ∙ ap (λ v. known.borrow-push-then-n-eq2.new ++ [ v ]) known.character-then-n-eq2-2.ensures.value in
+  let three : known.borrow-push-then-n-eq2-3.new ≡ known.borrow-push-then-n-eq2-2.new ++ [ y ] =
+    known.push-then-n-eq2-3.ensures.value ∙ ap (λ v. known.borrow-push-then-n-eq2-2.new ++ [ v ]) known.character-then-n-eq2-3.ensures.value in
+  three ∙ ap (λ l. l ++ [ y ]) (two ∙ ap (λ l. l ++ [ x ]) one ∙ append_assoc out [ w ] [ x ]) ∙ append_assoc out (w ∷ x ∷ []) [ y ]
+    ∙ ap (λ l. out ++ encoded d l) (sym last) ∙ known.loop-i.invariant
+
+pub base64-write-returns : needs.base64-write-returns-goal
+base64-write-returns g known =
+  let bytes = known.args.bytes.now in let i = known.loop-i.i in let d = digit (bool_parameter {𝓁} g.URL) in
+  sym (append-nil known.loop-i.text)
+    ∙ ap (λ l. known.loop-i.text ++ encoded d l) (sym (drop_of_length-le bytes {i = 3 * i}
+      (omega only (known.loop-i-test.is, known.if-n-eq1.is, known.if-n-eq2.is, known.len-n.ensures.value)))) ∙ known.loop-i.invariant
+
+-- ---- Reading
+
+abbrev Reads : (d : ℕ → ℕ) (text : List ℕ) (result : Option (List ℕ)) → Type 0
+Reads d text result = elim result [ Some bytes ↦ Spells d text bytes | None ↦ ⊤ ]
+
+pub base64-read-returns-then-n-eq1-clause-complete : needs.base64-read-returns-then-n-eq1-clause-complete-goal
+base64-read-returns-then-n-eq1-clause-complete g known bytes small is =
+  absurd (never_one (digit (bool_parameter {𝓁} g.URL)) known.args.text.now bytes (small, is)
+    (omega only (known.if-n-eq1.is, known.len-n.ensures.value)))
+
+pub base64-read-returns-in-None-clause-complete : needs.base64-read-returns-in-None-clause-complete-goal
+base64-read-returns-in-None-clause-complete g known bytes small is =
+  let text = known.args.text.now in let i = known.loop-i.i in let d = digit (bool_parameter {𝓁} g.URL) in
+  let w = known.element-text.value in let x = known.element-text-2.value in
+  let y = known.element-text-3.value in let z = known.element-text-4.value in
+  let here = next_four text i w x y z known.element-text.is known.element-text-2.is known.element-text-3.is known.element-text-4.is in
+  absurd (complete_none (Spells d) text (drop (4 * i) text) known.loop-i.bytes (λ more spells.
+    let (a, b, c, _, _, three, _) = three_spelled d w x y z (drop (4 * (i + 1)) text) more (subst (λ t. Spells d t more) here spells) in
+    grind only (known.three.ensures.complete a b c three, known.in-None.is)) known.loop-i.invariant.1 bytes (small, is))
+
+pub base64-read-loop-i-preserved : needs.base64-read-loop-i-preserved-goal
+base64-read-loop-i-preserved g known =
+  let text = known.args.text.now in let i = known.loop-i.i in let d = digit (bool_parameter {𝓁} g.URL) in
+  let w = known.element-text.value in let x = known.element-text-2.value in
+  let y = known.element-text-3.value in let z = known.element-text-4.value in
+  let here = next_four text i w x y z known.element-text.is known.element-text-2.is known.element-text-3.is known.element-text-4.is in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let out = known.loop-i.bytes in let rest = drop (4 * i) text in let left = drop (4 * (i + 1)) text in
+  let (a, b, c) = known.in-Some.field-0 in
+  let three : IsThree d w x y z a b c =
+    subst (λ r. elim r [ Some (a, b, c) ↦ IsThree d w x y z a b c | None ↦ ⊤ ]) known.in-Some.is known.three.ensures.right in
+  let written : known.borrow-push-in-Some-2.new ≡ out ++ (a ∷ b ∷ c ∷ []) =
+    known.push-in-Some-2.ensures.value ∙ ap (λ l. l ++ [ c ]) (known.push-in-Some.ensures.value ∙ ap (λ l. l ++ [ b ]) known.push.ensures.value
+      ∙ append_assoc out [ a ] [ b ]) ∙ append_assoc out (a ∷ b ∷ []) [ c ] in
+  subst (λ n. Right (Spells d) text known.borrow-push-in-Some-2.new (drop (4 * n) text)
+      × Complete (Spells d) text known.borrow-push-in-Some-2.new (drop (4 * n) text)) (sym next)
+    (subst (λ o. Right (Spells d) text o left × Complete (Spells d) text o left) (sym written)
+      (right_more (Spells d) text rest left out (a ∷ b ∷ c ∷ []) (λ more spells.
+         subst (λ t. Spells d t (a ∷ b ∷ c ∷ more)) (sym here) (spells_three d w x y z a b c left more three spells)) known.loop-i.invariant.0,
+       complete_more (Spells d) text rest left out (a ∷ b ∷ c ∷ []) (λ more spells.
+         let (a', b', c', later, is, three', there) = three_spelled d w x y z left more (subst (λ t. Spells d t more) here spells) in
+         let same : Some (a', b', c') ≡ Some (a, b, c) = sym (known.three.ensures.complete a' b' c' three') ∙ known.in-Some.is in
+         (later, grind only (is, same), there)) known.loop-i.invariant.1))
+
+-- Where the loop ends.
+stopped : (n i at : ℕ) → at ≡ n / 4 * 4 → i ≤ n / 4 → n / 4 ≤ i → at ≡ 4 * i
+stopped n i at is up down = omega only (is, up, down)
+
+pub base64-read-returns-then-n-eq2-clause-right : needs.base64-read-returns-then-n-eq2-clause-right-goal
+base64-read-returns-then-n-eq2-clause-right g known =
+  let text = known.args.text.now in let i = known.loop-i.i in let d = digit (bool_parameter {𝓁} g.URL) in
+  let w = known.element-text.value in let x = known.element-text-2.value in
+  let end : known.at.result ≡ 4 * i = omega only (known.at.is, known.loop-i-test.is, known.loop-i.is-between, known.len-n.ensures.value) in
+  let last : drop (4 * i) text ≡ w ∷ x ∷ [] = ap (λ n. drop n text) (sym end)
+    ∙ last_two text known.at.result w x known.element-text.is known.element-text-2.is
+        (omega only (known.at.is, known.len-n.ensures.value, known.if-n-eq2.is)) in
+  elim known.match-one.branch [
+    inl way ↦
+      let a = way.in-Some-one.field-0 in
+      let one : IsOne d w x a = subst (λ r. elim r [ Some a ↦ IsOne d w x a | None ↦ ⊤ ]) way.in-Some-one.is known.one.ensures.right in
+      subst (Reads d text) (sym (way.value-is ∙ ap Some way.push-in-Some-3.ensures.value))
+        (known.loop-i.invariant.0 [ a ] (subst (λ t. Spells d t [ a ]) (sym last) (spells_one d w x a one)))
+  | inr way ↦ subst (Reads d text) (sym way.value-is) tt ]
+
+pub base64-read-returns-then-n-eq2-clause-complete : needs.base64-read-returns-then-n-eq2-clause-complete-goal
+base64-read-returns-then-n-eq2-clause-complete g known bytes small is =
+  let text = known.args.text.now in let i = known.loop-i.i in let d = digit (bool_parameter {𝓁} g.URL) in
+  let w = known.element-text.value in let x = known.element-text-2.value in let rest = drop (4 * i) text in
+  let end : known.at.result ≡ 4 * i = omega only (known.at.is, known.loop-i-test.is, known.loop-i.is-between, known.len-n.ensures.value) in
+  let last : rest ≡ w ∷ x ∷ [] = ap (λ n. drop n text) (sym end)
+    ∙ last_two text known.at.result w x known.element-text.is known.element-text-2.is
+        (omega only (known.at.is, known.len-n.ensures.value, known.if-n-eq2.is)) in
+  elim known.match-one.branch [
+    inl way ↦
+      let a = way.in-Some-one.field-0 in
+      way.value-is ∙ ap Some (way.push-in-Some-3.ensures.value ∙ complete_last (Spells d) text rest known.loop-i.bytes [ a ] (λ more spells.
+        let (a', is, one) = one_spelled d w x more (subst (λ t. Spells d t more) last spells) in
+        let same : Some a' ≡ Some a = sym (known.one.ensures.complete a' one) ∙ way.in-Some-one.is in
+        grind only (is, same)) known.loop-i.invariant.1 bytes (small, is))
+  | inr way ↦ absurd (complete_none (Spells d) text rest known.loop-i.bytes (λ more spells.
+        let (a', _, one) = one_spelled d w x more (subst (λ t. Spells d t more) last spells) in
+        grind only (known.one.ensures.complete a' one, way.in-None-one.is)) known.loop-i.invariant.1 bytes (small, is)) ]
+
+pub base64-read-returns-then-n-eq3-clause-right : needs.base64-read-returns-then-n-eq3-clause-right-goal
+base64-read-returns-then-n-eq3-clause-right g known =
+  let text = known.args.text.now in let i = known.loop-i.i in let d = digit (bool_parameter {𝓁} g.URL) in
+  let w = known.element-text.value in let x = known.element-text-2.value in let y = known.element-text-3.value in
+  let end : known.at.result ≡ 4 * i = omega only (known.at.is, known.loop-i-test.is, known.loop-i.is-between, known.len-n.ensures.value) in
+  let last : drop (4 * i) text ≡ w ∷ x ∷ y ∷ [] = ap (λ n. drop n text) (sym end)
+    ∙ last_three text known.at.result w x y known.element-text.is known.element-text-2.is known.element-text-3.is
+        (omega only (known.at.is, known.len-n.ensures.value, known.if-n-eq3.is)) in
+  let out = known.loop-i.bytes in
+  elim known.match-two.branch [
+    inl way ↦
+      let (a, b) = way.in-Some-two.field-0 in
+      let two : IsTwo d w x y a b = subst (λ r. elim r [ Some (a, b) ↦ IsTwo d w x y a b | None ↦ ⊤ ]) way.in-Some-two.is known.two.ensures.right in
+      let written : _ ≡ out ++ (a ∷ b ∷ []) =
+        way.push-in-Some-5.ensures.value ∙ ap (λ l. l ++ [ b ]) way.push-in-Some-4.ensures.value ∙ append_assoc out [ a ] [ b ] in
+      subst (Reads d text) (sym (way.value-is ∙ ap Some written))
+        (known.loop-i.invariant.0 (a ∷ b ∷ []) (subst (λ t. Spells d t (a ∷ b ∷ [])) (sym last) (spells_two d w x y a b two)))
+  | inr way ↦ subst (Reads d text) (sym way.value-is) tt ]
+
+pub base64-read-returns-then-n-eq3-clause-complete : needs.base64-read-returns-then-n-eq3-clause-complete-goal
+base64-read-returns-then-n-eq3-clause-complete g known bytes small is =
+  let text = known.args.text.now in let i = known.loop-i.i in let d = digit (bool_parameter {𝓁} g.URL) in
+  let w = known.element-text.value in let x = known.element-text-2.value in let y = known.element-text-3.value in
+  let end : known.at.result ≡ 4 * i = omega only (known.at.is, known.loop-i-test.is, known.loop-i.is-between, known.len-n.ensures.value) in
+  let last : drop (4 * i) text ≡ w ∷ x ∷ y ∷ [] = ap (λ n. drop n text) (sym end)
+    ∙ last_three text known.at.result w x y known.element-text.is known.element-text-2.is known.element-text-3.is
+        (omega only (known.at.is, known.len-n.ensures.value, known.if-n-eq3.is)) in
+  let out = known.loop-i.bytes in let rest = drop (4 * i) text in
+  elim known.match-two.branch [
+    inl way ↦
+      let (a, b) = way.in-Some-two.field-0 in
+      let written : _ ≡ out ++ (a ∷ b ∷ []) =
+        way.push-in-Some-5.ensures.value ∙ ap (λ l. l ++ [ b ]) way.push-in-Some-4.ensures.value ∙ append_assoc out [ a ] [ b ] in
+      way.value-is ∙ ap Some (written ∙ complete_last (Spells d) text rest out (a ∷ b ∷ []) (λ more spells.
+        let (a', b', is, two) = two_spelled d w x y more (subst (λ t. Spells d t more) last spells) in
+        let same : Some (a', b') ≡ Some (a, b) = sym (known.two.ensures.complete a' b' two) ∙ way.in-Some-two.is in
+        grind only (is, same)) known.loop-i.invariant.1 bytes (small, is))
+  | inr way ↦ absurd (complete_none (Spells d) text rest out (λ more spells.
+        let (a', b', _, two) = two_spelled d w x y more (subst (λ t. Spells d t more) last spells) in
+        grind only (known.two.ensures.complete a' b' two, way.in-None-two.is)) known.loop-i.invariant.1 bytes (small, is)) ]
+
+pub base64-read-returns-clause-right : needs.base64-read-returns-clause-right-goal
+base64-read-returns-clause-right g known =
+  let text = known.args.text.now in let i = known.loop-i.i in let d = digit (bool_parameter {𝓁} g.URL) in
+  right_end (Spells d) text (drop (4 * i) text) known.loop-i.bytes
+    (subst (λ t. Spells d t []) (sym (drop_of_length-le text {i = 4 * i} (omega only (known.loop-i-test.is, known.if-n-eq1.is,
+      known.if-n-eq2.is, known.if-n-eq3.is, known.len-n.ensures.value)))) (tt, refl)) known.loop-i.invariant.0
+
+pub base64-read-returns-clause-complete : needs.base64-read-returns-clause-complete-goal
+base64-read-returns-clause-complete g known bytes small is =
+  let text = known.args.text.now in let i = known.loop-i.i in let d = digit (bool_parameter {𝓁} g.URL) in
+  let none = drop_of_length-le text {i = 4 * i} (omega only (known.loop-i-test.is, known.if-n-eq1.is,
+      known.if-n-eq2.is, known.if-n-eq3.is, known.len-n.ensures.value)) in
+  ap Some (sym (append-nil known.loop-i.bytes) ∙ complete_last (Spells d) text (drop (4 * i) text) known.loop-i.bytes [] (λ more spells.
+    none_spelled d more (subst (λ t. Spells d t more) none spells)) known.loop-i.invariant.1 bytes (small, is))
+
+-- ---- Padded texts
+
+pub base64-decode-returns-then-n-ne0-clause-complete : needs.base64-decode-returns-then-n-ne0-clause-complete-goal
+base64-decode-returns-then-n-ne0-clause-complete known bytes small is =
+  absurd (known.if-n-ne0.is (ap (λ n. n % 4) known.len-n.ensures.value ∙ padded_whole known.args.text.now bytes is))
+
+finish : {text part : List ℕ} {d : ℕ → ℕ} {whole : List ℕ → List ℕ} (result : Option (List ℕ)) → Reads d part result
+    → ((bytes : List ℕ) → part ≡ encoded d bytes → text ≡ whole bytes)
+    → elim result [ Some bytes ↦ IsBytes bytes × (text ≡ whole bytes) | None ↦ ⊤ ]
+finish (Some bytes) (small, is) step = (small, step bytes is)
+finish None _ step = tt
+
+pub base64-decode-returns-clause-right : needs.base64-decode-returns-clause-right-goal
+base64-decode-returns-clause-right known =
+  let text = known.args.text.now in let end = known.unpadded-end.result in
+  let whole : length text % 4 ≡ 0 = omega only (known.if-n-ne0.is, known.len-n.ensures.value) in
+  finish {d = digit false} {whole = λ bytes. encoded (digit false) bytes ++ padding bytes} known.read.result known.read.ensures.right (λ bytes is.
+    strip_right text bytes end whole known.unpadded-end.ensures.value (sym known.index.ensures.value ∙ is))
+
+pub base64-decode-returns-clause-complete : needs.base64-decode-returns-clause-complete-goal
+base64-decode-returns-clause-complete known bytes small is =
+  known.read.ensures.complete bytes small
+    (known.index.ensures.value ∙ strip_complete known.args.text.now bytes known.unpadded-end.result known.unpadded-end.ensures.value is)

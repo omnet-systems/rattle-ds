@@ -1,6 +1,7 @@
 // Written by scripts/index.
 mod support;
 mod aho_corasick;
+mod base64;
 mod bellman_ford;
 mod bfs;
 mod bi_map;
@@ -76,6 +77,7 @@ mod z_function;
 fn main() {
     let only = std::env::args().nth(1);
     support::run("aho_corasick", &only, aho_corasick::test);
+    support::run("base64", &only, base64::test);
     support::run("bellman_ford", &only, bellman_ford::test);
     support::run("bfs", &only, bfs::test);
     support::run("bi_map", &only, bi_map::test);

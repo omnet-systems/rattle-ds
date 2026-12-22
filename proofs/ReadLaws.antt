@@ -1,0 +1,40 @@
+-- Reading a text a piece at a time, whatever it means for a text to spell some items.
+from RattleGenerated.Prelude use List, [], refl, ◌++◌, ◌≡◌
+from std.List use append-nil, append_assoc
+from std.Path use subst, sym, ◌∙◌
+
+mod _ {A B : Type 0} (Spells : List A → List B → Type 0) where
+  -- `out` is read from the text and `rest` is left: whatever the rest spells, the text spells `out` and that,
+  -- and the text spells nothing else.
+  abbrev pub Right : (text : List A) (out : List B) (rest : List A) → Type 0
+  Right text out rest = (more : List B) → Spells rest more → Spells text (out ++ more)
+
+  abbrev pub Complete : (text : List A) (out : List B) (rest : List A) → Type 0
+  Complete text out rest = (all : List B) → Spells text all → (more : List B) × (all ≡ out ++ more) × Spells rest more
+
+  pub right_more : (text rest left : List A) (out piece : List B)
+      → ((more : List B) → Spells left more → Spells rest (piece ++ more))
+      → Right text out rest → Right text (out ++ piece) left
+  right_more text rest left out piece step right more spells =
+    subst (Spells text) (sym (append_assoc out piece more)) (right (piece ++ more) (step more spells))
+
+  pub complete_more : (text rest left : List A) (out piece : List B)
+      → ((more : List B) → Spells rest more → (later : List B) × (more ≡ piece ++ later) × Spells left later)
+      → Complete text out rest → Complete text (out ++ piece) left
+  complete_more text rest left out piece step complete all spells =
+    let (more, is, here) = complete all spells in let (later, is_more, there) = step more here in
+    (later, is ∙ subst (λ m. out ++ more ≡ out ++ m) is_more refl ∙ sym (append_assoc out piece later), there)
+
+  pub right_end : (text rest : List A) (out : List B) → Spells rest [] → Right text out rest → Spells text out
+  right_end text rest out ends right = subst (Spells text) (append-nil out) (right [] ends)
+
+  pub complete_last : (text rest : List A) (out piece : List B)
+      → ((more : List B) → Spells rest more → more ≡ piece)
+      → Complete text out rest → (all : List B) → Spells text all → out ++ piece ≡ all
+  complete_last text rest out piece only complete all spells =
+    let (more, is, here) = complete all spells in sym (is ∙ subst (λ m. out ++ more ≡ out ++ m) (only more here) refl)
+
+  pub complete_none : (text rest : List A) (out : List B) → ((more : List B) → Spells rest more → ⊥)
+      → Complete text out rest → (all : List B) → Spells text all → ⊥
+  complete_none text rest out never complete all spells =
+    let (more, _, here) = complete all spells in never more here

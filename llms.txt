@@ -2753,6 +2753,50 @@ The bytes that a hexadecimal text of either case, or of both, stands for. It is 
     ensures back { (bytes : List ℕ) → IsBytes bytes → text.now ≡ spelled lower bytes → result ≡ Some bytes }
     ensures back_upper { (bytes : List ℕ) → IsBytes bytes → text.now ≡ spelled upper bytes → result ≡ Some bytes }
 
+## rattle_ds::base64
+
+Base64 text for bytes, four characters for every three, as in RFC 4648.
+
+`encode` and `decode` use the standard alphabet, with `+` and `/`, and pad the text with `=` to a
+multiple of four characters. `encode_url` and `decode_url` use the alphabet for URLs and file names,
+with `-` and `_`, and no padding, as JSON web tokens do.
+
+Both ways take one pass and look each character up in a table. Decoding is strict: it takes a text only
+if encoding makes just that text. So no two texts stand for the same bytes, and there is no space, line
+break, missing or needless padding, or stray bit in the last character.
+
+```text
+use rattle_ds::base64::{decode, encode, encode_url};
+
+encode(b"light")            // b"bGlnaHQ="
+encode_url(&[251, 255])     // b"-_8"
+decode(b"bGlnaHQ=")         // Some(b"light")
+decode(b"bGlnaHQ")          // None, as the padding is missing
+decode(b"bGlnaHR=")         // None, as encoding never makes it
+```
+
+pub fn encode(bytes: &[u8]) -> Vec<u8>
+The bytes in standard base64, with padding.  Proved: the text is each three bytes' 24 bits as four characters, then the last one or two bytes as two or three, with zeros for the missing bits, and then the padding.
+    ensures { result ≡ encoded (digit false) bytes.now ++ padding bytes.now }
+
+pub fn encode_url(bytes: &[u8]) -> Vec<u8>
+The bytes in the base64 for URLs, without padding.  Proved: the text is each three bytes' 24 bits as four characters, and then the last one or two bytes as two or three, with zeros for the missing bits.
+    ensures { result ≡ encoded (digit true) bytes.now }
+
+pub fn decode(text: &[u8]) -> Option<Vec<u8>>
+The bytes that a padded text in standard base64 stands for, or `None` if it is no such text.  Proved: `encode` of the answer is the text, and for each text that `encode` makes the answer is what it was made from. So `None` means that `encode` never makes this text.
+    ensures right {
+        elim result [ Some bytes ↦ IsBytes bytes × (text.now ≡ encoded (digit false) bytes ++ padding bytes) | None ↦ ⊤ ]
+    }
+    ensures complete {
+        (bytes : List ℕ) → IsBytes bytes → text.now ≡ encoded (digit false) bytes ++ padding bytes → result ≡ Some bytes
+    }
+
+pub fn decode_url(text: &[u8]) -> Option<Vec<u8>>
+The bytes that an unpadded text in the base64 for URLs stands for, or `None` if it is no such text.  Proved: `encode_url` of the answer is the text, and for each text that `encode_url` makes the answer is what it was made from. So `None` means that `encode_url` never makes this text.
+    ensures right { elim result [ Some bytes ↦ IsBytes bytes × (text.now ≡ encoded (digit true) bytes) | None ↦ ⊤ ] }
+    ensures complete { (bytes : List ℕ) → IsBytes bytes → text.now ≡ encoded (digit true) bytes → result ≡ Some bytes }
+
 ## rattle_ds::hashing
 
 Hashes that are the same on every machine and in every run, for the structures here that take a hash:

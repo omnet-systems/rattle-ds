@@ -1,0 +1,281 @@
+//! Base64 text for bytes, four characters for every three, as in RFC 4648.
+//!
+//! `encode` and `decode` use the standard alphabet, with `+` and `/`, and pad the text with `=` to a
+//! multiple of four characters. `encode_url` and `decode_url` use the alphabet for URLs and file names,
+//! with `-` and `_`, and no padding, as JSON web tokens do.
+//!
+//! Both ways take one pass and look each character up in a table. Decoding is strict: it takes a text only
+//! if encoding makes just that text. So no two texts stand for the same bytes, and there is no space, line
+//! break, missing or needless padding, or stray bit in the last character.
+//!
+//! ```text
+//! use rattle_ds::base64::{decode, encode, encode_url};
+//!
+//! encode(b"light")            // b"bGlnaHQ="
+//! encode_url(&[251, 255])     // b"-_8"
+//! decode(b"bGlnaHQ=")         // Some(b"light")
+//! decode(b"bGlnaHQ")          // None, as the padding is missing
+//! decode(b"bGlnaHR=")         // None, as encoding never makes it
+//! ```
+
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Base64 use IsBytes, IsOne, IsThree, IsTwo, Strips, digit, encoded, padding };
+
+/// The alphabets. They differ in the last two characters.
+const STANDARD: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const FOR_URLS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// Where each byte is in the alphabet, and 255 for one that isn't.
+const STANDARD_VALUES: &[u8; 256] = &[
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 62, 255, 255, 255, 63, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 255, 255,
+    255, 255, 255, 255, 255, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+    15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 255, 255, 255, 255, 255, 255, 26, 27, 28,
+    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
+    49, 50, 51, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+];
+const URL_VALUES: &[u8; 256] = &[
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 62, 255, 255, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 255, 255,
+    255, 255, 255, 255, 255, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+    15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 255, 255, 255, 255, 63, 255, 26, 27, 28,
+    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
+    49, 50, 51, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+];
+
+/// The bytes in standard base64, with padding.
+///
+/// Proved: the text is each three bytes' 24 bits as four characters, then the last one or two bytes as two
+/// or three, with zeros for the missing bits, and then the padding.
+pub fn encode(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ encoded (digit false) bytes.now ++ padding bytes.now }
+{
+    let mut text = write::<false>(bytes);
+    pad(bytes, &mut text);
+    text
+}
+
+/// The bytes in the base64 for URLs, without padding.
+///
+/// Proved: the text is each three bytes' 24 bits as four characters, and then the last one or two bytes as
+/// two or three, with zeros for the missing bits.
+pub fn encode_url(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ encoded (digit true) bytes.now }
+{
+    write::<true>(bytes)
+}
+
+/// The bytes that a padded text in standard base64 stands for, or `None` if it is no such text.
+///
+/// Proved: `encode` of the answer is the text, and for each text that `encode` makes the answer is what it
+/// was made from. So `None` means that `encode` never makes this text.
+pub fn decode(text: &[u8]) -> Option<Vec<u8>>
+    ensures right {
+        elim result [ Some bytes ↦ IsBytes bytes × (text.now ≡ encoded (digit false) bytes ++ padding bytes) | None ↦ ⊤ ]
+    }
+    ensures complete {
+        (bytes : List ℕ) → IsBytes bytes → text.now ≡ encoded (digit false) bytes ++ padding bytes → result ≡ Some bytes
+    }
+{
+    let n = text.len();
+    if n % 4 != 0 {
+        return None;
+    }
+    let end = unpadded(text);
+    read::<false>(&text[..end])
+}
+
+/// The bytes that an unpadded text in the base64 for URLs stands for, or `None` if it is no such text.
+///
+/// Proved: `encode_url` of the answer is the text, and for each text that `encode_url` makes the answer is
+/// what it was made from. So `None` means that `encode_url` never makes this text.
+pub fn decode_url(text: &[u8]) -> Option<Vec<u8>>
+    ensures right { elim result [ Some bytes ↦ IsBytes bytes × (text.now ≡ encoded (digit true) bytes) | None ↦ ⊤ ] }
+    ensures complete { (bytes : List ℕ) → IsBytes bytes → text.now ≡ encoded (digit true) bytes → result ≡ Some bytes }
+{
+    read::<true>(text)
+}
+
+/// Where the padding at the end of the text begins, if that is one or two characters.
+fn unpadded(text: &[u8]) -> usize
+    requires { length text.now % 4 ≡ 0 }
+    ensures { Strips text.now result }
+{
+    let n = text.len();
+    if n == 0 {
+        return 0;
+    }
+    if text[n - 1] != 61 {
+        return n;
+    }
+    if text[n - 2] != 61 {
+        return n - 1;
+    }
+    n - 2
+}
+
+/// The character for a number below 64.
+#[inline(always)]
+fn character<const URL: bool>(value: u8) -> u8
+    requires { value < 64 }
+    ensures { result ≡ digit URL value }
+{
+    if URL { FOR_URLS[value as usize] } else { STANDARD[value as usize] }
+}
+
+/// The number that a character stands for, or 255 if none.
+#[inline(always)]
+fn value<const URL: bool>(character: u8) -> u8
+    ensures right { result ≤ 63 → character ≡ digit URL result }
+    ensures complete { (value : ℕ) → value < 64 → character ≡ digit URL value → result ≡ value }
+{
+    if URL { URL_VALUES[character as usize] } else { STANDARD_VALUES[character as usize] }
+}
+
+fn write<const URL: bool>(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ encoded (digit URL) bytes.now }
+{
+    let n = bytes.len();
+    let mut text = Vec::with_capacity(n / 3 * 4 + 4);
+    for i in 0..n / 3 {
+        let a = bytes[3 * i];
+        let b = bytes[3 * i + 1];
+        let c = bytes[3 * i + 2];
+        text.push(character::<URL>(a / 4));
+        text.push(character::<URL>(a % 4 * 16 + b / 16));
+        text.push(character::<URL>(b % 16 * 4 + c / 64));
+        text.push(character::<URL>(c % 64));
+    }
+    let at = n / 3 * 3;
+    if n % 3 == 1 {
+        let a = bytes[at];
+        text.push(character::<URL>(a / 4));
+        text.push(character::<URL>(a % 4 * 16));
+        return text;
+    }
+    if n % 3 == 2 {
+        let a = bytes[at];
+        let b = bytes[at + 1];
+        text.push(character::<URL>(a / 4));
+        text.push(character::<URL>(a % 4 * 16 + b / 16));
+        text.push(character::<URL>(b % 16 * 4));
+        return text;
+    }
+    text
+}
+
+fn pad(bytes: &[u8], text: &mut Vec<u8>)
+    ensures { text.new ≡ text.old ++ padding bytes.now }
+{
+    let left = bytes.len() % 3;
+    if left == 1 {
+        text.push(61);
+        text.push(61);
+        return;
+    }
+    if left == 2 {
+        text.push(61);
+    }
+}
+
+fn read<const URL: bool>(text: &[u8]) -> Option<Vec<u8>>
+    ensures right { elim result [ Some bytes ↦ IsBytes bytes × (text.now ≡ encoded (digit URL) bytes) | None ↦ ⊤ ] }
+    ensures complete { (bytes : List ℕ) → IsBytes bytes → text.now ≡ encoded (digit URL) bytes → result ≡ Some bytes }
+{
+    let n = text.len();
+    if n % 4 == 1 {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(n / 4 * 3 + 2);
+    for i in 0..n / 4 {
+        match three::<URL>(text[4 * i], text[4 * i + 1], text[4 * i + 2], text[4 * i + 3]) {
+            Some((a, b, c)) => {
+                bytes.push(a);
+                bytes.push(b);
+                bytes.push(c);
+            }
+            None => return None,
+        }
+    }
+    let at = n / 4 * 4;
+    if n % 4 == 2 {
+        return match one::<URL>(text[at], text[at + 1]) {
+            Some(a) => {
+                bytes.push(a);
+                Some(bytes)
+            }
+            None => None,
+        };
+    }
+    if n % 4 == 3 {
+        return match two::<URL>(text[at], text[at + 1], text[at + 2]) {
+            Some((a, b)) => {
+                bytes.push(a);
+                bytes.push(b);
+                Some(bytes)
+            }
+            None => None,
+        };
+    }
+    Some(bytes)
+}
+
+/// The three bytes that four characters stand for.
+#[inline(always)]
+fn three<const URL: bool>(w: u8, x: u8, y: u8, z: u8) -> Option<(u8, u8, u8)>
+    ensures right { elim result [ Some (a, b, c) ↦ IsThree (digit URL) w x y z a b c | None ↦ ⊤ ] }
+    ensures complete { (a b c : ℕ) → IsThree (digit URL) w x y z a b c → result ≡ Some (a, b, c) }
+{
+    let p = value::<URL>(w);
+    let q = value::<URL>(x);
+    let r = value::<URL>(y);
+    let s = value::<URL>(z);
+    if p > 63 || q > 63 || r > 63 || s > 63 {
+        return None;
+    }
+    Some((p * 4 + q / 16, q % 16 * 16 + r / 4, r % 4 * 64 + s))
+}
+
+/// The two bytes that the last three characters stand for.
+#[inline(always)]
+fn two<const URL: bool>(w: u8, x: u8, y: u8) -> Option<(u8, u8)>
+    ensures right { elim result [ Some (a, b) ↦ IsTwo (digit URL) w x y a b | None ↦ ⊤ ] }
+    ensures complete { (a b : ℕ) → IsTwo (digit URL) w x y a b → result ≡ Some (a, b) }
+{
+    let p = value::<URL>(w);
+    let q = value::<URL>(x);
+    let r = value::<URL>(y);
+    if p > 63 || q > 63 || r > 63 || r % 4 > 0 {
+        return None;
+    }
+    Some((p * 4 + q / 16, q % 16 * 16 + r / 4))
+}
+
+/// The byte that the last two characters stand for.
+#[inline(always)]
+fn one<const URL: bool>(w: u8, x: u8) -> Option<u8>
+    ensures right { elim result [ Some a ↦ IsOne (digit URL) w x a | None ↦ ⊤ ] }
+    ensures complete { (a : ℕ) → IsOne (digit URL) w x a → result ≡ Some a }
+{
+    let p = value::<URL>(w);
+    let q = value::<URL>(x);
+    if p > 63 || q > 63 || q % 16 > 0 {
+        return None;
+    }
+    Some(p * 4 + q / 16)
+}

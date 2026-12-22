@@ -1,0 +1,203 @@
+-- Base64 texts, a group at a time.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, eqb, false, inl, inr, length, refl, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌≢◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_end, at_front, drop_next
+from Rattle.rattle_ds.specs.Base64 use IsBytes, IsOne, IsThree, IsTwo, Strips, digit, encoded, padding
+from native.List use drop, drop_of_length-le, get_elem?, length-append, take, take-append-drop
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub Spells : (digit : ℕ → ℕ) (text bytes : List ℕ) → Type 0
+Spells digit text bytes = IsBytes bytes × (text ≡ encoded digit bytes)
+
+pub next_three : (list : List ℕ) (i a b c : ℕ) → get_elem? list (3 * i) ≡ Some a → get_elem? list (3 * i + 1) ≡ Some b
+    → get_elem? list (3 * i + 2) ≡ Some c → drop (3 * i) list ≡ a ∷ b ∷ c ∷ drop (3 * (i + 1)) list
+next_three list i a b c at_a at_b at_c =
+  let one : 3 * i + 1 + 1 ≡ 3 * i + 2 = omega in let two : 3 * i + 2 + 1 ≡ 3 * (i + 1) = omega in
+  drop_next list (3 * i) at_a ∙ ap (λ l. a ∷ l) (drop_next list (3 * i + 1) at_b
+    ∙ ap (λ l. b ∷ l) (ap (λ n. drop n list) one ∙ drop_next list (3 * i + 2) at_c ∙ ap (λ n. c ∷ drop n list) two))
+
+pub next_four : (list : List ℕ) (i a b c d : ℕ) → get_elem? list (4 * i) ≡ Some a → get_elem? list (4 * i + 1) ≡ Some b
+    → get_elem? list (4 * i + 2) ≡ Some c → get_elem? list (4 * i + 3) ≡ Some d
+    → drop (4 * i) list ≡ a ∷ b ∷ c ∷ d ∷ drop (4 * (i + 1)) list
+next_four list i a b c d at_a at_b at_c at_d =
+  let one : 4 * i + 1 + 1 ≡ 4 * i + 2 = omega in let two : 4 * i + 2 + 1 ≡ 4 * i + 3 = omega in
+  let three : 4 * i + 3 + 1 ≡ 4 * (i + 1) = omega in
+  drop_next list (4 * i) at_a ∙ ap (λ l. a ∷ l) (drop_next list (4 * i + 1) at_b
+    ∙ ap (λ l. b ∷ l) (ap (λ n. drop n list) one ∙ drop_next list (4 * i + 2) at_c
+      ∙ ap (λ l. c ∷ l) (ap (λ n. drop n list) two ∙ drop_next list (4 * i + 3) at_d ∙ ap (λ n. d ∷ drop n list) three)))
+
+pub last_one : (list : List ℕ) (i a : ℕ) → get_elem? list i ≡ Some a → length list ≡ i + 1 → drop i list ≡ [ a ]
+last_one list i a at_a size =
+  drop_next list i at_a ∙ ap (λ l. a ∷ l) (drop_of_length-le list {i = i + 1} (omega only (size)))
+
+pub last_two : (list : List ℕ) (i a b : ℕ) → get_elem? list i ≡ Some a → get_elem? list (i + 1) ≡ Some b
+    → length list ≡ i + 2 → drop i list ≡ a ∷ b ∷ []
+last_two list i a b at_a at_b size =
+  drop_next list i at_a ∙ ap (λ l. a ∷ l) (last_one list (i + 1) b at_b (omega only (size)))
+
+pub last_three : (list : List ℕ) (i a b c : ℕ) → get_elem? list i ≡ Some a → get_elem? list (i + 1) ≡ Some b
+    → get_elem? list (i + 2) ≡ Some c → length list ≡ i + 3 → drop i list ≡ a ∷ b ∷ c ∷ []
+last_three list i a b c at_a at_b at_c size =
+  let e : i + 1 + 1 ≡ i + 2 = omega in
+  drop_next list i at_a ∙ ap (λ l. a ∷ l)
+    (last_two list (i + 1) b c at_b (ap (get_elem? list) e ∙ at_c) (omega only (size)))
+
+mod _ (d : ℕ → ℕ) where
+  pub sizes : (bytes : List ℕ) → (k : ℕ) × (length (encoded d bytes) + length (padding bytes) ≡ 4 * k) × (length (padding bytes) ≤ 2)
+  sizes [] = (0, refl, omega)
+  sizes (_ ∷ []) = (1, refl, omega)
+  sizes (_ ∷ _ ∷ []) = (1, refl, omega)
+  sizes (_ ∷ _ ∷ _ ∷ rest) = let (k, is, small) = sizes rest in (k + 1, omega only (is), small)
+
+  pub never_one : (text bytes : List ℕ) → Spells d text bytes → length text % 4 ≢ 1
+  never_one text bytes (_, is) one =
+    let (k, sum, small) = sizes bytes in let l = ap length is in omega only (l, one, sum, small)
+
+  pub spells_three : (w x y z a b c : ℕ) (text bytes : List ℕ) → IsThree d w x y z a b c → Spells d text bytes
+      → Spells d (w ∷ x ∷ y ∷ z ∷ text) (a ∷ b ∷ c ∷ bytes)
+  spells_three w x y z a b c text bytes (an, bn, cs, wi, xi, yi, zi) (small, is) =
+    ((an, (bn, (cs, small))), grind_qf only (wi, xi, yi, zi, is))
+
+  pub three_spelled : (w x y z : ℕ) (text more : List ℕ) → Spells d (w ∷ x ∷ y ∷ z ∷ text) more
+      → (a b c : ℕ) × (later : List ℕ) × (more ≡ a ∷ b ∷ c ∷ later) × IsThree d w x y z a b c × Spells d text later
+  three_spelled w x y z text [] (_, is) = let l = ap length is in absurd (omega only (l))
+  three_spelled w x y z text (_ ∷ []) (_, is) = let l = ap length is in absurd (omega only (l))
+  three_spelled w x y z text (_ ∷ _ ∷ []) (_, is) = let l = ap length is in absurd (omega only (l))
+  three_spelled w x y z text (a ∷ b ∷ c ∷ later) ((an, (bn, (cs, small))), is) =
+    (a, b, c, later, refl,
+     (an, bn, cs, grind_qf only (is), grind_qf only (is), grind_qf only (is), grind_qf only (is)), (small, grind_qf only (is)))
+
+  pub spells_two : (w x y a b : ℕ) → IsTwo d w x y a b → Spells d (w ∷ x ∷ y ∷ []) (a ∷ b ∷ [])
+  spells_two w x y a b (an, bn, wi, xi, yi) = ((an, (bn, tt)), grind_qf only (wi, xi, yi))
+
+  pub two_spelled : (w x y : ℕ) (more : List ℕ) → Spells d (w ∷ x ∷ y ∷ []) more
+      → (a b : ℕ) × (more ≡ a ∷ b ∷ []) × IsTwo d w x y a b
+  two_spelled w x y [] (_, is) = let l = ap length is in absurd (omega only (l))
+  two_spelled w x y (_ ∷ []) (_, is) = let l = ap length is in absurd (omega only (l))
+  two_spelled w x y (a ∷ b ∷ []) ((an, (bn, _)), is) =
+    (a, b, refl, (an, bn, grind_qf only (is), grind_qf only (is), grind_qf only (is)))
+  two_spelled w x y (_ ∷ _ ∷ _ ∷ _) (_, is) = let l = ap length is in absurd (omega only (l))
+
+  pub spells_one : (w x a : ℕ) → IsOne d w x a → Spells d (w ∷ x ∷ []) (a ∷ [])
+  spells_one w x a (an, wi, xi) = ((an, tt), grind_qf only (wi, xi))
+
+  pub one_spelled : (w x : ℕ) (more : List ℕ) → Spells d (w ∷ x ∷ []) more → (a : ℕ) × (more ≡ a ∷ []) × IsOne d w x a
+  one_spelled w x [] (_, is) = let l = ap length is in absurd (omega only (l))
+  one_spelled w x (a ∷ []) ((an, _), is) = (a, refl, (an, grind_qf only (is), grind_qf only (is)))
+  one_spelled w x (_ ∷ _ ∷ []) (_, is) = let l = ap length is in absurd (omega only (l))
+  one_spelled w x (_ ∷ _ ∷ _ ∷ _) (_, is) = let l = ap length is in absurd (omega only (l))
+
+  pub none_spelled : (more : List ℕ) → Spells d [] more → more ≡ []
+  none_spelled [] _ = refl
+  none_spelled (_ ∷ []) (_, is) = let l = ap length is in absurd (omega only (l))
+  none_spelled (_ ∷ _ ∷ []) (_, is) = let l = ap length is in absurd (omega only (l))
+  none_spelled (_ ∷ _ ∷ _ ∷ _) (_, is) = let l = ap length is in absurd (omega only (l))
+
+-- ---- Padding
+
+kinds : (bytes : List ℕ) → (padding bytes ≡ []) ⊎ ((padding bytes ≡ 61 ∷ []) ⊎ (padding bytes ≡ 61 ∷ 61 ∷ []))
+kinds [] = inl refl
+kinds (_ ∷ []) = inr (inr refl)
+kinds (_ ∷ _ ∷ []) = inr (inl refl)
+kinds (_ ∷ _ ∷ _ ∷ rest) = kinds rest
+
+not_pad : (kind : Bool) (value : ℕ) → digit kind value ≢ 61
+not_pad kind value is = grind only (is)
+
+none_pad : (kind : Bool) (bytes : List ℕ) (i v : ℕ) → get_elem? (encoded (digit kind) bytes) i ≡ Some v → v ≢ 61
+none_pad kind [] i v at_i is = grind only (at_i)
+none_pad kind (a ∷ []) zero v at_i is = not_pad kind (a / 4) (grind_qf only (at_i, is))
+none_pad kind (a ∷ []) (suc zero) v at_i is = not_pad kind (a % 4 * 16) (grind_qf only (at_i, is))
+none_pad kind (a ∷ []) (suc (suc i)) v at_i is = grind only (at_i)
+none_pad kind (a ∷ b ∷ []) zero v at_i is = not_pad kind (a / 4) (grind_qf only (at_i, is))
+none_pad kind (a ∷ b ∷ []) (suc zero) v at_i is = not_pad kind (a % 4 * 16 + b / 16) (grind_qf only (at_i, is))
+none_pad kind (a ∷ b ∷ []) (suc (suc zero)) v at_i is = not_pad kind (b % 16 * 4) (grind_qf only (at_i, is))
+none_pad kind (a ∷ b ∷ []) (suc (suc (suc i))) v at_i is = grind only (at_i)
+none_pad kind (a ∷ b ∷ c ∷ rest) zero v at_i is = not_pad kind (a / 4) (grind_qf only (at_i, is))
+none_pad kind (a ∷ b ∷ c ∷ rest) (suc zero) v at_i is = not_pad kind (a % 4 * 16 + b / 16) (grind_qf only (at_i, is))
+none_pad kind (a ∷ b ∷ c ∷ rest) (suc (suc zero)) v at_i is = not_pad kind (b % 16 * 4 + c / 64) (grind_qf only (at_i, is))
+none_pad kind (a ∷ b ∷ c ∷ rest) (suc (suc (suc zero))) v at_i is = not_pad kind (c % 64) (grind_qf only (at_i, is))
+none_pad kind (a ∷ b ∷ c ∷ rest) (suc (suc (suc (suc i)))) v at_i is = none_pad kind rest i v at_i is
+
+take_front : (front back : List ℕ) → take (length front) (front ++ back) ≡ front
+take_front [] back = refl
+take_front (x ∷ front) back = ap (λ l. x ∷ l) (take_front front back)
+
+abbrev Padded : (text bytes : List ℕ) → Type 0
+Padded text bytes = text ≡ encoded (digit false) bytes ++ padding bytes
+
+-- The end that is found is where the padding begins.
+strip_length : (text bytes : List ℕ) (end : ℕ) → Strips text end → Padded text bytes → end ≡ length (encoded (digit false) bytes)
+strip_length text bytes end strips is =
+  let e = encoded (digit false) bytes in let p = padding bytes in
+  let (k, sum, _) = sizes (digit false) bytes in
+  let size : length text ≡ length e + length p = ap length is ∙ length-append e p in
+  let front : (i v : ℕ) → i < length e → get_elem? text i ≡ Some v → v ≢ 61 = λ i v less at_i.
+    none_pad false bytes i v (sym (at_front e p i less) ∙ ap (λ t. get_elem? t i) (sym is) ∙ at_i) in
+  let back : (i j : ℕ) (q : List ℕ) → p ≡ q → i ≡ length e + j → get_elem? text i ≡ get_elem? q j = λ i j q pq sum.
+    ap (λ t. get_elem? t i) is ∙ at_back e p i j sum ∙ ap (λ l. get_elem? l j) pq in
+  elim (kinds bytes) [
+    inl none ↦
+      let n : length p ≡ 0 = ap length none in
+      elim strips [
+        inl (at, _) ↦ omega only (at, size, n)
+      | inr (inl (at, pad, _)) ↦ absurd (front end 61 (omega only (at, size, n)) pad refl)
+      | inr (inr (at, pad, _)) ↦ absurd (front end 61 (omega only (at, size, n)) pad refl) ]
+  | inr (inl one) ↦
+      let n : length p ≡ 1 = ap length one in
+      elim strips [
+        inl (at, other) ↦ absurd (other 61 (back (length text - 1) 0 [ 61 ] one (omega only (size, n))) refl)
+      | inr (inl (at, _, _)) ↦ omega only (at, size, n)
+      | inr (inr (at, pad, _)) ↦ absurd (front end 61 (omega only (at, size, n)) pad refl) ]
+  | inr (inr two) ↦
+      let n : length p ≡ 2 = ap length two in
+      elim strips [
+        inl (at, other) ↦ absurd (other 61 (back (length text - 1) 1 (61 ∷ 61 ∷ []) two (omega only (size, n))) refl)
+      | inr (inl (at, _, other)) ↦ absurd (other 61 (back (end - 1) 0 (61 ∷ 61 ∷ []) two (omega only (at, size, n))) refl)
+      | inr (inr (at, _, _)) ↦ omega only (at, size, n) ]
+  ]
+
+pub strip_complete : (text bytes : List ℕ) (end : ℕ) → Strips text end → Padded text bytes → take end text ≡ encoded (digit false) bytes
+strip_complete text bytes end strips is =
+  ap (λ n. take n text) (strip_length text bytes end strips is)
+    ∙ ap (λ t. take (length (encoded (digit false) bytes)) t) is ∙ take_front (encoded (digit false) bytes) (padding bytes)
+
+pub strip_right : (text bytes : List ℕ) (end : ℕ) → length text % 4 ≡ 0 → Strips text end
+    → take end text ≡ encoded (digit false) bytes → Padded text bytes
+strip_right text bytes end whole strips is =
+  let e = encoded (digit false) bytes in let p = padding bytes in
+  let (k, sum, _) = sizes (digit false) bytes in
+  let size : length text ≡ length e + length (drop end text) =
+    ap length (sym (take-append-drop end text)) ∙ length-append (take end text) (drop end text)
+      ∙ ap (λ l. length l + length (drop end text)) is in
+  let rest : (drop end text ≡ []) ⊎ ((drop end text ≡ 61 ∷ []) ⊎ (drop end text ≡ 61 ∷ 61 ∷ [])) = elim strips [
+      inl (at, _) ↦ inl (drop_of_length-le text {i = end} (omega only (at)))
+    | inr (inl (at, pad, _)) ↦ inr (inl (last_one text end 61 pad (sym at)))
+    | inr (inr (at, pad, more)) ↦ inr (inr (last_two text end 61 61 pad more (sym at))) ] in
+  let same : drop end text ≡ p = elim rest [
+      inl a ↦ let la : length (drop end text) ≡ 0 = ap length a in elim (kinds bytes) [
+          inl b ↦ a ∙ sym b
+        | inr (inl b) ↦ let lb : length p ≡ 1 = ap length b in absurd (omega only (size, whole, sum, la, lb))
+        | inr (inr b) ↦ let lb : length p ≡ 2 = ap length b in absurd (omega only (size, whole, sum, la, lb)) ]
+    | inr (inl a) ↦ let la : length (drop end text) ≡ 1 = ap length a in elim (kinds bytes) [
+          inl b ↦ let lb : length p ≡ 0 = ap length b in absurd (omega only (size, whole, sum, la, lb))
+        | inr (inl b) ↦ a ∙ sym b
+        | inr (inr b) ↦ let lb : length p ≡ 2 = ap length b in absurd (omega only (size, whole, sum, la, lb)) ]
+    | inr (inr a) ↦ let la : length (drop end text) ≡ 2 = ap length a in elim (kinds bytes) [
+          inl b ↦ let lb : length p ≡ 0 = ap length b in absurd (omega only (size, whole, sum, la, lb))
+        | inr (inl b) ↦ let lb : length p ≡ 1 = ap length b in absurd (omega only (size, whole, sum, la, lb))
+        | inr (inr b) ↦ a ∙ sym b ] ] in
+  sym (take-append-drop end text) ∙ grind_qf only (is, same)
+
+-- A padded text has a multiple of four characters.
+pub padded_whole : (text bytes : List ℕ) → Padded text bytes → length text % 4 ≡ 0
+padded_whole text bytes is =
+  let (k, sum, _) = sizes (digit false) bytes in
+  let size = ap length is ∙ length-append (encoded (digit false) bytes) (padding bytes) in omega only (size, sum)
+
+pub padding_is : (bytes : List ℕ) (n : ℕ) → length bytes % 3 ≡ n → padding bytes ≡ cond (eqb n 1) (61 ∷ 61 ∷ []) (cond (eqb n 2) (61 ∷ []) [])
+padding_is [] n is = grind only (is)
+padding_is (_ ∷ []) n is = grind only (is)
+padding_is (_ ∷ _ ∷ []) n is = grind only (is)
+padding_is (_ ∷ _ ∷ _ ∷ rest) n is = padding_is rest n (omega only (is))
