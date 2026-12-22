@@ -1,0 +1,345 @@
+-- Two points that are near to each other are near to every line between them, and a sort keeps pairs.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, inl, inr, length, pos, refl, take, true, ℕ, ℤ,
+    ◌*ℤ◌, ◌++◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌<◌, ◌<ℤ◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, drop_next, has_some
+from Rattle.core.specs.Traits.Cmp use Perm
+from Rattle.rattle_ds.crate.proofs.ConvexHullLaws use key_same, one_value, order_or
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or
+from Rattle.rattle_ds.crate.proofs.RingLaws use nonneg, ring, square, within
+from Rattle.rattle_ds.crate.proofs.SchedulingLaws use moved
+from Rattle.rattle_ds.specs.ClosestPair use
+    IsClosest, IsNearest, Least, Nearer, Rising, SamePairs, SeenFirst, SeenNext, Two, apart, beside_of, swap
+from Rattle.rattle_ds.specs.ConvexHull use InPlane, key_of
+from Rattle.rattle_ds.specs.Orientation use Point
+from RattleIntegers.Integer use ltb_ℤ
+from native.Bool use ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use drop, get_elem?
+from std.HLevel use ⊥_prop
+from std.List use Permᴰ, append_assoc
+from std.Logic use ∥∥₁_elim
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Distances.
+
+flip : (u v : ℤ) → (v -ℤ u) *ℤ (v -ℤ u) ≡ (u -ℤ v) *ℤ (u -ℤ v)
+flip u v = simp ring (omega auto)
+
+pub apart_same : (a b : Point) → apart a b ≡ apart b a
+apart_same a b = let x = flip a.0 b.0 in let y = flip a.1 b.1 in omega only (auto, x, y)
+
+pub apart_swap : (a b : Point) → apart (swap a) (swap b) ≡ apart a b
+apart_swap a b = omega auto
+
+-- It is no less than the distance to the side.
+pub aside : (a b : Point) → (b.0 -ℤ a.0) *ℤ (b.0 -ℤ a.0) ≤ℤ apart a b
+aside a b = let s = square (b.1 -ℤ a.1) in omega only (auto, s)
+
+two_squares : (u v : ℤ) → (v -ℤ u) *ℤ (v +ℤ u) ≡ v *ℤ v -ℤ u *ℤ u
+two_squares u v = simp ring (omega auto)
+
+pub square_up : (u v : ℤ) → pos 0 ≤ℤ u → u ≤ℤ v → u *ℤ u ≤ℤ v *ℤ v
+square_up u v low le =
+  let p = nonneg (v -ℤ u) (v +ℤ u) (omega only (auto, le)) (omega only (auto, low, le)) in let e = two_squares u v in omega only (auto, p, e)
+
+-- Coordinates of an `i32` differ by less than 2^32.
+pub not_far : (a b : Point) → InPlane a → InPlane b → apart a b <ℤ pos 73786976294838206464
+not_far a b (a0, a1, a2, a3) (b0, b1, b2, b3) =
+  let x = within (2 ^ 32) (2 ^ 32) (b.0 -ℤ a.0) (b.0 -ℤ a.0) (omega only (auto, a0, a1, b0, b1)) (omega only (auto, a0, a1, b0, b1)) in
+  let y = within (2 ^ 32) (2 ^ 32) (b.1 -ℤ a.1) (b.1 -ℤ a.1) (omega only (auto, a2, a3, b2, b3)) (omega only (auto, a2, a3, b2, b3)) in
+  omega only (auto, x, y)
+
+-- ---- Pairs in a list.
+
+pub turn : (points : List Point) (a b : Point) → Two points a b → Two points b a
+turn points a b (i, j, other, at_i, at_j) = (j, i, (λ e. other (sym e)), at_j, at_i)
+
+pub at_least_two : (points : List Point) (a b : Point) → Two points a b → 2 ≤ length points
+at_least_two points a b (i, j, other, at_i, at_j) =
+  let x = at_bound points i at_i in let y = at_bound points j at_j in omega only (x, y, other)
+
+-- It is enough to look at each pair in one order.
+pub each_once : (points : List Point) (i : ℕ) (d : ℤ) → length points ≤ i → SeenFirst points i d → Least points d
+each_once points i d whole seen c e (k, l, other, at_k, at_l) =
+  let cases : (k < l) ⊎ (l < k) = omega only (other) in elim cases [
+    inl less ↦ seen k l c e (let b = at_bound points k at_k in omega only (b, whole)) less at_k at_l
+  | inr more ↦ let f = seen l k e c (let b = at_bound points l at_l in omega only (b, whole)) more at_l at_k in
+      subst (λ x. d ≤ℤ x) (apart_same e c) f ]
+
+-- The rest is further to the side than `d`, so the loop can stop.
+pub stop : (points : List Point) (i j : ℕ) (one other : Point) (d : ℤ) → Rising points → get_elem? points i ≡ Some one
+    → get_elem? points j ≡ Some other → i < j → d ≤ℤ (other.0 -ℤ one.0) *ℤ (other.0 -ℤ one.0) → SeenNext points i j one d
+    → (l : ℕ) (e : Point) → i < l → get_elem? points l ≡ Some e → d ≤ℤ apart one e
+stop points i j one other d up at_i at_j less far seen l e more at = elim (below_or l j) [
+    inl before ↦ seen l e more before at
+  | inr after ↦
+      let x = up i j one other less at_i at_j in
+      let y : other.0 ≤ℤ e.0 = (let cases : (j < l) ⊎ (l ≡ j) = omega only (after) in elim cases [
+          inl past ↦ up j l other e past at_j at
+        | inr is ↦ let same = one_value (get_elem? points j) other e at_j (ap (get_elem? points) (sym is) ∙ at) in
+            let f = ap (λ (p : Point). p.0) same in omega only (auto, f) ]) in
+      let s = square_up (other.0 -ℤ one.0) (e.0 -ℤ one.0) (omega only (auto, x)) (omega only (auto, y)) in
+      let t = aside one e in omega only (auto, far, s, t) ]
+
+-- The first `i + 1` points have been seen when all pairs of the one at `i` have.
+pub seen_more : (points : List Point) (i : ℕ) (one : Point) (d : ℤ) → get_elem? points i ≡ Some one → SeenFirst points i d
+    → ((l : ℕ) (e : Point) → i < l → get_elem? points l ≡ Some e → d ≤ℤ apart one e) → SeenFirst points (i + 1) d
+seen_more points i one d at_i seen all k l c e small less at_k at_l =
+  let cases : (k < i) ⊎ (k ≡ i) = omega only (small) in elim cases [
+    inl before ↦ seen k l c e before less at_k at_l
+  | inr is ↦ subst (λ c. d ≤ℤ apart c e) (one_value (get_elem? points i) one c at_i (ap (get_elem? points) (sym is) ∙ at_k))
+      (all l e (omega only (is, less)) at_l) ]
+
+pub closer : (points : List Point) (i j : ℕ) (one : Point) (d now : ℤ) → now ≤ℤ d → SeenFirst points i d × SeenNext points i j one d
+    → SeenFirst points i now × SeenNext points i j one now
+closer points i j one d now le (first, next) =
+  ((λ k l c e a b at_k at_l. let f = first k l c e a b at_k at_l in omega only (auto, f, le)),
+   (λ l e a b at. let f = next l e a b at in omega only (auto, f, le)))
+
+pub next_seen : (points : List Point) (i j : ℕ) (one other : Point) (d : ℤ) → get_elem? points j ≡ Some other → d ≤ℤ apart one other
+    → SeenNext points i j one d → SeenNext points i (j + 1) one d
+next_seen points i j one other d at_j le seen l e more small at =
+  let cases : (l < j) ⊎ (l ≡ j) = omega only (small) in elim cases [
+    inl before ↦ seen l e more before at
+  | inr is ↦ subst (λ e. d ≤ℤ apart one e) (one_value (get_elem? points j) other e at_j (ap (get_elem? points) (sym is) ∙ at)) le ]
+
+-- ---- The points near a line.
+
+abbrev put : (c : Bool) (p : Point) (l : List Point) → List Point
+put c p l = cond c (p ∷ l) l
+
+abbrev later : Bool → ℕ → ℕ
+later c k = cond c (suc k) k
+
+at_later : (c : Bool) (p : Point) (l : List Point) (k : ℕ) → get_elem? (put c p l) (later c k) ≡ get_elem? l k
+at_later true p l k = refl
+at_later false p l k = refl
+
+later_other : (c : Bool) (k l : ℕ) → k ≢ l → later c k ≢ later c l
+later_other true k l other is = other (omega only (is))
+later_other false k l other is = other is
+
+first_later : (c : Bool) (k : ℕ) → c ≡ true → 0 ≢ later c k
+first_later true k yes_ is = omega only (is)
+first_later false k yes_ _ = grind only (yes_)
+
+at_put : (c : Bool) (p : Point) (l : List Point) → c ≡ true → get_elem? (put c p l) 0 ≡ Some p
+at_put c p l yes_ = ap (λ c. get_elem? (put c p l) 0) yes_
+
+mod _ (x d : ℤ) where
+  abbrev IsNear : Point → Type 0
+  IsNear p = (p.0 -ℤ x) *ℤ (p.0 -ℤ x) <ℤ d
+
+  abbrev test : Point → Bool
+  test p = ltb_ℤ ((p.0 -ℤ x) *ℤ (p.0 -ℤ x)) d
+
+  passes : (p : Point) → IsNear p → test p ≡ true
+  passes p near = (ltb-eq-true_iff _ _).1 near.by_parts
+
+  one_in : (points : List Point) (i : ℕ) (a : Point) → IsNear a → get_elem? points i ≡ Some a
+      → (k : ℕ) × (get_elem? (beside_of x d points) k ≡ Some (swap a))
+  one_in [] i a near at = let b = at_bound [] i at in absurd (omega only (b))
+  one_in (p ∷ points) zero a near at = let same = one_value (Some p) p a refl at in
+    (0, at_put (test p) (swap p) (beside_of x d points) (passes p (subst IsNear (sym same) near)) ∙ ap (λ p. Some (swap p)) same)
+  one_in (p ∷ points) (suc i) a near at = let (k, at_k) = one_in points i a near at in
+    (later (test p) k, at_later (test p) (swap p) (beside_of x d points) k ∙ at_k)
+
+  pub two_in : (points : List Point) (i j : ℕ) (a b : Point) → IsNear a → IsNear b → i ≢ j → get_elem? points i ≡ Some a → get_elem? points j ≡ Some b
+      → Two (beside_of x d points) (swap a) (swap b)
+  two_in [] i j a b near_a near_b other at_i at_j = let b = at_bound [] i at_i in absurd (omega only (b))
+  two_in (p ∷ points) zero zero a b near_a near_b other at_i at_j = absurd (other refl)
+  two_in (p ∷ points) zero (suc j) a b near_a near_b other at_i at_j =
+    let same = one_value (Some p) p a refl at_i in let is = passes p (subst IsNear (sym same) near_a) in
+    let (k, at_k) = one_in points j b near_b at_j in
+    (0, later (test p) k, first_later (test p) k is, at_put (test p) (swap p) (beside_of x d points) is ∙ ap (λ p. Some (swap p)) same,
+      at_later (test p) (swap p) (beside_of x d points) k ∙ at_k)
+  two_in (p ∷ points) (suc i) zero a b near_a near_b other at_i at_j =
+    let same = one_value (Some p) p b refl at_j in let is = passes p (subst IsNear (sym same) near_b) in
+    let (k, at_k) = one_in points i a near_a at_i in
+    (later (test p) k, 0, (λ e. first_later (test p) k is (sym e)), at_later (test p) (swap p) (beside_of x d points) k ∙ at_k,
+      at_put (test p) (swap p) (beside_of x d points) is ∙ ap (λ p. Some (swap p)) same)
+  two_in (p ∷ points) (suc i) (suc j) a b near_a near_b other at_i at_j =
+    let (k, l, away, at_k, at_l) = two_in points i j a b near_a near_b (λ e. other (ap suc e)) at_i at_j in
+    (later (test p) k, later (test p) l, later_other (test p) k l away,
+      at_later (test p) (swap p) (beside_of x d points) k ∙ at_k, at_later (test p) (swap p) (beside_of x d points) l ∙ at_l)
+
+  swapped : (o : Option Point) (p q : Point) → Some (swap p) ≡ Some q → Some p ≡ Some (swap q)
+  swapped o p q e = ap Some (ap swap (one_value (Some (swap p)) (swap p) q refl e))
+
+  one_out : (c : Bool) (p : Point) (points l : List Point) → ((k : ℕ) (q : Point) → get_elem? l k ≡ Some q → (i : ℕ) × (get_elem? points i ≡ Some (swap q)))
+      → (k : ℕ) (q : Point) → get_elem? (put c (swap p) l) k ≡ Some q → (i : ℕ) × (get_elem? (p ∷ points) i ≡ Some (swap q))
+  one_out false p points l old k q at = let (i, at_i) = old k q at in (suc i, at_i)
+  one_out true p points l old zero q at = (0, swapped None p q at)
+  one_out true p points l old (suc k) q at = let (i, at_i) = old k q at in (suc i, at_i)
+
+  pub from_one : (points : List Point) (k : ℕ) (q : Point) → get_elem? (beside_of x d points) k ≡ Some q → (i : ℕ) × (get_elem? points i ≡ Some (swap q))
+  from_one [] k q at = let b = at_bound [] k at in absurd (omega only (b))
+  from_one (p ∷ points) k q at = one_out (test p) p points (beside_of x d points) (from_one points) k q at
+
+  abbrev Out : (points l : List Point) → Type 0
+  Out points l = (k m : ℕ) (a b : Point) → k ≢ m → get_elem? l k ≡ Some a → get_elem? l m ≡ Some b → Two points (swap a) (swap b)
+
+  two_out : (c : Bool) (p : Point) (points l : List Point) → ((k : ℕ) (q : Point) → get_elem? l k ≡ Some q → (i : ℕ) × (get_elem? points i ≡ Some (swap q)))
+      → Out points l → Out (p ∷ points) (put c (swap p) l)
+  two_out false p points l one old k m a b other at_k at_m = let (i, j, away, at_i, at_j) = old k m a b other at_k at_m in
+    (suc i, suc j, (λ e. away (omega only (e))), at_i, at_j)
+  two_out true p points l one old zero zero a b other at_k at_m = absurd (other refl)
+  two_out true p points l one old zero (suc m) a b other at_k at_m = let (j, at_j) = one m b at_m in
+    (0, suc j, (λ e. omega only (e)), swapped None p a at_k, at_j)
+  two_out true p points l one old (suc k) zero a b other at_k at_m = let (i, at_i) = one k a at_k in
+    (suc i, 0, (λ e. omega only (e)), at_i, swapped None p b at_m)
+  two_out true p points l one old (suc k) (suc m) a b other at_k at_m = let (i, j, away, at_i, at_j) = old k m a b (λ e. other (ap suc e)) at_k at_m in
+    (suc i, suc j, (λ e. away (omega only (e))), at_i, at_j)
+
+  pub from_two : (points : List Point) → Out points (beside_of x d points)
+  from_two [] = λ k m a b other at_k at_m. let b = at_bound [] k at_k in absurd (omega only (b))
+  from_two (p ∷ points) = two_out (test p) p points (beside_of x d points) (from_one points) (from_two points)
+
+  pub kept : (out points : List Point) (i : ℕ) (p : Point) → get_elem? points i ≡ Some p → IsNear p
+      → (out ++ [ swap p ]) ++ beside_of x d (drop (i + 1) points) ≡ out ++ beside_of x d (drop i points)
+  kept out points i p at near = append_assoc out [ swap p ] (beside_of x d (drop (i + 1) points))
+    ∙ ap (λ l. out ++ l) (sym (ap (beside_of x d) (drop_next points i at)
+      ∙ ap (λ c. put c (swap p) (beside_of x d (drop (i + 1) points))) (passes p near)))
+
+  pub left_out : (out points : List Point) (i : ℕ) (p : Point) → get_elem? points i ≡ Some p → d ≤ℤ (p.0 -ℤ x) *ℤ (p.0 -ℤ x)
+      → out ++ beside_of x d (drop (i + 1) points) ≡ out ++ beside_of x d (drop i points)
+  left_out out points i p at far = ap (λ l. out ++ l) (sym (ap (beside_of x d) (drop_next points i at)
+    ∙ ap (λ c. put c (swap p) (beside_of x d (drop (i + 1) points))) ((ltb-eq-false_iff _ _).1 far.by_parts)))
+
+-- ---- Two halves.
+
+pub rising_front : (low high : List Point) → Rising (low ++ high) → Rising low
+rising_front low high up i j a b less at_i at_j =
+  up i j a b less (at_front low high i (at_bound low i at_i) ∙ at_i) (at_front low high j (at_bound low j at_j) ∙ at_j)
+
+pub rising_back : (low high : List Point) → Rising (low ++ high) → Rising high
+rising_back low high up i j a b less at_i at_j =
+  up (length low + i) (length low + j) a b (omega only (less)) (at_back low high (length low + i) i refl ∙ at_i) (at_back low high (length low + j) j refl ∙ at_j)
+
+pub two_front : (low high : List Point) (a b : Point) → Two low a b → Two (low ++ high) a b
+two_front low high a b (i, j, other, at_i, at_j) =
+  (i, j, other, at_front low high i (at_bound low i at_i) ∙ at_i, at_front low high j (at_bound low j at_j) ∙ at_j)
+
+pub two_back : (low high : List Point) (a b : Point) → Two high a b → Two (low ++ high) a b
+two_back low high a b (i, j, other, at_i, at_j) =
+  (length low + i, length low + j, (λ e. other (omega only (e))), at_back low high (length low + i) i refl ∙ at_i, at_back low high (length low + j) j refl ∙ at_j)
+
+half : (low high : List Point) (k : ℕ) (c : Point) → get_elem? (low ++ high) k ≡ Some c
+    → ((k < length low) × (get_elem? low k ≡ Some c)) ⊎ ((n : ℕ) × (k ≡ length low + n) × (get_elem? high n ≡ Some c))
+half low high k c at = elim (below_or k (length low)) [
+    inl less ↦ inl (less, sym (at_front low high k less) ∙ at)
+  | inr more ↦ let e : k ≡ length low + (k - length low) = omega only (more) in
+      inr (k - length low, e, sym (at_back low high (length low + (k - length low)) (k - length low) refl) ∙ ap (get_elem? (low ++ high)) (sym e) ∙ at) ]
+
+mod _ (low high strip : List Point) (up : Rising (low ++ high)) (middle : Point) (at_middle : get_elem? high 0 ≡ Some middle)
+    (d : ℤ) (least_low : Least low d) (least_high : Least high d) (there : SamePairs (beside_of middle.0 d (low ++ high)) strip) where
+
+  -- A pair with a point in each half that is nearer than `d` is near the line between them.
+  across : (now : ℤ) → now ≤ℤ d → Least strip now → (k n : ℕ) (c e : Point) → k < length low → get_elem? low k ≡ Some c → get_elem? high n ≡ Some e
+      → now ≤ℤ apart c e
+  across now le least k n c e small at_k at_n = elim (order_or now (apart c e)) [
+      inl fine ↦ fine
+    | inr less ↦
+        let left = up k (length low) c middle small (at_front low high k small ∙ at_k)
+          (ap (get_elem? (low ++ high)) (let z : length low ≡ length low + 0 = omega in z) ∙ at_back low high (length low + 0) 0 refl ∙ at_middle) in
+        let right : middle.0 ≤ℤ e.0 = (let cases : (n ≡ 0) ⊎ (0 < n) = omega in elim cases [
+            inl is ↦ let f = ap (λ (p : Point). p.0) (one_value (get_elem? high 0) middle e at_middle (ap (get_elem? high) (sym is) ∙ at_n)) in omega only (auto, f)
+          | inr some ↦ rising_back low high up 0 n middle e some at_middle at_n ]) in
+        let wide = aside c e in
+        let one = square_up (middle.0 -ℤ c.0) (e.0 -ℤ c.0) (omega only (auto, left)) (omega only (auto, right)) in
+        let two = square_up (e.0 -ℤ middle.0) (e.0 -ℤ c.0) (omega only (auto, right)) (omega only (auto, left)) in
+        let turned = flip middle.0 c.0 in
+        let pair = two_in middle.0 d (low ++ high) k (length low + n) c e (omega only (auto, one, turned, wide, less, le)) (omega only (auto, two, wide, less, le))
+          (λ is. omega only (is, small)) (at_front low high k small ∙ at_k) (at_back low high (length low + n) n refl ∙ at_n) in
+        absurd (there (swap c) (swap e) (λ found. let f = least (swap c) (swap e) found in let s = apart_swap c e in omega only (auto, f, s, less)) pair) ]
+
+  pub over_both : (now : ℤ) → now ≤ℤ d → Least strip now → Least (low ++ high) now
+  over_both now le least c e (k, l, other, at_k, at_l) = elim (half low high k c at_k) [
+      inl (small, at) ↦ elim (half low high l e at_l) [
+          inl (small', at') ↦ let f = least_low c e (k, l, other, at, at') in omega only (auto, f, le)
+        | inr (n, _, at') ↦ across now le least k n c e small at at' ]
+    | inr (m, is, at) ↦ elim (half low high l e at_l) [
+          inl (small', at') ↦ subst (λ x. now ≤ℤ x) (apart_same e c) (across now le least l m e c small' at' at)
+        | inr (n, is', at') ↦ let f = least_high c e (m, n, (λ e. other (is ∙ ap (λ n. length low + n) e ∙ sym is')), at, at') in omega only (auto, f, le) ] ]
+
+  pub found : (back : SamePairs strip (beside_of middle.0 d (low ++ high))) (a b : Point) (now : ℤ) → Two strip a b → now ≡ apart a b → now <ℤ d → Least strip now
+      → IsNearest (low ++ high) (swap a) (swap b) now
+  found back a b now two is less least =
+    (is ∙ sym (apart_swap a b),
+     (λ never. back a b (λ (i, j, other, at_i, at_j). never (from_two middle.0 d (low ++ high) i j a b other at_i at_j)) two),
+     over_both now (omega only (auto, less)) least)
+
+abbrev pub BestOf : (low high : List Point) → Point × Point × ℤ → Type 0
+BestOf low high best = ((best.2 ≡ apart best.0 best.1) × ((Two (low ++ high) best.0 best.1 → ⊥) → ⊥)) × Least low best.2 × Least high best.2
+
+-- The nearer of the two pairs from the halves.
+pub halves : (low high : List Point) (left right best : Point × Point × ℤ) → IsNearest low left.0 left.1 left.2 → IsNearest high right.0 right.1 right.2
+    → ((left.2 ≤ℤ right.2) × (best ≡ left)) ⊎ ((right.2 ≤ℤ left.2) × (best ≡ right))
+    → BestOf low high best
+halves low high left right best (is, two, least) (is', two', least') which = elim which [
+    inl (le, e) ↦ subst (BestOf low high) (sym e) ((is, λ never. two (λ found. never (two_front low high left.0 left.1 found))), least,
+        λ c e found. let f = least' c e found in omega only (auto, f, le))
+  | inr (le, e) ↦ subst (BestOf low high) (sym e) ((is', λ never. two' (λ found. never (two_back low high right.0 right.1 found))),
+        (λ c e found. let f = least c e found in omega only (auto, f, le)), least') ]
+
+-- ---- Keys.
+
+-- Two elements in different places are still in different places after a sort.
+moved_pair : {A : Type 0} {old new : List A} → Permᴰ old new → (i j : ℕ) (x y : A) → i ≢ j → get_elem? old i ≡ Some x → get_elem? old j ≡ Some y
+    → (k : ℕ) × (l : ℕ) × (k ≢ l) × (get_elem? new k ≡ Some x) × (get_elem? new l ≡ Some y)
+moved_pair Permᴰ.nil i j x y other a b = (i, j, other, a, b)
+moved_pair (Permᴰ.cons heads tails) zero zero x y other a b = absurd (other refl)
+moved_pair (Permᴰ.cons heads tails) zero (suc j) x y other a b = let (l, at) = moved tails j y b in
+  (zero, suc l, (λ e. omega only (e)), ap Some (sym heads) ∙ a, at)
+moved_pair (Permᴰ.cons heads tails) (suc i) zero x y other a b = let (l, at) = moved tails i x a in
+  (suc l, zero, (λ e. omega only (e)), at, ap Some (sym heads) ∙ b)
+moved_pair (Permᴰ.cons heads tails) (suc i) (suc j) x y other a b =
+  let (k, l, apart, c, d) = moved_pair tails i j x y (λ e. other (ap suc e)) a b in (suc k, suc l, (λ e. apart (omega only (e))), c, d)
+moved_pair (Permᴰ.swap down up) zero zero x y other a b = absurd (other refl)
+moved_pair (Permᴰ.swap down up) zero (suc zero) x y other a b = (1, 0, (λ e. omega only (e)), ap Some (sym down) ∙ a, ap Some (sym up) ∙ b)
+moved_pair (Permᴰ.swap down up) (suc zero) zero x y other a b = (0, 1, (λ e. omega only (e)), ap Some (sym up) ∙ a, ap Some (sym down) ∙ b)
+moved_pair (Permᴰ.swap down up) (suc zero) (suc zero) x y other a b = absurd (other refl)
+moved_pair (Permᴰ.swap down up) zero (suc (suc j)) x y other a b = (1, suc (suc j), (λ e. omega only (e)), ap Some (sym down) ∙ a, b)
+moved_pair (Permᴰ.swap down up) (suc zero) (suc (suc j)) x y other a b = (0, suc (suc j), (λ e. omega only (e)), ap Some (sym up) ∙ a, b)
+moved_pair (Permᴰ.swap down up) (suc (suc i)) zero x y other a b = (suc (suc i), 1, (λ e. omega only (e)), a, ap Some (sym down) ∙ b)
+moved_pair (Permᴰ.swap down up) (suc (suc i)) (suc zero) x y other a b = (suc (suc i), 0, (λ e. omega only (e)), a, ap Some (sym up) ∙ b)
+moved_pair (Permᴰ.swap down up) (suc (suc i)) (suc (suc j)) x y other a b = (suc (suc i), suc (suc j), other, a, b)
+moved_pair (Permᴰ.trans first second) i j x y other a b =
+  let (k, l, apart, c, d) = moved_pair first i j x y other a b in moved_pair second k l x y apart c d
+
+abbrev pub HasKeys : (points : List Point) (keys : List ℕ) → Type 0
+HasKeys points keys = (length keys ≡ length points)
+  × ((k : ℕ) (p : Point) → get_elem? points k ≡ Some p → (get_elem? keys k ≡ Some (key_of p)) × InPlane p)
+
+there_too : (points : List Point) (keys : List ℕ) → HasKeys points keys → (k : ℕ) (a : Point) → InPlane a → get_elem? keys k ≡ Some (key_of a)
+    → get_elem? points k ≡ Some a
+there_too points keys (size, has) k a flat at =
+  let (p, at_p) = has_some points k (let b = at_bound keys k at in omega only (b, size)) in let (at', flat') = has k p at_p in
+  at_p ∙ ap Some (key_same p a flat' flat (one_value (get_elem? keys k) (key_of p) (key_of a) at' at))
+
+pub same_pairs : (points others : List Point) (keys sorted : List ℕ) → HasKeys points keys → HasKeys others sorted → Perm keys sorted → SamePairs points others
+same_pairs points others keys sorted one other moves a b never (i, j, away, at_i, at_j) = ∥∥₁_elim moves ⊥_prop (λ moves.
+  let (ka, flat_a) = one.1 i a at_i in let (kb, flat_b) = one.1 j b at_j in
+  let (k, l, away', at_k, at_l) = moved_pair moves i j (key_of a) (key_of b) away ka kb in
+  never (k, l, away', there_too others sorted other k a flat_a at_k, there_too others sorted other l b flat_b at_l))
+
+pub by_keys : (points : List Point) (keys : List ℕ) → HasKeys points keys
+    → ((i j x y : ℕ) → i < j → get_elem? keys i ≡ Some x → get_elem? keys j ≡ Some y → x ≤ y) → Rising points
+by_keys points keys (_, has) up i j a b less at_i at_j =
+  let (ka, (a0, a1, a2, a3)) = has i a at_i in let (kb, (b0, b1, b2, b3)) = has j b at_j in let l = up i j (key_of a) (key_of b) less ka kb in
+  omega only (auto, a0, a1, a2, a3, b0, b1, b2, b3, l)
+
+-- ---- The places of the two.
+
+pub closest : (points sorted : List Point) → SamePairs points sorted → (i j : ℕ) (a b : Point) (d : ℤ) → IsNearest sorted a b d → i < j
+    → ((get_elem? points i ≡ Some a) × (get_elem? points j ≡ Some b)) ⊎ ((get_elem? points i ≡ Some b) × (get_elem? points j ≡ Some a)) → IsClosest points i j
+closest points sorted there i j a b d (is, _, least) less at =
+  let nearest : (k l : ℕ) (c e : Point) → k ≢ l → get_elem? points k ≡ Some c → get_elem? points l ≡ Some e → d ≤ℤ apart c e = λ k l c e other at_k at_l.
+    elim (order_or d (apart c e)) [
+        inl fine ↦ fine
+      | inr low ↦ absurd (there c e (λ two. let f = least c e two in omega only (auto, f, low)) (k, l, other, at_k, at_l)) ] in
+  elim at [
+      inl (at_i, at_j) ↦ (less, (a, b, at_i, at_j, λ k l c e other x y. subst (λ d. d ≤ℤ apart c e) is (nearest k l c e other x y)))
+    | inr (at_i, at_j) ↦ (less, (b, a, at_i, at_j, λ k l c e other x y. subst (λ d. d ≤ℤ apart c e) (is ∙ apart_same a b) (nearest k l c e other x y))) ]

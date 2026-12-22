@@ -1,0 +1,215 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ClosestPair ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use List, None, Some, [], inl, inr, length, pos, refl, take, ℕ, ℤ, ◌%◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌<ℤ◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some, is_nil
+from Rattle.rattle_ds.crate.proofs.ClosestPairLaws use
+    at_least_two, by_keys, closest, each_once, found, halves, kept, left_out, not_far, over_both, rising_back, rising_front, same_pairs, seen_more, stop
+from Rattle.rattle_ds.crate.proofs.ConvexHullLaws use one_value
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, below_or
+from Rattle.rattle_ds.specs.ClosestPair use IsNearest, Least, Nearer, Rising, SamePairs, Two, apart, beside_of, swap
+from Rattle.rattle_ds.specs.ConvexHull use InPlane, key_of
+from Rattle.rattle_ds.specs.Orientation use Point
+from RattleLanguage.Target use address_space
+from native.List use drop, get_elem?, length-append, length-drop, take-append-drop
+from std.List use Perm, append-nil
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- nearer
+
+pub closest_pair-nearer-loop-i-preserved {𝓁} : needs.closest_pair-nearer-loop-i-preserved-goal {𝓁}
+closest_pair-nearer-loop-i-preserved known =
+  let points = known.args.points.now in let i = known.loop-i.i in let one = known.element-points.value in let d = known.loop-j.d in
+  let (less, is, first, next) = known.loop-j.invariant in
+  let all : (l : ℕ) (e : Point) → i < l → get_elem? points l ≡ Some e → d ≤ℤ apart one e = elim known.after-loop-j.branch [
+      inl way ↦ let far = way.if-across-d.is in let a = way.across.ensures.value in
+        stop points i known.loop-j.j one way.element-points-2.value d known.requires.rising known.element-points.is way.element-points-2.is less
+          (omega only (auto, far, a)) next
+    | inr way ↦ λ l e more at. next l e more
+        (let b = at_bound points l at in omega only (b, way.loop-j-test.is, known.len-2.ensures.value)) at ] in
+  let e : known.i.result ≡ i + 1 = omega only (known.i.is) in
+  (is, subst (λ n. (k l : ℕ) (c e : Point) → k < n → k < l → get_elem? points k ≡ Some c → get_elem? points l ≡ Some e → d ≤ℤ apart c e) (sym e)
+    (seen_more points i one d known.element-points.is first all))
+
+pub closest_pair-nearer-returns-clause-nearer {𝓁} : needs.closest_pair-nearer-returns-clause-nearer-goal {𝓁}
+closest_pair-nearer-returns-clause-nearer known =
+  let (is, seen) = known.loop-i.invariant in
+  (known.loop-i.d, is, each_once known.args.points.now known.loop-i.i known.loop-i.d (omega only (known.loop-i-test.is, known.len.ensures.value)) seen)
+
+-- ---- beside
+
+pub closest_pair-beside-loop-i-preserved {𝓁} : needs.closest_pair-beside-loop-i-preserved-goal {𝓁}
+closest_pair-beside-loop-i-preserved known =
+  let points = known.args.points.now in let x = known.args.x in let d = known.args.d in let i = known.loop-i.i in let p = known.element-points.value in
+  let out = known.loop-i.out in let a = known.across.ensures.value in let at = known.element-points.is in
+  let e : known.i.result ≡ i + 1 = omega only (known.i.is) in
+  ap (λ n. known.if-across-d.out ++ beside_of x d (drop n points)) e ∙ elim known.if-across-d.branch [
+      inl way ↦ let near = way.if-across-d.is in ap (λ l. l ++ beside_of x d (drop (i + 1) points)) (way.out-is ∙ way.push.ensures.value)
+        ∙ kept x d out points i p at (omega only (auto, near, a))
+    | inr way ↦ let far = way.if-across-d.is in ap (λ l. l ++ beside_of x d (drop (i + 1) points)) way.out-is
+        ∙ left_out x d out points i p at (omega only (auto, far, a)) ] ∙ known.loop-i.invariant
+
+pub closest_pair-beside-returns {𝓁} : needs.closest_pair-beside-returns-goal {𝓁}
+closest_pair-beside-returns known =
+  let points = known.args.points.now in let x = known.args.x in let d = known.args.d in let i = known.loop-i.i in let out = known.loop-i.out in
+  let none : drop i points ≡ [] = is_nil (drop i points)
+    (let l = length-drop i points in omega only (l, known.loop-i-test.is, known.len.ensures.value)) in
+  sym (append-nil out) ∙ sym (ap (λ l. out ++ beside_of x d l) none) ∙ known.loop-i.invariant
+
+-- ---- by_first
+
+pub closest_pair-by_first-loop-i-preserved {𝓁} : needs.closest_pair-by_first-loop-i-preserved-goal {𝓁}
+closest_pair-by_first-loop-i-preserved known =
+  let old = known.loop-i.invariant in let i = known.loop-i.i in let keys = known.loop-i.keys in let points = known.args.points.now in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in let x = known.key.result in
+  let push = known.push.ensures.value in
+  (ap length push ∙ length-append keys [ x ] ∙ ap (λ n. n + 1) old.0 ∙ sym next,
+   λ k p small at. ap (λ l. get_elem? l k) push ∙ (let cases : (k < i) ⊎ (k ≡ i) = omega only (small, next) in elim cases [
+      inl less ↦ at_front keys [ x ] k (omega only (less, old.0)) ∙ old.1 k p less at
+    | inr is ↦ ap (get_elem? (keys ++ [ x ])) (let e : k ≡ length keys = omega only (is, old.0) in e) ∙ at_end keys x
+        ∙ ap Some (known.key.ensures.value ∙ ap key_of (one_value (get_elem? points i) known.element-points.value p known.element-points.is (ap (get_elem? points) (sym is) ∙ at))) ]))
+
+pub closest_pair-by_first-loop-i-2-preserved {𝓁} : needs.closest_pair-by_first-loop-i-2-preserved-goal {𝓁}
+closest_pair-by_first-loop-i-2-preserved known =
+  let old = known.loop-i-2.invariant in let i = known.loop-i-2.i in let out = known.loop-i-2.out in let keys = known.borrow-as_mut_slice.new in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in let q = known.point.result in let push = known.push-2.ensures.value in
+  let r0 = known.point.range-field-0 in let r1 = known.point.range-field-1 in
+  (ap length push ∙ length-append out [ q ] ∙ ap (λ n. n + 1) old.0 ∙ sym next,
+   λ k p at. elim (at_pushed out q k p (sym (ap (λ l. get_elem? l k) push) ∙ at)) [
+      inl (_, before) ↦ old.1 k p before
+    | inr (is, same) ↦ subst (λ p. (get_elem? keys k ≡ Some (key_of p)) × InPlane p) (sym same)
+        (ap (get_elem? keys) (is ∙ old.0) ∙ ap (λ l. get_elem? l i) (sym known.deref.ensures.value) ∙ known.element-value.is ∙ ap Some (sym known.point.ensures.value),
+          (omega only (auto, r0), omega only (auto, r0), omega only (auto, r1), omega only (auto, r1))) ])
+
+pub closest_pair-by_first-returns-clause-there {𝓁} : needs.closest_pair-by_first-returns-clause-there-goal {𝓁}
+closest_pair-by_first-returns-clause-there known =
+  let points = known.args.points.now in let out = known.loop-i-2.out in let keys = known.borrow-as_mut_slice.new in let made = known.loop-i.keys in
+  let old = known.loop-i.invariant in let new = known.loop-i-2.invariant in let e = known.as_mut_slice.ensures.after ∙ known.end-value in
+  let whole : known.loop-i.i ≡ length points = omega only (known.loop-i-test.is, known.loop-i.is-between, known.len-2.ensures.value) in
+  let perm : Perm keys made = subst (λ l. Perm l made) (sym e) (subst (Perm known.borrow.new) known.as_mut_slice.ensures.before known.radix_sort.ensures.permutes) in
+  same_pairs points out made keys
+    (omega only (whole, old.0), λ k p at.
+      let r0 = known.ranges.points-items-field-0 k p at in let r1 = known.ranges.points-items-field-1 k p at in
+      (old.1 k p (let b = at_bound points k at in omega only (b, whole)) at, (omega only (auto, r0), omega only (auto, r0), omega only (auto, r1), omega only (auto, r1))))
+    (omega only (known.loop-i-2-test.is, known.loop-i-2.is-between, known.len-4.ensures.value, new.0), new.1) (Perm.symm perm)
+
+pub closest_pair-by_first-returns-clause-back {𝓁} : needs.closest_pair-by_first-returns-clause-back-goal {𝓁}
+closest_pair-by_first-returns-clause-back known =
+  let points = known.args.points.now in let out = known.loop-i-2.out in let keys = known.borrow-as_mut_slice.new in let made = known.loop-i.keys in
+  let old = known.loop-i.invariant in let new = known.loop-i-2.invariant in let e = known.as_mut_slice.ensures.after ∙ known.end-value in
+  let whole : known.loop-i.i ≡ length points = omega only (known.loop-i-test.is, known.loop-i.is-between, known.len-2.ensures.value) in
+  let perm : Perm keys made = subst (λ l. Perm l made) (sym e) (subst (Perm known.borrow.new) known.as_mut_slice.ensures.before known.radix_sort.ensures.permutes) in
+  same_pairs out points keys made
+    (omega only (known.loop-i-2-test.is, known.loop-i-2.is-between, known.len-4.ensures.value, new.0), new.1)
+    (omega only (whole, old.0), λ k p at.
+      let r0 = known.ranges.points-items-field-0 k p at in let r1 = known.ranges.points-items-field-1 k p at in
+      (old.1 k p (let b = at_bound points k at in omega only (b, whole)) at, (omega only (auto, r0), omega only (auto, r0), omega only (auto, r1), omega only (auto, r1)))) perm
+
+pub closest_pair-by_first-returns-clause-rising {𝓁} : needs.closest_pair-by_first-returns-clause-rising-goal {𝓁}
+closest_pair-by_first-returns-clause-rising known =
+  let out = known.loop-i-2.out in let keys = known.borrow-as_mut_slice.new in let new = known.loop-i-2.invariant in
+  let e = known.as_mut_slice.ensures.after ∙ known.end-value in
+  by_keys out keys (omega only (known.loop-i-2-test.is, known.loop-i-2.is-between, known.len-4.ensures.value, new.0), new.1)
+    (subst (λ l. (i j x y : ℕ) → i < j → get_elem? l i ≡ Some x → get_elem? l j ≡ Some y → x ≤ y) (sym e) known.radix_sort.ensures.sorted)
+
+-- ---- find and places
+
+pub closest_pair-find-returns-clause-none {𝓁} : needs.closest_pair-find-returns-clause-none-goal {𝓁}
+closest_pair-find-returns-clause-none known _ j from at =
+  known.loop-k.invariant.1 j from (let b = at_bound known.args.points.now j at in omega only (b, known.loop-k-test.is, known.len.ensures.value)) at
+
+pub closest_pair-places-overflow_add-i {𝓁} : needs.closest_pair-places-overflow_add-i-goal {𝓁}
+closest_pair-places-overflow_add-i known =
+  let (_, at, _) = known.find.ensures.some known.in-Some.field-0 known.in-Some.is in let b = at_bound known.args.points.now known.in-Some.field-0 at in
+  omega only (auto, b, known.ranges.points-length)
+
+-- ---- nearest
+
+pub closest_pair-nearest-returns-then-len-le8-clause-none {𝓁} : needs.closest_pair-nearest-returns-then-len-le8-clause-none-goal {𝓁}
+closest_pair-nearest-returns-then-len-le8-clause-none known none =
+  let points = known.args.points.now in let (d, is, least) = known.nearer.ensures.nearer in
+  let limit : d ≡ pos 73786976294838206464 = subst (λ r. Nearer points (pos 73786976294838206464) r d) none is in
+  elim (below_or (length points) 2) [
+      inl few ↦ few
+    | inr many ↦
+        let (a, at_a) = has_some points 0 (omega only (many)) in let (b, at_b) = has_some points 1 (omega only (many)) in
+        let flat : (k : ℕ) (p : Point) → get_elem? points k ≡ Some p → InPlane p = λ k p at.
+          let r0 = known.ranges.points-items-field-0 k p at in let r1 = known.ranges.points-items-field-1 k p at in
+          (omega only (auto, r0), omega only (auto, r0), omega only (auto, r1), omega only (auto, r1)) in
+        let near = not_far a b (flat 0 a at_a) (flat 1 b at_b) in let f = least a b (0, 1, (λ e. omega only (e)), at_a, at_b) in
+        absurd (omega only (auto, near, f, limit)) ]
+
+pub closest_pair-nearest-nearest-requires-clause-rising {𝓁} : needs.closest_pair-nearest-nearest-requires-clause-rising-goal {𝓁}
+closest_pair-nearest-nearest-requires-clause-rising known =
+  let points = known.args.points.now in let n = known.middle.result in
+  subst Rising (sym known.split_at-low.ensures.front) (rising_front (take n points) (drop n points) (subst Rising (sym (take-append-drop n points)) known.requires.rising))
+
+pub closest_pair-nearest-nearest-2-requires-clause-rising {𝓁} : needs.closest_pair-nearest-nearest-2-requires-clause-rising-goal {𝓁}
+closest_pair-nearest-nearest-2-requires-clause-rising known =
+  let points = known.args.points.now in let n = known.middle.result in
+  subst Rising (sym known.split_at-low.ensures.rest) (rising_back (take n points) (drop n points) (subst Rising (sym (take-append-drop n points)) known.requires.rising))
+
+pub closest_pair-nearest-returns-clause-some {𝓁} : needs.closest_pair-nearest-returns-clause-some-goal {𝓁}
+closest_pair-nearest-returns-clause-some known it is =
+  let points = known.args.points.now in let low = known.split_at-low.result.0.now in let high = known.split_at-low.result.1.now in
+  let n = known.middle.result in let best = known.if-right-left.best in let middle = known.element-high.value in
+  let whole : low ++ high ≡ points = ap (λ l. l ++ high) known.split_at-low.ensures.front ∙ ap (λ l. take n points ++ l) known.split_at-low.ensures.rest
+    ∙ take-append-drop n points in
+  let left = known.nearest.ensures.some known.in-Some.field-0 known.in-Some.is in
+  let right = known.nearest-2.ensures.some known.in-Some-nearest.field-0 known.in-Some-nearest.is in
+  let joined = halves low high known.in-Some.field-0 known.in-Some-nearest.field-0 best left right (elim known.if-right-left.branch [
+      inl way ↦ inr (let l = way.if-right-left.is in omega only (auto, l), way.best-is)
+    | inr way ↦ inl (way.if-right-left.is, way.best-is) ]) in
+  let up = subst Rising (sym whole) known.requires.rising in
+  let strip = known.as_slice-2.result.now in let near = known.by_first-strip.ensures in
+  let near_is : known.as_slice.result.now ≡ beside_of middle.0 best.2 (low ++ high) =
+    known.as_slice.ensures.value ∙ known.beside.ensures.value ∙ ap (beside_of middle.0 best.2) (sym whole) in
+  let there : SamePairs (beside_of middle.0 best.2 (low ++ high)) strip =
+    subst (λ l. SamePairs (beside_of middle.0 best.2 (low ++ high)) l) (sym known.as_slice-2.ensures.value) (subst (λ l. SamePairs l known.by_first-strip.result) near_is near.there) in
+  let back : SamePairs strip (beside_of middle.0 best.2 (low ++ high)) =
+    subst (λ l. SamePairs l (beside_of middle.0 best.2 (low ++ high))) (sym known.as_slice-2.ensures.value) (subst (SamePairs known.by_first-strip.result) near_is near.back) in
+  let (d, nearer, least) = known.nearer-2.ensures.nearer in
+  subst (λ l. IsNearest l it.0 it.1 it.2) whole (elim known.match-nearer.branch [
+      inl way ↦
+        let (a, b, now) = way.in-Some-nearer.field-0 in
+        let got : (now ≡ d) × (d <ℤ best.2) × (d ≡ apart a b) × Two strip a b = subst (λ r. Nearer strip best.2 r d) way.in-Some-nearer.is nearer in
+        let done = found low high strip up middle known.element-high.is best.2 joined.1 joined.2 there back a b now got.3 (got.0 ∙ got.2) (subst (λ x. x <ℤ best.2) (sym got.0) got.1)
+          (subst (Least strip) (sym got.0) least) in
+        subst (λ (t : Point × Point × ℤ). IsNearest (low ++ high) t.0 t.1 t.2) (one_value known.match-nearer.value (swap a, swap b, now) it way.value-is is) done
+    | inr way ↦
+        let same : d ≡ best.2 = subst (λ r. Nearer strip best.2 r d) way.in-None-nearer.is nearer in
+        let done = over_both low high strip up middle known.element-high.is best.2 joined.1 joined.2 there best.2 (omega auto) (subst (Least strip) same least) in
+        subst (λ (t : Point × Point × ℤ). IsNearest (low ++ high) t.0 t.1 t.2) (one_value known.match-nearer.value best it way.value-is is)
+          (joined.0.0, joined.0.1, done) ])
+
+-- ---- closest_pair
+
+pub closest_pair-closest_pair-places-requires-clause-two {𝓁} : needs.closest_pair-closest_pair-places-requires-clause-two-goal {𝓁}
+closest_pair-closest_pair-places-requires-clause-two known =
+  let sorted = known.by_first-sorted in let (a, b, d) = known.in-Some.field-0 in
+  let near = subst (λ l. IsNearest l a b d) known.as_slice.ensures.value (known.nearest.ensures.some known.in-Some.field-0 known.in-Some.is) in
+  λ never. near.1 (sorted.ensures.back a b never)
+
+pub closest_pair-closest_pair-returns-clause-closest {𝓁} : needs.closest_pair-closest_pair-returns-clause-closest-goal {𝓁}
+closest_pair-closest_pair-returns-clause-closest known (i, j) is =
+  let points = known.args.points.now in let sorted = known.by_first-sorted in
+  elim known.match-nearest.branch [
+      inl way ↦
+        let (a, b, d) = way.in-Some.field-0 in
+        let near = subst (λ l. IsNearest l a b d) known.as_slice.ensures.value (known.nearest.ensures.some way.in-Some.field-0 way.in-Some.is) in
+        let (less, at) = way.places.ensures.some (i, j) (sym way.value-is ∙ is) in
+        closest points sorted.result sorted.ensures.there i j a b d near less at
+    | inr way ↦ absurd (let v = way.value-is in grind only (v, is)) ]
+
+pub closest_pair-closest_pair-returns-clause-none {𝓁} : needs.closest_pair-closest_pair-returns-clause-none-goal {𝓁}
+closest_pair-closest_pair-returns-clause-none known =
+  let sorted = known.by_first-sorted in let size = ap length known.as_slice.ensures.value ∙ sorted.ensures.size in
+  elim known.match-nearest.branch [
+      inl way ↦
+        let near = known.nearest.ensures.some way.in-Some.field-0 way.in-Some.is in
+        ((λ none. absurd (way.places.ensures.none (sym way.value-is ∙ none))),
+         λ few. absurd (near.1 (λ two. let m = at_least_two known.as_slice.result.now way.in-Some.field-0.0 way.in-Some.field-0.1 two in omega only (m, few, size))))
+    | inr way ↦ ((λ _. let few = known.nearest.ensures.none way.in-None.is in omega only (few, size)), λ _. way.value-is) ]

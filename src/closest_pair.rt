@@ -1,0 +1,189 @@
+//! The two of some points that are nearest to each other.
+//!
+//! It sorts the points by x, looks in each half, and then only near the line between the halves. That takes
+//! about O(n log n) steps for n points, or O(n log² n) if many have the same x, and memory for O(n) points.
+//! Coordinates are `i32`, and distances are compared by their squares, without rounding.
+//!
+//! ```text
+//! use rattle_ds::closest_pair::{closest_pair, square_of_distance};
+//!
+//! let points = [(0, 0), (9, 1), (4, 7), (8, 3), (20, 2)];
+//! closest_pair(&points)                              // Some((1, 3))
+//! square_of_distance(points[1], points[3])           // 5
+//! ```
+
+use std::vec::Vec;
+
+use crate::convex_hull::{key, point};
+use crate::radix_sort::radix_sort;
+
+ghost { from native.List use drop, get_elem? as item_at, take };
+ghost {
+    from Rattle.rattle_ds.specs.ClosestPair use
+        IsClosest, IsNearest, Least, Nearer, Rising, SamePairs, Two, apart, beside_of
+};
+
+/// The places of two points that are nearest to each other, the smaller place first. Two equal points are at
+/// no distance. The answer is `None` just when there are fewer than two points.
+///
+/// Proved: no two points are nearer to each other than those.
+pub fn closest_pair(points: &[(i32, i32)]) -> Option<(usize, usize)>
+    ensures closest { (places : ℕ × ℕ) → result ≡ Some places → IsClosest points.now places.0 places.1 }
+    ensures none { (result ≡ None) ↔ (length points.now < 2) }
+{
+    let sorted = by_first(points);
+    match nearest(sorted.as_slice()) {
+        Some((a, b, _)) => places(points, a, b),
+        None => None,
+    }
+}
+
+/// The square of the distance between two points.
+pub fn square_of_distance(a: (i32, i32), b: (i32, i32)) -> i128
+    ensures { result ≡ apart a b }
+{
+    let x = b.0 as i64 - a.0 as i64;
+    let y = b.1 as i64 - a.1 as i64;
+    x as i128 * x as i128 + y as i128 * y as i128
+}
+
+/// The nearest two of points in the order of x, and the square of their distance.
+fn nearest(points: &[(i32, i32)]) -> Option<((i32, i32), (i32, i32), i128)>
+    requires rising { Rising points.now }
+    ensures some { (it : _) → result ≡ Some it → IsNearest points.now it.0 it.1 it.2 }
+    ensures none { result ≡ None → length points.now < 2 }
+{
+    if points.len() <= 8 {
+        return nearer(points, 73_786_976_294_838_206_464);
+    }
+    let middle = points.len() / 2;
+    let (low, high) = points.split_at(middle);
+    let left = match nearest(low) {
+        Some(left) => left,
+        None => return None,
+    };
+    let right = match nearest(high) {
+        Some(right) => right,
+        None => return None,
+    };
+    let best = if right.2 < left.2 { right } else { left };
+    // Two points in different halves that are nearer than that are both near the first of the right half.
+    let strip = by_first(beside(points, high[0].0, best.2).as_slice());
+    match nearer(strip.as_slice(), best.2) {
+        Some((a, b, d)) => Some(((a.1, a.0), (b.1, b.0), d)),
+        None => Some(best),
+    }
+}
+
+/// The nearest two of points in the order of x, if the square of their distance is below `limit`.
+fn nearer(points: &[(i32, i32)], limit: i128) -> Option<((i32, i32), (i32, i32), i128)>
+    requires rising { Rising points.now }
+    ensures nearer { (d : ℤ) × Nearer points.now limit result d × Least points.now d }
+{
+    let mut best = None;
+    let mut d = limit;
+    let mut i = 0;
+    while i < points.len() {
+        let one = points[i];
+        let mut j = i + 1;
+        while j < points.len() {
+            let other = points[j];
+            // From here on they are further to the side than that already.
+            if across(one.0, other.0) >= d {
+                break;
+            }
+            let now = square_of_distance(one, other);
+            if now < d {
+                d = now;
+                best = Some((one, other, now));
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    best
+}
+
+/// The square of a difference.
+fn across(from: i32, to: i32) -> i128
+    ensures { result ≡ (to -ℤ from) *ℤ (to -ℤ from) }
+{
+    let x = to as i64 - from as i64;
+    x as i128 * x as i128
+}
+
+/// The points whose x is nearer to `x` than the root of `d`, with x and y the other way round.
+fn beside(points: &[(i32, i32)], x: i32, d: i128) -> Vec<(i32, i32)>
+    ensures { result ≡ beside_of x d points.now }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < points.len() {
+        let point = points[i];
+        if across(x, point.0) < d {
+            out.push((point.1, point.0));
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The points in the order of x.
+fn by_first(points: &[(i32, i32)]) -> Vec<(i32, i32)>
+    ensures rising { Rising result }
+    ensures size { length result ≡ length points.now }
+    ensures there { SamePairs points.now result }
+    ensures back { SamePairs result points.now }
+{
+    let mut keys = Vec::with_capacity(points.len());
+    for i in 0..points.len() {
+        keys.push(key(points[i]));
+    }
+    radix_sort(keys.as_mut_slice());
+    let mut out = Vec::with_capacity(points.len());
+    for i in 0..keys.len() {
+        out.push(point(keys[i]));
+    }
+    out
+}
+
+/// Where `a` and `b` are.
+fn places(points: &[(i32, i32)], a: (i32, i32), b: (i32, i32)) -> Option<(usize, usize)>
+    requires two { (Two points.now a b → ⊥) → ⊥ }
+    ensures none { result ≡ None → ⊥ }
+    ensures some {
+        (places : ℕ × ℕ) → result ≡ Some places
+        → (places.0 < places.1)
+            × (((item_at points.now places.0 ≡ Some a) × (item_at points.now places.1 ≡ Some b))
+               ⊎ ((item_at points.now places.0 ≡ Some b) × (item_at points.now places.1 ≡ Some a)))
+    }
+{
+    match find(points, 0, a) {
+        Some(i) => match find(points, i + 1, b) {
+            Some(j) => Some((i, j)),
+            None => match find(points, 0, b) {
+                Some(j) => Some((j, i)),
+                None => None,
+            },
+        },
+        None => None,
+    }
+}
+
+/// The first place at `from` or after it that has `wanted`.
+fn find(points: &[(i32, i32)], from: usize, wanted: (i32, i32)) -> Option<usize>
+    ensures some {
+        (k : ℕ) → result ≡ Some k
+        → (from ≤ k) × (item_at points.now k ≡ Some wanted) × ((j : ℕ) → from ≤ j → j < k → item_at points.now j ≡ Some wanted → ⊥)
+    }
+    ensures none { result ≡ None → (j : ℕ) → from ≤ j → item_at points.now j ≡ Some wanted → ⊥ }
+{
+    let mut k = from;
+    while k < points.len() {
+        if points[k].0 == wanted.0 && points[k].1 == wanted.1 {
+            return Some(k);
+        }
+        k += 1;
+    }
+    None
+}

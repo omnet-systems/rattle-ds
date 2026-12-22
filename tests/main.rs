@@ -18,6 +18,7 @@ mod bits;
 mod bloom_filter;
 mod bridges;
 mod cache_ttl;
+mod closest_pair;
 mod coin_change;
 mod components;
 mod consistent_hash;
@@ -121,6 +122,7 @@ fn main() {
     support::run("bloom_filter", &only, bloom_filter::test);
     support::run("bridges", &only, bridges::test);
     support::run("cache_ttl", &only, cache_ttl::test);
+    support::run("closest_pair", &only, closest_pair::test);
     support::run("coin_change", &only, coin_change::test);
     support::run("components", &only, components::test);
     support::run("consistent_hash", &only, consistent_hash::test);
