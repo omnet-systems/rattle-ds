@@ -2,6 +2,7 @@
 mod support;
 mod gcd;
 mod min_stack;
+mod mod_pow;
 mod prefix_sum;
 mod ring_buffer;
 mod search;
@@ -11,6 +12,7 @@ fn main() {
     let only = std::env::args().nth(1);
     support::run("gcd", &only, gcd::test);
     support::run("min_stack", &only, min_stack::test);
+    support::run("mod_pow", &only, mod_pow::test);
     support::run("prefix_sum", &only, prefix_sum::test);
     support::run("ring_buffer", &only, ring_buffer::test);
     support::run("search", &only, search::test);
