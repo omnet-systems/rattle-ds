@@ -18,6 +18,7 @@ mod increasing;
 mod indexed_heap;
 mod insertion_sort;
 mod kmp;
+mod knapsack;
 mod lcs;
 mod max_subarray;
 mod merge;
@@ -56,6 +57,7 @@ fn main() {
     support::run("indexed_heap", &only, indexed_heap::test);
     support::run("insertion_sort", &only, insertion_sort::test);
     support::run("kmp", &only, kmp::test);
+    support::run("knapsack", &only, knapsack::test);
     support::run("lcs", &only, lcs::test);
     support::run("max_subarray", &only, max_subarray::test);
     support::run("merge", &only, merge::test);

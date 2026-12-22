@@ -1,0 +1,214 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Knapsack ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, false, inl, inr, length, max, refl, true, ℕ,
+    ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use with_exact_clones
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, drop_next, has_some
+from Rattle.rattle_ds.crate.proofs.KnapsackLaws use
+    bounded, is_best, none_better, value_pushed, weight_pushed, with_room, without_room
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_dropped, below_or
+from Rattle.rattle_ds.specs.Knapsack use IsBest, IsRow, best, value_of, weight_of
+from RattleLanguage.Target use address_space
+from native.List use drop, drop-length, drop_of_length-le, get_elem?, length-append, length-drop, length-set, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+one_more : (n : ℕ) (row : List ℕ) → length row ≡ n → ((k : ℕ) → k < n → get_elem? row k ≡ Some 0)
+    → (k : ℕ) → k < n + 1 → get_elem? (row ++ [ 0 ]) k ≡ Some 0
+one_more n row size zero k small = elim (below_or k n) [
+    inl less ↦ at_front row [ 0 ] k (omega only (less, size)) ∙ zero k less
+  | inr more ↦ ap (get_elem? (row ++ [ 0 ])) (let e : k ≡ length row = omega only (small, more, size) in e) ∙ at_end row 0 ]
+
+pub knapsack-zeros-loop-_k-preserved {𝓁} : needs.knapsack-zeros-loop-_k-preserved-goal {𝓁}
+knapsack-zeros-loop-_k-preserved known =
+  let old = known.loop-_k.invariant in let n = known.loop-_k._k in let row = known.loop-_k.row in
+  let next : (n + 1) % address_space known.target ≡ n + 1 = grind_qf in
+  let push = known.push.ensures.value in
+  (ap length push ∙ length-append row [ 0 ] ∙ ap (λ n. n + 1) old.0 ∙ sym next,
+   λ k small. ap (λ l. get_elem? l k) push ∙ one_more n row old.0 old.1 k (omega only (small, next)))
+
+pub knapsack-zeros-returns-clause-row {𝓁} : needs.knapsack-zeros-returns-clause-row-goal {𝓁}
+knapsack-zeros-returns-clause-row known =
+  let old = known.loop-_k.invariant in let n = known.loop-_k._k in let row = known.loop-_k.row in
+  let push = known.push-2.ensures.value in
+  let whole : n ≡ known.args.capacity = omega only (known.loop-_k-test.is, known.loop-_k.is-between) in
+  (ap length push ∙ length-append row [ 0 ] ∙ ap (λ n. n + 1) (old.0 ∙ whole),
+   λ k small. ap (λ l. get_elem? l k) push ∙ one_more n row old.0 old.1 k (omega only (small, whole)))
+
+pub knapsack-step-overflow_add-with {𝓁} : needs.knapsack-step-overflow_add-with-goal {𝓁}
+knapsack-step-overflow_add-with known =
+  let items = known.args.items.now in let i = known.args.i in let old = known.loop-c.invariant in
+  let c = known.c.result - known.element-items.value.0 in
+  let e : Some known.element-row.value ≡ Some (best (drop (i + 1) items) c) =
+    sym known.element-row.is ∙ old.2 c (omega only (known.c.is, known.loop-c-test.is)) in
+  let is : known.element-row.value ≡ best (drop (i + 1) items) c = grind_qf only e in
+  let small = bounded (drop (i + 1) items) (λ k item at. known.ranges.items-items-field-1 (i + 1 + k) item (sym (at_dropped items (i + 1) k) ∙ at)) c in
+  let size = length-drop (i + 1) items in let value = known.ranges-value.value in let count = known.ranges.items-length in
+  let inside = known.requires.inside in
+  let wide = known.wide_words.address_space in omega only (is, small, size, value, count, inside, wide)
+
+pub knapsack-step-loop-c-preserved {𝓁} : needs.knapsack-step-loop-c-preserved-goal {𝓁}
+knapsack-step-loop-c-preserved known =
+  let items = known.args.items.now in let i = known.args.i in let old = known.loop-c.invariant in
+  let item = known.element-items.value in let c = known.c.result in let row = known.loop-c.row in
+  let rest = drop (i + 1) items in
+  let was : known.loop-c.c ≡ c + 1 = omega only (known.c.is, known.loop-c-test.is) in
+  let from : drop i items ≡ item ∷ rest = drop_next items i known.element-items.is in
+  let e : Some known.element-row.value ≡ Some (best rest (c - item.0)) = sym known.element-row.is ∙ old.2 (c - item.0) (omega only (was)) in
+  let f : Some known.element-row-2.value ≡ Some (best rest c) = sym known.element-row-2.is ∙ old.2 c (omega only (was)) in
+  let with : known.with.result ≡ item.1 + best rest (c - item.0) = known.with.is ∙ ap (λ n. item.1 + n) (let e : known.element-row.value ≡ best rest (c - item.0) = grind_qf only e in e) in
+  let without : known.element-row-2.value ≡ best rest c = grind_qf only f in
+  let now : best (drop i items) c ≡ max (best rest c) (item.1 + best rest (c - item.0)) =
+    ap (λ l. best l c) from ∙ with_room item rest c (omega only (was, known.loop-c-test.is)) in
+  let split : (k : ℕ) → c ≤ k → (k ≡ c) ⊎ (known.loop-c.c ≤ k) = λ k more. omega only (more, was) in
+  elim known.if-with-row.branch [
+    inl way ↦
+      let v = known.with.result in
+      let value : v ≡ best (drop i items) c = omega only (now, with, without, way.if-with-row.is) in
+      (ap length way.row-is ∙ length-set row c v ∙ old.0, omega only (was, old.1),
+       (λ k less. ap (λ l. get_elem? l k) way.row-is ∙ at_set_other row c k v (omega only (less)) ∙ old.2 k (omega only (less, was))),
+       (λ k more small. ap (λ l. get_elem? l k) way.row-is ∙ elim (split k more) [
+          inl is ↦ ap (get_elem? (set row c v)) is ∙ at_set_same row c v (omega only (was, old.0, old.1)) ∙ ap Some (value ∙ ap (best (drop i items)) (sym is))
+        | inr after ↦ at_set_other row c k v (omega only (after, was)) ∙ old.3 k after small ]))
+  | inr way ↦
+      let value : best rest c ≡ best (drop i items) c = omega only (now, with, without, way.if-with-row.is) in
+      (ap length way.row-is ∙ old.0, omega only (was, old.1),
+       (λ k less. ap (λ l. get_elem? l k) way.row-is ∙ old.2 k (omega only (less, was))),
+       (λ k more small. ap (λ l. get_elem? l k) way.row-is ∙ elim (split k more) [
+          inl is ↦ old.2 k (omega only (is, was)) ∙ ap (λ k. Some (best rest k)) is ∙ ap Some (value ∙ ap (best (drop i items)) (sym is))
+        | inr after ↦ old.3 k after small ]))
+  ]
+
+pub knapsack-step-returns-clause-row {𝓁} : needs.knapsack-step-returns-clause-row-goal {𝓁}
+knapsack-step-returns-clause-row known =
+  let items = known.args.items.now in let i = known.args.i in let old = known.loop-c.invariant in
+  let item = known.element-items.value in let rest = drop (i + 1) items in
+  let from : drop i items ≡ item ∷ rest = drop_next items i known.element-items.is in
+  (ap length known.end-row ∙ old.0, λ k small. ap (λ l. get_elem? l k) known.end-row ∙ elim (below_or k known.loop-c.c) [
+      inl less ↦ old.2 k less ∙ ap Some (sym (ap (λ l. best l k) from ∙ without_room item rest k (omega only (less, known.loop-c-test.is))))
+    | inr more ↦ old.3 k more small ])
+
+pub knapsack-best_value-returns-clause-best {𝓁} : needs.knapsack-best_value-returns-clause-best-goal {𝓁}
+knapsack-best_value-returns-clause-best known =
+  let items = known.args.items.now in let c = known.args.capacity in let old = known.loop-i.invariant in
+  let done : known.loop-i.i ≡ 0 = omega only (known.loop-i-test.is) in
+  let e : Some known.element-value.value ≡ Some (best items c) =
+    sym known.element-value.is ∙ ap (λ l. get_elem? l c) known.deref.ensures.value ∙ old.1.1 c omega ∙ ap (λ n. Some (best (drop n items) c)) done in
+  subst (IsBest items c) (let f : best items c ≡ known.element-value.value = grind_qf only e in f) (is_best items c)
+
+pub knapsack-best_items-loop-left-init {𝓁} : needs.knapsack-best_items-loop-left-init-goal {𝓁}
+knapsack-best_items-loop-left-init known =
+  let items = known.args.items.now in let c = known.args.capacity in
+  let n = known.len-left.result in let whole : n ≡ length items = known.len-left.ensures.value in
+  let zeros = known.zeros-row.result in let copy : known.clone.result ≡ zeros = grind with_exact_clones in
+  let row : IsRow (drop (length items) items) c zeros = subst (λ l. IsRow l c zeros) (sym (drop-length items)) known.zeros-row.ensures.row in
+  let rows : known.borrow-push.new ≡ [ zeros ] =
+    known.push.ensures.value ∙ ap (λ l. l ++ [ known.clone.result ]) known.new-rows.ensures.value ∙ ap (λ r. [ r ]) copy in
+  (omega only (whole), subst (λ n. IsRow (drop n items) c zeros) (sym whole) row,
+   (let e : 1 + n ≡ length items + 1 = omega only (whole) in ap (λ l. length l + n) rows ∙ e),
+   (λ k small. let e : 0 ≡ k = omega only (small, whole) in
+     (zeros, ap (λ l. get_elem? l k) rows ∙ ap (get_elem? [ zeros ]) (sym e),
+      subst (λ n. IsRow (drop n items) c zeros) (let f : length items ≡ length items - k = omega only (e) in f) row)))
+
+pub knapsack-best_items-loop-left-preserved {𝓁} : needs.knapsack-best_items-loop-left-preserved-goal {𝓁}
+knapsack-best_items-loop-left-preserved known =
+  let items = known.args.items.now in let c = known.args.capacity in
+  let old = known.loop-left.invariant in let n = known.left.result in let rows = known.loop-left.rows in
+  let now = known.borrow-as_mut_slice.new in let copy : known.clone-2.result ≡ now = grind with_exact_clones in
+  let was : known.loop-left.left ≡ n + 1 = omega only (known.left.is, known.loop-left-test.is) in
+  let row : IsRow (drop n items) c now =
+    subst (IsRow (drop n items) c) (sym (known.as_mut_slice.ensures.after ∙ known.end-value)) known.step.ensures.row in
+  let pushed : known.borrow-push-2.new ≡ rows ++ [ now ] = known.push-2.ensures.value ∙ ap (λ r. rows ++ [ r ]) copy in
+  let size = ap length pushed ∙ length-append rows [ now ] in
+  (omega only (was, old.0), row, omega only (size, was, old.2),
+   (λ k small. let cases : (k + known.loop-left.left ≤ length items) ⊎ (k ≡ length rows) = omega only (small, was, old.2) in elim cases [
+      inl before ↦ let (r, at, is) = old.3 k before in
+        (r, ap (λ l. get_elem? l k) pushed ∙ at_front rows [ now ] k (at_bound rows k at) ∙ at, is)
+    | inr last ↦ (now, ap (λ l. get_elem? l k) pushed ∙ ap (get_elem? (rows ++ [ now ])) last ∙ at_end rows now,
+        subst (λ m. IsRow (drop m items) c now) (let e : n ≡ length items - k = omega only (last, was, old.2, old.0) in e) row) ]))
+
+abbrev Kept : (items : List (ℕ × ℕ)) (capacity left : ℕ) (rows : List (List ℕ)) → Type 0
+Kept items capacity left rows = (k : ℕ) → k + left ≤ length items → (row : List ℕ) × (get_elem? rows k ≡ Some row) × IsRow (drop (length items - k) items) capacity row
+
+-- An entry of a kept row.
+kept_entry : (items : List (ℕ × ℕ)) (capacity left : ℕ) (rows : List (List ℕ)) → left ≤ 0 → Kept items capacity left rows
+    → (k i c : ℕ) (row : List ℕ) (value : ℕ) → k + i ≡ length items → c ≤ capacity → get_elem? rows k ≡ Some row → get_elem? row c ≡ Some value
+    → value ≡ best (drop i items) c
+kept_entry items capacity left rows done kept k i c row value is small at_row at_value =
+  let (r, at, (_, all)) = kept k (omega only (done, is)) in
+  let same : row ≡ r = grind_qf only (at_row, at) in
+  let e : Some value ≡ Some (best (drop (length items - k) items) c) = sym at_value ∙ ap (λ l. get_elem? l c) same ∙ all c small in
+  let f : value ≡ best (drop (length items - k) items) c = grind_qf only e in
+  f ∙ ap (λ n. best (drop n items) c) (let e : length items - k ≡ i = omega only (is) in e)
+
+-- If the item makes a difference, there is room for it, and it is taken.
+is_taken : (item : ℕ × ℕ) (rest : List (ℕ × ℕ)) (c : ℕ) → (best (item ∷ rest) c ≡ best rest c → ⊥)
+    → (item.0 ≤ c) × (best (item ∷ rest) c ≡ item.1 + best rest (c - item.0))
+is_taken item rest c differs =
+  let cases : (item.0 ≤ c) ⊎ (c < item.0) = omega in elim cases [
+    inl fits ↦ (fits, (let e = with_room item rest c fits in
+      let ways : (best (item ∷ rest) c ≡ best rest c) ⊎ (best (item ∷ rest) c ≡ item.1 + best rest (c - item.0)) = omega only (e) in
+      elim ways [ inl is ↦ absurd (differs is) | inr is ↦ is ]))
+  | inr over ↦ absurd (differs (without_room item rest c over)) ]
+
+pub knapsack-best_items-overflow_sub-room {𝓁} : needs.knapsack-best_items-overflow_sub-room-goal {𝓁}
+knapsack-best_items-overflow_sub-room known =
+  let items = known.args.items.now in let i = known.loop-i.i in let c = known.loop-i.room in let old = known.loop-i.invariant in
+  let kept = known.loop-left.invariant.3 in let done = known.loop-left-test.is in
+  let inside : i < length items = omega only (known.loop-i-test.is, known.len.ensures.value) in
+  let here = kept_entry items known.args.capacity known.loop-left.left known.loop-left.rows done kept (known.len-2.result - i) i c known.element-value.value known.element-value-2.value
+      (omega only (known.len-2.ensures.value, inside)) (omega only (old.1))
+      (ap (λ l. get_elem? l (known.len-2.result - i)) (sym known.deref.ensures.value) ∙ known.element-value.is)
+      (ap (λ l. get_elem? l c) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is) in
+  let below = kept_entry items known.args.capacity known.loop-left.left known.loop-left.rows done kept (known.len-3.result - i - 1) (i + 1) c known.element-value-3.value known.element-value-4.value
+      (omega only (known.len-3.ensures.value, inside)) (omega only (old.1))
+      (ap (λ l. get_elem? l (known.len-3.result - i - 1)) (sym known.deref-3.ensures.value) ∙ known.element-value-3.is)
+      (ap (λ l. get_elem? l c) (sym known.deref-4.ensures.value) ∙ known.element-value-4.is) in
+  let from = drop_next items i known.element-items.is in
+  (is_taken known.element-items.value (drop (i + 1) items) c (λ same.
+    known.if-deref-deref.is (here ∙ ap (λ l. best l c) from ∙ same ∙ sym below))).0
+
+pub knapsack-best_items-loop-i-preserved {𝓁} : needs.knapsack-best_items-loop-i-preserved-goal {𝓁}
+knapsack-best_items-loop-i-preserved known =
+  let items = known.args.items.now in let i = known.loop-i.i in let c = known.loop-i.room in let old = known.loop-i.invariant in
+  let kept = known.loop-left.invariant.3 in let done = known.loop-left-test.is in let taken = known.loop-i.taken in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let inside : i < length items = omega only (known.loop-i-test.is, known.len.ensures.value) in
+  let here = kept_entry items known.args.capacity known.loop-left.left known.loop-left.rows done kept (known.len-2.result - i) i c known.element-value.value known.element-value-2.value
+      (omega only (known.len-2.ensures.value, inside)) (omega only (old.1))
+      (ap (λ l. get_elem? l (known.len-2.result - i)) (sym known.deref.ensures.value) ∙ known.element-value.is)
+      (ap (λ l. get_elem? l c) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is) in
+  let below = kept_entry items known.args.capacity known.loop-left.left known.loop-left.rows done kept (known.len-3.result - i - 1) (i + 1) c known.element-value-3.value known.element-value-4.value
+      (omega only (known.len-3.ensures.value, inside)) (omega only (old.1))
+      (ap (λ l. get_elem? l (known.len-3.result - i - 1)) (sym known.deref-3.ensures.value) ∙ known.element-value-3.is)
+      (ap (λ l. get_elem? l c) (sym known.deref-4.ensures.value) ∙ known.element-value-4.is) in
+  subst (λ n. State items known.args.capacity known.if-deref-deref.taken known.if-deref-deref.room n) (sym next) (elim known.if-deref-deref.branch [
+    inl way ↦
+      let (item, at) = has_some items i inside in
+      let same : best (drop i items) c ≡ best (drop (i + 1) items) c = sym here ∙ way.if-deref-deref.is ∙ below in
+      let w = weight_pushed items taken i item false old.0 at in let v = value_pushed items taken i item false old.0 at in
+      subst (λ l. State items known.args.capacity l known.if-deref-deref.room (i + 1)) (sym (way.taken-is ∙ way.push-then-deref-deref.ensures.value))
+        (subst (λ r. State items known.args.capacity (taken ++ [ false ]) r (i + 1)) (sym way.room-is)
+          (length-append taken [ false ] ∙ ap (λ n. n + 1) old.0, omega only (w, old.1), omega only (v, old.2, same)))
+  | inr way ↦
+      let item = way.element-items.value in let from = drop_next items i way.element-items.is in
+      let is = is_taken item (drop (i + 1) items) c (λ same. way.if-deref-deref.is (here ∙ ap (λ l. best l c) from ∙ same ∙ sym below)) in
+      let whole = ap (λ l. best l c) from in
+      let w = weight_pushed items taken i item true old.0 way.element-items.is in let v = value_pushed items taken i item true old.0 way.element-items.is in
+      subst (λ l. State items known.args.capacity l known.if-deref-deref.room (i + 1)) (sym (way.taken-is ∙ way.push-else-deref-deref.ensures.value))
+        (subst (λ r. State items known.args.capacity (taken ++ [ true ]) r (i + 1)) (sym (way.room-is ∙ way.room.is))
+          (length-append taken [ true ] ∙ ap (λ n. n + 1) old.0, omega only (w, old.1, is.0), omega only (v, old.2, whole, is.1)))
+  ])
+  where
+    State : (items : List (ℕ × ℕ)) (capacity : ℕ) (taken : List Bool) (room i : ℕ) → Type 0
+    State items capacity taken room i = (length taken ≡ i) × (weight_of items taken + room ≤ capacity)
+      × (value_of items taken + best (drop i items) room ≡ best items capacity)
+
+pub knapsack-best_items-returns-clause-best {𝓁} : needs.knapsack-best_items-returns-clause-best-goal {𝓁}
+knapsack-best_items-returns-clause-best known other fits =
+  let items = known.args.items.now in let old = known.loop-i.invariant in
+  let none : best (drop known.loop-i.i items) known.loop-i.room ≡ 0 =
+    ap (λ l. best l known.loop-i.room) (drop_of_length-le items (omega only (known.loop-i-test.is, known.len.ensures.value))) in
+  let most = none_better items known.args.capacity other fits in omega only (none, most, old.2)

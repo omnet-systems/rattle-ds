@@ -1,0 +1,92 @@
+-- The recurrence is worth the most of any subset, and what one more answer adds to a weight and a value.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, false, inl, inr, leb, length, max, refl, true, ℕ,
+    ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Knapsack use IsBest, best, value_of, weight_of
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ (item : ℕ × ℕ) (items : List (ℕ × ℕ)) (c : ℕ) where
+  pub with_room : item.0 ≤ c → best (item ∷ items) c ≡ max (best items c) (item.1 + best items (c - item.0))
+  with_room fits =
+    let t : leb item.0 c ≡ true = grind only fits in
+    ap (λ t. cond t (max (best items c) (item.1 + best items (c - item.0))) (best items c)) t
+
+  pub without_room : c < item.0 → best (item ∷ items) c ≡ best items c
+  without_room over =
+    let t : leb item.0 c ≡ false = grind only over in
+    ap (λ t. cond t (max (best items c) (item.1 + best items (c - item.0))) (best items c)) t
+
+  room_or : (item.0 ≤ c) ⊎ (c < item.0)
+  room_or = omega
+
+  skipped : best items c ≤ best (item ∷ items) c
+  skipped = elim room_or [
+      inl fits ↦ let e = with_room fits in omega only (e)
+    | inr over ↦ let e = without_room over in omega only (e) ]
+
+pub none_better : (items : List (ℕ × ℕ)) (c : ℕ) (taken : List Bool) → weight_of items taken ≤ c → value_of items taken ≤ best items c
+none_better [] c taken _ = omega
+none_better (item ∷ items) c [] _ = omega
+none_better (item ∷ items) c (true ∷ taken) fits =
+  let e = with_room item items c (omega only (fits)) in
+  let rest = none_better items (c - item.0) taken (omega only (fits)) in omega only (e, rest)
+none_better (item ∷ items) c (false ∷ taken) fits =
+  let e = skipped item items c in let rest = none_better items c taken (omega only (fits)) in omega only (e, rest)
+
+pub some_worth : (items : List (ℕ × ℕ)) (c : ℕ) → (taken : List Bool) × (weight_of items taken ≤ c) × (value_of items taken ≡ best items c)
+some_worth [] c = ([], omega, refl)
+some_worth (item ∷ items) c =
+  let (skip, skip_fits, skip_worth) = some_worth items c in
+  elim (room_or item items c) [
+    inl fits ↦
+      let (take, take_fits, take_worth) = some_worth items (c - item.0) in let e = with_room item items c fits in
+      let cases : (best (item ∷ items) c ≡ best items c) ⊎ (best (item ∷ items) c ≡ item.1 + best items (c - item.0)) = omega only (e) in
+      elim cases [
+        inl is ↦ (false ∷ skip, omega only (skip_fits), omega only (skip_worth, is))
+      | inr is ↦ (true ∷ take, omega only (take_fits, fits), omega only (take_worth, is)) ]
+  | inr over ↦ let e = without_room item items c over in (false ∷ skip, omega only (skip_fits), omega only (skip_worth, e)) ]
+
+pub is_best : (items : List (ℕ × ℕ)) (c : ℕ) → IsBest items c (best items c)
+is_best items c = (some_worth items c, none_better items c)
+
+pub bounded : (items : List (ℕ × ℕ)) → ((i : ℕ) (item : ℕ × ℕ) → get_elem? items i ≡ Some item → item.1 < 2 ^ 64) → (c : ℕ) → best items c ≤ length items * 2 ^ 64
+bounded [] small c = omega
+bounded (item ∷ items) small c =
+  let one = small 0 item refl in
+  let next : (i : ℕ) (item : ℕ × ℕ) → get_elem? items i ≡ Some item → item.1 < 2 ^ 64 = λ i. small (suc i) in
+  let skip = bounded items next c in let take = bounded items next (c - item.0) in
+  elim (room_or item items c) [
+    inl fits ↦ let e = with_room item items c fits in omega only (e, skip, take, one)
+  | inr over ↦ let e = without_room item items c over in omega only (e, skip) ]
+
+no_weight : (items : List (ℕ × ℕ)) → weight_of items [] ≡ 0
+no_weight [] = refl
+no_weight (item ∷ items) = refl
+
+no_value : (items : List (ℕ × ℕ)) → value_of items [] ≡ 0
+no_value [] = refl
+no_value (item ∷ items) = refl
+
+pub weight_pushed : (items : List (ℕ × ℕ)) (taken : List Bool) (i : ℕ) (item : ℕ × ℕ) (one : Bool) → length taken ≡ i → get_elem? items i ≡ Some item
+    → weight_of items (taken ++ [ one ]) ≡ weight_of items taken + cond one item.0 0
+weight_pushed [] taken i item one _ at = absurd (grind_qf only at)
+weight_pushed (x ∷ items) [] zero item one _ at =
+  let same : x ≡ item = grind_qf only at in let none = no_weight items in
+  ap (λ (x : ℕ × ℕ). cond one x.0 0 + weight_of items []) same ∙ omega only (none)
+weight_pushed (x ∷ items) [] (suc i) item one size _ = absurd (omega only (size))
+weight_pushed (x ∷ items) (t ∷ taken) zero item one size _ = absurd (omega only (size))
+weight_pushed (x ∷ items) (t ∷ taken) (suc i) item one size at =
+  let next = weight_pushed items taken i item one (omega only (size)) at in omega only (next)
+
+pub value_pushed : (items : List (ℕ × ℕ)) (taken : List Bool) (i : ℕ) (item : ℕ × ℕ) (one : Bool) → length taken ≡ i → get_elem? items i ≡ Some item
+    → value_of items (taken ++ [ one ]) ≡ value_of items taken + cond one item.1 0
+value_pushed [] taken i item one _ at = absurd (grind_qf only at)
+value_pushed (x ∷ items) [] zero item one _ at =
+  let same : x ≡ item = grind_qf only at in let none = no_value items in
+  ap (λ (x : ℕ × ℕ). cond one x.1 0 + value_of items []) same ∙ omega only (none)
+value_pushed (x ∷ items) [] (suc i) item one size _ = absurd (omega only (size))
+value_pushed (x ∷ items) (t ∷ taken) zero item one size _ = absurd (omega only (size))
+value_pushed (x ∷ items) (t ∷ taken) (suc i) item one size at =
+  let next = value_pushed items taken i item one (omega only (size)) at in omega only (next)

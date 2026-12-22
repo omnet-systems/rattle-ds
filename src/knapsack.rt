@@ -1,0 +1,95 @@
+//! The 0/1 knapsack: which items, each a weight and a value, are worth the most within a total weight.
+//!
+//! Both functions take O(n c) steps for n items and a capacity of c. `best_value` needs memory for
+//! c + 1 numbers, and `best_items` for n rows of that size. Values add up in `u128`, so nothing overflows.
+//!
+//! ```text
+//! use rattle_ds::knapsack::{best_items, best_value};
+//!
+//! let items = [(12, 4), (2, 2), (1, 1), (4, 10), (1, 2)];    // (weight, value)
+//! best_value(&items, 15)    // 15
+//! best_items(&items, 15)    // [false, true, true, true, true]
+//! ```
+
+use std::vec::Vec;
+
+ghost { from native.List use drop, get_elem? as item_at };
+ghost { from Rattle.rattle_ds.specs.Knapsack use IsBest, IsRow, value_of, weight_of };
+
+/// The most that items of at most `capacity` in total weight can be worth.
+///
+/// Proved: some subset of the items weighs no more than that and is worth it, and no subset that weighs no
+/// more is worth more.
+pub fn best_value(items: &[(usize, u64)], capacity: usize) -> u128
+    ensures best { IsBest items.now capacity result }
+{
+    let mut row = zeros(capacity);
+    let mut i = items.len();
+    while i > 0 {
+        i -= 1;
+        step(items, i, capacity, row.as_mut_slice());
+    }
+    row[capacity]
+}
+
+/// For each item, whether it is in a subset that is worth the most within `capacity`.
+///
+/// Proved: there is an answer for each item, those that are taken weigh at most `capacity` in total, and no
+/// subset that weighs no more is worth more.
+pub fn best_items(items: &[(usize, u64)], capacity: usize) -> Vec<bool>
+    ensures size { length result ≡ length items.now }
+    ensures fits { weight_of items.now result ≤ capacity }
+    ensures best { (other : List Bool) → weight_of items.now other ≤ capacity → value_of items.now other ≤ value_of items.now result }
+{
+    // `rows[k]` is the row for the last `k` items.
+    let mut rows: Vec<Vec<u128>> = Vec::new();
+    let mut row = zeros(capacity);
+    rows.push(row.clone());
+    let mut left = items.len();
+    while left > 0 {
+        left -= 1;
+        step(items, left, capacity, row.as_mut_slice());
+        rows.push(row.clone());
+    }
+    let mut taken = Vec::new();
+    let mut room = capacity;
+    for i in 0..items.len() {
+        if rows[items.len() - i][room] == rows[items.len() - i - 1][room] {
+            taken.push(false);
+        } else {
+            taken.push(true);
+            room -= items[i].0;
+        }
+    }
+    taken
+}
+
+/// The row for no items.
+fn zeros(capacity: usize) -> Vec<u128>
+    ensures row { IsRow [] capacity result }
+{
+    let mut row = Vec::new();
+    for _k in 0..capacity {
+        row.push(0);
+    }
+    row.push(0);
+    row
+}
+
+/// From the row for the items after `i`, makes the row for those from `i` on.
+fn step(items: &[(usize, u64)], i: usize, capacity: usize, row: &mut [u128])
+    requires inside { i < length items.now }
+    requires row { IsRow (drop (i + 1) items.now) capacity row.old }
+    ensures row { IsRow (drop i items.now) capacity row.new }
+{
+    let (weight, value) = items[i];
+    let mut c = row.len();
+    // From the end, so that an entry with less room is still that of the items after `i`.
+    while c > weight {
+        c -= 1;
+        let with = value as u128 + row[c - weight];
+        if with > row[c] {
+            row[c] = with;
+        }
+    }
+}
