@@ -38,6 +38,8 @@ scripts/run --proved examples/demo/src/main.rs   # prove the library and the pro
 
 `scripts/run` takes any `.rs` file of yours that says `use rattle_ds::..`.
 
+[`examples/traffic`](examples/traffic/src/main.rs) solves a whole problem in steps: it finds a period in a server's log by binary search, adds up its traffic with prefix sums, and keeps the last requests in a ring buffer.
+
 ## With an AI assistant
 
 Give it [`llms.txt`](llms.txt). That one file has the whole public interface: what each module is for, every signature, and every contract. Then describe your problem:
