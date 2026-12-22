@@ -1,0 +1,61 @@
+-- That fractions are in order.
+from RattleGenerated.Prelude use inl, inr, ◌⊎◌, Bool, true, false, refl, ◌≡◌
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering, by_tests, reversed
+from Rattle.rattle_ds.specs.Rational use ratio_cmp
+use native.Rat as Q
+from native.Rat use ℚ, leb→≤, ≤→leb
+from native.Rat.Dec use T
+from std.Bool use not
+from std.Path use ap, sym, ◌∙◌
+
+data_of : (b : Bool) → (T b × (b ≡ true)) ⊎ (¬ (T b) × (b ≡ false))
+data_of true = inl (tt, refl)
+data_of false = inr ((λ t. t), refl)
+
+holds : (x y : ℚ) → Q.◌≤◌ x y → Q.leb x y ≡ true
+holds x y le = elim (data_of (Q.leb x y)) [ inl p ↦ p.1 | inr p ↦ absurd (p.0 (≤→leb x y le)) ]
+
+fails : (x y : ℚ) → ¬ (Q.◌≤◌ x y) → Q.leb x y ≡ false
+fails x y more = elim (data_of (Q.leb x y)) [ inl p ↦ absurd (more (leb→≤ x y p.0)) | inr p ↦ p.1 ]
+
+pub less_is : (x y : ℚ) → ¬ (Q.◌≤◌ y x) → ratio_cmp x y ≡ Less
+less_is x y less = ap (λ b. by_tests (not b) (not (Q.leb x y))) (fails y x less)
+
+pub more_is : (x y : ℚ) → ¬ (Q.◌≤◌ x y) → ratio_cmp x y ≡ Greater
+more_is x y more = ap (λ b. by_tests (not b) (not (Q.leb x y))) (holds y x (Q.total x y more)) ∙ ap (λ b. by_tests (not true) (not b)) (fails x y more)
+
+pub tie_is : (x y : ℚ) → x ≡ y → ratio_cmp x y ≡ Equal
+tie_is x y e = ap (λ b. by_tests (not b) (not (Q.leb x y))) (holds y x (Q.≤_of_≡ y x (sym e))) ∙ ap (λ b. by_tests (not true) (not b)) (holds x y (Q.≤_of_≡ x y e))
+
+pub data Ordered (x y : ℚ) : Type 0 where
+  before : ¬ (Q.◌≤◌ y x) → Ordered x y
+  after : ¬ (Q.◌≤◌ x y) → Ordered x y
+  equal : x ≡ y → Ordered x y
+
+pub ordered : (x y : ℚ) → Ordered x y
+ordered x y = elim (Q.≤_dec y x) [
+    inl le ↦ elim (Q.≤_dec x y) [ inl ge ↦ equal (Q.≤_antisymm x y ge le) | inr more ↦ after more ]
+  | inr less ↦ before less ]
+
+from_less : (x y : ℚ) → ratio_cmp x y ≡ Less → ¬ (Q.◌≤◌ y x)
+from_less x y is = elim (ordered x y) [
+    before less ↦ less
+  | after more ↦ absurd (grind only (is, more_is x y more))
+  | equal e ↦ absurd (grind only (is, tie_is x y e)) ]
+
+from_tie : (x y : ℚ) → ratio_cmp x y ≡ Equal → x ≡ y
+from_tie x y is = elim (ordered x y) [
+    before less ↦ absurd (grind only (is, less_is x y less))
+  | after more ↦ absurd (grind only (is, more_is x y more))
+  | equal e ↦ e ]
+
+pub ratio_total : IsTotalOrder ratio_cmp
+ratio_total = record {
+  antisymm = λ x y. elim (ordered x y) [
+      before less ↦ less_is x y less ∙ ap reversed (sym (more_is y x less))
+    | after more ↦ more_is x y more ∙ ap reversed (sym (less_is y x more))
+    | equal e ↦ tie_is x y e ∙ ap reversed (sym (tie_is y x (sym e))) ];
+  trans = λ x y z a b. less_is x z (λ back.
+    from_less x y a (Q.≤_trans y z x (Q.total z y (from_less y z b)) back));
+  congr = λ x y z e. ap (λ x. ratio_cmp x z) (from_tie x y e);
+}

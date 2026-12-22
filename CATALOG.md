@@ -1,6 +1,6 @@
 # Catalog
 
-99 modules with 489 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+100 modules with 499 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -159,4 +159,5 @@
 | [`big_uint`](src/big_uint.rt) | Whole numbers of any size: they never overflow, and use only as much memory as they need. | `zero`, `from_u64`, `from_words`, `as_words`, `to_u64`, `is_zero`, `add`, `checked_sub`, `mul`, `mul_word`, `div_rem`, `div_rem_word`, `shl`, `shr`, `is_even`, `pow`, `mod_pow`, `gcd`, `parse`, `to_text` |
 | [`bits`](src/bits.rt) | Bits packed into bytes, eight to each, to store or send what a [`crate::huffman`] code gives. | `pack`, `unpack` |
 | [`combine`](src/combine.rt) | Ways to combine two values into one, for the structures that answer questions about ranges. | `one` |
+| [`rational`](src/rational.rt) | Exact fractions, which never round: a third times three is one. | `new`, `from_int`, `top`, `bottom`, `add`, `sub`, `mul`, `neg`, `div`, `floor` |
 | [`words`](src/words.rt) | Arithmetic on numbers of any size, as slices of words of 64 bits with the lowest first. |  |

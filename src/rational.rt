@@ -1,0 +1,244 @@
+//! Exact fractions, which never round: a third times three is one.
+//!
+//! A `Rational` is always in lowest terms, so equal numbers look the same. Every operation takes a few products
+//! and one greatest common divisor, of numbers that get longer the more fractions with different denominators
+//! are added up.
+//!
+//! ```
+//! let third = Rational::new(BigInt::from_i64(1), BigUint::from_u64(3)).unwrap();
+//! let half = Rational::new(BigInt::from_i64(2), BigUint::from_u64(4)).unwrap();   // 1/2
+//! let sum = &third + &half;         // 5/6
+//! sum.top().to_text();              // b"5"
+//! sum.bottom().to_text();           // b"6"
+//! half < third;                     // false
+//! sum.floor().to_i64();             // Some(0)
+//! ```
+
+use core::cmp::Ordering;
+use core::marker::Model;
+use core::ops::{Add, Mul, Neg, Sub};
+
+use crate::big_int::BigInt;
+use crate::big_uint::BigUint;
+
+ghost { from Rattle.core.specs.Traits.Cmp use is_eq };
+ghost { use Rattle.core.specs.Lemmas.Traits.Cmp as orders };
+ghost { use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial_orders };
+ghost { use Rattle.core.specs.Traits.Clone as clones };
+ghost { from Rattle.rattle_ds.specs.RationalLaws use ratio_total };
+ghost { from Rattle.rattle_ds.specs.Rational use bottom_of, fraction, minus, ratio_cmp, to_int, top_of, zero, ◌*ℚ◌, ◌+ℚ◌, ◌-ℚ◌, ◌/ℚ◌ };
+ghost { from RattleIntegers.Integer use magnitude };
+ghost { from native.Gcd use Coprime };
+ghost { from native.Rat use ℚ, floor };
+
+/// Contracts see it as the number itself, a `ℚ`.
+#[derive(Drop)]
+pub struct Rational {
+    top: BigInt,
+    bottom: BigUint,
+    ghost lowest: { (0 < bottom) × Coprime (magnitude top) bottom },
+}
+
+impl Model for Rational {
+    ghost Value = { ℚ };
+    ghost Rational = { λ top bottom. fraction top bottom };
+}
+
+/// The fraction, with what divides both taken out.
+fn reduced(top: BigInt, bottom: BigUint) -> Rational
+    requires { 0 < bottom }
+    ensures { result ≡ fraction top bottom }
+{
+    let common = bottom.gcd(top.size());
+    let negative = top.is_negative();
+    match (top.size().div_rem(&common), bottom.div_rem(&common)) {
+        (Some((above, _)), Some((below, _))) => Rational { top: BigInt::new(negative, above), bottom: below },
+        _ => Rational { top, bottom },
+    }
+}
+
+fn times(top: &BigInt, by: &BigUint) -> BigInt
+    ensures { result ≡ top.now *ℤ pos by.now }
+{
+    BigInt::new(top.is_negative(), top.size().mul(by))
+}
+
+impl Rational {
+    /// The number `top / bottom`. It is `None` if `bottom` is 0.
+    pub fn new(top: BigInt, bottom: BigUint) -> Option<Rational>
+        ensures value { (it : ℚ) → result ≡ Some it → it ≡ fraction top bottom }
+        ensures none { (result ≡ None) ↔ (bottom ≡ 0) }
+    {
+        if bottom.is_zero() {
+            return None;
+        }
+        Some(reduced(top, bottom))
+    }
+
+    /// A whole number.
+    pub fn from_int(value: BigInt) -> Rational
+        ensures { result ≡ fraction value 1 }
+    {
+        Rational { top: value, bottom: BigUint::from_u64(1) }
+    }
+
+    /// The numerator, in lowest terms. The sign is here.
+    pub fn top(&self) -> &BigInt
+        ensures { to_int result.now ≡ top_of self.now }
+    {
+        &self.top
+    }
+
+    /// The denominator, in lowest terms. It is never 0, and 1 for a whole number.
+    pub fn bottom(&self) -> &BigUint
+        ensures { result.now ≡ bottom_of self.now }
+    {
+        &self.bottom
+    }
+
+    /// The sum, as `&a + &b` also gives.
+    pub fn add(&self, other: &Rational) -> Rational
+        ensures { result ≡ self.now +ℚ other.now }
+    {
+        reduced(times(&self.top, &other.bottom).add(&times(&other.top, &self.bottom)), self.bottom.mul(&other.bottom))
+    }
+
+    /// The difference, as `&a - &b` also gives.
+    pub fn sub(&self, other: &Rational) -> Rational
+        ensures { result ≡ self.now -ℚ other.now }
+    {
+        self.add(&other.neg())
+    }
+
+    /// The product, as `&a * &b` also gives.
+    pub fn mul(&self, other: &Rational) -> Rational
+        ensures { result ≡ self.now *ℚ other.now }
+    {
+        reduced(self.top.mul(&other.top), self.bottom.mul(&other.bottom))
+    }
+
+    /// The number on the other side of 0, as `-&a` also gives.
+    pub fn neg(&self) -> Rational
+        ensures { result ≡ minus self.now }
+    {
+        Rational { top: self.top.neg(), bottom: self.bottom.clone() }
+    }
+
+    /// The quotient, which is exact. It is `None` if `by` is 0.
+    pub fn div(&self, by: &Rational) -> Option<Rational>
+        ensures value { (it : ℚ) → result ≡ Some it → it ≡ self.now /ℚ by.now }
+        ensures none { (result ≡ None) ↔ (by.now ≡ zero) }
+    {
+        if by.top.is_zero() {
+            return None;
+        }
+        let top = BigInt::new(self.top.is_negative() != by.top.is_negative(), self.top.size().mul(&by.bottom));
+        Some(reduced(top, self.bottom.mul(by.top.size())))
+    }
+
+    /// The greatest whole number that isn't more.
+    pub fn floor(&self) -> BigInt
+        ensures { to_int result ≡ floor self.now }
+    {
+        match self.top.div_rem_euclid(&BigInt::new(false, self.bottom.clone())) {
+            Some((quotient, _)) => quotient,
+            None => BigInt::zero(),
+        }
+    }
+}
+
+fn compare(left: &Rational, right: &Rational) -> Ordering
+    ensures { result ≡ ratio_cmp left.now right.now }
+{
+    times(&left.top, &right.bottom).cmp(&times(&right.top, &left.bottom))
+}
+
+impl Clone for Rational {
+    ghost is_clone = { clones.Equal };
+    ghost exact = { clones.always };
+
+    fn clone(&self) -> Rational {
+        Rational { top: self.top.clone(), bottom: self.bottom.clone() }
+    }
+}
+
+impl PartialEq for Rational {
+    ghost eq = { λ x y. is_eq (ratio_cmp x y) };
+    ghost laws = { partial_orders.of_ties ratio_total };
+
+    fn eq(&self, other: &Rational) -> bool {
+        compare(self, other) == Ordering::Equal
+    }
+}
+
+impl Eq for Rational {
+    ghost laws = { orders.ties ratio_total };
+}
+
+impl PartialOrd for Rational {
+    ghost partial_cmp = { λ x y. Some (ratio_cmp x y) };
+    ghost laws = { partial_orders.of_total ratio_total };
+
+    fn partial_cmp(&self, other: &Rational) -> Option<Ordering> {
+        Some(compare(self, other))
+    }
+}
+
+impl Ord for Rational {
+    ghost cmp = { ratio_cmp };
+    ghost total = { ratio_total };
+    ghost matches_partial_cmp = { λ _ _. refl };
+    ghost matches_eq = { λ _ _. refl };
+
+    fn cmp(&self, other: &Rational) -> Ordering {
+        compare(self, other)
+    }
+}
+
+impl Default for Rational {
+    ghost is_default = { λ value. value ≡ zero };
+
+    fn default() -> Rational {
+        Rational::from_int(BigInt::zero())
+    }
+}
+
+impl<'a, 'b> Add<&'b Rational> for &'a Rational {
+    type Output = Rational;
+
+    ghost gives = { λ a b result. result ≡ a.now +ℚ b.now };
+
+    fn add(self, other: &'b Rational) -> Rational {
+        Rational::add(self, other)
+    }
+}
+
+impl<'a, 'b> Sub<&'b Rational> for &'a Rational {
+    type Output = Rational;
+
+    ghost gives = { λ a b result. result ≡ a.now -ℚ b.now };
+
+    fn sub(self, other: &'b Rational) -> Rational {
+        Rational::sub(self, other)
+    }
+}
+
+impl<'a, 'b> Mul<&'b Rational> for &'a Rational {
+    type Output = Rational;
+
+    ghost gives = { λ a b result. result ≡ a.now *ℚ b.now };
+
+    fn mul(self, other: &'b Rational) -> Rational {
+        Rational::mul(self, other)
+    }
+}
+
+impl<'a> Neg for &'a Rational {
+    type Output = Rational;
+
+    ghost gives = { λ a result. result ≡ minus a.now };
+
+    fn neg(self) -> Rational {
+        Rational::neg(self)
+    }
+}

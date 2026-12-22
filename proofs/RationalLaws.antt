@@ -1,0 +1,176 @@
+-- That the integers and fractions of `rational` go together with those of the library `native`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use inl, inr, ◌⊎◌, ◌↔◌, Bool, true, false, ◌<ℤ◌, ℕ, ℤ, refl, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌+ℤ◌, ◌-ℤ◌, ◌*ℤ◌
+use RattleIntegers.Integer as R
+from RattleIntegers.Integer use difference, magnitude, negative
+from Rattle.core.specs.Derive.Paths {0} use nat-equal, nat-greater, nat-less
+from Rattle.core.specs.Traits.Cmp use int_cmp
+from Rattle.rattle_ds.crate.proofs.BigIntLaws use minus_minus, minus_plus
+from Rattle.rattle_ds.specs.BigInt use signed
+from Rattle.rattle_ds.specs.RationalLaws use less_is, more_is, tie_is
+from Rattle.rattle_ds.specs.Rational use fraction, ratio_cmp, to_int, ◌*ℚ◌, ◌+ℚ◌
+use native.Int as Z
+from native.Bool use leb
+from native.Gcd use Coprime
+use native.Nat as N
+use native.Rat as Q
+from std.Bool use beq, cond, not
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- The integers
+
+pub int_negative : (n : ℕ) → to_int (negative n) ≡ Z.neg (Z.of_nat n)
+int_negative zero = sym Z.neg-zero
+int_negative (suc n) = omega Z.linear
+
+pub int_difference : (m n : ℕ) → to_int (difference m n) ≡ Z.◌+◌ (Z.of_nat m) (Z.neg (Z.of_nat n))
+int_difference m n = go (leb n m) refl
+ where
+  go : (b : Bool) → leb n m ≡ b → to_int (cond b (R.pos (m - n)) (R.negsuc (n - suc m))) ≡ Z.◌+◌ (Z.of_nat m) (Z.neg (Z.of_nat n))
+  go true is = let le : n ≤ m = grind only (is) in omega (Z.linear, le)
+  go false is = let less : m < n = grind only (is) in omega (Z.linear, less)
+
+pub int_add : (x y : ℤ) → to_int (x +ℤ y) ≡ Z.◌+◌ (to_int x) (to_int y)
+int_add (R.pos m) (R.pos n) = Z.of_nat-add m n
+int_add (R.pos m) (R.negsuc n) = int_difference m (suc n) ∙ omega Z.linear
+int_add (R.negsuc m) (R.pos n) = int_difference n (suc m) ∙ omega Z.linear
+int_add (R.negsuc m) (R.negsuc n) = omega Z.linear
+
+pub int_neg : (x : ℤ) → to_int (R.pos 0 -ℤ x) ≡ Z.neg (to_int x)
+int_neg x = int_add (R.pos 0) (R.neg_ℤ x) ∙ Z.zero-add _ ∙ flipped x
+ where
+  flipped : (x : ℤ) → to_int (R.neg_ℤ x) ≡ Z.neg (to_int x)
+  flipped (R.pos n) = int_negative n
+  flipped (R.negsuc n) = omega Z.linear
+
+pub int_mul : (x y : ℤ) → to_int (x *ℤ y) ≡ Z.◌*◌ (to_int x) (to_int y)
+int_mul (R.pos m) (R.pos n) = Z.of_nat-mul m n
+int_mul (R.pos m) (R.negsuc n) = int_negative (m * suc n) ∙ ap Z.neg (Z.of_nat-mul m (suc n)) ∙ sym (Z.mul-neg (Z.of_nat m) (Z.of_nat (suc n))) ∙ ap (Z.◌*◌ (Z.of_nat m)) (omega Z.linear)
+int_mul (R.negsuc m) (R.pos n) = int_negative (suc m * n) ∙ ap Z.neg (Z.of_nat-mul (suc m) n) ∙ sym (Z.neg-mul (Z.of_nat (suc m)) (Z.of_nat n)) ∙ ap (λ t. Z.◌*◌ t (Z.of_nat n)) (omega Z.linear)
+int_mul (R.negsuc m) (R.negsuc n) =
+  let a : Z.neg (Z.of_nat (suc m)) ≡ Z.neg_succ m = omega Z.linear in let b : Z.neg (Z.of_nat (suc n)) ≡ Z.neg_succ n = omega Z.linear in
+  Z.of_nat-mul (suc m) (suc n) ∙ sym (Z.neg-neg _) ∙ ap Z.neg (sym (Z.mul-neg (Z.of_nat (suc m)) (Z.of_nat (suc n)))) ∙ sym (Z.neg-mul (Z.of_nat (suc m)) (Z.neg (Z.of_nat (suc n))))
+    ∙ ap (λ t. Z.◌*◌ t (Z.neg (Z.of_nat (suc n)))) a ∙ ap (Z.◌*◌ (Z.neg_succ m)) b
+
+pub int_size : (x : ℤ) → Z.nat_abs (to_int x) ≡ magnitude x
+int_size (R.pos n) = Z.nat_abs-of_nat n
+int_size (R.negsuc n) = Z.nat_abs-neg_succ n
+
+pub int_same : (x y : ℤ) → to_int x ≡ to_int y → x ≡ y
+int_same (R.pos m) (R.pos n) e = ap R.pos (Z.of_nat_inj e)
+int_same (R.pos m) (R.negsuc n) e = absurd (Z.of_nat-ne-neg_succ m n e)
+int_same (R.negsuc m) (R.pos n) e = absurd (Z.of_nat-ne-neg_succ n m (sym e))
+int_same (R.negsuc m) (R.negsuc n) e = ap R.negsuc (Z.neg_succ_inj e)
+
+-- ---- Fractions
+
+pub fraction_add : (a c : ℤ) (b d : ℕ) → 0 < b → 0 < d → fraction (a *ℤ R.pos d +ℤ c *ℤ R.pos b) (b * d) ≡ fraction a b +ℚ fraction c d
+fraction_add a c b d some_b some_d =
+  ap (λ t. Q.fraction t (b * d)) (int_add (a *ℤ R.pos d) (c *ℤ R.pos b) ∙ ap (λ t. Z.◌+◌ t (to_int (c *ℤ R.pos b))) (int_mul a (R.pos d)) ∙ ap (Z.◌+◌ (Z.◌*◌ (to_int a) (Z.of_nat d))) (int_mul c (R.pos b)))
+  ∙ sym (Q.add-fraction (to_int a) (to_int c) some_b some_d)
+
+pub fraction_mul : (a c : ℤ) (b d : ℕ) → fraction (a *ℤ c) (b * d) ≡ fraction a b *ℚ fraction c d
+fraction_mul a c b d = ap (λ t. Q.fraction t (b * d)) (int_mul a c) ∙ sym (Q.mul-fraction (to_int a) (to_int c) b d)
+
+pub fraction_neg : (a : ℤ) (b : ℕ) → fraction (R.pos 0 -ℤ a) b ≡ Q.neg (fraction a b)
+fraction_neg a b = ap (λ t. Q.fraction t b) (int_neg a) ∙ sym (Q.neg-fraction (to_int a) b)
+
+-- Taking out a common factor.
+pub fraction_less : (a c : ℤ) (b d g : ℕ) → 0 < d → 0 < g → a ≡ c *ℤ R.pos g → b ≡ d * g → fraction c d ≡ fraction a b
+fraction_less a c b d g some_d some_g is_a is_b =
+  sym (ap (λ t. fraction t b) is_a ∙ ap (fraction (c *ℤ R.pos g)) is_b
+    ∙ (Q.fraction-eq_iff (to_int (c *ℤ R.pos g)) (to_int c) {d = d * g} {e = d} (N.mul-pos some_d some_g) some_d).1
+        (ap (λ t. Z.◌*◌ t (Z.of_nat d)) (int_mul c (R.pos g)) ∙ Z.mul_assoc (to_int c) (Z.of_nat g) (Z.of_nat d)
+          ∙ ap (Z.◌*◌ (to_int c)) (sym (Z.of_nat-mul g d) ∙ ap Z.of_nat (N.mul_comm g d))))
+
+-- ---- Signs and sizes
+
+pub size_of : (b : Bool) (n : ℕ) → magnitude (signed b n) ≡ n
+size_of false n = refl
+size_of true zero = refl
+size_of true (suc n) = refl
+
+below_zero : (n : ℕ) → ¬ (R.pos n <ℤ R.pos 0)
+below_zero n less = omega (less.by_parts)
+
+under_zero : (n : ℕ) → R.negsuc n <ℤ R.pos 0
+under_zero n = record { by_parts = omega }
+
+-- A sign and a size make the number that they are from.
+pub signed_back : (a : ℤ) (b : Bool) → (b ≡ true) ↔ (a <ℤ R.pos 0) → signed b (magnitude a) ≡ a
+signed_back (R.pos n) false is = refl
+signed_back (R.pos n) true is = absurd (below_zero n (is.0 refl))
+signed_back (R.negsuc n) true is = refl
+signed_back (R.negsuc n) false is = absurd (grind only (is.1 (under_zero n)))
+
+pub signed_times : (b : Bool) (x g : ℕ) → signed b x *ℤ R.pos g ≡ signed b (x * g)
+signed_times false x g = refl
+signed_times true zero g = ap R.pos (let e : 0 * g ≡ 0 = omega in e) ∙ ap negative (let e : 0 ≡ 0 * g = omega in e)
+signed_times true (suc x) g = refl
+
+pub signs_mul : (a : ℤ) (na nc : Bool) (d : ℕ) → (na ≡ true) ↔ (a <ℤ R.pos 0) → signed (not (beq na nc)) (magnitude a * d) ≡ a *ℤ signed nc d
+signs_mul (R.pos m) true nc d is = absurd (below_zero m (is.0 refl))
+signs_mul (R.pos m) false false d is = refl
+signs_mul (R.pos m) false true d is = sym (minus_plus m d)
+signs_mul (R.negsuc m) false nc d is = absurd (grind only (is.1 (under_zero m)))
+signs_mul (R.negsuc m) true false d is = refl
+signs_mul (R.negsuc m) true true d is = sym (minus_minus (suc m) d)
+
+pub sign_is : (c : ℤ) (nc : Bool) (d : ℕ) → c ≢ R.pos 0 → (nc ≡ true) ↔ (c <ℤ R.pos 0) → to_int (signed nc d) ≡ Z.◌*◌ (Z.sign (to_int c)) (Z.of_nat d)
+sign_is (R.pos zero) nc d some is = absurd (some refl)
+sign_is (R.pos (suc n)) true d some is = absurd (below_zero (suc n) (is.0 refl))
+sign_is (R.pos (suc n)) false d some is = sym (ap (λ t. Z.◌*◌ t (Z.of_nat d)) (Z.sign_of_pos (omega Z.linear)) ∙ Z.one-mul (Z.of_nat d))
+sign_is (R.negsuc n) false d some is = absurd (grind only (is.1 (under_zero n)))
+sign_is (R.negsuc n) true d some is =
+  int_negative d ∙ sym (ap (λ t. Z.◌*◌ t (Z.of_nat d)) (Z.sign_of_neg (Z.neg_succ-lt-zero n)) ∙ Z.neg-mul Z.𝟙 (Z.of_nat d) ∙ ap Z.neg (Z.one-mul (Z.of_nat d)))
+
+-- Dividing is multiplying by the fraction turned over.
+pub fraction_div : (a c : ℤ) (b d : ℕ) (na nc : Bool) → c ≢ R.pos 0 → (na ≡ true) ↔ (a <ℤ R.pos 0) → (nc ≡ true) ↔ (c <ℤ R.pos 0)
+    → fraction (signed (not (beq na nc)) (magnitude a * d)) (b * magnitude c) ≡ fraction a b *ℚ Q.inv (fraction c d)
+fraction_div a c b d na nc some is_a is_c =
+  ap (λ t. Q.fraction t (b * magnitude c)) (ap to_int (signs_mul a na nc d is_a) ∙ int_mul a (signed nc d) ∙ ap (Z.◌*◌ (to_int a)) (sign_is c nc d some is_c))
+  ∙ ap (λ n. Q.fraction (Z.◌*◌ (to_int a) (Z.◌*◌ (Z.sign (to_int c)) (Z.of_nat d))) (b * n)) (sym (int_size c))
+  ∙ sym (Q.mul-fraction (to_int a) (Z.◌*◌ (Z.sign (to_int c)) (Z.of_nat d)) b (Z.nat_abs (to_int c))) ∙ ap (Q.◌*◌ (fraction a b)) (sym (Q.inv-fraction (to_int c) d))
+
+-- ---- Lowest terms
+
+pub top_is : (top : ℤ) (bottom : ℕ) → 0 < bottom → Coprime (magnitude top) bottom → Q.num (fraction top bottom) ≡ to_int top
+top_is top bottom some lowest = Q.num-fraction (to_int top) some (subst (λ s. Coprime s bottom) (sym (int_size top)) lowest)
+
+pub bottom_is : (top : ℤ) (bottom : ℕ) → 0 < bottom → Coprime (magnitude top) bottom → Q.den (fraction top bottom) ≡ bottom
+bottom_is top bottom some lowest = Q.den-fraction (to_int top) some (subst (λ s. Coprime s bottom) (sym (int_size top)) lowest)
+
+pub none_is : (top : ℤ) (bottom : ℕ) → 0 < bottom → (top ≡ R.pos 0) ↔ (fraction top bottom ≡ Q.𝟘)
+none_is top bottom some =
+  ((λ e. ap (λ t. fraction t bottom) e ∙ Q.zero-fraction bottom),
+   (λ e. int_same top (R.pos 0) (
+     let cross = (Q.fraction-eq_iff (to_int top) Z.𝟘 {d = bottom} {e = 1} some omega).0 (e ∙ sym (Q.zero-fraction 1)) in
+     sym (Z.mul-one (to_int top)) ∙ cross ∙ Z.zero-mul (Z.of_nat bottom))))
+
+-- ---- Order
+
+int_parts : (x : ℤ) → to_int x ≡ Z.◌+◌ (Z.of_nat (R.positive_part x)) (Z.neg (Z.of_nat (R.negative_part x)))
+int_parts (R.pos n) = omega Z.linear
+int_parts (R.negsuc n) = omega Z.linear
+
+pub same_order : (a c : ℤ) (b d : ℕ) → 0 < b → 0 < d → int_cmp (a *ℤ R.pos d) (c *ℤ R.pos b) ≡ ratio_cmp (fraction a b) (fraction c d)
+same_order a c b d some_b some_d =
+  let x = a *ℤ R.pos d in let y = c *ℤ R.pos b in let px = int_parts x in let py = int_parts y in
+  let P = R.positive_part x + R.negative_part y in let M = R.positive_part y + R.negative_part x in
+  let is_x = int_mul a (R.pos d) in let is_y = int_mul c (R.pos b) in
+  elim (Z.<_trichotomy (to_int x) (to_int y)) [
+      inl less ↦ nat-less {x = P} {y = M} (omega (Z.linear, px, py, less))
+        ∙ sym (less_is (fraction a b) (fraction c d) ((Q.fraction-<_iff (to_int a) (to_int c) some_b some_d).1 (subst (λ t. Z.◌<◌ t (Z.◌*◌ (to_int c) (Z.of_nat b))) is_x (subst (λ t. Z.◌<◌ (to_int x) t) is_y less))))
+    | inr (inl same) ↦ nat-equal {x = P} {y = M} (omega (Z.linear, px, py, same)) (omega (Z.linear, px, py, same))
+        ∙ sym (tie_is (fraction a b) (fraction c d) ((Q.fraction-eq_iff (to_int a) (to_int c) some_b some_d).1 (sym is_x ∙ same ∙ is_y)))
+    | inr (inr more) ↦ nat-greater {x = P} {y = M} (omega (Z.linear, px, py, more))
+        ∙ sym (more_is (fraction a b) (fraction c d) ((Q.fraction-<_iff (to_int c) (to_int a) some_d some_b).1 (subst (λ t. Z.◌<◌ t (Z.◌*◌ (to_int a) (Z.of_nat d))) is_y (subst (λ t. Z.◌<◌ (to_int y) t) is_x more)))) ]
+
+pub floor_is : (a q : ℤ) (b r : ℕ) → 0 < b → a ≡ q *ℤ R.pos b +ℤ R.pos r → r < b → to_int q ≡ Q.floor (fraction a b)
+floor_is a q b r some split small =
+  let k = to_int q in
+  let is : to_int a ≡ Z.◌+◌ (Z.◌*◌ k (Z.of_nat b)) (Z.of_nat r) = ap to_int split ∙ int_add (q *ℤ R.pos b) (R.pos r) ∙ ap (λ t. Z.◌+◌ t (Z.of_nat r)) (int_mul q (R.pos b)) in
+  let one = Z.mul-one (to_int a) in let next = Z.add-mul k Z.𝟙 (Z.of_nat b) ∙ ap (Z.◌+◌ (Z.◌*◌ k (Z.of_nat b))) (Z.one-mul (Z.of_nat b)) in
+  sym (Q.floor_unique k (fraction a b)
+    ((Q.fraction-≤_iff k (to_int a) {d = 1} {e = b} omega some).1 (omega (Z.linear, is, one)))
+    ((Q.fraction-<_iff (to_int a) (Z.◌+◌ k Z.𝟙) {d = b} {e = 1} some omega).1 (omega (Z.linear, is, one, next, small))))
