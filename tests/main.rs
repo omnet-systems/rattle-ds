@@ -5,6 +5,7 @@ mod binomial;
 mod bit_set;
 mod coin_change;
 mod components;
+mod counting_sort;
 mod difference;
 mod dijkstra;
 mod edit_distance;
@@ -54,6 +55,7 @@ fn main() {
     support::run("bit_set", &only, bit_set::test);
     support::run("coin_change", &only, coin_change::test);
     support::run("components", &only, components::test);
+    support::run("counting_sort", &only, counting_sort::test);
     support::run("difference", &only, difference::test);
     support::run("dijkstra", &only, dijkstra::test);
     support::run("edit_distance", &only, edit_distance::test);

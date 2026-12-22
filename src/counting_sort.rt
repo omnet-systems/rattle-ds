@@ -1,0 +1,62 @@
+//! Sorting small numbers by counting them.
+//!
+//! It takes O(n + limit) steps for `n` numbers below `limit` and compares nothing, so it beats every other
+//! sort if there are more numbers than possible values: ages, grades, bytes. It needs one `usize` for each
+//! possible value. For large numbers there is `radix_sort`.
+//!
+//! ```
+//! let mut ages = vec![42, 7, 42, 19];
+//! counting_sort(&mut ages, 150); // true, and now ages is [7, 19, 42, 42]
+//! ```
+
+use std::vec;
+
+ghost { from Rattle.rattle_ds.specs.CountingSort use Counted, tally };
+ghost { from native.List use get_elem? as item_at };
+
+/// Sorts `items` from the least to the greatest. It gives `false`, and changes nothing, if one of them isn't
+/// below `limit`.
+pub fn counting_sort(items: &mut [usize], limit: usize) -> bool
+    ensures permutes { specs.Perm items.new items.old }
+    ensures sorted {
+        result ≡ true
+        → (i j x y : ℕ) → i < j → item_at items.new i ≡ Some x → item_at items.new j ≡ Some y → x ≤ y
+    }
+    ensures below { result ≡ true → (i x : ℕ) → item_at items.old i ≡ Some x → x < limit }
+    ensures outside {
+        result ≡ false → (items.new ≡ items.old) × ((i : ℕ) × (x : ℕ) × (item_at items.old i ≡ Some x) × (limit ≤ x))
+    }
+{
+    let mut counts = vec::from_elem(0, limit);
+    let mut i = 0;
+    while i < items.len() {
+        let item = items[i];
+        if item >= counts.len() {
+            return false;
+        }
+        counts[item] += 1;
+        i += 1;
+    }
+    write_out(items, counts.as_slice());
+    true
+}
+
+/// Writes each number as often as `counts` says.
+fn write_out(items: &mut [usize], counts: &[usize])
+    requires counts { Counted items.old counts.now }
+    requires below { (i x : ℕ) → item_at items.old i ≡ Some x → x < length counts.now }
+    ensures permutes { specs.Perm items.new items.old }
+    ensures sorted { (i j x y : ℕ) → i < j → item_at items.new i ≡ Some x → item_at items.new j ≡ Some y → x ≤ y }
+{
+    let mut k = 0;
+    let mut value = 0;
+    while value < counts.len() {
+        let mut left = counts[value];
+        while left > 0 {
+            items[k] = value;
+            k += 1;
+            left -= 1;
+        }
+        value += 1;
+    }
+}

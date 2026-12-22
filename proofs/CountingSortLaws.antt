@@ -1,0 +1,206 @@
+-- Two lists that have each number equally often are the same but for the order.
+from RattleGenerated.Prelude use List, length, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌-◌, ◌+◌, ◌⊎◌, inl, inr, take, ◌++◌, ◌∷◌, [], cond, eqb
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_set_other, at_set_same
+from Rattle.core.specs.Traits.Cmp use Perm
+from Rattle.rattle_ds.crate.proofs.HeapLaws use same_item, which
+from Rattle.rattle_ds.specs.CountingSort use Counted, ordered, tally
+from native.List use get_elem?, set, lengths, replicate, length-replicate, length-append, length-take_of_le, Perm-length-eq
+use std.List.Perm
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+one_if : (x v : ℕ) → x ≡ v → ◌≡◌ {A = ℕ} (cond (eqb x v) 1 0) 1
+one_if x v e = grind
+
+none_if : (x v : ℕ) → x ≢ v → ◌≡◌ {A = ℕ} (cond (eqb x v) 1 0) 0
+none_if x v e = grind
+
+pub tally_append : (v : ℕ) (xs ys : List ℕ) → tally v (xs ++ ys) ≡ tally v xs + tally v ys
+tally_append v [] ys = omega
+tally_append v (x ∷ xs) ys = let rest = tally_append v xs ys in omega rest
+
+pub tally_replicate : (v n : ℕ) → tally v (replicate n v) ≡ n
+unfolding replicate
+tally_replicate v zero = refl
+tally_replicate v (suc n) = let rest = tally_replicate v n in let one = one_if v v refl in omega (rest, one)
+
+pub tally_other : (v w n : ℕ) → w ≢ v → tally v (replicate n w) ≡ 0
+unfolding replicate
+tally_other v w zero e = refl
+tally_other v w (suc n) e = let rest = tally_other v w n e in let none = none_if w v e in omega (rest, none)
+
+-- An element is taken out of a list.
+pub pull : (v : ℕ) (ys : List ℕ) → 0 < tally v ys
+    → (rest : List ℕ) × ((w : ℕ) → tally w ys ≡ cond (eqb v w) 1 0 + tally w rest) × Perm ys (v ∷ rest)
+pull v [] some = absurd (omega some)
+pull v (y ∷ ys) some = elim (which y v) [
+    inl same ↦ (ys, (λ w. ap (λ y. cond (eqb y w) 1 0 + tally w ys) same), subst (λ z. Perm (y ∷ ys) (z ∷ ys)) same (Perm.refl (y ∷ ys)))
+  | inr other ↦
+      let none = none_if y v other in
+      let p = pull v ys (omega (some, none)) in
+      (y ∷ p.0, (λ w. let q = p.1 w in omega q), Perm.trans (Perm.cons y p.2) (Perm.swap v y p.0))
+  ]
+
+pub perm_of_tally : (xs ys : List ℕ) → ((v : ℕ) → tally v xs ≡ tally v ys) → Perm xs ys
+perm_of_tally [] [] same = Perm.refl []
+perm_of_tally [] (y ∷ ys) same = let s = same y in let one = one_if y y refl in absurd (omega (s, one))
+perm_of_tally (x ∷ xs) ys same =
+  let s = same x in let one = one_if x x refl in
+  let p = pull x ys (omega (s, one)) in
+  Perm.trans (Perm.cons x (perm_of_tally xs p.0 (λ v. let a = same v in let b = p.1 v in omega (a, b)))) (Perm.symm p.2)
+
+pub fewer : (xs ys : List ℕ) → ((v : ℕ) → tally v xs ≤ tally v ys) → length xs ≤ length ys
+fewer [] ys some = omega
+fewer (x ∷ xs) ys some =
+  let s = some x in let one = one_if x x refl in
+  let p = pull x ys (omega (s, one)) in
+  let rest = fewer xs p.0 (λ v. let a = some v in let b = p.1 v in omega (a, b)) in
+  let count = Perm-length-eq p.2 in omega (rest, count)
+
+pub tally_length : (v : ℕ) (xs : List ℕ) → tally v xs ≤ length xs
+tally_length v [] = omega
+tally_length v (x ∷ xs) = let rest = tally_length v xs in elim (which x v) [
+    inl same ↦ let one = one_if x v same in omega (rest, one)
+  | inr other ↦ let none = none_if x v other in omega (rest, none)
+  ]
+
+pub tally_absent : (v : ℕ) (xs : List ℕ) → ((i x : ℕ) → get_elem? xs i ≡ Some x → x ≢ v) → tally v xs ≡ 0
+tally_absent v [] none = refl
+tally_absent v (x ∷ xs) none =
+  let rest = tally_absent v xs (λ i. none (suc i)) in let here = none_if x v (none 0 x refl) in omega (rest, here)
+
+pub tally_beyond : (items : List ℕ) (n v : ℕ) → n ≤ v → tally v (ordered items n) ≡ 0
+tally_beyond items zero v past = refl
+tally_beyond items (suc n) v past =
+  let a = tally_append v (ordered items n) (replicate (tally n items) n) in
+  let b = tally_beyond items n v omega in let c = tally_other v n (tally n items) (λ e. omega (e, past)) in omega (a, b, c)
+
+pub tally_ordered : (items : List ℕ) (n v : ℕ) → v < n → tally v (ordered items n) ≡ tally v items
+tally_ordered items zero v below = absurd (omega only below)
+tally_ordered items (suc n) v below =
+  let a = tally_append v (ordered items n) (replicate (tally n items) n) in elim (which n v) [
+    inl same ↦ let b = tally_beyond items n v omega in
+      let c = subst (λ w. tally v (replicate (tally w items) w) ≡ tally v items) (sym same) (tally_replicate v (tally v items)) in omega (a, b, c)
+  | inr other ↦ let b = tally_ordered items n v omega in let c = tally_other v n (tally n items) other in omega (a, b, c)
+  ]
+
+at_replicate : (n v i : ℕ) {x : ℕ} → get_elem? (replicate n v) i ≡ Some x → x ≡ v
+unfolding replicate
+at_replicate zero v i at = let b = at_bound [] i at in absurd (omega b)
+at_replicate (suc n) v zero at = sym (same_item refl at)
+at_replicate (suc n) v (suc i) at = at_replicate n v i at
+
+pub ordered_below : (items : List ℕ) (n i x : ℕ) → get_elem? (ordered items n) i ≡ Some x → x < n
+ordered_below items zero i x at = let b = at_bound [] i at in absurd (omega b)
+ordered_below items (suc n) i x at =
+  let a = ordered items n in
+  let split : (i < length a) ⊎ (length a ≤ i) = omega in elim split [
+    inl l ↦ let r = ordered_below items n i x (sym (at_front a (replicate (tally n items) n) i l) ∙ at) in omega r
+  | inr h ↦ let r = at_replicate (tally n items) n (i - length a) (sym (at_back a (replicate (tally n items) n) i (i - length a) omega) ∙ at) in omega r
+  ]
+
+pub ordered_sorted : (items : List ℕ) (n i j x y : ℕ) → i < j → get_elem? (ordered items n) i ≡ Some x → get_elem? (ordered items n) j ≡ Some y → x ≤ y
+ordered_sorted items zero i j x y below at_x at_y = let b = at_bound [] i at_x in absurd (omega b)
+ordered_sorted items (suc n) i j x y below at_x at_y =
+  let a = ordered items n in let r = replicate (tally n items) n in
+  let split : (j < length a) ⊎ (length a ≤ j) = omega in elim split [
+    inl l ↦ ordered_sorted items n i j x y below (sym (at_front a r i omega) ∙ at_x) (sym (at_front a r j l) ∙ at_y)
+  | inr h ↦ let top = at_replicate (tally n items) n (j - length a) (sym (at_back a r j (j - length a) omega) ∙ at_y) in
+      let low = ordered_below items (suc n) i x at_x in omega (top, low)
+  ]
+
+-- What has been written leaves room for one more.
+pub room : (items out : List ℕ) (v k left : ℕ) → 0 < left → left ≤ tally v items → k ≤ length out → length out ≡ length items
+    → take k out ≡ ordered items v ++ replicate (tally v items - left) v → k < length out
+room items out v k left some most inside same is =
+  let t = tally v items in
+  let more = ordered items v ++ replicate (t - left + 1) v in
+  let fits = fewer more items (λ w.
+    let a = tally_append w (ordered items v) (replicate (t - left + 1) v) in
+    let cases : (w < v) ⊎ ((v ≡ w) ⊎ (v < w)) = omega in elim cases [
+      inl low ↦ let b = tally_ordered items v w low in let c = tally_other w v (t - left + 1) (λ e. omega (e, low)) in omega (a, b, c)
+    | inr rest ↦ elim rest [
+        inl here ↦ let b = tally_beyond items v w omega in
+          let c = subst (λ z. tally z (replicate (t - left + 1) v) ≡ t - left + 1) here (tally_replicate v (t - left + 1)) in
+          let d = ap (λ z. tally z items) here in omega (a, b, c, d, some, most)
+      | inr high ↦ let b = tally_beyond items v w omega in let c = tally_other w v (t - left + 1) (λ e. omega (e, high)) in omega (a, b, c)
+      ]
+    ]) in
+  let one = length-append (ordered items v) (replicate (t - left + 1) v) in
+  let two = length-append (ordered items v) (replicate (t - left) v) in
+  let three = length-replicate (t - left + 1) v in let four = length-replicate (t - left) v in
+  let five = ap length is in let six = length-take_of_le k out inside in omega (fits, one, two, three, four, five, six, same)
+
+pub replicate_more : (n v : ℕ) → replicate n v ++ [ v ] ≡ replicate (suc n) v
+unfolding replicate
+replicate_more zero v = refl
+replicate_more (suc n) v = ap (λ l. v ∷ l) (replicate_more n v)
+
+-- All numbers are below `n`, so all are there.
+pub all_written : (items : List ℕ) (n : ℕ) → ((i x : ℕ) → get_elem? items i ≡ Some x → x < n) → Perm (ordered items n) items
+all_written items n below = perm_of_tally (ordered items n) items λ v.
+  let split : (v < n) ⊎ (n ≤ v) = omega in elim split [
+    inl l ↦ tally_ordered items n v l
+  | inr h ↦ tally_beyond items n v h ∙ sym (tally_absent v items (λ i x at e. let b = below i x at in absurd (omega (b, h, e))))
+  ]
+
+next : (k : ℕ) → k + 1 ≡ suc k
+next k = omega
+
+take_put_suc : (xs : List ℕ) (k v : ℕ) → k < length xs → take (suc k) (set xs k v) ≡ take k xs ++ [ v ]
+take_put_suc [] k v inside = absurd (omega only inside)
+take_put_suc (x ∷ xs) zero v inside = refl
+take_put_suc (x ∷ xs) (suc k) v inside = ap (λ l. x ∷ l) (take_put_suc xs k v (omega inside))
+
+take_more_suc : (xs : List ℕ) (k x : ℕ) → get_elem? xs k ≡ Some x → take (suc k) xs ≡ take k xs ++ [ x ]
+take_more_suc [] k x at = let b = at_bound [] k at in absurd (omega b)
+take_more_suc (y ∷ xs) zero x at = ap (λ z. [ z ]) (same_item refl at)
+take_more_suc (y ∷ xs) (suc k) x at = ap (λ l. y ∷ l) (take_more_suc xs k x at)
+
+pub take_put : (xs : List ℕ) (k v : ℕ) → k < length xs → take (k + 1) (set xs k v) ≡ take k xs ++ [ v ]
+take_put xs k v inside = ap (λ n. take n (set xs k v)) (next k) ∙ take_put_suc xs k v inside
+
+pub take_more : (xs : List ℕ) (k x : ℕ) → get_elem? xs k ≡ Some x → take (k + 1) xs ≡ take k xs ++ [ x ]
+take_more xs k x at = ap (λ n. take n xs) (next k) ∙ take_more_suc xs k x at
+
+-- One more of `v` is written.
+pub written : (items out : List ℕ) (v k left : ℕ) → 0 < left → left ≤ tally v items → k < length out
+    → take k out ≡ ordered items v ++ replicate (tally v items - left) v
+    → take (k + 1) (set out k v) ≡ ordered items v ++ replicate (tally v items - (left - 1)) v
+written items out v k left some most inside is =
+  let t = tally v items in
+  take_put out k v inside ∙ ap (λ l. l ++ [ v ]) is ∙ append_assoc (ordered items v) (replicate (t - left) v) [ v ]
+    ∙ ap (λ l. ordered items v ++ l) (replicate_more (t - left) v ∙ ap (λ n. replicate n v) omega)
+
+pub none_written : (l : List ℕ) (n v : ℕ) → n ≡ 0 → l ≡ l ++ replicate n v
+unfolding replicate
+none_written l n v e = sym (append-nil l) ∙ ap (λ n. l ++ replicate n v) (sym e)
+
+pub all_counted : (items counts : List ℕ) (i x c : ℕ) → get_elem? items i ≡ Some x → get_elem? counts x ≡ Some c
+    → Counted (take i items) counts → Counted (take (i + 1) items) (set counts x (c + 1))
+all_counted items counts i x c at here old v n at_v =
+  let more = ap (tally v) (take_more items i x at) ∙ tally_append v (take i items) [ x ] in elim (which v x) [
+    inl same ↦
+      let a = same_item (ap (get_elem? (set counts x (c + 1))) same ∙ at_set_same counts x (c + 1) (at_bound counts x here)) at_v in
+      let b = old v c (ap (get_elem? counts) same ∙ here) in let one = one_if x v (sym same) in omega (more, a, b, one)
+  | inr other ↦
+      let b = old v n (sym (at_set_other counts x v (c + 1) other) ∙ at_v) in
+      let none = none_if x v (λ e. other (sym e)) in omega (more, b, none)
+  ]
+
+pub at_repeated : (n v i x : ℕ) → get_elem? (replicate n v) i ≡ Some x → x ≡ v
+at_repeated n v i x at = at_replicate n v i at
+
+take_all : (l : List ℕ) (k : ℕ) → length l ≤ k → take k l ≡ l
+take_all [] zero _ = refl
+take_all [] (suc k) _ = refl
+take_all (x ∷ l) zero some = absurd (omega some)
+take_all (x ∷ l) (suc k) some = ap (λ l. x ∷ l) (take_all l k omega)
+
+-- When everything has been written, nothing else is in the list.
+pub complete : (items out : List ℕ) (n k : ℕ) → ((i x : ℕ) → get_elem? items i ≡ Some x → x < n) → length out ≡ length items → k ≤ length out
+    → take k out ≡ ordered items n → out ≡ ordered items n
+complete items out n k below same inside is =
+  let a = Perm-length-eq (all_written items n below) in let b = ap length is in let c = length-take_of_le k out inside in
+  sym (take_all out k (omega (a, b, c, same))) ∙ is
