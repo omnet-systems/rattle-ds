@@ -1,6 +1,6 @@
 # Catalog
 
-70 modules with 326 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+71 modules with 329 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -92,6 +92,7 @@
 
 | Module | What it does | Functions |
 |---|---|---|
+| [`hex`](src/hex.rt) | Hexadecimal text for bytes, two digits for each, as in RFC 4648's base16. | `encode`, `encode_upper`, `decode` |
 | [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter` and `count_min`. | `hash_number`, `hash_bytes`, `place` |
 
 ## Numbers

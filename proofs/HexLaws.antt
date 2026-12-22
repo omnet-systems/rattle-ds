@@ -1,0 +1,94 @@
+-- Texts of hexadecimal digits, a byte at a time.
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌⊎◌, ◌≤◌, ⊤
+from Rattle.rattle_ds.specs.Hex use IsBytes, IsDigit, Spells, lower, spelled, upper
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from native.List use drop, drop_of_length-le, get_elem?
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- What is written for one more byte.
+pub spelled_next : (digit : ℕ → ℕ) (out : List ℕ) (byte : ℕ) (rest whole : List ℕ)
+    → out ++ spelled digit (byte ∷ rest) ≡ whole
+    → ((out ++ [ digit (byte / 16) ]) ++ [ digit (byte % 16) ]) ++ spelled digit rest ≡ whole
+spelled_next digit out byte rest whole is =
+  append_assoc (out ++ [ digit (byte / 16) ]) [ digit (byte % 16) ] (spelled digit rest)
+    ∙ append_assoc out [ digit (byte / 16) ] (digit (byte % 16) ∷ spelled digit rest) ∙ is
+
+pub spelled_all : (digit : ℕ → ℕ) (out bytes whole : List ℕ) (i : ℕ) → length bytes ≤ i
+    → out ++ spelled digit (drop i bytes) ≡ whole → out ≡ whole
+spelled_all digit out bytes whole i past is =
+  sym (append-nil out) ∙ ap (λ l. out ++ spelled digit l) (sym (drop_of_length-le bytes {i = i} past)) ∙ is
+
+pub spelled_step : (digit : ℕ → ℕ) (out bytes whole : List ℕ) (i byte : ℕ) → get_elem? bytes i ≡ Some byte
+    → out ++ spelled digit (drop i bytes) ≡ whole
+    → ((out ++ [ digit (byte / 16) ]) ++ [ digit (byte % 16) ]) ++ spelled digit (drop (i + 1) bytes) ≡ whole
+spelled_step digit out bytes whole i byte here is =
+  spelled_next digit out byte (drop (i + 1) bytes) whole
+    (ap (λ l. out ++ spelled digit l) (sym (drop_next bytes i here)) ∙ is)
+
+pub spells_lower : (bytes : List ℕ) → IsBytes bytes → Spells (spelled lower bytes) bytes
+spells_lower [] _ = tt
+spells_lower (byte ∷ rest) (small, more) = (small, inl refl, inl refl, spells_lower rest more)
+
+pub spells_upper : (bytes : List ℕ) → IsBytes bytes → Spells (spelled upper bytes) bytes
+spells_upper [] _ = tt
+spells_upper (byte ∷ rest) (small, more) = (small, inr refl, inr refl, spells_upper rest more)
+
+-- A text spells an even number of digits.
+pub spells_even : (text bytes : List ℕ) → Spells text bytes → length text ≡ 2 * length bytes
+spells_even [] [] _ = refl
+spells_even (h ∷ l ∷ text) (b ∷ bytes) (_, _, _, more) = let e = spells_even text bytes more in omega only (e)
+spells_even [] (_ ∷ _) never = absurd never
+spells_even (_ ∷ []) (_ ∷ _) never = absurd never
+spells_even (_ ∷ _) [] never = absurd never
+
+-- What is known of a text of which `out` is read and `rest` is left.
+abbrev pub Right : (text out rest : List ℕ) → Type 0
+Right text out rest = (more : List ℕ) → Spells rest more → Spells text (out ++ more)
+
+abbrev pub Complete : (text out rest : List ℕ) → Type 0
+Complete text out rest = (all : List ℕ) → Spells text all → (more : List ℕ) × (all ≡ out ++ more) × Spells rest more
+
+pub right_next : (text out rest : List ℕ) (h l b : ℕ) → Right text out (h ∷ l ∷ rest)
+    → b < 256 → IsDigit h (b / 16) → IsDigit l (b % 16) → Right text (out ++ [ b ]) rest
+right_next text out rest h l b right small high low more spells =
+  subst (Spells text) (sym (append_assoc out [ b ] more)) (right (b ∷ more) (small, high, low, spells))
+
+next_left : (rest out all : List ℕ) (h l b : ℕ)
+    → ((c : ℕ) → c < 256 → IsDigit h (c / 16) → IsDigit l (c % 16) → c ≡ b)
+    → (more : List ℕ) → all ≡ out ++ more → Spells (h ∷ l ∷ rest) more
+    → (more : List ℕ) × (all ≡ (out ++ [ b ]) ++ more) × Spells rest more
+next_left rest out all h l b one [] _ never = absurd never
+next_left rest out all h l b one (c ∷ more) is (small, high, low, left) =
+  (more, is ∙ ap (λ c. out ++ c ∷ more) (one c small high low) ∙ sym (append_assoc out [ b ] more), left)
+
+pub complete_next : (text out rest : List ℕ) (h l b : ℕ) → Complete text out (h ∷ l ∷ rest)
+    → ((c : ℕ) → c < 256 → IsDigit h (c / 16) → IsDigit l (c % 16) → c ≡ b) → Complete text (out ++ [ b ]) rest
+complete_next text out rest h l b complete one all spells =
+  let (more, is, left) = complete all spells in next_left rest out all h l b one more is left
+
+pub right_all : (text out : List ℕ) (i : ℕ) → length text ≤ i → Right text out (drop i text) → Spells text out
+right_all text out i past right =
+  subst (Spells text) (append-nil out)
+    (right [] (subst (λ t. Spells t []) (sym (drop_of_length-le text {i = i} past)) tt))
+
+nothing_left : (all out more : List ℕ) → all ≡ out ++ more → Spells [] more → out ≡ all
+nothing_left all out [] is _ = sym (is ∙ append-nil out)
+nothing_left all out (_ ∷ _) _ never = absurd never
+
+pub complete_all : (text out : List ℕ) (i : ℕ) → length text ≤ i → Complete text out (drop i text)
+    → (all : List ℕ) → Spells text all → out ≡ all
+complete_all text out i past complete all spells =
+  let (more, is, left) = complete all spells in
+  nothing_left all out more is (subst (λ t. Spells t more) (drop_of_length-le text {i = i} past) left)
+
+bad_next : (rest more : List ℕ) (h l : ℕ) → Spells (h ∷ l ∷ rest) more
+    → (c : ℕ) × (c < 256) × IsDigit h (c / 16) × IsDigit l (c % 16)
+bad_next rest [] h l never = absurd never
+bad_next rest (c ∷ _) h l (small, high, low, _) = (c, small, high, low)
+
+-- If the next two characters are no digits then the text spells nothing.
+pub complete_bad : (text out rest : List ℕ) (h l : ℕ) → Complete text out (h ∷ l ∷ rest)
+    → ((c : ℕ) → c < 256 → IsDigit h (c / 16) → IsDigit l (c % 16) → ⊥) → (all : List ℕ) → Spells text all → ⊥
+complete_bad text out rest h l complete bad all spells =
+  let (more, _, left) = complete all spells in let (c, small, high, low) = bad_next rest more h l left in bad c small high low

@@ -1,0 +1,101 @@
+//! Hexadecimal text for bytes, two digits for each, as in RFC 4648's base16.
+//!
+//! Both ways take one pass and look each digit up in a table. `encode` writes lower case, `encode_upper`
+//! upper case, and `decode` reads both. What isn't such a text is `None`, never a guess.
+//!
+//! ```text
+//! use rattle_ds::hex::{decode, encode};
+//!
+//! encode(&[0, 171, 255])    // b"00abff"
+//! decode(b"00abFF")         // Some([0, 171, 255])
+//! decode(b"0")              // None, as half a byte is missing
+//! decode(b"0g")             // None
+//! ```
+
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Hex use IsBytes, Spells, lower, spelled, upper };
+
+const LOWER: &[u8; 16] = &[48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102];
+const UPPER: &[u8; 16] = &[48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70];
+
+/// What each byte is worth as a digit, and 255 for one that is no digit.
+const VALUES: &[u8; 256] = &[
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 255, 255,
+    255, 255, 255, 255, 255, 10, 11, 12, 13, 14, 15, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 10, 11, 12,
+    13, 14, 15, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+];
+
+/// The bytes in lower case hexadecimal, such as `b"ff"` for 255.
+///
+/// Proved: the text is each byte's high digit and then its low one, in order.
+pub fn encode(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ spelled lower bytes.now }
+{
+    let mut text = Vec::with_capacity(bytes.len());
+    for i in 0..bytes.len() {
+        let byte = bytes[i];
+        text.push(LOWER[(byte / 16) as usize]);
+        text.push(LOWER[(byte % 16) as usize]);
+    }
+    text
+}
+
+/// The bytes in upper case hexadecimal, such as `b"FF"` for 255.
+///
+/// Proved: the text is each byte's high digit and then its low one, in order.
+pub fn encode_upper(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ spelled upper bytes.now }
+{
+    let mut text = Vec::with_capacity(bytes.len());
+    for i in 0..bytes.len() {
+        let byte = bytes[i];
+        text.push(UPPER[(byte / 16) as usize]);
+        text.push(UPPER[(byte % 16) as usize]);
+    }
+    text
+}
+
+/// The bytes that a hexadecimal text of either case, or of both, stands for. It is `None` if the text has
+/// an odd length or anything but digits, even a space or a `0x`.
+///
+/// Proved: the text spells the answer, whatever a text spells is the answer, so `None` means that it
+/// spells nothing, and what `encode` or `encode_upper` made comes back.
+pub fn decode(text: &[u8]) -> Option<Vec<u8>>
+    ensures right { elim result [ Some bytes ↦ Spells text.now bytes | None ↦ ⊤ ] }
+    ensures complete { (bytes : List ℕ) → Spells text.now bytes → result ≡ Some bytes }
+    ensures back { (bytes : List ℕ) → IsBytes bytes → text.now ≡ spelled lower bytes → result ≡ Some bytes }
+    ensures back_upper { (bytes : List ℕ) → IsBytes bytes → text.now ≡ spelled upper bytes → result ≡ Some bytes }
+{
+    read(text)
+}
+
+fn read(text: &[u8]) -> Option<Vec<u8>>
+    ensures right { elim result [ Some bytes ↦ Spells text.now bytes | None ↦ ⊤ ] }
+    ensures complete { (bytes : List ℕ) → Spells text.now bytes → result ≡ Some bytes }
+{
+    if text.len() % 2 == 1 {
+        return None;
+    }
+    let half = text.len() / 2;
+    let mut bytes = Vec::with_capacity(half);
+    for i in 0..half {
+        let high = VALUES[text[2 * i] as usize];
+        let low = VALUES[text[2 * i + 1] as usize];
+        if high > 15 || low > 15 {
+            return None;
+        }
+        bytes.push(high * 16 + low);
+    }
+    Some(bytes)
+}
