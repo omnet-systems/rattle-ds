@@ -1,0 +1,817 @@
+-- Why a node is an articulation point just if edges of two groups meet there.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, max, min, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, has_some
+from Rattle.rattle_ds.crate.proofs.BridgesLaws use binds_back, same_ends, some_same
+from Rattle.rattle_ds.crate.proofs.ChainLaws use tied_back, tied_on, tied_same, tied_step
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, below_or, same_or
+from Rattle.rattle_ds.crate.proofs.UnionFindLaws use climb_le, fixed, step
+from Rattle.rattle_ds.specs.Articulation use Ascends, Climbs, Hung, JoinedPast, Knit, Linked, Marked, Meets, Merged, Parts, Past, Point, Rounding, Seen, Split, Spot, Weaving, Whole
+from Rattle.rattle_ds.specs.Bridges use Binds, Named, Planted, seat
+from Rattle.rattle_ds.specs.Graph use Chain, Tied
+from Rattle.rattle_ds.specs.SpanningTree use Edges, Ends, Joined, Real, Tie
+from Rattle.rattle_ds.specs.UnionFind use Down, Groups, climb, joined, root_of, up
+from native.List use get_elem?, get_or-eq_default, length-append, length-set, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Whether `x` is among the first `k` of a list.
+pub among : (list : List ℕ) (x k : ℕ) → ((j : ℕ) × ((j < k) × (get_elem? list j ≡ Some x))) ⊎ ((j : ℕ) → j < k → get_elem? list j ≢ Some x)
+among list x zero = inr (λ j lt. absurd (omega only (lt)))
+among list x (suc k) = elim (among list x k) [
+    inl it ↦ let (j, (lt, at)) = it in inl (j, (omega only (lt), at))
+  | inr none ↦ go (get_elem? list k) refl none
+  ]
+  where
+    last : get_elem? list k ≢ Some x → ((j : ℕ) → j < k → get_elem? list j ≢ Some x) → (j : ℕ) → j < suc k → get_elem? list j ≢ Some x
+    last not none j lt at = elim (same_or j k) [
+        inl is ↦ not (ap (get_elem? list) (sym is) ∙ at)
+      | inr other ↦ none j (omega only (lt, other)) at
+      ]
+    go : (o : Option ℕ) → get_elem? list k ≡ o → ((j : ℕ) → j < k → get_elem? list j ≢ Some x)
+        → ((j : ℕ) × ((j < suc k) × (get_elem? list j ≡ Some x))) ⊎ ((j : ℕ) → j < suc k → get_elem? list j ≢ Some x)
+    go None is none = inr (last (λ e. grind_qf only (e, is)) none)
+    go (Some y) is none = elim (same_or y x) [
+        inl same ↦ inl (k, (omega, is ∙ ap Some same))
+      | inr other ↦ inr (last (λ e. other (grind_qf only (e, is))) none)
+      ]
+
+-- ---- Ways up
+
+mod _ (above : List ℕ) where
+  climbs_end : (In : ℕ → Type 0) (s x t : ℕ) → Climbs above In s x t → climb above s x ≡ t
+  climbs_end In zero x t is = is
+  climbs_end In (suc s) x t (_, more) = climbs_end In s (up above x) t more
+
+  climbs_more : (In Out : ℕ → Type 0) → ((z : ℕ) → In z → Out z) → (s x t : ℕ) → Climbs above In s x t → Climbs above Out s x t
+  climbs_more In Out more zero x t is = is
+  climbs_more In Out more (suc s) x t ((hung, here), rest) = ((hung, more x here), climbs_more In Out more s (up above x) t rest)
+
+  ascends_more : (In Out : ℕ → Type 0) → ((z : ℕ) → In z → Out z) → (x t : ℕ) → Ascends above In x t → Ascends above Out x t
+  ascends_more In Out more x t (s, it) = (s, climbs_more In Out more s x t it)
+
+  ascends_on : (In : ℕ → Type 0) (x y t : ℕ) → Ascends above In x y → Ascends above In y t → Ascends above In x t
+  ascends_on In x y t (s, one) other = go s x one
+    where
+      go : (s x : ℕ) → Climbs above In s x y → Ascends above In x t
+      go zero x is = subst (λ y. Ascends above In y t) (sym is) other
+      go (suc s) x (first, rest) = let (k, more) = go s (up above x) rest in (suc k, (first, more))
+
+  climb_past : (j k x : ℕ) → climb above (j + k) x ≡ climb above k (climb above j x)
+  climb_past zero k x = ap (λ n. climb above n x) (let e : 0 + k ≡ k = omega in e)
+  climb_past (suc j) k x = ap (λ n. climb above n x) (let e : suc j + k ≡ suc (j + k) = omega in e) ∙ climb_past j k (up above x)
+
+  -- The rest of a longer way.
+  climb_rest : (j s x h : ℕ) → s ≤ j → climb above s x ≡ h → climb above j x ≡ climb above (j - s) h
+  climb_rest j s x h le is = ap (λ n. climb above n x) (let e : j ≡ s + (j - s) = omega only (le) in e) ∙ climb_past s (j - s) x ∙ ap (climb above (j - s)) is
+
+  one_root : Down above → (s x : ℕ) → root_of above (climb above s x) ≡ root_of above x
+  one_root down zero x = refl
+  one_root down (suc s) x = one_root down s (up above x) ∙ sym (step above down x)
+
+  pub hung_bound : (z : ℕ) → Hung above z → z < length above
+  hung_bound z hung = elim (below_or z (length above)) [
+      inl lt ↦ lt
+    | inr ge ↦ absurd (omega only (hung, get_or-eq_default above z ge))
+    ]
+
+-- ---- Two ways up at once
+
+mod _ (above : List ℕ) (down : Down above) (Step : ℕ → ℕ → Type 0) (back : (a b : ℕ) → Step a b → Step b a) where
+  past_back : (v a b : ℕ) → Past Step v a b → Past Step v b a
+  past_back v a b (step, (one, two)) = (back a b step, (two, one))
+
+  con_back : (v a b : ℕ) → Tied (Past Step v) a b → Tied (Past Step v) b a
+  con_back v = tied_back (past_back v)
+
+  mod _ (f : ℕ → ℕ) where
+    turn : (p q : ℕ) (names : List ℕ) (x : ℕ) → Spot above f p q names x → Spot above f q p names x
+    turn p q names x it = elim it [ inl e ↦ inl (elim e [ inl a ↦ inr a | inr b ↦ inl b ]) | inr z ↦ inr z ]
+
+    pub round_turn : (p q a b : ℕ) (names : List ℕ) → Rounding above Step f p q a b names → Rounding above Step f q p b a names
+    round_turn p q a b names it = record {
+        low_a = it.low_b; low_b = it.low_a; tree = sym it.tree; way_a = it.way_b; way_b = it.way_a;
+        spot_a = turn p q names b it.spot_b; spot_b = turn p q names a it.spot_a;
+        named = λ k c at. let (hung, (top, less)) = it.named k c at in (hung, (top, elim less [ inl x ↦ inr x | inr x ↦ inl x ]));
+        ways = λ z hung seen. elim (it.ways z hung seen) [ inl x ↦ inr x | inr x ↦ inl x ];
+        parts = λ v. elim (it.parts v) [
+            inl whole ↦ inl (λ x w sx sw. whole x w (turn q p names x sx) (turn q p names w sw))
+          | inr split ↦ let (av, (bv, each)) = split in
+              inr (bv, (av, (λ x sx nx. elim (each x (turn q p names x sx) nx) [ inl c ↦ inr c | inr c ↦ inl c ])))
+          ];
+        begun = λ none. let (x, y) = it.begun none in (y, x);
+      }
+
+    pub round_starts : (p q : ℕ) → Step p q → root_of above p ≡ root_of above q → Rounding above Step f p q p q []
+    round_starts p q step tree = record {
+        low_a = omega; low_b = omega; tree = tree; way_a = (0, refl); way_b = (0, refl); spot_a = inl (inl refl); spot_b = inl (inr refl);
+        named = λ k c at. absurd (grind_qf only (at));
+        ways = λ z _ seen. absurd (unseen z seen);
+        parts = λ v. inl (λ x w sx sw nx nw. elim (end x sx) [
+            inl a ↦ elim (end w sw) [
+                inl b ↦ tied_same x w (a ∙ sym b)
+              | inr b ↦ tied_step x w (subst (Step x) (sym b) (subst (λ x. Step x q) (sym a) step), (nx, nw))
+              ]
+          | inr a ↦ elim (end w sw) [
+                inl b ↦ tied_step x w (subst (Step x) (sym b) (subst (λ x. Step x p) (sym a) (back p q step)), (nx, nw))
+              | inr b ↦ tied_same x w (a ∙ sym b)
+              ]
+          ]);
+        begun = λ _. (refl, refl);
+      }
+      where
+        unseen : (z : ℕ) → Seen f [] z → ⊥
+        unseen z (k, at) = grind_qf only (at)
+        end : (x : ℕ) → Spot above f p q [] x → (x ≡ p) ⊎ (x ≡ q)
+        end x it = elim it [ inl e ↦ e | inr z ↦ let (z, (_, (seen, _))) = z in absurd (unseen z seen) ]
+
+    mod _ (tops : (x : ℕ) → f (f x) ≡ f x) (least : (x : ℕ) → f x ≤ x) (hungs : (x : ℕ) → Hung above x → Hung above (f x))
+        (sound : (y z : ℕ) → Hung above y → Hung above z → f y ≡ f z → Knit above Step y z)
+        (chain : (x : ℕ) → Hung above x → Ascends above (λ z. f z ≡ f x) x (up above (f x))) where
+      pub hung_later : (p q a b : ℕ) (names : List ℕ) → Rounding above Step f p q a b names → b < a → Hung above a
+      hung_later p q a b names it less = let cases : (up above a ≡ a) ⊎ (up above a < a) = omega only (down a) in elim cases [
+          inr lt ↦ lt
+        | inl top ↦ absurd (omega only (fixed above a a top, it.tree, climb_le above down b b, less))
+        ]
+
+      pub round_lower : (a : ℕ) → Hung above a → up above (f a) < a
+      round_lower a hung = omega only (hungs a hung, least a)
+
+      pub round_next : (p q a b : ℕ) (names : List ℕ) → Rounding above Step f p q a b names → b < a
+          → Rounding above Step f p q (up above (f a)) b (names ++ [ f a ])
+      round_next p q a b names it less = record {
+          low_a = omega only (lower, it.low_a); low_b = it.low_b;
+          tree = (let (s, climbs) = chain a hung_a in ap (root_of above) (sym (climbs_end above (λ z. f z ≡ c) s a u climbs)) ∙ one_root above down s a) ∙ it.tree;
+          way_a = ascends_on above (Seen f more) p a u (ascends_more above (Seen f names) (Seen f more) seen_old p a it.way_a) a_on;
+          way_b = ascends_more above (Seen f names) (Seen f more) seen_old q b it.way_b;
+          spot_a = inr (c, (hung_c, (seen_new c (tops a), inr refl)));
+          spot_b = spot_old b it.spot_b;
+          named = λ k d at. elim (at_pushed names c k d at) [
+              inl old ↦ let (hung, (top, low)) = it.named k d old.1 in
+                (hung, (top, elim low [ inl x ↦ inl (omega only (x, lower)) | inr x ↦ inr x ]))
+            | inr new ↦ (subst (Hung above) (sym new.1) hung_c, (ap f new.1 ∙ tops a ∙ sym new.1, inl (omega only (new.1, hung_c))))
+            ];
+          ways = λ z hung seen. elim (split_seen z seen) [
+              inl old ↦ elim (it.ways z hung old) [
+                  inl way ↦ inl (ascends_on above (Seen f more) z a u (ascends_more above (Seen f names) (Seen f more) seen_old z a way) a_on)
+                | inr way ↦ inr (ascends_more above (Seen f names) (Seen f more) seen_old z b way)
+                ]
+            | inr new ↦ inl (subst (λ d. Ascends above (Seen f more) z (up above d)) new
+                (ascends_more above (λ y. f y ≡ f z) (Seen f more) (λ y e. seen_new y (e ∙ new)) z (up above (f z)) (chain z hung)))
+            ];
+          parts = λ v. elim (it.parts v) [
+              inl whole ↦ elim (same_or a v) [
+                  inr stays ↦ inl (λ x w sx sw nx nw. tied_on x a w (hub v whole stays x sx nx) (con_back v w a (hub v whole stays w sw nw)))
+                | inl gone ↦ inr (omega only (lower, gone), (omega only (less, gone), (λ x sx nx. elim (split_spot x sx) [
+                      inl old ↦ inr (whole x b old it.spot_b nx (λ e. omega only (e, less, gone)))
+                    | inr new ↦ inl (to_u v x new nx (λ e. omega only (e, lower, gone)))
+                    ])))
+                ]
+            | inr split ↦ let (av, (bv, each)) = split in inr (omega only (lower, av), (bv, (λ x sx nx. elim (split_spot x sx) [
+                  inl old ↦ elim (each x old nx) [
+                      inl con ↦ inl (tied_on x a u con (to_u v a (a, (hung_a, (refl, inl refl))) (λ e. omega only (e, av)) (λ e. omega only (e, lower, av))))
+                    | inr con ↦ inr con
+                    ]
+                | inr new ↦ inl (to_u v x new nx (λ e. omega only (e, lower, av)))
+                ])))
+            ];
+          begun = λ none. absurd (omega only (none, length-append names [ c ]));
+        }
+        where
+          c : ℕ
+          c = f a
+          u : ℕ
+          u = up above c
+          more : List ℕ
+          more = names ++ [ c ]
+          New : ℕ → Type 0
+          New x = (z : ℕ) × (Hung above z × ((f z ≡ c) × Point above z x))
+          hung_a : Hung above a
+          hung_a = hung_later p q a b names it less
+          hung_c : Hung above c
+          hung_c = hungs a hung_a
+          lower : u < a
+          lower = round_lower a hung_a
+          seen_old : (z : ℕ) → Seen f names z → Seen f more z
+          seen_old z (k, at) = (k, at_front names [ c ] k (at_bound names k at) ∙ at)
+          seen_new : (z : ℕ) → f z ≡ c → Seen f more z
+          seen_new z e = (length names, at_end names c ∙ ap Some (sym e))
+          split_seen : (z : ℕ) → Seen f more z → Seen f names z ⊎ (f z ≡ c)
+          split_seen z (k, at) = elim (at_pushed names c k (f z) at) [ inl old ↦ inl (k, old.1) | inr new ↦ inr new.1 ]
+          spot_old : (x : ℕ) → Spot above f p q names x → Spot above f p q more x
+          spot_old x s = elim s [ inl e ↦ inl e | inr z ↦ let (z, (hung, (seen, at))) = z in inr (z, (hung, (seen_old z seen, at))) ]
+          split_spot : (x : ℕ) → Spot above f p q more x → Spot above f p q names x ⊎ New x
+          split_spot x s = elim s [
+              inl e ↦ inl (inl e)
+            | inr z ↦ let (z, (hung, (seen, at))) = z in elim (split_seen z seen) [
+                inl old ↦ inl (inr (z, (hung, (old, at)))) | inr new ↦ inr (z, (hung, (new, at))) ]
+            ]
+          a_on : Ascends above (Seen f more) a u
+          a_on = ascends_more above (λ z. f z ≡ c) (Seen f more) seen_new a u (chain a hung_a)
+          to_u : (v x : ℕ) → New x → x ≢ v → u ≢ v → Tied (Past Step v) x u
+          to_u v x (z, (hung, (e, at))) nx nu = sound z c hung hung_c (e ∙ sym (tops a)) v x u at (inr refl) nx nu
+          hub : (v : ℕ) → Whole above Step f p q names v → a ≢ v → (x : ℕ) → Spot above f p q more x → x ≢ v → Tied (Past Step v) x a
+          hub v whole stays x sx nx = elim (split_spot x sx) [
+              inl old ↦ whole x a old it.spot_a nx stays
+            | inr new ↦ let (z, (hung, (e, at))) = new in sound z a hung hung_a e v x a at (inl refl) nx stays
+            ]
+
+-- ---- One name for the groups in a list
+
+mod _ (old mid new : ℕ → ℕ) (names : List ℕ) (k c a b : ℕ) (it : Merged old mid names k c) (tops : (x : ℕ) → old (old x) ≡ old x)
+    (named : (j d : ℕ) → get_elem? names j ≡ Some d → old d ≡ d) (first : get_elem? names 0 ≡ Some a) (next : get_elem? names k ≡ Some b) (some : 0 < k)
+    (is : (z : ℕ) → new z ≡ joined (mid a) (mid b) (mid z)) where
+  mid_a : mid a ≡ c
+  mid_a = it.joined a 0 some (first ∙ ap Some (sym (named 0 a first)))
+
+  joined_same : (c z : ℕ) → joined c c z ≡ z
+  joined_same c z = grind
+  joined_low : (c b : ℕ) → joined c b c ≡ min c b
+  joined_low c b = grind
+  joined_high : (c b : ℕ) → joined c b b ≡ min c b
+  joined_high c b = grind
+  joined_past : (c b z : ℕ) → z ≢ c → z ≢ b → joined c b z ≡ z
+  joined_past c b z one two = grind
+
+  pub merged_next : (c' : ℕ) × Merged old new names (k + 1) c'
+  merged_next = elim (among names b k) [
+      inl there ↦
+        let (j, (lt, at)) = there in
+        let mid_b : mid b ≡ c = it.joined b j lt (at ∙ ap Some (sym (named j b at))) in
+        let same : (z : ℕ) → new z ≡ mid z = λ z. is z ∙ ap (λ a. joined a (mid b) (mid z)) mid_a ∙ ap (λ b. joined c b (mid z)) mid_b ∙ joined_same c (mid z) in
+        let here : (i d : ℕ) → i < k + 1 → get_elem? names i ≡ Some d → (i : ℕ) × ((i < k) × (get_elem? names i ≡ Some d)) = λ i d le at_d. elim (same_or i k) [
+            inl e ↦ (j, (lt, at ∙ sym next ∙ ap (get_elem? names) (sym e) ∙ at_d))
+          | inr other ↦ (i, (omega only (le, other), at_d))
+          ] in
+        (c, record {
+          among = (let (i, (less, at_c)) = it.among in (i, (omega only (less), at_c)));
+          least = λ i d le at_d. let (i, (less, at_i)) = here i d le at_d in it.least i d less at_i;
+          joined = λ z i le at_z. let (i, (less, at_i)) = here i (old z) le at_z in same z ∙ it.joined z i less at_i;
+          others = λ z none. same z ∙ it.others z (λ i less. none i (omega only (less)));
+        })
+    | inr none ↦
+        let mid_b : mid b ≡ b = it.others b (λ j lt e. none j lt (e ∙ ap Some (named k b next))) ∙ named k b next in
+        let now_ : (z : ℕ) → new z ≡ joined c b (mid z) = λ z. is z ∙ ap (λ a. joined a (mid b) (mid z)) mid_a ∙ ap (λ b. joined c b (mid z)) mid_b in
+        (min c b, record {
+          among = (let (i, (less, at_c)) = it.among in let cases : (min c b ≡ c) ⊎ (min c b ≡ b) = omega in elim cases [
+              inl e ↦ (i, (omega only (less), at_c ∙ ap Some (sym e)))
+            | inr e ↦ (k, (omega, next ∙ ap Some (sym e)))
+            ]);
+          least = λ i d le at_d. elim (same_or i k) [
+              inl e ↦ let same : d ≡ b = (let f = ap (get_elem? names) e in grind_qf only (f, at_d, next)) in omega only (same)
+            | inr other ↦ let low = it.least i d (omega only (le, other)) at_d in omega only (low)
+            ];
+          joined = λ z i le at_z. elim (among names (old z) k) [
+              inl seen ↦ let (j, (lt, at)) = seen in now_ z ∙ ap (joined c b) (it.joined z j lt at) ∙ joined_low c b
+            | inr unseen ↦ elim (same_or i k) [
+                inl e ↦ let same : old z ≡ b = (let f = ap (get_elem? names) e in grind_qf only (f, at_z, next)) in
+                  now_ z ∙ ap (joined c b) (it.others z unseen ∙ same) ∙ joined_high c b
+              | inr other ↦ absurd (unseen i (omega only (le, other)) at_z)
+              ]
+            ];
+          others = λ z none'.
+            let was = it.others z (λ j lt. none' j (omega only (lt))) in
+            let (i, (less, at_c)) = it.among in
+            now_ z ∙ joined_past c b (mid z) (λ e. none' i (omega only (less)) (at_c ∙ ap Some (sym e ∙ was))) (λ e. none' k omega (next ∙ ap Some (sym e ∙ was))) ∙ was;
+        })
+    ]
+
+pub merged_starts : (old : ℕ → ℕ) (names : List ℕ) (a : ℕ) → get_elem? names 0 ≡ Some a → Merged old old names 1 a
+merged_starts old names a first = record {
+    among = (0, (omega, first));
+    least = λ j d lt at. omega only (same j d lt at);
+    joined = λ z j lt at. sym (same j (old z) lt at);
+    others = λ z _. refl;
+  }
+  where
+    same : (j d : ℕ) → j < 1 → get_elem? names j ≡ Some d → a ≡ d
+    same j d lt at = let e : j ≡ 0 = omega only (lt) in let f = ap (get_elem? names) e in grind_qf only (f, at, first)
+
+pub merged_from : (old mid new : ℕ → ℕ) (names : List ℕ) (k c : ℕ) → ((z : ℕ) → mid z ≡ old z) → Merged mid new names k c → Merged old new names k c
+merged_from old mid new names k c same it = record {
+    among = it.among; least = it.least;
+    joined = λ z j lt at. it.joined z j lt (at ∙ ap Some (sym (same z)));
+    others = λ z none. it.others z (λ j lt at. none j lt (at ∙ ap Some (same z))) ∙ same z;
+  }
+
+-- ---- The groups
+
+mod _ (edges : Edges) (place : List (Option ℕ)) where
+  pub link_back : (p q : ℕ) → Linked place edges p q → Linked place edges q p
+  link_back p q (k, binds) = (k, binds_back place edges k p q binds)
+
+  mod _ (above : List ℕ) where
+    pub weaving_starts : (by : List ℕ) (len : ℕ) → Planted len edges place above by → (sets : Groups) → sets.size ≡ length above → ((x : ℕ) → sets.root x ≡ x)
+        → Weaving edges place above sets 0
+    weaving_starts by len it sets size alone = record {
+        size = size; tops = λ x. alone (sets.root x); least = λ x. omega only (alone x); alone = λ x _. alone x;
+        hung = λ x hung. subst (Hung above) (sym (alone x)) hung;
+        sound = λ y z hung _ same. subst (Knit above (Linked place edges) y) (sym (alone y) ∙ same ∙ alone z) (knit y hung);
+        chained = λ x hung. (1, ((hung, refl), ap (up above) (sym (alone x))));
+        closed = λ k p q lt. absurd (omega only (lt));
+      }
+      where
+        knit : (y : ℕ) → Hung above y → Knit above (Linked place edges) y y
+        knit y hung v x w at_x at_w nx nw = elim at_x [
+            inl a ↦ elim at_w [
+                inl b ↦ tied_same x w (a ∙ sym b)
+              | inr b ↦ tied_step x w (subst (Linked place edges x) (sym b) (subst (λ x. Linked place edges x (up above y)) (sym a) link), (nx, nw))
+              ]
+          | inr a ↦ elim at_w [
+                inl b ↦ tied_step x w (subst (Linked place edges x) (sym b) (subst (λ x. Linked place edges x y) (sym a) (link_back y (up above y) link)), (nx, nw))
+              | inr b ↦ tied_same x w (a ∙ sym b)
+              ]
+          ]
+          where
+            link : Linked place edges y (up above y)
+            link = elim (it.tree y (hung_bound above y hung)) [ inl r ↦ absurd (omega only (r.0, hung)) | inr c ↦ let (_, (k, (_, binds))) = c in (k, binds) ]
+
+    pub weaving_same : (sets sets' : Groups) (i : ℕ) → Weaving edges place above sets i → sets'.size ≡ sets.size → ((z : ℕ) → sets'.root z ≡ sets.root z)
+        → Weaving edges place above sets' i
+    weaving_same sets sets' i w size same = record {
+        size = size ∙ w.size; tops = λ x. same (sets'.root x) ∙ ap sets.root (same x) ∙ w.tops x ∙ sym (same x);
+        least = λ x. omega only (same x, w.least x); alone = λ x top. same x ∙ w.alone x top;
+        hung = λ x hung. subst (Hung above) (sym (same x)) (w.hung x hung);
+        sound = λ y z hy hz e. w.sound y z hy hz (sym (same y) ∙ e ∙ same z);
+        chained = λ x hung. subst (λ r. Ascends above (λ z. sets'.root z ≡ sets'.root x) x (up above r)) (sym (same x))
+          (ascends_more above (λ z. sets.root z ≡ sets.root x) (λ z. sets'.root z ≡ sets'.root x) (λ z e. same z ∙ e ∙ sym (same x)) x (up above (sets.root x)) (w.chained x hung));
+        closed = λ k p q lt binds differ. let (c, h, (one, two)) = w.closed k p q lt binds differ in
+          let more : (z : ℕ) → sets.root z ≡ c → sets'.root z ≡ c = λ z e. same z ∙ e in
+          (c, h, (ascends_more above (λ z. sets.root z ≡ c) (λ z. sets'.root z ≡ c) more p h one, ascends_more above (λ z. sets.root z ≡ c) (λ z. sets'.root z ≡ c) more q h two));
+      }
+
+    -- The next edge closes no round, or one that is in a group already.
+    pub weaving_skip : (sets : Groups) (i : ℕ) → Weaving edges place above sets i
+        → ((p q : ℕ) → Binds place edges i p q → p ≢ q → (c h : ℕ) × (Ascends above (λ z. sets.root z ≡ c) p h × Ascends above (λ z. sets.root z ≡ c) q h))
+        → Weaving edges place above sets (suc i)
+    weaving_skip sets i w here = record {
+        size = w.size; tops = w.tops; least = w.least; alone = w.alone; hung = w.hung; sound = w.sound; chained = w.chained;
+        closed = λ k p q lt binds. elim (same_or k i) [
+            inr other ↦ w.closed k p q (omega only (lt, other)) binds
+          | inl is ↦ here p q (subst (λ k. Binds place edges k p q) is binds)
+          ];
+      }
+
+    -- The two ends of an edge can only be swapped.
+    pub both_ways : (i p q : ℕ) → Binds place edges i p q → (Good : ℕ → ℕ → Type 0) → Good p q → Good q p → (x y : ℕ) → Binds place edges i x y → Good x y
+    both_ways i p q here Good one two x y there = elim (same_ends edges place i x y p q there here) [
+        inl e ↦ subst (Good x) (sym e.1) (subst (λ x. Good x q) (sym e.0) one)
+      | inr e ↦ subst (Good x) (sym e.1) (subst (λ x. Good x p) (sym e.0) two)
+      ]
+
+    -- An edge beside one of the forest.
+    pub weaving_tree : (sets : Groups) (i p q : ℕ) → Down above → Weaving edges place above sets i → Binds place edges i p q → p ≢ q → up above (max p q) ≡ min p q
+        → Weaving edges place above sets (suc i)
+    weaving_tree sets i p q down w here differ over = weaving_skip sets i w (λ x y binds _.
+        both_ways i p q here Good
+          (elim cases [ inl lt ↦ good_back q p (good q p (ap (up above) (sym (let e : max p q ≡ q = omega only (lt) in e)) ∙ over ∙ (let e : min p q ≡ p = omega only (lt) in e)) lt)
+                      | inr gt ↦ good p q (ap (up above) (sym (let e : max p q ≡ p = omega only (gt) in e)) ∙ over ∙ (let e : min p q ≡ q = omega only (gt) in e)) gt ])
+          (elim cases [ inl lt ↦ good q p (ap (up above) (sym (let e : max p q ≡ q = omega only (lt) in e)) ∙ over ∙ (let e : min p q ≡ p = omega only (lt) in e)) lt
+                      | inr gt ↦ good_back p q (good p q (ap (up above) (sym (let e : max p q ≡ p = omega only (gt) in e)) ∙ over ∙ (let e : min p q ≡ q = omega only (gt) in e)) gt) ])
+          x y binds)
+      where
+        Good : ℕ → ℕ → Type 0
+        Good x y = (c h : ℕ) × (Ascends above (λ z. sets.root z ≡ c) x h × Ascends above (λ z. sets.root z ≡ c) y h)
+        cases : (p < q) ⊎ (q < p)
+        cases = omega only (differ)
+        good : (x y : ℕ) → up above x ≡ y → y < x → Good x y
+        good x y is lt = (sets.root x, y, ((1, ((omega only (is, lt), refl), is)), (0, refl)))
+        good_back : (x y : ℕ) → Good x y → Good y x
+        good_back x y (c, h, (one, two)) = (c, h, (two, one))
+
+    -- A new round makes one group of all that are on it.
+    pub weaving_next : (sets sets' : Groups) (i p q h c : ℕ) (names : List ℕ) → Weaving edges place above sets i → Binds place edges i p q
+        → Rounding above (Linked place edges) sets.root p q h h names → sets'.size ≡ sets.size → Merged sets.root sets'.root names (length names) c
+        → Weaving edges place above sets' (suc i)
+    weaving_next sets sets' i p q h c names w here r size m = record {
+        size = size ∙ w.size;
+        tops = λ x. elim (seen_or x) [
+            inl seen ↦ ap f' (new_seen x seen) ∙ new_seen c c_seen ∙ sym (new_seen x seen)
+          | inr un ↦ ap f' (new_un x un) ∙ new_un (f x) (λ k e. un k (e ∙ ap Some (w.tops x))) ∙ w.tops x ∙ sym (new_un x un)
+          ];
+        least = λ x. elim (seen_or x) [
+            inl seen ↦ let (k, at) = seen in let low = m.least k (f x) (at_bound names k at) at in omega only (new_seen x seen, low, w.least x)
+          | inr un ↦ omega only (new_un x un, w.least x)
+          ];
+        alone = λ x top. elim (seen_or x) [
+            inl seen ↦ let (k, at) = seen in let (hung, _) = r.named k (f x) at in absurd (omega only (subst (Hung above) (w.alone x top) hung, top))
+          | inr un ↦ new_un x un ∙ w.alone x top
+          ];
+        hung = λ x hung. elim (seen_or x) [
+            inl seen ↦ subst (Hung above) (sym (new_seen x seen)) hung_c
+          | inr un ↦ subst (Hung above) (sym (new_un x un)) (w.hung x hung)
+          ];
+        sound = λ y z hy hz e. elim (seen_or y) [
+            inl one ↦ elim (seen_or z) [
+                inl two ↦ (λ v x u at_x at_u. whole v x u (inr (y, (hy, (one, at_x)))) (inr (z, (hz, (two, at_u)))))
+              | inr un ↦ absurd (mixed y z one un e)
+              ]
+          | inr un ↦ elim (seen_or z) [
+                inl two ↦ absurd (mixed z y two un (sym e))
+              | inr un' ↦ w.sound y z hy hz (sym (new_un y un) ∙ e ∙ new_un z un')
+              ]
+          ];
+        chained = λ x hung. elim (seen_or x) [
+            inl seen ↦ subst (λ t. Ascends above (λ z. f' z ≡ f' x) x t) (sym (ap (up above) (new_seen x seen) ∙ up_c))
+              (ascends_more above (Seen f names) (λ z. f' z ≡ f' x) (λ z s. new_seen z s ∙ sym (new_seen x seen)) x h (way x hung seen))
+          | inr un ↦ subst (λ t. Ascends above (λ z. f' z ≡ f' x) x (up above t)) (sym (new_un x un))
+              (ascends_more above (λ z. f z ≡ f x) (λ z. f' z ≡ f' x) (λ z e. new_un z (λ k at. un k (at ∙ ap Some e)) ∙ e ∙ sym (new_un x un)) x (up above (f x)) (w.chained x hung))
+          ];
+        closed = λ k x y lt binds differ. elim (same_or k i) [
+            inr other ↦
+              let (d, t, (one, two)) = w.closed k x y (omega only (lt, other)) binds differ in
+              elim (among names d (length names)) [
+                inl there ↦ let (j, (_, at)) = there in
+                  let to : (z : ℕ) → f z ≡ d → f' z ≡ c = λ z e. new_seen z (j, at ∙ ap Some (sym e)) in
+                  (c, t, (ascends_more above (λ z. f z ≡ d) (λ z. f' z ≡ c) to x t one, ascends_more above (λ z. f z ≡ d) (λ z. f' z ≡ c) to y t two))
+              | inr none ↦
+                  let to : (z : ℕ) → f z ≡ d → f' z ≡ d = λ z e. new_un z (λ j at. none j (at_bound names j at) (at ∙ ap Some e)) ∙ e in
+                  (d, t, (ascends_more above (λ z. f z ≡ d) (λ z. f' z ≡ d) to x t one, ascends_more above (λ z. f z ≡ d) (λ z. f' z ≡ d) to y t two))
+              ]
+          | inl is ↦
+              let one = ascends_more above (Seen f names) (λ z. f' z ≡ c) new_seen p h r.way_a in
+              let two = ascends_more above (Seen f names) (λ z. f' z ≡ c) new_seen q h r.way_b in
+              both_ways i p q here (λ x y. (c h : ℕ) × (Ascends above (λ z. f' z ≡ c) x h × Ascends above (λ z. f' z ≡ c) y h))
+                (c, h, (one, two)) (c, h, (two, one)) x y (subst (λ k. Binds place edges k x y) is binds)
+          ];
+      }
+      where
+        f : ℕ → ℕ
+        f = sets.root
+        f' : ℕ → ℕ
+        f' = sets'.root
+        c_named : Hung above c × ((f c ≡ c) × ((h < c) ⊎ (h < c)))
+        c_named = let (k, (_, at)) = m.among in r.named k c at
+        hung_c : Hung above c
+        hung_c = c_named.0
+        c_seen : Seen f names c
+        c_seen = let (k, (_, at)) = m.among in (k, at ∙ ap Some (sym c_named.1.0))
+        h_low : h < c
+        h_low = elim c_named.1.1 [ inl x ↦ x | inr x ↦ x ]
+        new_seen : (z : ℕ) → Seen f names z → f' z ≡ c
+        new_seen z (k, at) = m.joined z k (at_bound names k at) at
+        new_un : (z : ℕ) → ((k : ℕ) → get_elem? names k ≢ Some (f z)) → f' z ≡ f z
+        new_un z un = m.others z (λ j _. un j)
+        seen_or : (z : ℕ) → Seen f names z ⊎ ((k : ℕ) → get_elem? names k ≢ Some (f z))
+        seen_or z = elim (among names (f z) (length names)) [
+            inl it ↦ let (k, (_, at)) = it in inl (k, at)
+          | inr none ↦ inr (λ k at. none k (at_bound names k at) at)
+          ]
+        mixed : (y z : ℕ) → Seen f names y → ((k : ℕ) → get_elem? names k ≢ Some (f z)) → f' y ≡ f' z → ⊥
+        mixed y z one un e = let (k, (_, at)) = m.among in un k (at ∙ ap Some (sym (new_seen y one) ∙ e ∙ new_un z un))
+        way : (z : ℕ) → Hung above z → Seen f names z → Ascends above (Seen f names) z h
+        way z hung seen = elim (r.ways z hung seen) [ inl x ↦ x | inr x ↦ x ]
+        link_past_back : (v a b : ℕ) → Past (Linked place edges) v a b → Past (Linked place edges) v b a
+        link_past_back v a b (link, (na, nb)) = (link_back a b link, (nb, na))
+        whole : (v : ℕ) → Whole above (Linked place edges) f p q names v
+        whole v = elim (r.parts v) [
+            inl it ↦ it
+          | inr split ↦ let (_, (_, each)) = split in
+              let to : (x : ℕ) → Spot above f p q names x → x ≢ v → Tied (Past (Linked place edges) v) x h = λ x sx nx. elim (each x sx nx) [ inl t ↦ t | inr t ↦ t ] in
+              (λ x u sx su nx nu. tied_on x h u (to x sx nx) (tied_back (link_past_back v) u h (to u su nu)))
+          ]
+        -- The group's least edge is its topmost.
+        up_c : up above c ≡ h
+        up_c = go (way c hung_c c_seen)
+          where
+            go : Ascends above (Seen f names) c h → up above c ≡ h
+            go (zero, is) = absurd (omega only (is, h_low))
+            go (suc zero, (_, is)) = is
+            go (suc (suc s), (_, ((_, (k, at)), _))) =
+              let low = m.least k (f (up above c)) (at_bound names k at) at in absurd (omega only (low, w.least (up above c), hung_c))
+
+-- ---- Marks where groups meet
+
+pub marked_starts : (above : List ℕ) (root : ℕ → ℕ) (none : ℕ) (first : List ℕ) (cut : List Bool) → length first ≡ none → length cut ≡ none
+    → ((x c : ℕ) → get_elem? first x ≡ Some c → c ≡ none) → ((x : ℕ) (b : Bool) → get_elem? cut x ≡ Some b → b ≡ false)
+    → Marked above root (λ z x. (z < 0) × (Hung above z × Point above z x)) none first cut
+marked_starts above root none first cut long_first long_cut blank un = record {
+    long_first = long_first; long_cut = long_cut;
+    blank = λ x z _ was. omega only (was.0);
+    group = λ x c at differ. absurd (differ (blank x c at));
+    same = λ x c z _ _ was. absurd (omega only (was.0));
+    meets = λ x at. absurd (let e = un x true at in grind_qf only (e));
+  }
+
+mod _ (above : List ℕ) (root : ℕ → ℕ) (none : ℕ) where
+  pub marked_as : (Was Now : (z x : ℕ) → Type 0) → ((z x : ℕ) → Was z x → Now z x) → ((z x : ℕ) → Now z x → Was z x)
+      → (first : List ℕ) (cut : List Bool) → Marked above root Was none first cut → Marked above root Now none first cut
+  marked_as Was Now to from first cut it = record {
+      long_first = it.long_first; long_cut = it.long_cut;
+      blank = λ x z at now_. it.blank x z at (from z x now_);
+      group = λ x c at differ. let (z, (was, is)) = it.group x c at differ in (z, (to z x was, is));
+      same = λ x c z at un now_. it.same x c z at un (from z x now_);
+      meets = it.meets;
+    }
+
+  pub marked_next : (Was : (z x : ℕ) → Type 0) → ((z x : ℕ) → Was z x → Hung above z × Point above z x)
+      → (first first' : List ℕ) (cut cut' : List Bool) → Marked above root Was none first cut
+      → (y t c : ℕ) → Hung above y → Point above y t → root y ≡ c → c ≢ none → t < none
+      → (get_elem? first t ≡ Some none → (first' ≡ set first t c) × (cut' ≡ cut))
+      → (get_elem? first t ≡ Some c → c ≢ none → (first' ≡ first) × (cut' ≡ cut))
+      → ((d : ℕ) → get_elem? first t ≡ Some d → d ≢ none → d ≢ c → (first' ≡ first) × (cut' ≡ set cut t true))
+      → Marked above root (λ z x. Was z x ⊎ ((z ≡ y) × (x ≡ t))) none first' cut'
+  marked_next Was sane first first' cut cut' it y t c hung at_t is_c real small one two three =
+    let (d, at) = has_some first t (omega only (small, it.long_first)) in
+    elim (same_or d none) [
+      inl blank ↦
+        let (f, k) = one (at ∙ ap Some blank) in
+        let here = ap (λ l. get_elem? l t) f ∙ at_set_same first t c (omega only (small, it.long_first)) in
+        let there = λ (x : ℕ) (n : x ≢ t). ap (λ l. get_elem? l x) f ∙ at_set_other first t x c n in
+        record {
+          long_first = ap length f ∙ length-set first t c ∙ it.long_first; long_cut = ap length k ∙ it.long_cut;
+          blank = λ x z at_x was. elim (same_or x t) [
+              inl e ↦ let g = ap (get_elem? first') e in absurd (real (grind_qf only (g, here, at_x)))
+            | inr n ↦ elim was [ inl w ↦ it.blank x z (sym (there x n) ∙ at_x) w | inr w ↦ n w.1 ]
+            ];
+          group = λ x c' at_x differ. elim (same_or x t) [
+              inl e ↦ let g = ap (get_elem? first') e in (y, (inr (refl, e), is_c ∙ (grind_qf only (g, here, at_x))))
+            | inr n ↦ let (z, (w, is)) = it.group x c' (sym (there x n) ∙ at_x) differ in (z, (inl w, is))
+            ];
+          same = λ x c' z at_x un was. let un' = ap (λ l. get_elem? l x) (sym k) ∙ un in elim (same_or x t) [
+              inl e ↦ let g = ap (get_elem? first') e in elim was [
+                  inl w ↦ absurd (it.blank t z (at ∙ ap Some blank) (subst (Was z) e w))
+                | inr w ↦ ap root w.0 ∙ is_c ∙ (grind_qf only (g, here, at_x))
+                ]
+            | inr n ↦ elim was [ inl w ↦ it.same x c' z (sym (there x n) ∙ at_x) un' w | inr w ↦ absurd (n w.1) ]
+            ];
+          meets = λ x at_x. it.meets x (ap (λ l. get_elem? l x) (sym k) ∙ at_x);
+        }
+    | inr set_ ↦ elim (same_or d c) [
+        inl again ↦
+          let (f, k) = two (at ∙ ap Some again) real in
+          let old = λ (x : ℕ). ap (λ l. get_elem? l x) (sym f) in
+          record {
+            long_first = ap length f ∙ it.long_first; long_cut = ap length k ∙ it.long_cut;
+            blank = λ x z at_x was. elim was [
+                inl w ↦ it.blank x z (old x ∙ at_x) w
+              | inr w ↦ let g = ap (get_elem? first) w.1 in let h = old x ∙ at_x in set_ (grind_qf only (g, h, at))
+              ];
+            group = λ x c' at_x differ. let (z, (w, is)) = it.group x c' (old x ∙ at_x) differ in (z, (inl w, is));
+            same = λ x c' z at_x un was. elim was [
+                inl w ↦ it.same x c' z (old x ∙ at_x) (ap (λ l. get_elem? l x) (sym k) ∙ un) w
+              | inr w ↦ let g = ap (get_elem? first) w.1 in let h = old x ∙ at_x in ap root w.0 ∙ is_c ∙ (grind_qf only (g, h, at, again))
+              ];
+            meets = λ x at_x. it.meets x (ap (λ l. get_elem? l x) (sym k) ∙ at_x);
+          }
+      | inr other ↦
+          let (f, k) = three d at set_ other in
+          let old = λ (x : ℕ). ap (λ l. get_elem? l x) (sym f) in
+          let here = ap (λ l. get_elem? l t) k ∙ at_set_same cut t true (omega only (small, it.long_cut)) in
+          let there = λ (x : ℕ) (n : x ≢ t). ap (λ l. get_elem? l x) k ∙ at_set_other cut t x true n in
+          record {
+            long_first = ap length f ∙ it.long_first; long_cut = ap length k ∙ length-set cut t true ∙ it.long_cut;
+            blank = λ x z at_x was. elim was [
+                inl w ↦ it.blank x z (old x ∙ at_x) w
+              | inr w ↦ let g = ap (get_elem? first) w.1 in let h = old x ∙ at_x in set_ (grind_qf only (g, h, at))
+              ];
+            group = λ x c' at_x differ. let (z, (w, is)) = it.group x c' (old x ∙ at_x) differ in (z, (inl w, is));
+            same = λ x c' z at_x un was. elim (same_or x t) [
+                inl e ↦ let g = ap (get_elem? cut') e in absurd (grind_qf only (g, here, un))
+              | inr n ↦ elim was [ inl w ↦ it.same x c' z (old x ∙ at_x) (sym (there x n) ∙ un) w | inr w ↦ absurd (n w.1) ]
+              ];
+            meets = λ x at_x. elim (same_or x t) [
+                inl e ↦ let (z, (w, is)) = it.group t d at set_ in let (hz, pz) = sane z t w in
+                  subst (Meets above root) (sym e) (z, y, (hz, (hung, (pz, (at_t, (λ same. other (sym is ∙ same ∙ is_c)))))))
+              | inr n ↦ it.meets x (sym (there x n) ∙ at_x)
+              ];
+          }
+      ]
+    ]
+
+-- ---- What the groups say in the end
+
+mod _ (edges : Edges) (place : List (Option ℕ)) (above : List ℕ) (down : Down above) (sets : Groups) (w : Weaving edges place above sets (length edges)) (t : ℕ) where
+  abbrev f : ℕ → ℕ
+  f = sets.root
+  abbrev In : ℕ → ℕ → Type 0
+  In c z = f z ≡ c
+  abbrev Link : ℕ → ℕ → Type 0
+  Link = Linked place edges
+  abbrev Con : ℕ → ℕ → Type 0
+  Con = Tied (Past Link t)
+
+  bound : (k p q : ℕ) → Binds place edges k p q → k < length edges
+  bound k p q (a, b, ((e, (at, _)), _)) = at_bound edges k at
+
+  touch : (c x y h : ℕ) → Ascends above (In c) x h → Ascends above (In c) y h → x ≢ y → (z : ℕ) × (Hung above z × ((f z ≡ c) × Point above z x))
+  touch c x y h (suc s, ((hung, is), _)) _ differ = (x, (hung, (is, inl refl)))
+  touch c x y h (zero, is) (s, climbs) differ = subst (λ h. (z : ℕ) × (Hung above z × ((f z ≡ c) × Point above z h))) (sym is) (last s y climbs (λ e. differ (is ∙ sym e)))
+    where
+      last : (s y : ℕ) → Climbs above (In c) s y h → y ≢ h → (z : ℕ) × (Hung above z × ((f z ≡ c) × Point above z h))
+      last zero y is differ = absurd (differ is)
+      last (suc s) y ((hung, here), rest) differ = elim (same_or (up above y) h) [
+          inl e ↦ (y, (hung, (here, inr (sym e))))
+        | inr n ↦ last s (up above y) rest n
+        ]
+
+  -- If one group only has edges at `t`, what those edges lead to is joined without `t`.
+  mod _ (single : (y z : ℕ) → Hung above y → Hung above z → Point above y t → Point above z t → f y ≡ f z) where
+    near : (n m : ℕ) → Link t n → Link t m → n ≢ t → m ≢ t → Con n m
+    near n m (k, one) (j, two) nn nm =
+      let (c, h, (t_h, n_h)) = w.closed k t n (bound k t n one) one (λ e. nn (sym e)) in
+      let (d, i, (t_i, m_i)) = w.closed j t m (bound j t m two) two (λ e. nm (sym e)) in
+      let (y, (hy, (iy, py))) = touch c t n h t_h n_h (λ e. nn (sym e)) in
+      let (z, (hz, (iz, pz))) = touch d t m i t_i m_i (λ e. nm (sym e)) in
+      let (y', (hy', (iy', py'))) = touch c n t h n_h t_h nn in
+      let (z', (hz', (iz', pz'))) = touch d m t i m_i t_i nm in
+      w.sound y' z' hy' hz' (iy' ∙ sym iy ∙ single y z hy hz py pz ∙ iz ∙ sym iz') t n m py' pz' nn nm
+
+    go : (x : ℕ) (path : List ℕ) (b : ℕ) → Chain Link x path b → b ≢ t → (x ≢ t → Con x b) × (x ≡ t → (n : ℕ) → Link t n → n ≢ t → Con n b)
+    go x [] b is nb = ((λ _. tied_same x b is), (λ e. absurd (nb (sym is ∙ e))))
+    go x (y ∷ rest) b (link, more) nb =
+      let (one, two) = go y rest b more nb in
+      ((λ nx. elim (same_or y t) [
+          inl e ↦ two e x (link_back edges place x t (subst (Link x) e link)) nx
+        | inr ny ↦ tied_on x y b (tied_step x y (link, (nx, ny))) (one ny)
+        ]),
+       (λ e n to_n nn. elim (same_or y t) [
+          inl e' ↦ two e' n to_n nn
+        | inr ny ↦ tied_on n y b (near n y to_n (subst (λ x. Link x y) e link) nn ny) (one ny)
+        ]))
+
+    pub stays_joined : (a b : ℕ) → a ≢ t → b ≢ t → Tied Link a b → Con a b
+    stays_joined a b na nb (path, chain) = (go a path b chain nb).0 na
+
+  -- The group of the edge at `t` behind which `x` lies.
+  abbrev Side : (x c : ℕ) → Type 0
+  Side x c = ((e : ℕ) × (Hung above e × ((up above e ≡ t) × ((f e ≡ c) × ((j : ℕ) × (climb above j x ≡ e))))))
+    ⊎ (Hung above t × ((f t ≡ c) × ((j : ℕ) → climb above j x ≢ t)))
+
+  over : (j x : ℕ) → climb above (j + 1) x ≡ up above (climb above j x)
+  over j x = climb_past above j 1 x
+
+  one_side : (x c d : ℕ) → Side x c → Side x d → c ≡ d
+  one_side x c d one two = elim one [
+      inl a ↦ let (e, (he, (te, (ce, (j, at_j))))) = a in elim two [
+          inl b ↦ let (e', (he', (te', (ce', (k, at_k))))) = b in
+            let cases : (j ≤ k) ⊎ (k ≤ j) = omega in
+            let same : e ≡ e' = elim cases [
+                inl le ↦ below e e' j k le at_j at_k he' te te'
+              | inr le ↦ sym (below e' e k j le at_k at_j he te' te)
+              ] in
+            sym ce ∙ ap f same ∙ ce'
+        | inr b ↦ absurd (b.1.1 (j + 1) (over j x ∙ ap (up above) at_j ∙ te))
+        ]
+    | inr a ↦ elim two [
+          inl b ↦ let (e, (_, (te, (_, (j, at_j))))) = b in absurd (a.1.1 (j + 1) (over j x ∙ ap (up above) at_j ∙ te))
+        | inr b ↦ sym a.1.0 ∙ b.1.0
+        ]
+    ]
+    where
+      below : (e e' j k : ℕ) → j ≤ k → climb above j x ≡ e → climb above k x ≡ e' → Hung above e' → up above e ≡ t → up above e' ≡ t → e ≡ e'
+      below e e' j k le at_j at_k he te te' = go (k - j) (sym (climb_rest above k j x e le at_j) ∙ at_k)
+        where
+          go : (r : ℕ) → climb above r e ≡ e' → e ≡ e'
+          go zero is = is
+          go (suc r) is = absurd (omega only (is, ap (climb above r) te, climb_le above down r t, he, te'))
+
+  -- Whether the way passes `t`.
+  visits : (c s x h : ℕ) → Climbs above (In c) s x h → x ≢ t
+      → (((e : ℕ) × (Hung above e × ((up above e ≡ t) × ((f e ≡ c) × ((j : ℕ) × (climb above j x ≡ e)))))) × Ascends above (In c) t h)
+        ⊎ ((j : ℕ) → j ≤ s → climb above j x ≢ t)
+  visits c zero x h is nx = inr (λ j le e. let z : j ≡ 0 = omega only (le) in nx (ap (λ j. climb above j x) (sym z) ∙ e))
+  visits c (suc s) x h ((hung, here), rest) nx = elim (same_or (up above x) t) [
+      inl is ↦ inl ((x, (hung, (is, (here, (0, refl))))), (s, subst (λ y. Climbs above (In c) s y h) is rest))
+    | inr n ↦ elim (visits c s (up above x) h rest n) [
+        inl it ↦ let ((e, (he, (te, (ce, (j, at_j))))), on) = it in inl ((e, (he, (te, (ce, (suc j, at_j))))), on)
+      | inr none ↦ inr (shift none)
+      ]
+    ]
+    where
+      shift : ((j : ℕ) → j ≤ s → climb above j (up above x) ≢ t) → (j : ℕ) → j ≤ suc s → climb above j x ≢ t
+      shift none zero le = nx
+      shift none (suc j) le = none j (omega only (le))
+
+  never_after : (s x h : ℕ) → climb above s x ≡ h → ((j : ℕ) → j ≤ s → climb above j x ≢ t) → ((j : ℕ) → climb above j h ≢ t) → (j : ℕ) → climb above j x ≢ t
+  never_after s x h end early late j e = let cases : (j ≤ s) ⊎ (s ≤ j) = omega in elim cases [
+      inl le ↦ early j le e
+    | inr le ↦ late (j - s) (sym (climb_rest above j s x h le end) ∙ e)
+    ]
+
+  passing : (c x h : ℕ) → Ascends above (In c) x h → x ≢ t → Ascends above (In c) t h → Side x c
+  passing c x h (s, climbs) nx on = elim (visits c s x h climbs nx) [
+      inl it ↦ inl it.0
+    | inr none ↦ go on none
+    ]
+    where
+      end : climb above s x ≡ h
+      end = climbs_end above (In c) s x h climbs
+      go : Ascends above (In c) t h → ((j : ℕ) → j ≤ s → climb above j x ≢ t) → Side x c
+      go (zero, is) none = absurd (none s omega (end ∙ sym is))
+      go (suc r, ((hung, here), rest)) none = inr (hung, (here, never_after s x h end none (λ j e.
+        omega only (e, climb_le above down j h, climbs_end above (In c) r (up above t) h rest, climb_le above down r (up above t), hung))))
+
+  across : (d x y h : ℕ) → Ascends above (In d) x h → Ascends above (In d) y h → x ≢ t → y ≢ t → (c : ℕ) → Side x c → Side y c
+  across d x y h (s, one) (r, two) nx ny c side = elim (visits d s x h one nx) [
+      inl it ↦ through it.1
+    | inr none ↦ elim (visits d r y h two ny) [
+        inl it ↦ through it.1
+      | inr none' ↦ elim side [
+          inl a ↦ let (e, (he, (te, (ce, (j, at_j))))) = a in
+            let cases : (s ≤ j) ⊎ (j + 1 ≤ s) = omega in elim cases [
+              inl le ↦ inl (e, (he, (te, (ce, (r + (j - s),
+                climb_past above r (j - s) y ∙ ap (climb above (j - s)) end_y ∙ sym (climb_rest above j s x h le end_x) ∙ at_j)))))
+            | inr le ↦ absurd (none (j + 1) le (over j x ∙ ap (up above) at_j ∙ te))
+            ]
+        | inr a ↦ let (hung, (here, never)) = a in
+            inr (hung, (here, never_after r y h end_y none' (λ j e. never (s + j) (climb_past above s j x ∙ ap (climb above j) end_x ∙ e))))
+        ]
+      ]
+    ]
+    where
+      end_x : climb above s x ≡ h
+      end_x = climbs_end above (In d) s x h one
+      end_y : climb above r y ≡ h
+      end_y = climbs_end above (In d) r y h two
+      through : Ascends above (In d) t h → Side y c
+      through on = subst (Side y) (one_side x d c (passing d x h (s, one) nx on) side) (passing d y h (r, two) ny on)
+
+  along_side : (x : ℕ) (path : List ℕ) (y c : ℕ) → Chain (Past Link t) x path y → Side x c → Side y c
+  along_side x [] y c is side = subst (λ x. Side x c) is side
+  along_side x (n ∷ rest) y c (((k, binds), (nx, nn)), more) side = along_side n rest y c more (elim (same_or x n) [
+      inl e ↦ subst (λ x. Side x c) e side
+    | inr differ ↦ let (d, h, (one, two)) = w.closed k x n (bound k x n binds) binds differ in across d x n h one two nx nn c side
+    ])
+
+  -- The other end of an edge at `t`.
+  far : (y : ℕ) → Hung above y → Point above y t → Link y (up above y) → (a : ℕ) × ((a ≢ t) × (Side a (f y) × Link a t))
+  far y hung at link = elim at [
+      inl e ↦ (up above y, ((λ is. omega only (is, e, hung)),
+        (inr (subst (Hung above) (sym e) hung, (ap f e, (λ j is. omega only (is, climb_le above down j (up above y), e, hung)))),
+         link_back edges place t (up above y) (subst (λ y'. Link y' (up above y)) (sym e) link))))
+    | inr e ↦ (y, ((λ is. omega only (is, e, hung)), (inl (y, (hung, (sym e, (refl, (0, refl))))), subst (Link y) (sym e) link)))
+    ]
+
+  pub falls_apart : ((z : ℕ) → Hung above z → Link z (up above z)) → Meets above f t → (a b : ℕ) × ((a ≢ t) × ((b ≢ t) × (Link a t × (Link t b × (¬ (Con a b))))))
+  falls_apart link (y, z, (hy, (hz, (py, (pz, differ))))) =
+    let (a, (na, (sa, la))) = far y hy py (link y hy) in let (b, (nb, (sb, lb))) = far z hz pz (link z hz) in
+    (a, b, (na, (nb, (la, (link_back edges place b t lb, (λ tied. let (path, chain) = tied in
+      differ (one_side b (f y) (f z) (along_side a path b (f y) chain sa) sb)))))))
+
+-- ---- Between places and nodes
+
+mod _ (len : ℕ) (edges : Edges) (place : List (Option ℕ)) (above by : List ℕ) (it : Planted len edges place above by) where
+  pub planted_link : (z : ℕ) → Hung above z → Linked place edges z (up above z)
+  planted_link z hung = elim (it.tree z (hung_bound above z hung)) [ inl r ↦ absurd (omega only (r.0, hung)) | inr c ↦ let (_, (k, (_, binds))) = c in (k, binds) ]
+
+  tie_place : (a b p : ℕ) → seat place a ≡ Some p → Tie len edges a b → (q : ℕ) × ((seat place b ≡ Some q) × Linked place edges p q)
+  tie_place a b p sa (k, e, at, real, ends) =
+    let small : b < len = elim ends [ inl x ↦ omega only (x.1, real.1) | inr x ↦ omega only (x.0, real.0) ] in
+    let (q, sb) = it.every b small in (q, (sb, (k, (a, b, ((e, (at, ends)), (sa, sb))))))
+
+  link_node : (p q a : ℕ) → seat place a ≡ Some p → Linked place edges p q → (b : ℕ) × ((seat place b ≡ Some q) × Tie len edges a b)
+  link_node p q a sa (k, (v, b, ((e, (at, ends)), (sv, sb)))) =
+    let is : v ≡ a = it.one v a p sv sa in
+    let in_v = (it.inside v p sv).1 in let in_b = (it.inside b q sb).1 in
+    let real : Real len e = elim ends [
+        inl x ↦ (omega only (x.0, in_v), omega only (x.1, in_b))
+      | inr x ↦ (omega only (x.0, in_b), omega only (x.1, in_v)) ] in
+    (b, (sb, subst (λ v. Tie len edges v b) is (k, e, at, real, ends)))
+
+  mod _ {One Other : ℕ → ℕ → Type 0} where
+    to_places : ((a b p : ℕ) → seat place a ≡ Some p → One a b → (q : ℕ) × ((seat place b ≡ Some q) × Other p q))
+        → (a b p q : ℕ) → seat place a ≡ Some p → seat place b ≡ Some q → Tied One a b → Tied Other p q
+    to_places each a b p q sa sb (path, chain) = go a p path sa chain
+      where
+        go : (a p : ℕ) (path : List ℕ) → seat place a ≡ Some p → Chain One a path b → Tied Other p q
+        go a p [] sa is = tied_same p q (some_same (seat place a) p q sa (ap (seat place) is ∙ sb))
+        go a p (n ∷ rest) sa (first, more) = let (m, (sn, one)) = each a n p sa first in tied_on p m q (tied_step p m one) (go n m rest sn more)
+
+    to_nodes : ((p q a : ℕ) → seat place a ≡ Some p → One p q → (b : ℕ) × ((seat place b ≡ Some q) × Other a b))
+        → (p q a b : ℕ) → seat place a ≡ Some p → seat place b ≡ Some q → Tied One p q → Tied Other a b
+    to_nodes each p q a b sa sb (path, chain) = go p a path sa chain
+      where
+        go : (p a : ℕ) (path : List ℕ) → seat place a ≡ Some p → Chain One p path q → Tied Other a b
+        go p a [] sa is = tied_same a b (it.one a b q (sa ∙ ap Some is) sb)
+        go p a (n ∷ rest) sa (first, more) = let (c, (sc, one)) = each p n a sa first in tied_on a c b (tied_step a c one) (go n c rest sc more)
+
+  mod _ (sets : Groups) (w : Weaving edges place above sets (length edges)) (v t : ℕ) (sv : seat place v ≡ Some t) where
+    node_past : (a p : ℕ) → seat place a ≡ Some p → a ≢ v → p ≢ t
+    node_past a p sa na e = na (it.one a v t (sa ∙ ap Some e) sv)
+    place_past : (a p : ℕ) → seat place a ≡ Some p → p ≢ t → a ≢ v
+    place_past a p sa np e = np (some_same (seat place a) p t sa (ap (seat place) e ∙ sv))
+
+    pub cut_yes : Meets above sets.root t → Parts len edges v
+    cut_yes meets =
+      let (p, q, (np, (nq, (lp, (lq, apart))))) = falls_apart edges place above it.down sets w t planted_link meets in
+      let (a, _, (_, (sa, _))) = lp.1 in
+      let (v', (sv', tie)) = link_node p t a sa lp in let (b, (sb, tie')) = link_node t q v' sv' lq in
+      (a, b, (place_past a p sa np, (place_past b q sb nq, (tied_on a v' b (tied_step a v' tie) (tied_step v' b tie'),
+        (λ joins. apart (to_places (λ a b p sa step.
+          let (q, (sb, link)) = tie_place a b p sa step.0 in (q, (sb, (link, (node_past a p sa step.1.0, node_past b q sb step.1.1))))) a b p q sa sb joins))))))
+
+    pub cut_no : ((y z : ℕ) → Hung above y → Hung above z → Point above y t → Point above z t → sets.root y ≡ sets.root z)
+        → (a b : ℕ) → a ≢ v → b ≢ v → Joined len edges a b → JoinedPast len edges v a b
+    cut_no single a b na nb ([], is) = ([], is)
+    cut_no single a b na nb (n ∷ rest, chain) =
+      let (p, sa) = it.every a (first_small chain.0) in let (q, sb) = it.every b (last_small a (n ∷ rest) (first_small chain.0) chain) in
+      to_nodes (λ p q a sa step. let (b, (sb, tie)) = link_node p q a sa step.0 in (b, (sb, (tie, (place_past a p sa step.1.0, place_past b q sb step.1.1))))) p q a b sa sb
+        (stays_joined edges place above it.down sets w t single p q (node_past a p sa na) (node_past b q sb nb) (to_places tie_place a b p q sa sb (n ∷ rest, chain)))
+      where
+        first_small : {n : ℕ} → Tie len edges a n → a < len
+        first_small (k, e, at, real, ends) = elim ends [ inl x ↦ omega only (x.0, real.0) | inr x ↦ omega only (x.1, real.1) ]
+        last_small : (a : ℕ) (path : List ℕ) → a < len → Chain (Tie len edges) a path b → b < len
+        last_small a [] small is = omega only (is, small)
+        last_small a (n ∷ rest) small ((k, e, at, real, ends), more) =
+          last_small n rest (elim ends [ inl x ↦ omega only (x.1, real.1) | inr x ↦ omega only (x.0, real.0) ]) more
+

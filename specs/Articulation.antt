@@ -1,0 +1,107 @@
+-- Nodes without which a graph falls apart. An edge is `(from, to, weight)`, and has no direction here.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, false, length, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Bridges use Binds
+from Rattle.rattle_ds.specs.Graph use Tied
+from Rattle.rattle_ds.specs.SpanningTree use Edges, Joined, Tie
+from Rattle.rattle_ds.specs.UnionFind use Groups, root_of, up
+from native.List use get_elem?
+
+-- A step between two nodes other than `v`.
+abbrev pub Past : (Step : ℕ → ℕ → Type 0) → (v : ℕ) → (a b : ℕ) → Type 0
+Past Step v a b = Step a b × ((a ≢ v) × (b ≢ v))
+
+-- The edges join `a` and `b` by a path that doesn't visit `v`.
+abbrev pub JoinedPast : (len : ℕ) → Edges → (v : ℕ) → (a b : ℕ) → Type 0
+JoinedPast len edges v = Tied (Past (Tie len edges) v)
+
+-- Some nodes other than `v` are joined, but no longer without `v`.
+abbrev pub Parts : (len : ℕ) → Edges → (v : ℕ) → Type 0
+Parts len edges v = (a b : ℕ) × ((a ≢ v) × ((b ≢ v) × (Joined len edges a b × (¬ (JoinedPast len edges v a b)))))
+
+-- ---- Groups of the edges of a forest. Each edge is called by its lower end.
+
+abbrev pub Hung : (above : List ℕ) → ℕ → Type 0
+Hung above z = up above z < z
+
+-- `x` is an end of the edge above `z`.
+abbrev pub Point : (above : List ℕ) → (z x : ℕ) → Type 0
+Point above z x = (x ≡ z) ⊎ (x ≡ up above z)
+
+abbrev pub Climbs : (above : List ℕ) → (In : ℕ → Type 0) → (steps x top : ℕ) → Type 0
+Climbs above In zero x top = x ≡ top
+Climbs above In (suc steps) x top = (Hung above x × In x) × Climbs above In steps (up above x) top
+
+-- The way up from `x` comes to `top`, and all edges that it takes are in `In`.
+abbrev pub Ascends : (above : List ℕ) → (In : ℕ → Type 0) → (x top : ℕ) → Type 0
+Ascends above In x top = (steps : ℕ) × Climbs above In steps x top
+
+-- Whatever node is taken away, the ends of the two edges that are left are joined.
+abbrev pub Knit : (above : List ℕ) → (Step : ℕ → ℕ → Type 0) → (y z : ℕ) → Type 0
+Knit above Step y z = (v x w : ℕ) → Point above y x → Point above z w → x ≢ v → w ≢ v → Tied (Past Step v) x w
+
+abbrev pub Linked : (place : List (Option ℕ)) → Edges → (p q : ℕ) → Type 0
+Linked place edges p q = (k : ℕ) × Binds place edges k p q
+
+-- The edges on a round are in one group, for each round that one of the edges below `i` closes.
+pub record Weaving (edges : Edges) (place : List (Option ℕ)) (above : List ℕ) (sets : Groups) (i : ℕ) : Type 0 where
+  pub size : sets.size ≡ length above
+  pub tops : (x : ℕ) → sets.root (sets.root x) ≡ sets.root x
+  pub least : (x : ℕ) → sets.root x ≤ x
+  pub alone : (x : ℕ) → up above x ≡ x → sets.root x ≡ x
+  pub hung : (x : ℕ) → Hung above x → Hung above (sets.root x)
+  pub sound : (y z : ℕ) → Hung above y → Hung above z → sets.root y ≡ sets.root z → Knit above (Linked place edges) y z
+  pub chained : (x : ℕ) → Hung above x → Ascends above (λ z. sets.root z ≡ sets.root x) x (up above (sets.root x))
+  pub closed : (k p q : ℕ) → k < i → Binds place edges k p q → p ≢ q
+      → (c h : ℕ) × (Ascends above (λ z. sets.root z ≡ c) p h × Ascends above (λ z. sets.root z ≡ c) q h)
+
+-- The edge above `z` is in one of the groups in the list.
+abbrev pub Seen : (root : ℕ → ℕ) → List ℕ → ℕ → Type 0
+Seen root names z = (k : ℕ) × (get_elem? names k ≡ Some (root z))
+
+abbrev pub Spot : (above : List ℕ) → (root : ℕ → ℕ) → (p q : ℕ) → List ℕ → ℕ → Type 0
+Spot above root p q names x = ((x ≡ p) ⊎ (x ≡ q)) ⊎ ((z : ℕ) × (Hung above z × (Seen root names z × Point above z x)))
+
+-- Without `v`, what the ways saw is still joined.
+abbrev pub Whole : (above : List ℕ) → (Step : ℕ → ℕ → Type 0) → (root : ℕ → ℕ) → (p q : ℕ) → List ℕ → (v : ℕ) → Type 0
+Whole above Step root p q names v = (x w : ℕ) → Spot above root p q names x → Spot above root p q names w → x ≢ v → w ≢ v → Tied (Past Step v) x w
+
+-- Or it fell into the part of `a` and the part of `b`.
+abbrev pub Split : (above : List ℕ) → (Step : ℕ → ℕ → Type 0) → (root : ℕ → ℕ) → (p q a b : ℕ) → List ℕ → (v : ℕ) → Type 0
+Split above Step root p q a b names v =
+  (a < v) × ((b < v) × ((x : ℕ) → Spot above root p q names x → x ≢ v → Tied (Past Step v) x a ⊎ Tied (Past Step v) x b))
+
+-- Two ways up from `p` and `q`, which are at `a` and `b`, through the groups in the list.
+pub record Rounding (above : List ℕ) (Step : ℕ → ℕ → Type 0) (root : ℕ → ℕ) (p q a b : ℕ) (names : List ℕ) : Type 0 where
+  pub low_a : a ≤ p
+  pub low_b : b ≤ q
+  pub tree : root_of above a ≡ root_of above b
+  pub way_a : Ascends above (Seen root names) p a
+  pub way_b : Ascends above (Seen root names) q b
+  pub spot_a : Spot above root p q names a
+  pub spot_b : Spot above root p q names b
+  pub named : (k c : ℕ) → get_elem? names k ≡ Some c → Hung above c × ((root c ≡ c) × ((a < c) ⊎ (b < c)))
+  pub ways : (z : ℕ) → Hung above z → Seen root names z → Ascends above (Seen root names) z a ⊎ Ascends above (Seen root names) z b
+  pub parts : (v : ℕ) → Whole above Step root p q names v ⊎ Split above Step root p q a b names v
+  pub begun : (length names ≡ 0) → (a ≡ p) × (b ≡ q)
+
+-- The first `k` groups in the list are one now, named by the least of them, `c`, and the others are as they were.
+pub record Merged (old new : ℕ → ℕ) (names : List ℕ) (k c : ℕ) : Type 0 where
+  pub among : (j : ℕ) × ((j < k) × (get_elem? names j ≡ Some c))
+  pub least : (j d : ℕ) → j < k → get_elem? names j ≡ Some d → c ≤ d
+  pub joined : (z j : ℕ) → j < k → get_elem? names j ≡ Some (old z) → new z ≡ c
+  pub others : (z : ℕ) → ((j : ℕ) → j < k → get_elem? names j ≢ Some (old z)) → new z ≡ old z
+
+-- ---- The nodes at which two groups meet.
+
+abbrev pub Meets : (above : List ℕ) → (root : ℕ → ℕ) → (x : ℕ) → Type 0
+Meets above root x = (y z : ℕ) × (Hung above y × (Hung above z × (Point above y x × (Point above z x × (root y ≢ root z)))))
+
+-- What is known of place `x` once the edges in `Past` have been looked at: a group there in `first`, or `none`, and whether there is another in `cut`.
+pub record Marked (above : List ℕ) (root : ℕ → ℕ) (Was : (z x : ℕ) → Type 0) (none : ℕ) (first : List ℕ) (cut : List Bool) : Type 0 where
+  pub long_first : length first ≡ none
+  pub long_cut : length cut ≡ none
+  pub blank : (x z : ℕ) → get_elem? first x ≡ Some none → Was z x → ⊥
+  pub group : (x c : ℕ) → get_elem? first x ≡ Some c → c ≢ none → (z : ℕ) × (Was z x × (root z ≡ c))
+  pub same : (x c z : ℕ) → get_elem? first x ≡ Some c → get_elem? cut x ≡ Some false → Was z x → root z ≡ c
+  pub meets : (x : ℕ) → get_elem? cut x ≡ Some true → Meets above root x

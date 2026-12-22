@@ -1,0 +1,184 @@
+//! The articulation points of an undirected graph: the nodes without which some others are no longer connected.
+//!
+//! Use it to find the single points of failure among the machines of a network, or the crossings that everyone has to pass.
+//! For the links instead of the nodes, there is `bridges`.
+//!
+//! ```text
+//! let links = [(0, 1, 1), (1, 2, 1), (2, 0, 1), (2, 3, 1)];
+//! articulation(4, &links)       // [false, false, true, false]
+//! ```
+//!
+//! Edges have no direction here, and their weights play no part. It takes time close to proportional to the nodes and
+//! edges, as `UnionFind` does, which is not part of what is proved.
+
+use crate::bridges::{doubled, ends, greater, plant, unplaced};
+use crate::union_find::UnionFind;
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+
+ghost { from Prim.Native.Nat use suc };
+ghost { from native.List use get_elem? as item_at, replicate, set as put };
+ghost { from Rattle.rattle_ds.specs.Articulation use JoinedPast, Linked, Marked, Meets, Merged, Parts, Point, Rounding, Weaving, Hung };
+ghost { from Rattle.rattle_ds.specs.Bridges use Binds, Planted };
+ghost { from Rattle.rattle_ds.specs.SpanningTree use Joined };
+ghost { from Rattle.rattle_ds.specs.UnionFind use Down, root_of };
+
+/// For each of the nodes `0..len`, whether it is an articulation point. An edge `(from, to, weight)` with an end that isn't
+/// a node is left out. Proved: it is true just if there are two other nodes that the edges join by a path, but by none
+/// that avoids this node.
+pub fn articulation(len: usize, edges: &[(usize, usize, u64)]) -> Vec<bool>
+    ensures size { length result ≡ len }
+    ensures yes { (v : ℕ) → item_at result v ≡ Some true → Parts len edges.now v }
+    ensures no {
+        (v a b : ℕ) → item_at result v ≡ Some false → a ≢ v → b ≢ v → Joined len edges.now a b → JoinedPast len edges.now v a b
+    }
+{
+    let graph = doubled(len, edges);
+    let mut place = unplaced(len);
+    let mut up = Vec::new();
+    let mut by = Vec::new();
+    plant(&graph, edges, place.as_mut_slice(), &mut up, &mut by);
+    let mut sets = UnionFind::new(up.len());
+    let mut i = 0;
+    while i < edges.len() {
+        weave(edges, i, place.as_slice(), up.as_slice(), &mut sets);
+        i += 1;
+    }
+    let cuts = meetings(up.as_slice(), &mut sets);
+    let mut result = Vec::with_capacity(len);
+    let mut node = 0;
+    while node < len {
+        let cut = match place[node] {
+            Some(p) => cuts[p],
+            None => false,
+        };
+        result.push(cut);
+        node += 1;
+    }
+    result
+}
+
+/// Makes the edges on the round that edge `i` closes one group.
+fn weave(edges: &[(usize, usize, u64)], i: usize, place: &[Option<usize>], up: &[usize], sets: &mut UnionFind)
+    requires i { i < length edges.now }
+    requires planted { (len : ℕ) × ((by : List ℕ) × Planted len edges.now place.now up.now by) }
+    requires weaving { Weaving edges.now place.now up.now sets.old i }
+    ensures { Weaving edges.now place.now up.now sets.new (suc i) }
+{
+    match ends(edges, i, place) {
+        None => return,
+        Some((p, q)) => {
+            if p == q || up[greater(p, q)] == lesser(p, q) {
+                return;
+            }
+            let names = round(up, p, q, sets);
+            merge(names.as_slice(), sets);
+        }
+    }
+}
+
+#[inline]
+fn lesser(a: usize, b: usize) -> usize
+    ensures { result ≡ min a b }
+{
+    if a < b { a } else { b }
+}
+
+/// The groups on the ways up from `p` and `q` to where they meet.
+fn round(up: &[usize], p: usize, q: usize, sets: &mut UnionFind) -> Vec<usize>
+    requires down { Down up.now }
+    requires bound { (p < length up.now) × (q < length up.now) }
+    requires differ { p ≢ q }
+    requires tree { root_of up.now p ≡ root_of up.now q }
+    requires weaving {
+        (edges : List (ℕ × ℕ × ℕ)) × ((place : List (Option ℕ)) × ((i : ℕ) × (Weaving edges place up.now sets.old i × (Linked place edges p q
+        × ((x y : ℕ) → Linked place edges x y → Linked place edges y x)))))
+    }
+    ensures same { (z : ℕ) → sets.new.root z ≡ sets.old.root z }
+    ensures size { sets.new.size ≡ sets.old.size }
+    ensures rounding {
+        (edges : List (ℕ × ℕ × ℕ)) (place : List (Option ℕ)) (i : ℕ) → Weaving edges place up.now sets.old i → Linked place edges p q
+        → ((x y : ℕ) → Linked place edges x y → Linked place edges y x)
+        → (h : ℕ) × Rounding up.now (Linked place edges) sets.old.root p q h h result
+    }
+    ensures some { 0 < length result }
+{
+    let mut names = Vec::new();
+    let mut a = p;
+    let mut b = q;
+    while a != b {
+        if b < a {
+            let name = sets.find(a);
+            names.push(name);
+            a = up[name];
+            continue;
+        }
+        let name = sets.find(b);
+        names.push(name);
+        b = up[name];
+    }
+    names
+}
+
+/// Makes all the groups in the list one.
+fn merge(names: &[usize], sets: &mut UnionFind)
+    requires some { 0 < length names.now }
+    requires tops { (x : ℕ) → sets.old.root (sets.old.root x) ≡ sets.old.root x }
+    requires named { (k c : ℕ) → item_at names.now k ≡ Some c → (c < sets.old.size) × (sets.old.root c ≡ c) }
+    ensures size { sets.new.size ≡ sets.old.size }
+    ensures merged { (c : ℕ) × Merged sets.old.root sets.new.root names.now (length names.now) c }
+{
+    let mut k = 1;
+    while k < names.len() {
+        sets.union(names[0], names[k]);
+        k += 1;
+    }
+}
+
+/// For each place, whether edges of two groups meet there.
+fn meetings(up: &[usize], sets: &mut UnionFind) -> Vec<bool>
+    requires down { Down up.now }
+    requires size { sets.old.size ≡ length up.now }
+    requires least { (x : ℕ) → sets.old.root x ≤ x }
+    ensures long { length result ≡ length up.now }
+    ensures yes { (x : ℕ) → item_at result x ≡ Some true → Meets up.now sets.old.root x }
+    ensures no {
+        (x y z : ℕ) → item_at result x ≡ Some false → y < length up.now → z < length up.now → Hung up.now y → Hung up.now z
+        → Point up.now y x → Point up.now z x → sets.old.root y ≡ sets.old.root z
+    }
+{
+    let none = up.len();
+    let mut first = vec![none; none];
+    let mut cut = vec![false; none];
+    let mut z = 0;
+    while z < none {
+        let above = up[z];
+        if above != z {
+            let name = sets.find(z);
+            mark(z, name, none, first.as_mut_slice(), cut.as_mut_slice());
+            mark(above, name, none, first.as_mut_slice(), cut.as_mut_slice());
+        }
+        z += 1;
+    }
+    cut
+}
+
+/// An edge of the group `name` ends at `x`.
+#[inline]
+fn mark(x: usize, name: usize, none: usize, first: &mut [usize], cut: &mut [bool])
+    requires x { (x < length first.old) × (x < length cut.old) }
+    ensures blank { item_at first.old x ≡ Some none → (first.new ≡ put first.old x name) × (cut.new ≡ cut.old) }
+    ensures again { item_at first.old x ≡ Some name → name ≢ none → (first.new ≡ first.old) × (cut.new ≡ cut.old) }
+    ensures other {
+        (c : ℕ) → item_at first.old x ≡ Some c → c ≢ none → c ≢ name → (first.new ≡ first.old) × (cut.new ≡ put cut.old x true)
+    }
+{
+    let was = first[x];
+    if was == none {
+        first[x] = name;
+        return;
+    }
+    if was != name {
+        cut[x] = true;
+    }
+}

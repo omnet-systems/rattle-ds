@@ -1,0 +1,270 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Articulation ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], eqb, false, inl, inr, length, max, min, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.rattle_ds.crate.proofs.ArticulationLaws use
+    both_ways, cut_no, cut_yes, marked_as, marked_next, marked_starts, merged_from, merged_next, merged_starts, round_lower, round_next, round_starts, round_turn, hung_later, hung_bound, link_back,
+    weaving_next, weaving_same, weaving_skip, weaving_starts, weaving_tree
+from Rattle.rattle_ds.crate.proofs.BridgesLaws use binds_back
+from Rattle.rattle_ds.crate.proofs.DijkstraLaws use clones_of
+from Rattle.rattle_ds.crate.proofs.GraphPaths use at_copies
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, or_at, same_or
+from Rattle.rattle_ds.specs.Ancestry use flat
+from Rattle.rattle_ds.specs.Articulation use Hung, JoinedPast, Linked, Marked, Meets, Merged, Parts, Point, Rounding, Weaving
+from Rattle.rattle_ds.specs.Bridges use Binds, Planted, seat
+from Rattle.rattle_ds.specs.SpanningTree use Edges, Joined
+from Rattle.rattle_ds.specs.UnionFind use Down, Groups, root_of, up
+from native.List use get_elem?, length-append, length-replicate, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- One step of the way from `a`, which is the later one.
+advance : (edges : Edges) (place : List (Option ℕ)) (above : List ℕ) → Down above → (sets : Groups) (i : ℕ) → Weaving edges place above sets i
+    → ((x y : ℕ) → Linked place edges x y → Linked place edges y x) → (p q a b : ℕ) (names : List ℕ) → Rounding above (Linked place edges) sets.root p q a b names → b < a
+    → (name next : ℕ) → name ≡ sets.root a → get_elem? above name ≡ Some next → Rounding above (Linked place edges) sets.root p q next b (names ++ [ name ]) × (next < a)
+advance edges place above down sets i w back p q a b names it less name next is at =
+  let step = round_next above down (Linked place edges) back sets.root w.tops w.least w.hung w.sound w.chained p q a b names it less in
+  let hung = hung_later above down (Linked place edges) back sets.root w.tops w.least w.hung w.sound w.chained p q a b names it less in
+  let low = round_lower above down (Linked place edges) back sets.root w.tops w.least w.hung w.sound w.chained a hung in
+  let up_is : up above (sets.root a) ≡ next = ap (up above) (sym is) ∙ or_at above name next name at in
+  (subst (λ n. Rounding above (Linked place edges) sets.root p q next b (names ++ [ n ])) (sym is)
+     (subst (λ u. Rounding above (Linked place edges) sets.root p q u b (names ++ [ sets.root a ])) up_is step), omega only (up_is, low))
+
+pub articulation-round-loop-a-init {𝓁} : needs.articulation-round-loop-a-init-goal {𝓁}
+articulation-round-loop-a-init known = ((λ z. refl), (refl, (known.requires.bound.0, (known.requires.bound.1,
+  (λ edges place i w link back. subst (Rounding known.args.up.now (Linked place edges) known.args.sets.old.root known.args.p known.args.q known.args.p known.args.q) (sym known.new-names.ensures.value)
+    (round_starts known.args.up.now known.requires.down (Linked place edges) back known.args.sets.old.root known.args.p known.args.q link known.requires.tree))))))
+
+pub articulation-round-loop-a-preserved {𝓁} : needs.articulation-round-loop-a-preserved-goal {𝓁}
+articulation-round-loop-a-preserved known =
+  let above = known.args.up.now in let p = known.args.p in let q = known.args.q in let old = known.args.sets.old in
+  let (same, (size, (small_a, (small_b, it)))) = known.loop-a.invariant in let find = known.find-name.ensures in
+  let is : known.find-name.result ≡ old.root known.loop-a.a = find.value ∙ same known.loop-a.a in
+  let step = λ (edges : Edges) (place : List (Option ℕ)) (i : ℕ) (w : Weaving edges place above old i) (link : Linked place edges p q) (back : (x y : ℕ) → Linked place edges x y → Linked place edges y x).
+    advance edges place above known.requires.down old i w back p q known.loop-a.a known.loop-a.b known.loop-a.names (it edges place i w link back) known.if-b-a.is known.find-name.result known.element-up.value is known.element-up.is in
+  let (edges, (place, (i, (w, (link, back))))) = known.requires.weaving in
+  ((λ z. find.same z ∙ same z), (find.size ∙ size, (omega only (small_a, (step edges place i w link back).1), (small_b, (λ edges place i w link back.
+    subst (Rounding above (Linked place edges) old.root p q known.element-up.value known.loop-a.b) (sym known.push.ensures.value) (step edges place i w link back).0)))))
+
+pub articulation-round-loop-a-smaller {𝓁} : needs.articulation-round-loop-a-smaller-goal {𝓁}
+articulation-round-loop-a-smaller known =
+  let above = known.args.up.now in let p = known.args.p in let q = known.args.q in let old = known.args.sets.old in
+  let (same, (size, (small_a, (small_b, it)))) = known.loop-a.invariant in
+  let (edges, (place, (i, (w, (link, back))))) = known.requires.weaving in
+  let low = (advance edges place above known.requires.down old i w back p q known.loop-a.a known.loop-a.b known.loop-a.names (it edges place i w link back) known.if-b-a.is known.find-name.result known.element-up.value
+    (known.find-name.ensures.value ∙ same known.loop-a.a) known.element-up.is).1 in omega only (low)
+
+pub articulation-round-loop-a-preserved-2 {𝓁} : needs.articulation-round-loop-a-preserved-2-goal {𝓁}
+articulation-round-loop-a-preserved-2 known =
+  let above = known.args.up.now in let p = known.args.p in let q = known.args.q in let old = known.args.sets.old in let a = known.loop-a.a in let b = known.loop-a.b in
+  let (same, (size, (small_a, (small_b, it)))) = known.loop-a.invariant in let find = known.find-name-2.ensures in
+  let less : a < b = (let n = known.if-b-a.is in let m = known.loop-a-test.is in omega only (n, m)) in
+  let step = λ (edges : Edges) (place : List (Option ℕ)) (i : ℕ) (w : Weaving edges place above old i) (link : Linked place edges p q) (back : (x y : ℕ) → Linked place edges x y → Linked place edges y x).
+    advance edges place above known.requires.down old i w back q p b a known.loop-a.names
+      (round_turn above known.requires.down (Linked place edges) back old.root p q a b known.loop-a.names (it edges place i w link back)) less known.find-name-2.result known.element-up.value
+      (find.value ∙ same b) known.element-up.is in
+  let (edges, (place, (i, (w, (link, back))))) = known.requires.weaving in
+  ((λ z. find.same z ∙ same z), (find.size ∙ size, (small_a, (omega only (small_b, (step edges place i w link back).1), (λ edges place i w link back.
+    subst (Rounding above (Linked place edges) old.root p q a known.element-up.value) (sym known.push-2.ensures.value)
+      (round_turn above known.requires.down (Linked place edges) back old.root q p known.element-up.value a (known.loop-a.names ++ [ known.find-name-2.result ]) (step edges place i w link back).0))))))
+
+pub articulation-round-loop-a-smaller-2 {𝓁} : needs.articulation-round-loop-a-smaller-2-goal {𝓁}
+articulation-round-loop-a-smaller-2 known =
+  let above = known.args.up.now in let p = known.args.p in let q = known.args.q in let old = known.args.sets.old in let a = known.loop-a.a in let b = known.loop-a.b in
+  let (same, (size, (small_a, (small_b, it)))) = known.loop-a.invariant in
+  let less : a < b = (let n = known.if-b-a.is in let m = known.loop-a-test.is in omega only (n, m)) in
+  let (edges, (place, (i, (w, (link, back))))) = known.requires.weaving in
+  let low = (advance edges place above known.requires.down old i w back q p b a known.loop-a.names
+      (round_turn above known.requires.down (Linked place edges) back old.root p q a b known.loop-a.names (it edges place i w link back)) less known.find-name-2.result known.element-up.value
+      (known.find-name-2.ensures.value ∙ same b) known.element-up.is).1 in omega only (low)
+
+pub articulation-round-returns-clause-some {𝓁} : needs.articulation-round-returns-clause-some-goal {𝓁}
+articulation-round-returns-clause-some known =
+  let (_, (_, (_, (_, it)))) = known.loop-a.invariant in
+  let (edges, (place, (i, (w, (link, back))))) = known.requires.weaving in
+  let begun = (it edges place i w link back).begun in
+  let cases : (length known.loop-a.names ≡ 0) ⊎ (0 < length known.loop-a.names) = omega in
+  elim cases [
+    inr some ↦ some
+  | inl none ↦ let (x, y) = begun none in absurd (known.requires.differ (sym x ∙ known.loop-a-test.is ∙ y))
+  ]
+
+pub articulation-merge-loop-k-init {𝓁} : needs.articulation-merge-loop-k-init-goal {𝓁}
+articulation-merge-loop-k-init known =
+  let (a, at) = has_some known.args.names.now 0 known.requires.some in
+  (omega, (omega only (known.requires.some), (refl, (a, merged_starts known.args.sets.old.root known.args.names.now a at))))
+
+pub articulation-merge-loop-k-preserved {𝓁} : needs.articulation-merge-loop-k-preserved-goal {𝓁}
+articulation-merge-loop-k-preserved known =
+  let names = known.args.names.now in let old = known.args.sets.old in let k = known.loop-k.k in
+  let (some, (le, (size, (c, it)))) = known.loop-k.invariant in
+  let a = known.element-names.value in let b = known.element-names-2.value in
+  let small : (j d : ℕ) → get_elem? names j ≡ Some d → d < known.loop-k.sets.size = λ j d at. omega only ((known.requires.named j d at).0, size) in
+  let (c', next) = merged_next old.root known.loop-k.sets.root known.borrow-union.new.root names k c a b it known.requires.tops (λ j d at. (known.requires.named j d at).1)
+    known.element-names.is known.element-names-2.is some (known.union.ensures.joins (small 0 a known.element-names.is) (small k b known.element-names-2.is)) in
+  (omega only (known.k.is), (omega only (known.k.is, known.loop-k-test.is, known.len.ensures.value), (known.union.ensures.size ∙ size,
+    (c', subst (λ n. Merged old.root known.borrow-union.new.root names n c') (sym known.k.is) next))))
+
+pub articulation-meetings-loop-z-init {𝓁} : needs.articulation-meetings-loop-z-init-goal {𝓁}
+articulation-meetings-loop-z-init known =
+  let above = known.args.up.now in let none = known.len-none.result in let same = known.len-none.ensures.value in
+  let first = clones_of none (λ c it. elim it [ inl e ↦ e | inr is ↦ is ]) none known.vec!from_elem-first.result known.vec!from_elem-first.ensures.elements in
+  let cut = known.vec!from_zero-cut.ensures.elements in
+  (omega, ((λ x. refl), (refl, subst (λ n. Marked above known.args.sets.old.root (λ z x. (z < 0) × (Hung above z × Point above z x)) n known.vec!from_elem-first.result known.vec!from_zero-cut.result) same
+    (marked_starts above known.args.sets.old.root none known.vec!from_elem-first.result known.vec!from_zero-cut.result (ap length first ∙ length-replicate {A = ℕ} none none) (ap length cut ∙ length-replicate {A = Bool} none false)
+      (λ x c at. at_copies none none x c (ap (λ l. get_elem? l x) (sym first) ∙ at)) (λ x b at. at_copies none false x b (ap (λ l. get_elem? l x) (sym cut) ∙ at))))))
+
+-- What `mark` does to the slices, said of the vectors that they are of.
+marking : (above : List ℕ) (root : ℕ → ℕ) (n : ℕ) (Was : (z x : ℕ) → Type 0) → ((z x : ℕ) → Was z x → Hung above z × Point above z x)
+    → (first first' f f' : List ℕ) (cut cut' k k' : List Bool) → f ≡ first → first' ≡ f' → k ≡ cut → cut' ≡ k' → Marked above root Was n first cut
+    → (y t c : ℕ) → Hung above y → Point above y t → root y ≡ c → c ≢ n → t < n → (none : ℕ) → none ≡ n
+    → (get_elem? f t ≡ Some none → (f' ≡ set f t c) × (k' ≡ k))
+    → (get_elem? f t ≡ Some c → c ≢ none → (f' ≡ f) × (k' ≡ k))
+    → ((d : ℕ) → get_elem? f t ≡ Some d → d ≢ none → d ≢ c → (f' ≡ f) × (k' ≡ set k t true))
+    → Marked above root (λ z x. Was z x ⊎ ((z ≡ y) × (x ≡ t))) n first' cut'
+marking above root n Was sane first first' f f' cut cut' k k' f_is f'_is k_is k'_is it y t c hung at_t is real small none none_is one two three =
+  let at = ap (λ l. get_elem? l t) f_is in
+  marked_next above root n Was sane first first' cut cut' it y t c hung at_t is real small
+    (λ e. let (a, b) = one (at ∙ e ∙ ap Some (sym none_is)) in (f'_is ∙ a ∙ ap (λ l. set l t c) f_is, k'_is ∙ b ∙ k_is))
+    (λ e _. let (a, b) = two (at ∙ e) (λ z. real (z ∙ none_is)) in (f'_is ∙ a ∙ f_is, k'_is ∙ b ∙ k_is))
+    (λ d e m o. let (a, b) = three d (at ∙ e) (λ z. m (z ∙ none_is)) o in (f'_is ∙ a ∙ f_is, k'_is ∙ b ∙ ap (λ l. set l t true) k_is))
+
+pub articulation-meetings-loop-z-preserved {𝓁} : needs.articulation-meetings-loop-z-preserved-goal {𝓁}
+articulation-meetings-loop-z-preserved known =
+  let above = known.args.up.now in let root = known.args.sets.old.root in let n = length above in let z = known.loop-z.z in
+  let (le, (same, (size, it))) = known.loop-z.invariant in let test = known.loop-z-test.is in let none_is = known.len-none.ensures.value in
+  let up_is = or_at above z known.element-up.value z known.element-up.is in
+  let bound : known.z.result ≤ n = omega only (known.z.is, test, none_is) in
+  let Was : ℕ → ℕ → Type 0 = λ y x. (y < z) × (Hung above y × Point above y x) in
+  let Now : ℕ → ℕ → Type 0 = λ y x. (y < known.z.result) × (Hung above y × Point above y x) in
+  elim known.if-above-z.branch [
+    inr way ↦
+      let still : up above z ≡ z = up_is ∙ way.if-above-z.is in
+      (bound, ((λ x. ap (λ s. s.root x) way.sets-is ∙ same x), (ap (λ s. s.size) way.sets-is ∙ size,
+        subst (λ f. Marked above root Now n f known.if-above-z.cut) (sym way.first-is) (subst (Marked above root Now n known.loop-z.first) (sym way.cut-is)
+          (marked_as above root n Was Now (λ y x w. (omega only (w.0, known.z.is), w.1))
+            (λ y x w. (let hung = w.1.0 in let differ : y ≢ z = (λ e. let u = ap (up above) e in omega only (u, still, hung, e)) in omega only (w.0, known.z.is, differ), w.1)) known.loop-z.first known.loop-z.cut it)))))
+  | inl way ↦
+      let find = way.find-name.ensures in let name = way.find-name.result in
+      let is : root z ≡ name = sym (find.value ∙ same z) in
+      let over = known.element-up.value in
+      let low = known.requires.down z in
+      let hung : Hung above z = (let differ = way.if-above-z.is in omega only (low, up_is, differ)) in
+      let small : z < n = omega only (test, none_is) in
+      let real : name ≢ n = (let l = known.requires.least z in omega only (l, is, small)) in
+      let Mid : ℕ → ℕ → Type 0 = λ y x. Was y x ⊎ ((y ≡ z) × (x ≡ z)) in
+      let f1 : way.borrow-as_mut_slice.new ≡ way.borrow-2.new = grind_qf only (way.end-value, way.end-value-2, way.as_mut_slice.ensures.after) in
+      let c1 : way.borrow-as_mut_slice-then-above-z.new ≡ way.borrow.new = grind_qf only (way.end-value, way.end-value-2, way.as_mut_slice-then-above-z.ensures.after) in
+      let f2 : way.borrow-as_mut_slice-then-above-z-2.new ≡ way.borrow-4.new = grind_qf only (way.end-value-3, way.end-value-4, way.as_mut_slice-then-above-z-2.ensures.after) in
+      let c2 : way.borrow-as_mut_slice-then-above-z-3.new ≡ way.borrow-3.new = grind_qf only (way.end-value-3, way.end-value-4, way.as_mut_slice-then-above-z-3.ensures.after) in
+      let one = marking above root n Was (λ y x w. w.1) known.loop-z.first way.borrow-as_mut_slice.new way.as_mut_slice.result.old way.borrow-2.new
+        known.loop-z.cut way.borrow-as_mut_slice-then-above-z.new way.as_mut_slice-then-above-z.result.old way.borrow.new
+        way.as_mut_slice.ensures.before f1 way.as_mut_slice-then-above-z.ensures.before c1 it z z name hung (inl refl) is real small known.len-none.result none_is
+        way.mark.ensures.blank way.mark.ensures.again way.mark.ensures.other in
+      let two = marking above root n Mid (λ y x w. elim w [ inl w ↦ w.1 | inr e ↦ (subst (Hung above) (sym e.0) hung, inl (e.1 ∙ sym e.0)) ]) way.borrow-as_mut_slice.new way.borrow-as_mut_slice-then-above-z-2.new way.as_mut_slice-then-above-z-2.result.old way.borrow-4.new
+        way.borrow-as_mut_slice-then-above-z.new way.borrow-as_mut_slice-then-above-z-3.new way.as_mut_slice-then-above-z-3.result.old way.borrow-3.new
+        way.as_mut_slice-then-above-z-2.ensures.before f2 way.as_mut_slice-then-above-z-3.ensures.before c2 one z over name hung (inr (sym up_is)) is real (omega only (up_is, low, small)) known.len-none.result none_is
+        way.mark-then-above-z.ensures.blank way.mark-then-above-z.ensures.again way.mark-then-above-z.ensures.other in
+      let all = marked_as above root n (λ y x. Mid y x ⊎ ((y ≡ z) × (x ≡ over))) Now
+        (λ y x w. elim w [
+            inl m ↦ elim m [ inl w ↦ (omega only (w.0, known.z.is), w.1) | inr e ↦ (omega only (e.0, known.z.is), (subst (Hung above) (sym e.0) hung, inl (e.1 ∙ sym e.0))) ]
+          | inr e ↦ (omega only (e.0, known.z.is), (subst (Hung above) (sym e.0) hung, inr (e.1 ∙ sym up_is ∙ ap (up above) (sym e.0)))) ])
+        (λ y x w. elim (same_or y z) [
+            inr differ ↦ inl (inl (omega only (w.0, known.z.is, differ), w.1))
+          | inl e ↦ elim w.1.1 [ inl a ↦ inl (inr (e, a ∙ e)) | inr a ↦ inr (e, a ∙ ap (up above) e ∙ up_is) ] ])
+        way.borrow-as_mut_slice-then-above-z-2.new way.borrow-as_mut_slice-then-above-z-3.new two in
+      (bound, ((λ x. ap (λ s. s.root x) way.sets-is ∙ find.same x ∙ same x), (ap (λ s. s.size) way.sets-is ∙ find.size ∙ size,
+        subst (λ f. Marked above root Now n f known.if-above-z.cut) (sym way.first-is) (subst (Marked above root Now n way.borrow-as_mut_slice-then-above-z-2.new) (sym way.cut-is) all))))
+  ]
+
+pub articulation-meetings-returns-clause-no {𝓁} : needs.articulation-meetings-returns-clause-no-goal {𝓁}
+articulation-meetings-returns-clause-no known x y z at small_y small_z hung_y hung_z at_y at_z =
+  let above = known.args.up.now in
+  let (le, (_, (_, it))) = known.loop-z.invariant in let test = known.loop-z-test.is in
+  let done : (y : ℕ) → y < length above → y < known.loop-z.z = λ y lt. omega only (lt, test, known.len-none.ensures.value) in
+  let small = at_bound known.loop-z.cut x at in
+  let (c, at_x) = has_some known.loop-z.first x (omega only (small, it.long_first, it.long_cut)) in
+  it.same x c y at_x at (done y small_y, (hung_y, at_y)) ∙ sym (it.same x c z at_x at (done z small_z, (hung_z, at_z)))
+
+pub articulation-weave-returns {𝓁} : needs.articulation-weave-returns-goal {𝓁}
+articulation-weave-returns known =
+  let edges = known.args.edges.now in let place = known.args.place.now in let above = known.args.up.now in let i = known.args.i in let old = known.args.sets.old in
+  let p = known.in-Some.field-0.0 in let q = known.in-Some.field-0.1 in
+  let binds = known.ends.ensures.some (p, q) known.in-Some.is in let r = known.round-names.ensures in
+  let (h, around) = r.rounding edges place i known.requires.weaving (i, binds) (link_back edges place) in
+  let (c, merged) = known.merge.ensures.merged in let names = known.as_slice.ensures.value in
+  let merged' = merged_from old.root known.borrow-round.new.root known.args.sets.new.root known.as_slice.result.now (length known.as_slice.result.now) c r.same merged in
+  weaving_next edges place above old known.args.sets.new i p q h c known.as_slice.result.now known.requires.weaving binds
+    (subst (Rounding above (Linked place edges) old.root p q h h) (sym names) around) (known.merge.ensures.size ∙ r.size) merged'
+
+pub articulation-weave-returns-then-up-lesser {𝓁} : needs.articulation-weave-returns-then-up-lesser-goal {𝓁}
+articulation-weave-returns-then-up-lesser known =
+  let edges = known.args.edges.now in let place = known.args.place.now in let above = known.args.up.now in let i = known.args.i in let old = known.args.sets.old in
+  let p = known.in-Some.field-0.0 in let q = known.in-Some.field-0.1 in
+  let binds = known.ends.ensures.some (p, q) known.in-Some.is in let (_, (_, it)) = known.requires.planted in
+  subst (λ s. Weaving edges place above s (suc i)) (sym known.end-sets) (elim known.after-if-p-q-in-Some.branch [
+      inl way ↦ weaving_skip edges place above old i known.requires.weaving (λ x y there differ. absurd (differ
+        (both_ways edges place above i p q binds (λ x y. x ≡ y) way.if-p-q.is (sym way.if-p-q.is) x y there)))
+    | inr way ↦ weaving_tree edges place above old i p q it.down known.requires.weaving binds way.if-p-q.is
+        (ap (up above) (sym way.greater.ensures.value) ∙ or_at above way.greater.result way.element-up.value way.greater.result way.element-up.is ∙ way.if-up-lesser.is ∙ way.lesser.ensures.value)
+    ])
+
+pub articulation-weave-merge-requires-clause-named {𝓁} : needs.articulation-weave-merge-requires-clause-named-goal {𝓁}
+articulation-weave-merge-requires-clause-named known k c at =
+  let edges = known.args.edges.now in let place = known.args.place.now in let above = known.args.up.now in let i = known.args.i in let old = known.args.sets.old in
+  let p = known.in-Some.field-0.0 in let q = known.in-Some.field-0.1 in
+  let binds = known.ends.ensures.some (p, q) known.in-Some.is in let r = known.round-names.ensures in
+  let (h, around) = r.rounding edges place i known.requires.weaving (i, binds) (link_back edges place) in
+  let (hung, (top, _)) = around.named k c (ap (λ l. get_elem? l k) (sym known.as_slice.ensures.value) ∙ at) in
+  (omega only (hung_bound above c hung, r.size, known.requires.weaving.size), r.same c ∙ top)
+
+pub articulation-weave-round-names-requires-clause-tree {𝓁} : needs.articulation-weave-round-names-requires-clause-tree-goal {𝓁}
+articulation-weave-round-names-requires-clause-tree known =
+  let (len, (by, it)) = known.requires.planted in
+  it.same known.args.i known.in-Some.field-0.0 known.in-Some.field-0.1 (known.ends.ensures.some known.in-Some.field-0 known.in-Some.is)
+
+pub articulation-articulation-loop-i-init {𝓁} : needs.articulation-articulation-loop-i-init-goal {𝓁}
+articulation-articulation-loop-i-init known =
+  let edges = known.args.edges.now in let place = known.borrow-as_mut_slice.new in let above = known.borrow-plant.new in let by = known.borrow-plant-2.new in
+  let it : Planted known.args.len edges place above by = subst (λ n. Planted n edges place above by) known.doubled-graph.ensures.size
+    (subst (λ p. Planted known.doubled-graph.result.size edges p above by) (grind_qf only (known.end-value, known.as_mut_slice.ensures.after)) known.plant.ensures.value) in
+  (omega, (it, weaving_starts edges place above by known.args.len it known.new-sets.result (known.new-sets.ensures.size ∙ known.len.ensures.value) known.new-sets.ensures.alone))
+
+pub articulation-articulation-loop-node-preserved {𝓁} : needs.articulation-articulation-loop-node-preserved-goal {𝓁}
+articulation-articulation-loop-node-preserved known =
+  let len = known.args.len in let edges = known.args.edges.now in let place = known.borrow-as_mut_slice.new in let cuts = known.meetings-cuts.result in
+  let (le, (long, each)) = known.loop-node.invariant in let node = known.loop-node.node in let old = known.loop-node.result in
+  let (_, (it, _)) = known.loop-i.invariant in let cut = known.match-deref.cut in
+  let at : seat place node ≡ known.element-value.value = ap flat (ap (λ l. get_elem? l node) (sym known.deref.ensures.value) ∙ known.element-value.is) in
+  let here : (p : ℕ) × ((seat place node ≡ Some p) × (get_elem? cuts p ≡ Some cut)) = elim known.match-deref.branch [
+      inl way ↦ (way.in-Some.field-0, (at ∙ way.in-Some.is, ap (λ l. get_elem? l way.in-Some.field-0) (sym way.deref-cut.ensures.value) ∙ way.element-value-2.is ∙ ap Some (sym way.cut-is)))
+    | inr way ↦ let (p, sp) = it.every node known.loop-node-test.is in let e = at ∙ way.in-None.is in absurd (grind_qf only (e, sp))
+    ] in
+  (omega only (known.node.is, known.loop-node-test.is), (ap length known.push.ensures.value ∙ (let e : length (old ++ [ cut ]) ≡ known.node.result = omega only (length-append old [ cut ], long, known.node.is) in e),
+    (λ v b at_v. elim (at_pushed old cut v b (ap (λ l. get_elem? l v) (sym known.push.ensures.value) ∙ at_v)) [
+        inl was ↦ each v b was.1
+      | inr new ↦ let e : v ≡ node = new.0 ∙ long in let (p, (sp, cp)) = here in (p, (ap (seat place) e ∙ sp, cp ∙ ap Some (sym new.1)))
+      ])))
+
+pub articulation-articulation-returns-clause-yes {𝓁} : needs.articulation-articulation-returns-clause-yes-goal {𝓁}
+articulation-articulation-returns-clause-yes known v at =
+  let edges = known.args.edges.now in let len = known.args.len in let place = known.borrow-as_mut_slice.new in let above = known.borrow-plant.new in let by = known.borrow-plant-2.new in
+  let (le, (it, w)) = known.loop-i.invariant in let (_, (_, each)) = known.loop-node.invariant in let slice = known.as_slice-3.ensures.value in
+  let done : known.loop-i.i ≡ length edges = (let t = known.loop-i-test.is in omega only (t, le, known.len-2.ensures.value)) in
+  let w' = subst (Weaving edges place above known.loop-i.sets) done w in
+  let (t, (sv, cut)) = each v true at in
+  cut_yes len edges place above by it known.loop-i.sets w' v t sv (subst (λ a. Meets a known.loop-i.sets.root t) slice (known.meetings-cuts.ensures.yes t cut))
+
+pub articulation-articulation-returns-clause-no {𝓁} : needs.articulation-articulation-returns-clause-no-goal {𝓁}
+articulation-articulation-returns-clause-no known v a b at na nb =
+  let edges = known.args.edges.now in let len = known.args.len in let place = known.borrow-as_mut_slice.new in let above = known.borrow-plant.new in let by = known.borrow-plant-2.new in
+  let (le, (it, w)) = known.loop-i.invariant in let (_, (_, each)) = known.loop-node.invariant in let slice = known.as_slice-3.ensures.value in
+  let done : known.loop-i.i ≡ length edges = (let t = known.loop-i-test.is in omega only (t, le, known.len-2.ensures.value)) in
+  let w' = subst (Weaving edges place above known.loop-i.sets) done w in
+  let (t, (sv, cut)) = each v false at in
+  let single = subst (λ a. (y z : ℕ) → y < length a → z < length a → Hung a y → Hung a z → Point a y t → Point a z t → known.loop-i.sets.root y ≡ known.loop-i.sets.root z) slice
+    (λ y z. known.meetings-cuts.ensures.no t y z cut) in
+  cut_no len edges place above by it known.loop-i.sets w' v t sv (λ y z hy hz. single y z (hung_bound above y hy) (hung_bound above z hz) hy hz) a b na nb
+
