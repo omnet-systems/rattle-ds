@@ -3115,6 +3115,60 @@ The bytes that a text stands for: a `%` and two hexadecimal digits are that byte
     ensures complete { (bytes : List ℕ) → Spells text.now bytes → result ≡ Some bytes }
     ensures back { (bytes : List ℕ) → IsBytes bytes → text.now ≡ encoded bytes → result ≡ Some bytes }
 
+## rattle_ds::varint
+
+Numbers in as few bytes as they need, seven bits in each, as in LEB128 and Protocol Buffers.
+
+A byte of 128 or more says that another one follows, and the lowest bits come first. So a number below
+128 takes one byte, one below 16384 two, and any `u64` at most ten. `zigzag` turns a signed number into
+an unsigned one that is small if the number is near 0, whatever its sign.
+
+Reading is strict. Each number has just one code, so a code with needless zeros at its end is refused,
+as is one that is cut off or that stands for more than a `u64` holds.
+
+```text
+use rattle_ds::varint::{read, unzigzag, write, zigzag};
+
+let mut out = Vec::new();
+write(300, &mut out);             // out is [172, 2]
+write(zigzag(-3), &mut out);      // out is [172, 2, 5]
+read(&out)                        // Some((300, 2)): the number, and how many bytes it took
+read(&out[2..])                   // Some((5, 1)), and unzigzag(5) is -3
+read(&[172])                      // None, as it is cut off
+read(&[172, 0])                   // None, as [44] is the code of 44
+```
+
+pub fn write(value: u64, out: &mut Vec<u8>)
+Puts the number's code at the end of `out`.  Proved: `out` grows by the code of the number and nothing else.
+    ensures { (code : List ℕ) × (out.new ≡ out.old ++ code) × Spells code value }
+
+pub fn read(bytes: &[u8]) -> Option<(u64, usize)>
+The number whose code the bytes begin with, and the length of that code. What follows it doesn't matter. It is `None` if the bytes don't begin with a code of a `u64`.  Proved: that many bytes are the code of the number, and if the bytes begin with the code of any `u64` then the answer is that number and the length of its code.
+    ensures right {
+        elim result [
+        Some (value, size) ↦ (size ≤ length bytes.now) × Spells (take size bytes.now) value
+        | None ↦ ⊤
+        ]
+    }
+    ensures complete {
+        (code rest : List ℕ) (value : ℕ) → Spells code value → value < 2 ^ 64 → bytes.now ≡ code ++ rest
+        → result ≡ Some (value, length code)
+    }
+
+pub fn size(value: u64) -> usize
+The length of the number's code, from 1 to 10.  Proved: every code of the number has this length.
+    ensures bounds { (1 ≤ result) × (result ≤ 10) }
+    ensures { (code : List ℕ) → Spells code value → length code ≡ result }
+
+pub fn zigzag(value: i64) -> u64
+An unsigned number for a signed one: 0, -1, 1, -2, 2 and so on become 0, 1, 2, 3, 4.  Proved: it is twice the number if that isn't negative, and otherwise one less than twice its distance from 0.
+    ensures { result ≡ zigzagged value }
+
+pub fn unzigzag(value: u64) -> i64
+The signed number that `zigzag` turns into this one.  Proved: `zigzag` of the answer is the number, and it is of no other.
+    ensures right { zigzagged result ≡ value }
+    ensures only { (other : ℤ) → zigzagged other ≡ value → other ≡ result }
+
 ## rattle_ds::hashing
 
 Hashes that are the same on every machine and in every run, for the structures here that take a hash:

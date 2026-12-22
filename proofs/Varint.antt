@@ -1,0 +1,100 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Varint ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+    List, Some, [], inl, inr, length, refl, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or
+from Rattle.rattle_ds.crate.proofs.VarintLaws use
+    Goes, Whole, goes_next, last_goes, last_whole, short, shorter, spells_more, whole_next
+from Rattle.rattle_ds.specs.Varint use Spells
+from native.List use take
+from native.Nat use mul-le-mul, pow-suc
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub varint-write-loop-rest-init {𝓁} : needs.varint-write-loop-rest-init-goal {𝓁}
+varint-write-loop-rest-init known = ([], sym (append-nil known.args.out.old), λ code spells. spells)
+
+pub varint-write-loop-rest-preserved {𝓁} : needs.varint-write-loop-rest-preserved-goal {𝓁}
+varint-write-loop-rest-preserved known =
+  let (front, is, goes) = known.loop-rest.invariant in let rest = known.loop-rest.rest in let b = rest % 128 + 128 in
+  let big = known.loop-rest-test.is in
+  (front ++ [ b ],
+   known.push.ensures.value ∙ ap (λ l. l ++ [ b ]) is ∙ append_assoc known.args.out.old front [ b ],
+   λ code spells. subst (λ c. Spells c known.args.value) (sym (append_assoc front [ b ] code))
+     (goes (b ∷ code) (subst (Spells (b ∷ code)) (let e : b - 128 + 128 * known.rest.result ≡ rest = omega only (known.rest.is) in e)
+       (spells_more b code known.rest.result omega omega (omega only (known.rest.is, big)) spells))))
+
+pub varint-write-returns {𝓁} : needs.varint-write-returns-goal {𝓁}
+varint-write-returns known =
+  let (front, is, goes) = known.loop-rest.invariant in let rest = known.loop-rest.rest in
+  (front ++ [ rest ],
+   known.push-2.ensures.value ∙ ap (λ l. l ++ [ rest ]) is ∙ append_assoc known.args.out.old front [ rest ],
+   goes [ rest ] (known.loop-rest-test.is, refl))
+
+pub varint-read-returns-then-i-eq9-clause-right {𝓁} : needs.varint-read-returns-then-i-eq9-clause-right-goal {𝓁}
+varint-read-returns-then-i-eq9-clause-right known =
+  let bytes = known.args.bytes.now in let (_, _, _, _, goes, _) = known.loop-i.invariant in
+  let i = known.loop-i.i in let value = known.loop-i.value in let scale = known.loop-i.scale in
+  let at_i : _ ≡ Some 1 = known.element-bytes.is ∙ ap Some known.if-byte-ne1.is in
+  (omega only (known.if-i-eq9.is, at_bound bytes i at_i),
+   subst (λ n. Spells (take n bytes) (value + scale)) (let e : i + 1 ≡ 10 = omega only (known.if-i-eq9.is) in e)
+     (subst (Spells (take (i + 1) bytes)) (let e : value + 1 * scale ≡ value + scale = omega in e)
+       (last_goes bytes i value scale 1 at_i omega (inr omega) goes)))
+
+pub varint-read-returns-then-byte-lt128-clause-right {𝓁} : needs.varint-read-returns-then-byte-lt128-clause-right-goal {𝓁}
+varint-read-returns-then-byte-lt128-clause-right known =
+  let bytes = known.args.bytes.now in let (_, _, _, _, goes, _) = known.loop-i.invariant in
+  let i = known.loop-i.i in let byte = known.element-bytes.value in
+  (omega only (at_bound bytes i known.element-bytes.is),
+   last_goes bytes i known.loop-i.value known.loop-i.scale byte known.element-bytes.is known.if-byte-lt128.is
+     (elim known.not-then-byte-eq0.branch [ inl way ↦ inr way.if-byte-eq0.is | inr way ↦ inl (let e = way.if-i-gt0.is in omega only (e)) ]) goes)
+
+pub varint-read-returns-then-byte-lt128-clause-complete {𝓁} : needs.varint-read-returns-then-byte-lt128-clause-complete-goal {𝓁}
+varint-read-returns-then-byte-lt128-clause-complete known code rest v spells small begins =
+  let bytes = known.args.bytes.now in let (_, within, _, _, _, whole) = known.loop-i.invariant in
+  let (v_is, size, _) = last_whole bytes known.loop-i.i known.loop-i.value known.loop-i.scale known.element-bytes.value known.element-bytes.is
+    known.if-byte-lt128.is within whole code rest v spells begins in grind only (v_is, size)
+
+pub varint-read-loop-i-preserved {𝓁} : needs.varint-read-loop-i-preserved-goal {𝓁}
+varint-read-loop-i-preserved known =
+  let bytes = known.args.bytes.now in let (low, within, scale_is, less, goes, whole) = known.loop-i.invariant in
+  let i = known.loop-i.i in let value = known.loop-i.value in let scale = known.loop-i.scale in let byte = known.element-bytes.value in
+  let big = known.if-byte-lt128.is in let small = known.ranges.bytes-items i byte known.element-bytes.is in
+  let up : 128 ^ (i + 1) ≡ 128 ^ i * 128 = ap (λ n. 128 ^ n) (let e : i + 1 ≡ suc i = omega in e) ∙ pow-suc 128 i in
+  let top : (byte - 128) * scale ≤ 127 * scale = mul-le-mul (let e : byte - 128 ≤ 127 = omega only (small) in e) (let e : scale ≤ scale = omega in e) in
+  let both : Goes bytes (i + 1) known.value.result known.scale.result × Whole bytes (i + 1) known.value.result known.scale.result =
+    subst (λ v. Goes bytes (i + 1) v known.scale.result × Whole bytes (i + 1) v known.scale.result) (sym known.value.is)
+      (subst (λ s. Goes bytes (i + 1) (value + (byte - 128) * scale) s × Whole bytes (i + 1) (value + (byte - 128) * scale) s) (sym known.scale.is)
+        (goes_next bytes i value scale byte known.element-bytes.is big small goes,
+         whole_next bytes i value scale byte known.element-bytes.is big whole)) in
+  subst (λ n. (n ≤ 9) × (n ≤ length bytes) × (known.scale.result ≡ 128 ^ n) × (known.value.result < 128 ^ n)
+      × Goes bytes n known.value.result known.scale.result × Whole bytes n known.value.result known.scale.result) (sym known.i.is)
+    (omega only (low, known.if-i-eq9.is), omega only (at_bound bytes i known.element-bytes.is),
+     known.scale.is ∙ ap (λ s. s * 128) scale_is ∙ sym up, omega only (known.value.is, top, scale_is, less, up),
+     both.0, both.1)
+
+pub varint-size-loop-rest-preserved {𝓁} : needs.varint-size-loop-rest-preserved-goal {𝓁}
+varint-size-loop-rest-preserved known =
+  let (some, most, less, each) = known.loop-rest.invariant in let big = known.loop-rest-test.is in
+  let rest = known.loop-rest.rest in let count = known.loop-rest.count in
+  let short_of : count ≤ 9 = elim (below_or count 10) [
+      inl fine ↦ omega only (fine)
+    | inr full ↦ let at_end = subst (λ n. rest < 2 * 128 ^ n) (let e : 10 - count ≡ 0 = omega only (full) in e) less in absurd (omega only (at_end, big)) ] in
+  let m = 9 - count in
+  let up : 128 ^ (10 - count) ≡ 128 ^ m * 128 = ap (λ n. 128 ^ n) (let e : 10 - count ≡ suc m = omega only (short_of) in e) ∙ pow-suc 128 m in
+  let down : 128 ^ (10 - known.count.result) ≡ 128 ^ m = ap (λ n. 128 ^ n) (omega only (known.count.is)) in
+  subst (λ r. (1 ≤ known.count.result) × (known.count.result ≤ 10) × (r < 2 * 128 ^ (10 - known.count.result))
+      × ((code : List ℕ) → Spells code known.args.value → (left : List ℕ) × Spells left r × (length code + 1 ≡ length left + known.count.result)))
+    (sym known.rest.is)
+    (omega only (known.count.is), omega only (known.count.is, short_of), omega only (down, up, less), λ code spells.
+      let (left, here, size) = each code spells in let (later, there, size') = shorter left rest big here in
+      (later, there, omega only (size, size', known.count.is)))
+
+pub varint-size-returns-clause-unnamed-2 {𝓁} : needs.varint-size-returns-clause-unnamed-2-goal {𝓁}
+varint-size-returns-clause-unnamed-2 known code spells =
+  let (left, here, size) = known.loop-rest.invariant.3 code spells in
+  let one = short left known.loop-rest.rest known.loop-rest-test.is here in omega only (one, size)

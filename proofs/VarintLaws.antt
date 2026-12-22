@@ -1,0 +1,89 @@
+-- Codes of numbers, a byte at a time.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, ℕ, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, take_next
+from Rattle.rattle_ds.specs.Varint use Spells
+from native.List use drop, get_elem?, length-append, length-take, take
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The first `i` bytes begin the code of a number: `value`, and `scale` times what the bytes after them spell.
+abbrev pub Goes : (bytes : List ℕ) (i value scale : ℕ) → Type 0
+Goes bytes i value scale =
+  (code : List ℕ) (w : ℕ) → Spells code w → (i ≡ 0) ⊎ (w ≢ 0) → Spells (take i bytes ++ code) (value + scale * w)
+
+-- And every code that the bytes begin with is made so.
+abbrev pub Whole : (bytes : List ℕ) (i value scale : ℕ) → Type 0
+Whole bytes i value scale =
+  (code rest : List ℕ) (v : ℕ) → Spells code v → bytes ≡ code ++ rest
+    → (left : List ℕ) × (w : ℕ) × (code ≡ take i bytes ++ left) × (drop i bytes ≡ left ++ rest) × Spells left w
+      × (v ≡ value + scale * w) × ((i ≡ 0) ⊎ (w ≢ 0))
+
+pub spells_more : (byte : ℕ) (code : List ℕ) (w : ℕ) → 128 ≤ byte → byte < 256 → w ≢ 0 → Spells code w
+    → Spells (byte ∷ code) (byte - 128 + 128 * w)
+spells_more byte [] w _ _ _ never = absurd never
+spells_more byte (next ∷ code) w big small some spells = (w, big, small, some, omega only (big), spells)
+
+algebra : (value scale d w : ℕ) → value + scale * (d + 128 * w) ≡ value + d * scale + scale * 128 * w
+algebra value scale d w = grind
+
+pub goes_next : (bytes : List ℕ) (i value scale byte : ℕ) → get_elem? bytes i ≡ Some byte → 128 ≤ byte → byte < 256
+    → Goes bytes i value scale → Goes bytes (i + 1) (value + (byte - 128) * scale) (scale * 128)
+goes_next bytes i value scale byte at_i big small goes code w spells more =
+  let some : w ≢ 0 = elim more [ inl is ↦ absurd (omega only (is)) | inr some ↦ some ] in
+  let step = goes (byte ∷ code) (byte - 128 + 128 * w) (spells_more byte code w big small some spells) (inr (λ e. some (omega only (e)))) in
+  subst (λ v. Spells (take (i + 1) bytes ++ code) v) (algebra value scale (byte - 128) w)
+    (subst (λ c. Spells c (value + scale * (byte - 128 + 128 * w)))
+      (sym (ap (λ t. t ++ code) (take_next bytes i at_i) ∙ append_assoc (take i bytes) [ byte ] code)) step)
+
+-- What the first of the bytes that are left says of their code.
+left_first : (left rest tail : List ℕ) (byte w : ℕ) → byte ∷ tail ≡ left ++ rest → Spells left w
+    → ((byte < 128) × (left ≡ [ byte ]) × (w ≡ byte))
+      ⊎ ((later : List ℕ) × (u : ℕ) × (left ≡ byte ∷ later) × (tail ≡ later ++ rest) × (128 ≤ byte) × (byte < 256) × Spells later u × (w ≡ byte - 128 + 128 * u) × (u ≢ 0))
+left_first [] rest tail byte w is never = absurd never
+left_first (b ∷ []) rest tail byte w is (small, same) =
+  let e : byte ≡ b = grind_qf only (is) in inl (omega only (e, small), ap (λ b. [ b ]) (sym e), same ∙ sym e)
+left_first (b ∷ next ∷ later) rest tail byte w is (u, big, small, some, sum, spells) =
+  let e : byte ≡ b = grind_qf only (is) in
+  inr (next ∷ later, u, ap (λ b. b ∷ next ∷ later) (sym e), grind_qf only (is), omega only (e, big), omega only (e, small), spells, omega only (e, sum, big), some)
+
+pub whole_next : (bytes : List ℕ) (i value scale byte : ℕ) → get_elem? bytes i ≡ Some byte → 128 ≤ byte
+    → Whole bytes i value scale → Whole bytes (i + 1) (value + (byte - 128) * scale) (scale * 128)
+whole_next bytes i value scale byte at_i big whole code rest v spells begins =
+  let (left, w, front, after, here, sum, _) = whole code rest v spells begins in
+  elim (left_first left rest (drop (i + 1) bytes) byte w (sym (drop_next bytes i at_i) ∙ after) here) [
+    inl (small, _, _) ↦ absurd (omega only (small, big))
+  | inr (later, u, is, tail, _, _, there, w_is, some) ↦
+      (later, u,
+       front ∙ ap (λ l. take i bytes ++ l) is ∙ sym (append_assoc (take i bytes) [ byte ] later) ∙ ap (λ t. t ++ later) (sym (take_next bytes i at_i)),
+       tail, there, sum ∙ ap (λ w. value + scale * w) w_is ∙ algebra value scale (byte - 128) u, inr some) ]
+
+-- The code ends at a byte below 128.
+pub last_goes : (bytes : List ℕ) (i value scale byte : ℕ) → get_elem? bytes i ≡ Some byte → byte < 128 → (i ≡ 0) ⊎ (byte ≢ 0)
+    → Goes bytes i value scale → Spells (take (i + 1) bytes) (value + byte * scale)
+last_goes bytes i value scale byte at_i small some goes =
+  subst (Spells (take (i + 1) bytes)) (let e : value + scale * byte ≡ value + byte * scale = grind in e)
+    (subst (λ c. Spells c (value + scale * byte)) (sym (take_next bytes i at_i)) (goes [ byte ] byte (small, refl) some))
+
+pub last_whole : (bytes : List ℕ) (i value scale byte : ℕ) → get_elem? bytes i ≡ Some byte → byte < 128 → i ≤ length bytes
+    → Whole bytes i value scale → (code rest : List ℕ) (v : ℕ) → Spells code v → bytes ≡ code ++ rest
+    → (v ≡ value + byte * scale) × (length code ≡ i + 1) × ((i ≡ 0) ⊎ (byte ≢ 0))
+last_whole bytes i value scale byte at_i small bound whole code rest v spells begins =
+  let (left, w, front, after, here, sum, some) = whole code rest v spells begins in
+  elim (left_first left rest (drop (i + 1) bytes) byte w (sym (drop_next bytes i at_i) ∙ after) here) [
+    inl (_, is, w_is) ↦
+      (sum ∙ ap (λ w. value + scale * w) w_is ∙ (let e : value + scale * byte ≡ value + byte * scale = grind in e),
+       ap length front ∙ length-append (take i bytes) left ∙ (let a = ap length is in let b = length-take i bytes in omega only (a, b, bound)), subst (λ w. (i ≡ 0) ⊎ (w ≢ 0)) w_is some)
+  | inr (_, _, _, _, big, _, _, _, _) ↦ absurd (omega only (small, big)) ]
+
+-- The code of a number loses its first byte when the number is divided by 128.
+pub shorter : (code : List ℕ) (v : ℕ) → 128 ≤ v → Spells code v → (left : List ℕ) × Spells left (v / 128) × (length code ≡ length left + 1)
+shorter [] v big never = absurd never
+shorter (b ∷ []) v big (small, is) = absurd (omega only (big, small, is))
+shorter (b ∷ next ∷ later) v big (u, high, small, some, sum, spells) =
+  (next ∷ later, subst (Spells (next ∷ later)) (omega only (high, small, sum)) spells, omega)
+
+pub short : (code : List ℕ) (v : ℕ) → v < 128 → Spells code v → length code ≡ 1
+short [] v small never = absurd never
+short (b ∷ []) v small _ = refl
+short (b ∷ next ∷ later) v small (u, high, _, some, sum, _) = absurd (omega only (high, some, sum, small))

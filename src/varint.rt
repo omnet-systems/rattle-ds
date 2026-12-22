@@ -1,0 +1,115 @@
+//! Numbers in as few bytes as they need, seven bits in each, as in LEB128 and Protocol Buffers.
+//!
+//! A byte of 128 or more says that another one follows, and the lowest bits come first. So a number below
+//! 128 takes one byte, one below 16384 two, and any `u64` at most ten. `zigzag` turns a signed number into
+//! an unsigned one that is small if the number is near 0, whatever its sign.
+//!
+//! Reading is strict. Each number has just one code, so a code with needless zeros at its end is refused,
+//! as is one that is cut off or that stands for more than a `u64` holds.
+//!
+//! ```text
+//! use rattle_ds::varint::{read, unzigzag, write, zigzag};
+//!
+//! let mut out = Vec::new();
+//! write(300, &mut out);             // out is [172, 2]
+//! write(zigzag(-3), &mut out);      // out is [172, 2, 5]
+//! read(&out)                        // Some((300, 2)): the number, and how many bytes it took
+//! read(&out[2..])                   // Some((5, 1)), and unzigzag(5) is -3
+//! read(&[172])                      // None, as it is cut off
+//! read(&[172, 0])                   // None, as [44] is the code of 44
+//! ```
+
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Varint use Spells, zigzagged };
+
+/// Puts the number's code at the end of `out`.
+///
+/// Proved: `out` grows by the code of the number and nothing else.
+pub fn write(value: u64, out: &mut Vec<u8>)
+    ensures { (code : List ℕ) × (out.new ≡ out.old ++ code) × Spells code value }
+{
+    let mut rest = value;
+    while rest >= 128 {
+        out.push((rest % 128) as u8 + 128);
+        rest /= 128;
+    }
+    out.push(rest as u8);
+}
+
+/// The number whose code the bytes begin with, and the length of that code. What follows it doesn't
+/// matter. It is `None` if the bytes don't begin with a code of a `u64`.
+///
+/// Proved: that many bytes are the code of the number, and if the bytes begin with the code of any `u64`
+/// then the answer is that number and the length of its code.
+pub fn read(bytes: &[u8]) -> Option<(u64, usize)>
+    ensures right {
+        elim result [
+          Some (value, size) ↦ (size ≤ length bytes.now) × Spells (take size bytes.now) value
+        | None ↦ ⊤
+        ]
+    }
+    ensures complete {
+        (code rest : List ℕ) (value : ℕ) → Spells code value → value < 2 ^ 64 → bytes.now ≡ code ++ rest
+          → result ≡ Some (value, length code)
+    }
+{
+    let mut value = 0u64;
+    let mut scale = 1u64;
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if i == 9 {
+            if byte != 1 {
+                return None;
+            }
+            return Some((value + scale, 10));
+        }
+        if byte < 128 {
+            if byte == 0 && i > 0 {
+                return None;
+            }
+            return Some((value + byte as u64 * scale, i + 1));
+        }
+        value += (byte - 128) as u64 * scale;
+        scale *= 128;
+        i += 1;
+    }
+    None
+}
+
+/// The length of the number's code, from 1 to 10.
+///
+/// Proved: every code of the number has this length.
+pub fn size(value: u64) -> usize
+    ensures bounds { (1 ≤ result) × (result ≤ 10) }
+    ensures { (code : List ℕ) → Spells code value → length code ≡ result }
+{
+    let mut rest = value;
+    let mut count = 1;
+    while rest >= 128 {
+        rest /= 128;
+        count += 1;
+    }
+    count
+}
+
+/// An unsigned number for a signed one: 0, -1, 1, -2, 2 and so on become 0, 1, 2, 3, 4.
+///
+/// Proved: it is twice the number if that isn't negative, and otherwise one less than twice its distance
+/// from 0.
+pub fn zigzag(value: i64) -> u64
+    ensures { result ≡ zigzagged value }
+{
+    if value >= 0 { value as u64 * 2 } else { (-(value + 1)) as u64 * 2 + 1 }
+}
+
+/// The signed number that `zigzag` turns into this one.
+///
+/// Proved: `zigzag` of the answer is the number, and it is of no other.
+pub fn unzigzag(value: u64) -> i64
+    ensures right { zigzagged result ≡ value }
+    ensures only { (other : ℤ) → zigzagged other ≡ value → other ≡ result }
+{
+    if value % 2 == 0 { (value / 2) as i64 } else { -((value / 2) as i64) - 1 }
+}
