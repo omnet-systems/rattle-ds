@@ -1,0 +1,382 @@
+-- Ways up through a forest, and why jumping past nodes misses no common ancestor.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, length, refl, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌, inl, inr, true, false
+from Rattle.rattle_ds.specs.Ancestry use Above, Good, IsForest, Jumps, Lowest, Meets, chosen, climb, flat, lands, lands_in, over, parent_in, parents, present, root_after
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_front, has_some
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev Row : Type 0
+Row = ℕ × ℕ × ℕ
+
+-- ---- The model of a table
+
+pub parents_length : (t : List Row) → length (parents t) ≡ length t
+parents_length [] = refl
+parents_length (_ ∷ rest) = ap suc (parents_length rest)
+
+pub at_parents : (t : List Row) (i : ℕ) (row : Row) → get_elem? t i ≡ Some row → get_elem? (parents t) i ≡ Some (parent_in row)
+at_parents [] i row found = absurd (grind_qf only (found))
+at_parents (first ∷ rest) zero row found = grind_qf only (found)
+at_parents (first ∷ rest) (suc i) row found = at_parents rest i row found
+
+pub parents_pushed : (t : List Row) (row : Row) → parents (t ++ [ row ]) ≡ parents t ++ [ parent_in row ]
+parents_pushed [] row = refl
+parents_pushed (first ∷ rest) row = ap (λ l. parent_in first ∷ l) (parents_pushed rest row)
+
+pub parent_root : (row : Row) → row.1 ≡ 0 → parent_in row ≡ None
+parent_root row is = ap (λ d. cond (eqb d 0) None (Some row.0)) is
+
+pub parent_child : (row : Row) → 0 < row.1 → parent_in row ≡ Some row.0
+parent_child row some = grind_qf only (some)
+
+-- ---- Climbing
+
+pub here : (t : List Row) (v : ℕ) (row : Row) → get_elem? t v ≡ Some row → climb (parents t) 0 v ≡ Some v
+here t v row at = ap (λ o. present o v) (at_parents t v row at)
+
+-- A step up from a node.
+pub stepped : (t : List Row) (k v w : ℕ) (row : Row) → climb (parents t) k v ≡ Some w → get_elem? t w ≡ Some row
+    → climb (parents t) (suc k) v ≡ parent_in row
+stepped t k v w row way at = ap (over (parents t)) way ∙ ap flat (at_parents t w row at)
+
+-- What the table says at `w`, `k` steps above a node of depth `d`.
+abbrev pub Falls : List Row → (d k w : ℕ) → Type 0
+Falls t d k w = (row : Row) × (get_elem? t w ≡ Some row) × (row.1 + k ≡ d)
+
+-- A step from a node that is there.
+one_up : (t : List Row) → IsForest t → (d k w x : ℕ) → Falls t d k w → over (parents t) (Some w) ≡ Some x → Falls t d (suc k) x × (x < w)
+one_up t forest d k w x (row, at, deep) is =
+  let value : parent_in row ≡ Some x = sym (ap flat (at_parents t w row at)) ∙ is in
+  let cases : (row.1 ≡ 0) ⊎ (0 < row.1) = omega in
+  elim cases [
+    inl none ↦ absurd (let e : None ≡ Some x = sym (parent_root row none) ∙ value in grind_qf only (e))
+  | inr some ↦
+      let x_is : row.0 ≡ x = (let e : Some row.0 ≡ Some x = sym (parent_child row some) ∙ value in grind_qf only (e)) in
+      let up = (forest w row at).up some in
+      let next = up.1 in
+      ((next.0, sym (ap (get_elem? t) x_is) ∙ next.1, omega only (next.2, deep)), omega only (up.0, x_is))
+  ]
+
+over_some : (up : List (Option ℕ)) (o : Option ℕ) (w : ℕ) → over up o ≡ Some w → (u : ℕ) × (o ≡ Some u) × (get_elem? up u ≡ Some (Some w))
+over_some up None w is = absurd (grind_qf only (is))
+over_some up (Some u) w is = go (get_elem? up u) refl
+  where
+    go : (o : Option (Option ℕ)) → get_elem? up u ≡ o → (v : ℕ) × (Some u ≡ Some v) × (get_elem? up v ≡ Some (Some w))
+    go None at = absurd (let e : None ≡ Some w = sym (ap flat at) ∙ is in grind_qf only (e))
+    go (Some x) at = (u, refl, at ∙ ap Some (sym (ap flat at) ∙ is))
+
+-- Following the table for `k` steps goes up by `k`, and to a node with a number less by `k` at least.
+pub fall : (t : List Row) → IsForest t → (k v w : ℕ) (row : Row) → get_elem? t v ≡ Some row → climb (parents t) k v ≡ Some w
+    → Falls t row.1 k w × (w + k ≤ v)
+fall t forest zero v w row at way =
+  let same : v ≡ w = (let e : Some v ≡ Some w = sym (here t v row at) ∙ way in grind_qf only (e)) in
+  ((row, sym (ap (get_elem? t) same) ∙ at, omega), omega only (same))
+fall t forest (suc k) v w row at way =
+  let before = over_some (parents t) (climb (parents t) k v) w way in
+  let below = fall t forest k v before.0 row at before.1 in
+  let more = one_up t forest row.1 k before.0 w below.0 (ap flat before.2) in
+  (more.0, omega only (more.1, below.1))
+
+pub joined : (up : List (Option ℕ)) (j k v w : ℕ) → climb up k v ≡ Some w → climb up 0 w ≡ Some w → climb up (j + k) v ≡ climb up j w
+joined up zero k v w way real = ap (λ n. climb up n v) (let e : 0 + k ≡ k = omega in e) ∙ way ∙ sym real
+joined up (suc j) k v w way real = ap (λ n. climb up n v) (let e : suc j + k ≡ suc (j + k) = omega in e) ∙ ap (over up) (joined up j k v w way real)
+
+-- What is left of a longer way.
+pub rest : (up : List (Option ℕ)) (i k v w : ℕ) → climb up k v ≡ Some w → climb up 0 w ≡ Some w → k ≤ i → climb up i v ≡ climb up (i - k) w
+rest up i k v w way real le = ap (λ n. climb up n v) (let e : i ≡ (i - k) + k = omega only (le) in e) ∙ joined up (i - k) k v w way real
+
+pub real : (t : List Row) → IsForest t → (k v w : ℕ) (row : Row) → get_elem? t v ≡ Some row → climb (parents t) k v ≡ Some w
+    → climb (parents t) 0 w ≡ Some w
+real t forest k v w row at way = let f = (fall t forest k v w row at way).0 in here t w f.0 f.1
+
+-- There is a node wherever a way leads from, so none leads from a number past the end.
+pub starts : (up : List (Option ℕ)) (k v w : ℕ) → climb up k v ≡ Some w → v < length up
+starts up zero v w way = go (get_elem? up v) refl
+  where
+    go : (o : Option (Option ℕ)) → get_elem? up v ≡ o → v < length up
+    go None at = absurd (let e : None ≡ Some w = sym (ap (λ o. present o v) at) ∙ way in grind_qf only (e))
+    go (Some x) at = at_bound up v at
+starts up (suc k) v w way = let before = over_some up (climb up k v) w way in starts up k v before.0 before.1
+
+-- ---- Where jumps lead
+
+chosen_or : (d a b : ℕ) → ((d - a ≡ a - b) × (chosen d a b ≡ b)) ⊎ ((d - a ≢ a - b) × (chosen d a b ≡ d))
+chosen_or d a b = grind_qf
+
+lands_in_le : (fuel d : ℕ) → lands_in fuel d ≤ d
+lands_in_le zero d = omega
+lands_in_le (suc fuel) zero = omega
+lands_in_le (suc fuel) (suc d) =
+  let a = lands_in_le fuel d in let b = lands_in_le fuel (lands_in fuel d) in
+  elim (chosen_or d (lands_in fuel d) (lands_in fuel (lands_in fuel d))) [
+    inl x ↦ omega only (x.1, a, b)
+  | inr x ↦ omega only (x.1)
+  ]
+
+pub lands_le : (d : ℕ) → lands d ≤ d
+lands_le d = lands_in_le (suc d) d
+
+enough : (f g d : ℕ) → d < f → d < g → lands_in f d ≡ lands_in g d
+enough zero g d a b = absurd (omega only (a))
+enough (suc f) zero d a b = absurd (omega only (b))
+enough (suc f) (suc g) zero a b = refl
+enough (suc f) (suc g) (suc d) a b =
+  let first = enough f g d (omega only (a)) (omega only (b)) in
+  let le = lands_in_le f d in
+  let second = enough f g (lands_in f d) (omega only (a, le)) (omega only (b, le)) in
+  ap (λ x. chosen d x (lands_in f (lands_in f d))) first ∙ ap (chosen d (lands_in g d)) (second ∙ ap (lands_in g) first)
+
+pub lands_next : (d : ℕ) → lands (suc d) ≡ chosen d (lands d) (lands (lands d))
+lands_next d = ap (chosen d (lands d)) (enough (suc d) (suc (lands d)) (lands d) (omega only (lands_le d)) omega)
+
+pub lands_less : (d : ℕ) → 0 < d → lands d < d
+lands_less zero some = absurd (omega only (some))
+lands_less (suc d) _ = let a = lands_le d in let b = lands_le (lands d) in
+  elim (chosen_or d (lands d) (lands (lands d))) [
+    inl x ↦ omega only (lands_next d, x.1, a, b)
+  | inr x ↦ omega only (lands_next d, x.1)
+  ]
+
+-- The node that a node jumps to, and how deep it is.
+pub jump_at : (t : List Row) → IsForest t → (v : ℕ) (row : Row) → get_elem? t v ≡ Some row
+    → (far : Row) × (get_elem? t row.2 ≡ Some far) × (far.1 ≡ lands row.1)
+jump_at t forest v row at =
+  let f = (fall t forest (row.1 - lands row.1) v row.2 row at (forest v row at).jump).0 in
+  (f.0, f.1, omega only (f.2, lands_le row.1))
+
+pub same_row : {A : Type 0} (o : Option A) (x y : A) → o ≡ Some x → o ≡ Some y → x ≡ y
+same_row o x y a b = let e : Some x ≡ Some y = sym a ∙ b in grind_qf only (e)
+
+-- The row of a new node below `p`, if its last two jumps are equally long, and if not.
+pub longer : (t : List Row) → IsForest t → (p : ℕ) (row near : Row) → get_elem? t p ≡ Some row → get_elem? t row.2 ≡ Some near
+    → near.1 ≡ lands row.1 → row.1 - near.1 ≡ near.1 - lands near.1 → Jumps t (p, suc row.1, near.2)
+longer t forest p row near at at_near deep even =
+  let d = row.1 in let l = lands d in let ll = lands l in let a = lands_le d in let b = lands_le l in
+  let there : lands near.1 ≡ ll = ap lands deep in
+  let first = (forest p row at).jump in
+  let second = (forest row.2 near at_near).jump in
+  let way = joined (parents t) (near.1 - lands near.1) (d - l) p row.2 first (here t row.2 near at_near) ∙ second in
+  let to : lands (suc d) ≡ ll = elim (chosen_or d l ll) [
+      inl x ↦ lands_next d ∙ x.1
+    | inr x ↦ absurd (x.0 (let e : d - l ≡ l - ll = omega only (even, deep, there) in e))
+    ] in
+  ((near.1 - lands near.1) + (d - l), (let e : suc ((near.1 - lands near.1) + (d - l)) ≡ suc d - lands (suc d) = omega only (to, deep, there, a, b) in e), way)
+
+pub shorter : (t : List Row) (p : ℕ) (row near : Row) → get_elem? t p ≡ Some row
+    → near.1 ≡ lands row.1 → row.1 - near.1 ≢ near.1 - lands near.1 → Jumps t (p, suc row.1, p)
+shorter t p row near at deep uneven =
+  let d = row.1 in let l = lands d in let ll = lands l in
+  let there : lands near.1 ≡ ll = ap lands deep in
+  let to : lands (suc d) ≡ d = elim (chosen_or d l ll) [
+      inl x ↦ absurd (uneven (let e : row.1 - near.1 ≡ near.1 - lands near.1 = omega only (x.0, deep, there) in e))
+    | inr x ↦ lands_next d ∙ x.1
+    ] in
+  (0, (let e : 1 ≡ suc d - lands (suc d) = omega only (to) in e), here t p row at)
+
+-- ---- A new node
+
+pub kept : (up : List (Option ℕ)) (x : Option ℕ) (k v w : ℕ) → climb up k v ≡ Some w → climb (up ++ [ x ]) k v ≡ Some w
+kept up x zero v w way = ap (λ o. present o v) (at_front up [ x ] v (starts up 0 v w way)) ∙ way
+kept up x (suc k) v w way =
+  let before = over_some up (climb up k v) w way in
+  ap (over (up ++ [ x ])) (kept up x k v before.0 before.1)
+    ∙ ap flat (at_front up [ x ] before.0 (at_bound up before.0 before.2) ∙ before.2)
+
+kept_in : (t : List Row) (new : Row) (k v w : ℕ) → climb (parents t) k v ≡ Some w → climb (parents (t ++ [ new ])) k v ≡ Some w
+kept_in t new k v w way = ap (λ up. climb up k v) (parents_pushed t new) ∙ kept (parents t) (parent_in new) k v w way
+
+row_kept : (t : List Row) (new : Row) (v : ℕ) (row : Row) → get_elem? t v ≡ Some row → get_elem? (t ++ [ new ]) v ≡ Some row
+row_kept t new v row at = at_front t [ new ] v (at_bound t v at) ∙ at
+
+pub grown : (t : List Row) (new : Row) → IsForest t → Good (t ++ [ new ]) (length t) new → IsForest (t ++ [ new ])
+grown t new forest good v row at = elim (at_pushed t new v row at) [
+    inl old ↦ let g = forest v row old.1 in record {
+        jump = kept_in t new (row.1 - lands row.1) v row.2 g.jump;
+        up = λ some. let u = g.up some in (u.0, (u.1.0, row_kept t new row.0 u.1.0 u.1.1, u.1.2));
+      }
+  | inr is ↦ subst (λ v. Good (t ++ [ new ]) v row) (sym is.0) (subst (Good (t ++ [ new ]) (length t)) (sym is.1) good)
+  ]
+
+pub new_root : (t : List Row) → get_elem? (t ++ [ (length t, 0, length t) ]) (length t) ≡ Some (length t, 0, length t)
+    → Good (t ++ [ (length t, 0, length t) ]) (length t) (length t, 0, length t)
+new_root t at = record {
+    jump = here (t ++ [ (length t, 0, length t) ]) (length t) (length t, 0, length t) at;
+    up = λ some. absurd (omega only (some));
+  }
+
+pub new_child : (t : List Row) (new above : Row) → get_elem? (t ++ [ new ]) (length t) ≡ Some new → get_elem? t new.0 ≡ Some above
+    → new.1 ≡ suc above.1 → Jumps t new → Good (t ++ [ new ]) (length t) new
+new_child t new above at up deep jumps =
+  let all = t ++ [ new ] in let n = length t in
+  let one : climb (parents all) 1 n ≡ Some new.0 = stepped all 0 n n new (here all n new at) at ∙ parent_child new (omega only (deep)) in
+  let way = joined (parents all) jumps.0 1 n new.0 one (here all new.0 above (row_kept t new new.0 above up))
+              ∙ kept_in t new jumps.0 new.0 new.2 jumps.2 in
+  record {
+    jump = ap (λ k. climb (parents all) k n) (let e : new.1 - lands new.1 ≡ jumps.0 + 1 = omega only (jumps.1) in e) ∙ way;
+    up = λ _. (at_bound t new.0 up, (above, row_kept t new new.0 above up, sym deep));
+  }
+
+-- ---- Answers
+
+-- Climbing on from `at`, which is above `node`.
+pub moved : (t : List Row) → IsForest t → (j node at to depth : ℕ) (start row : Row) → get_elem? t at ≡ Some row → row.1 ≤ start.1
+    → climb (parents t) (start.1 - row.1) node ≡ Some at → climb (parents t) j at ≡ Some to → depth + j ≤ row.1
+    → (new : Row) × (get_elem? t to ≡ Some new) × (depth ≤ new.1) × (new.1 ≤ start.1) × (climb (parents t) (start.1 - new.1) node ≡ Some to)
+moved t forest j node at to depth start row is le way more fits =
+  let f = (fall t forest j at to row is more).0 in
+  (f.0, f.1, omega only (f.2, fits), omega only (f.2, le),
+   ap (λ k. climb (parents t) k node) (let e : start.1 - f.0.1 ≡ j + (start.1 - row.1) = omega only (f.2, le) in e)
+     ∙ joined (parents t) j (start.1 - row.1) node at way (here t at row is) ∙ more)
+
+abbrev pub Together : List (Option ℕ) → (first second a b : ℕ) → Type 0
+Together up first second a b = (steps : ℕ) × (climb up steps first ≡ Some a) × (climb up steps second ≡ Some b)
+  × ((i top : ℕ) → climb up i first ≡ Some top → climb up i second ≡ Some top → steps ≤ i)
+
+-- Two ways that are together at some point stay together, so if they are apart after `j` steps, none of those
+-- steps led to a common node.
+pub onward : (t : List Row) → IsForest t → (j first second a b x y : ℕ) (ra rb : Row) → get_elem? t a ≡ Some ra → get_elem? t b ≡ Some rb
+    → Together (parents t) first second a b → climb (parents t) j a ≡ Some x → climb (parents t) j b ≡ Some y
+    → ((i top : ℕ) → i < j → climb (parents t) i a ≡ Some top → ¬ (climb (parents t) i b ≡ Some top))
+    → Together (parents t) first second x y
+onward t forest j first second a b x y ra rb at_a at_b (steps, way_a, way_b, least) more_a more_b apart =
+  let up = parents t in let real_a = here t a ra at_a in let real_b = here t b rb at_b in
+  (j + steps, joined up j steps first a way_a real_a ∙ more_a, joined up j steps second b way_b real_b ∙ more_b,
+   (λ i top to_a to_b. let le = least i top to_a to_b in
+     elim (let c : (i - steps < j) ⊎ (j + steps ≤ i) = omega only (le) in c) [
+       inl early ↦ absurd (apart (i - steps) top early
+         (sym (rest up i steps first a way_a real_a le) ∙ to_a) (sym (rest up i steps second b way_b real_b le) ∙ to_b))
+     | inr late ↦ late
+     ]))
+
+pub apart_now : (t : List Row) (a b : ℕ) (ra rb : Row) → get_elem? t a ≡ Some ra → get_elem? t b ≡ Some rb → a ≢ b
+    → (i top : ℕ) → i < 1 → climb (parents t) i a ≡ Some top → ¬ (climb (parents t) i b ≡ Some top)
+apart_now t a b ra rb at_a at_b differ i top small to_a to_b =
+  let z : i ≡ 0 = omega only (small) in
+  let one : Some a ≡ Some top = sym (here t a ra at_a) ∙ ap (λ i. climb (parents t) i a) (sym z) ∙ to_a in
+  let two : Some b ≡ Some top = sym (here t b rb at_b) ∙ ap (λ i. climb (parents t) i b) (sym z) ∙ to_b in
+  differ (grind_qf only (one, two))
+
+pub apart_later : (t : List Row) → IsForest t → (j a b x y : ℕ) (ra rb : Row) → get_elem? t a ≡ Some ra → get_elem? t b ≡ Some rb
+    → climb (parents t) j a ≡ Some x → climb (parents t) j b ≡ Some y → x ≢ y
+    → (i top : ℕ) → i < j → climb (parents t) i a ≡ Some top → ¬ (climb (parents t) i b ≡ Some top)
+apart_later t forest j a b x y ra rb at_a at_b more_a more_b differ i top small to_a to_b =
+  let up = parents t in let there = real t forest i a top ra at_a to_a in
+  let one : Some x ≡ Some y = sym more_a ∙ rest up j i a top to_a there (omega only (small)) ∙ sym (rest up j i b top to_b there (omega only (small))) ∙ more_b in
+  differ (grind_qf only (one))
+
+-- Two roots have nothing above both.
+pub roots_apart : (t : List Row) → IsForest t → (first second a b : ℕ) (ra rb : Row) → get_elem? t a ≡ Some ra → get_elem? t b ≡ Some rb
+    → ra.1 ≡ 0 → a ≢ b → Together (parents t) first second a b → Meets (parents t) first second None
+roots_apart t forest first second a b ra rb at_a at_b none differ (steps, way_a, way_b, least) i top to_a to_b =
+  let up = parents t in let le = least i top to_a to_b in
+  let on_a = sym (rest up i steps first a way_a (here t a ra at_a) le) ∙ to_a in
+  let on_b = sym (rest up i steps second b way_b (here t b rb at_b) le) ∙ to_b in
+  let f = (fall t forest (i - steps) a top ra at_a on_a).0 in
+  apart_now t a b ra rb at_a at_b differ (i - steps) top (omega only (f.2, none)) on_a on_b
+
+-- From where two ways of equal length meet, to the lowest node above two nodes of any depths.
+pub lowest : (t : List Row) → IsForest t → (first second a b depth : ℕ) (x y : Row) → get_elem? t first ≡ Some x → get_elem? t second ≡ Some y
+    → depth ≤ x.1 → depth ≤ y.1 → climb (parents t) (x.1 - depth) first ≡ Some a → climb (parents t) (y.1 - depth) second ≡ Some b
+    → (r : Option ℕ) → Meets (parents t) a b r → (depth ≡ x.1) ⊎ (depth ≡ y.1) → Lowest (parents t) first second r
+lowest t forest first second a b depth x y at_x at_y dx dy to_a to_b r meets shallow = go r meets
+  where
+    up : List (Option ℕ)
+    up = parents t
+    real_a : climb up 0 a ≡ Some a
+    real_a = real t forest (x.1 - depth) first a x at_x to_a
+    real_b : climb up 0 b ≡ Some b
+    real_b = real t forest (y.1 - depth) second b y at_y to_b
+    -- A node above both is as many steps above `a` as above `b`.
+    level : (top : ℕ) → Above up top first → Above up top second → (i : ℕ) × (climb up i a ≡ Some top) × (climb up i b ≡ Some top)
+    level top (i, one) (j, two) =
+      let f = (fall t forest i first top x at_x one).0 in let g = (fall t forest j second top y at_y two).0 in
+      let same : f.0.1 ≡ g.0.1 = ap (λ (r : Row). r.1) (same_row (get_elem? t top) f.0 g.0 f.1 g.1) in
+      let li : x.1 - depth ≤ i = omega only (same, f.2, g.2, dx, dy, shallow) in
+      let lj : y.1 - depth ≤ j = omega only (same, f.2, g.2, dx, dy, shallow) in
+      (i - (x.1 - depth), sym (rest up i (x.1 - depth) first a to_a real_a li) ∙ one,
+       ap (λ k. climb up k b) (let e : i - (x.1 - depth) ≡ j - (y.1 - depth) = omega only (same, f.2, g.2, dx, dy, li, lj) in e)
+         ∙ sym (rest up j (y.1 - depth) second b to_b real_b lj) ∙ two)
+    go : (r : Option ℕ) → Meets up a b r → Lowest up first second r
+    go None never = λ top one two. let l = level top one two in never l.0 top l.1 l.2
+    go (Some low) (k, on_a, on_b, least) =
+      ((k + (x.1 - depth), joined up k (x.1 - depth) first a to_a real_a ∙ on_a),
+       (k + (y.1 - depth), joined up k (y.1 - depth) second b to_b real_b ∙ on_b),
+       (λ top one two. let l = level top one two in
+         (l.0 - k, sym (rest up l.0 k a low on_a (low_real k on_a) (least l.0 top l.1 l.2)) ∙ l.1)))
+      where
+        low_real : (k : ℕ) → climb up k a ≡ Some low → climb up 0 low ≡ Some low
+        low_real k on_a = real t forest (k + (x.1 - depth)) first low x at_x (joined up k (x.1 - depth) first a to_a real_a ∙ on_a)
+
+-- A node past the end is above nothing, and has nothing above it.
+pub missing : (up : List (Option ℕ)) (k v : ℕ) → length up ≤ v → climb up k v ≡ None
+missing up k v far = go (climb up k v) refl
+  where
+    go : (o : Option ℕ) → climb up k v ≡ o → climb up k v ≡ None
+    go None is = is
+    go (Some w) is = absurd (omega only (starts up k v w is, far))
+
+pub too_far : (t : List Row) → IsForest t → (k v : ℕ) (row : Row) → get_elem? t v ≡ Some row → row.1 < k → climb (parents t) k v ≡ None
+too_far t forest k v row at far = go (climb (parents t) k v) refl
+  where
+    go : (o : Option ℕ) → climb (parents t) k v ≡ o → climb (parents t) k v ≡ None
+    go None is = is
+    go (Some w) is = absurd (omega only ((fall t forest k v w row at is).0.2, far))
+
+-- A node has less than `v + 1` above it.
+pub shallow : (t : List Row) → IsForest t → (fuel v : ℕ) (row : Row) → v < fuel → get_elem? t v ≡ Some row → row.1 ≤ v
+shallow t forest zero v row small at = absurd (omega only (small))
+shallow t forest (suc fuel) v row small at =
+  elim (let c : (row.1 ≡ 0) ⊎ (0 < row.1) = omega in c) [
+    inl none ↦ omega only (none)
+  | inr some ↦ let u = (forest v row at).up some in
+      omega only (shallow t forest fuel row.0 u.1.0 (omega only (u.0, small)) u.1.1, u.1.2, u.0)
+  ]
+
+-- Every node has as many steps above it as its depth.
+pub total_up : (t : List Row) → IsForest t → (k v : ℕ) (row : Row) → get_elem? t v ≡ Some row → k ≤ row.1 → (w : ℕ) × (climb (parents t) k v ≡ Some w)
+total_up t forest zero v row at _ = (v, here t v row at)
+total_up t forest (suc k) v row at le =
+  let before = total_up t forest k v row at (omega only (le)) in
+  let f = (fall t forest k v before.0 row at before.1).0 in
+  (f.0.0, stepped t k v before.0 f.0 before.1 f.1 ∙ parent_child f.0 (omega only (f.2, le)))
+
+pub root_there : (t : List Row) → IsForest t → (v : ℕ) (row : Row) → get_elem? t v ≡ Some row → root_after (parents t) row.1 v
+root_there t forest v row at =
+  let up = total_up t forest row.1 v row at omega in
+  let f = (fall t forest row.1 v up.0 row at up.1).0 in
+  (up.0, up.1, at_parents t up.0 f.0 f.1 ∙ ap Some (parent_root f.0 (omega only (f.2))))
+
+pub one_step : (t : List Row) (v : ℕ) (row : Row) → get_elem? t v ≡ Some row → 0 < row.1 → climb (parents t) 1 v ≡ Some row.0
+one_step t v row at some = stepped t 0 v v row (here t v row at) at ∙ parent_child row some
+
+pub same_depth : (t : List Row) → IsForest t → (first second a b : ℕ) (x y ra rb : Row) → get_elem? t first ≡ Some x → get_elem? t second ≡ Some y
+    → x.1 ≡ y.1 → get_elem? t a ≡ Some ra → get_elem? t b ≡ Some rb → Together (parents t) first second a b → ra.1 ≡ rb.1
+same_depth t forest first second a b x y ra rb at_x at_y level at_a at_b (k, way_a, way_b, _) =
+  let f = (fall t forest k first a x at_x way_a).0 in let g = (fall t forest k second b y at_y way_b).0 in
+  let one = ap (λ (r : Row). r.1) (same_row (get_elem? t a) ra f.0 at_a f.1) in
+  let two = ap (λ (r : Row). r.1) (same_row (get_elem? t b) rb g.0 at_b g.1) in
+  omega only (one, two, f.2, g.2, level)
+
+-- What a climb by the difference of two depths says about being above.
+pub above_is : (t : List Row) → IsForest t → (top v found : ℕ) (high row : Row) → get_elem? t top ≡ Some high → get_elem? t v ≡ Some row
+    → climb (parents t) (row.1 - high.1) v ≡ Some found → Above (parents t) top v → found ≡ top
+above_is t forest top v found high row at_top at_v way (k, up) =
+  let f = (fall t forest k v top row at_v up).0 in
+  let same = ap (λ (r : Row). r.1) (same_row (get_elem? t top) high f.0 at_top f.1) in
+  same_row (climb (parents t) k v) found top (ap (λ k. climb (parents t) k v) (let e : k ≡ row.1 - high.1 = omega only (same, f.2) in e) ∙ way) up
+
+pub above_deep : (t : List Row) → IsForest t → (top v : ℕ) (high row : Row) → get_elem? t top ≡ Some high → get_elem? t v ≡ Some row
+    → Above (parents t) top v → high.1 ≤ row.1
+above_deep t forest top v high row at_top at_v (k, up) =
+  let f = (fall t forest k v top row at_v up).0 in
+  let same = ap (λ (r : Row). r.1) (same_row (get_elem? t top) high f.0 at_top f.1) in
+  omega only (same, f.2)
+
+-- What is above a node is a node.
+pub ends : (up : List (Option ℕ)) → (t : List Row) → up ≡ parents t → IsForest t → (k v w : ℕ) → climb up k v ≡ Some w → w < length t
+ends up t is forest k v w way =
+  let there = ap (λ up. climb up k v) (sym is) ∙ way in
+  let row = has_some t v (omega only (starts (parents t) k v w there, parents_length t)) in
+  let f = (fall t forest k v w row.0 row.1 there).0 in at_bound t w f.1

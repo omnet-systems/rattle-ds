@@ -1,0 +1,234 @@
+//! A forest that grows, and answers which nodes are above which: ancestors, and the lowest common one.
+//!
+//! Use it for family trees, version histories, class hierarchies, or distances in a tree. A node costs
+//! three numbers of memory and constant time to add. `ancestor`, `is_above` and `lowest_common` take
+//! O(log n) steps, since each node also keeps a jump to an ancestor far above it.
+//!
+//! Nodes are numbered in the order that they are added, so a parent comes before its children.
+//!
+//! ```text
+//! use rattle_ds::ancestry::Ancestry;
+//!
+//! let mut family = Ancestry::new();
+//! let root = family.add_root();                  // 0
+//! let left = family.add_child(root).unwrap();    // 1
+//! let right = family.add_child(root).unwrap();   // 2
+//! let below = family.add_child(right).unwrap();  // 3
+//!
+//! family.lowest_common(left, below) // Some(0)
+//! family.lowest_common(right, below) // Some(2), since a node counts as above itself
+//! family.ancestor(below, 2) // Some(0)
+//! ```
+
+use core::marker::Model;
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+
+ghost { from Prim.Native.Nat use suc };
+ghost { from native.List use get_elem? };
+ghost { from Rattle.rattle_ds.specs.Ancestry use IsForest, Above, Jumps, Lowest, Meets, climb, parents, root_after };
+
+/// Contracts see it as the list of each node's parent, which is `None` for a root.
+#[derive(Drop)]
+pub struct Ancestry {
+    // For each node: its parent, or itself for a root; how many nodes are above it; and where it jumps to.
+    table: Vec<(usize, usize, usize)>,
+    ghost valid: { IsForest table },
+}
+
+impl Model for Ancestry {
+    ghost Value = { List (Option ℕ) };
+    ghost Ancestry = { λ table. parents table };
+}
+
+impl Ancestry {
+    /// A forest without nodes.
+    pub fn new() -> Ancestry
+        ensures { result ≡ [] }
+    {
+        Ancestry { table: Vec::new() }
+    }
+
+    /// How many nodes there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.table.len()
+    }
+
+    /// Whether there are no nodes.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.table.len() == 0
+    }
+
+    /// Adds a node without a parent, and gives its number.
+    pub fn add_root(&mut self) -> usize
+        ensures number { result ≡ length self.old }
+        ensures value { self.new ≡ self.old ++ [ None ] }
+    {
+        let node = self.table.len();
+        self.table.push((node, 0, node));
+        node
+    }
+
+    /// Adds a node below `parent`, and gives its number. If there is no node `parent`, it is `None`, and
+    /// nothing changes.
+    pub fn add_child(&mut self, parent: usize) -> Option<usize>
+        ensures added { parent < length self.old → (result ≡ Some (length self.old)) × (self.new ≡ self.old ++ [ Some parent ]) }
+        ensures refused { length self.old ≤ parent → (result ≡ None) × (self.new ≡ self.old) }
+    {
+        let node = self.table.len();
+        if parent >= node {
+            return None;
+        }
+        let row = below(self.table.as_slice(), parent);
+        self.table.push(row);
+        Some(node)
+    }
+
+    /// The parent of `node`. It is `None` for a root, and if there is no such node.
+    pub fn parent(&self, node: usize) -> Option<usize>
+        ensures { result ≡ climb self.now 1 node }
+    {
+        if node >= self.table.len() {
+            return None;
+        }
+        let row = self.table[node];
+        if row.1 == 0 {
+            return None;
+        }
+        Some(row.0)
+    }
+
+    /// How many nodes are above `node`, not counting itself: proved to be the number of steps from it to a
+    /// root. It is `None` if there is no such node.
+    pub fn depth(&self, node: usize) -> Option<usize>
+        ensures some { (steps : ℕ) → result ≡ Some steps → root_after self.now steps node }
+        ensures none { result ≡ None → length self.now ≤ node }
+    {
+        if node >= self.table.len() {
+            return None;
+        }
+        Some(self.table[node].1)
+    }
+
+    /// The node that is `steps` above `node`, or `None` if there is none. With no steps it is `node`.
+    pub fn ancestor(&self, node: usize, steps: usize) -> Option<usize>
+        ensures { result ≡ climb self.now steps node }
+    {
+        if node >= self.table.len() {
+            return None;
+        }
+        let depth = self.table[node].1;
+        if steps > depth {
+            return None;
+        }
+        Some(seek(self.table.as_slice(), node, depth - steps))
+    }
+
+    /// Whether `top` is `node` or one of its ancestors. It is false if either doesn't exist.
+    pub fn is_above(&self, top: usize, node: usize) -> bool
+        ensures yes { result ≡ true → Above self.now top node }
+        ensures no { result ≡ false → ¬ (Above self.now top node) }
+    {
+        if top >= self.table.len() || node >= self.table.len() {
+            return false;
+        }
+        let depth = self.table[top].1;
+        if depth > self.table[node].1 {
+            return false;
+        }
+        seek(self.table.as_slice(), node, depth) == top
+    }
+
+    /// The lowest node that is above both, where a node counts as above itself. Proved: it is above both,
+    /// and every other node above both is above it. It is `None` just if no node is above both, as when they
+    /// are in different trees or one doesn't exist.
+    pub fn lowest_common(&self, first: usize, second: usize) -> Option<usize>
+        ensures { Lowest self.now first second result }
+    {
+        if first >= self.table.len() || second >= self.table.len() {
+            return None;
+        }
+        let depth = lesser(self.table[first].1, self.table[second].1);
+        let a = seek(self.table.as_slice(), first, depth);
+        let b = seek(self.table.as_slice(), second, depth);
+        meet(self.table.as_slice(), a, b)
+    }
+}
+
+#[inline]
+fn lesser(a: usize, b: usize) -> usize
+    ensures { (result ≤ a) × (result ≤ b) × ((result ≡ a) ⊎ (result ≡ b)) }
+{
+    if a < b { a } else { b }
+}
+
+/// What the table holds for a new child of `parent`. If the last two jumps from it are equally long, one
+/// that is longer than both comes next, and otherwise one of a single step.
+fn below(table: &[(usize, usize, usize)], parent: usize) -> (usize, usize, usize)
+    requires valid { IsForest table.now }
+    requires bound { parent < length table.now }
+    ensures parent { result.0 ≡ parent }
+    ensures depth { (row : ℕ × ℕ × ℕ) → get_elem? table.now parent ≡ Some row → result.1 ≡ suc row.1 }
+    ensures jump { Jumps table.now result }
+{
+    let row = table[parent];
+    let over = table[row.2];
+    let far = table[over.2];
+    if row.1 - over.1 == over.1 - far.1 {
+        return (parent, row.1 + 1, over.2);
+    }
+    (parent, row.1 + 1, parent)
+}
+
+/// Climbs from `node` to the one above it that has `depth` nodes above.
+fn seek(table: &[(usize, usize, usize)], node: usize, depth: usize) -> usize
+    requires valid { IsForest table.now }
+    requires deep { (row : ℕ × ℕ × ℕ) × (get_elem? table.now node ≡ Some row) × (depth ≤ row.1) }
+    ensures { (row : ℕ × ℕ × ℕ) → get_elem? table.now node ≡ Some row → climb (parents table.now) (row.1 - depth) node ≡ Some result }
+{
+    let mut at = node;
+    loop {
+        let row = table[at];
+        if row.1 == depth {
+            return at;
+        }
+        if table[row.2].1 < depth {
+            at = row.0;
+            continue;
+        }
+        at = row.2;
+    }
+}
+
+/// Where the ways up from two nodes that are equally deep meet.
+fn meet(table: &[(usize, usize, usize)], first: usize, second: usize) -> Option<usize>
+    requires valid { IsForest table.now }
+    requires level {
+        (x y : ℕ × ℕ × ℕ) × (get_elem? table.now first ≡ Some x) × (get_elem? table.now second ≡ Some y) × (x.1 ≡ y.1)
+    }
+    ensures { Meets (parents table.now) first second result }
+{
+    let mut a = first;
+    let mut b = second;
+    loop {
+        if a == b {
+            return Some(a);
+        }
+        let x = table[a];
+        let y = table[b];
+        if x.1 == 0 {
+            return None;
+        }
+        if x.2 == y.2 {
+            a = x.0;
+            b = y.0;
+            continue;
+        }
+        a = x.2;
+        b = y.2;
+    }
+}

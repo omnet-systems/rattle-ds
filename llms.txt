@@ -3182,6 +3182,77 @@ Adds to each item.
 pub struct Assign<T>
 Replaces each item.
 
+## rattle_ds::ancestry
+
+A forest that grows, and answers which nodes are above which: ancestors, and the lowest common one.
+
+Use it for family trees, version histories, class hierarchies, or distances in a tree. A node costs
+three numbers of memory and constant time to add. `ancestor`, `is_above` and `lowest_common` take
+O(log n) steps, since each node also keeps a jump to an ancestor far above it.
+
+Nodes are numbered in the order that they are added, so a parent comes before its children.
+
+```text
+use rattle_ds::ancestry::Ancestry;
+
+let mut family = Ancestry::new();
+let root = family.add_root();                  // 0
+let left = family.add_child(root).unwrap();    // 1
+let right = family.add_child(root).unwrap();   // 2
+let below = family.add_child(right).unwrap();  // 3
+
+family.lowest_common(left, below) // Some(0)
+family.lowest_common(right, below) // Some(2), since a node counts as above itself
+family.ancestor(below, 2) // Some(0)
+```
+
+pub struct Ancestry
+Contracts see it as the list of each node's parent, which is `None` for a root.
+
+Ancestry: pub fn new() -> Ancestry
+A forest without nodes.
+    ensures { result ≡ [] }
+
+Ancestry: pub fn len(&self) -> usize
+How many nodes there are.
+    ensures { result ≡ length self.now }
+
+Ancestry: pub fn is_empty(&self) -> bool
+Whether there are no nodes.
+    ensures { result ≡ eqb (length self.now) 0 }
+
+Ancestry: pub fn add_root(&mut self) -> usize
+Adds a node without a parent, and gives its number.
+    ensures number { result ≡ length self.old }
+    ensures value { self.new ≡ self.old ++ [ None ] }
+
+Ancestry: pub fn add_child(&mut self, parent: usize) -> Option<usize>
+Adds a node below `parent`, and gives its number. If there is no node `parent`, it is `None`, and nothing changes.
+    ensures added { parent < length self.old → (result ≡ Some (length self.old)) × (self.new ≡ self.old ++ [ Some parent ]) }
+    ensures refused { length self.old ≤ parent → (result ≡ None) × (self.new ≡ self.old) }
+
+Ancestry: pub fn parent(&self, node: usize) -> Option<usize>
+The parent of `node`. It is `None` for a root, and if there is no such node.
+    ensures { result ≡ climb self.now 1 node }
+
+Ancestry: pub fn depth(&self, node: usize) -> Option<usize>
+How many nodes are above `node`, not counting itself: proved to be the number of steps from it to a root. It is `None` if there is no such node.
+    ensures some { (steps : ℕ) → result ≡ Some steps → root_after self.now steps node }
+    ensures none { result ≡ None → length self.now ≤ node }
+
+Ancestry: pub fn ancestor(&self, node: usize, steps: usize) -> Option<usize>
+The node that is `steps` above `node`, or `None` if there is none. With no steps it is `node`.
+    ensures { result ≡ climb self.now steps node }
+
+Ancestry: pub fn is_above(&self, top: usize, node: usize) -> bool
+Whether `top` is `node` or one of its ancestors. It is false if either doesn't exist.
+    ensures yes { result ≡ true → Above self.now top node }
+    ensures no { result ≡ false → ¬ (Above self.now top node) }
+
+Ancestry: pub fn lowest_common(&self, first: usize, second: usize) -> Option<usize>
+The lowest node that is above both, where a node counts as above itself. Proved: it is above both, and every other node above both is above it. It is `None` just if no node is above both, as when they are in different trees or one doesn't exist.
+    ensures { Lowest self.now first second result }
+
 ## rattle_ds::combine
 
 Ways to combine two values into one, for the structures that answer questions about ranges.

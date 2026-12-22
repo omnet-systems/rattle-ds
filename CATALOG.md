@@ -1,6 +1,6 @@
 # Catalog
 
-77 modules with 359 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+78 modules with 369 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -126,5 +126,6 @@
 | Module | What it does | Functions |
 |---|---|---|
 | [`act`](src/act.rt) | Changes that apply to a whole range at once, for `lazy_segment_tree`. |  |
+| [`ancestry`](src/ancestry.rt) | A forest that grows, and answers which nodes are above which: ancestors, and the lowest common one. | `new`, `len`, `is_empty`, `add_root`, `add_child`, `parent`, `depth`, `ancestor`, `is_above`, `lowest_common` |
 | [`combine`](src/combine.rt) | Ways to combine two values into one, for the structures that answer questions about ranges. | `one` |
 | [`linked_order`](src/linked_order.rt) | An order of numbers below a size, where one can be taken out of the middle or moved to the front in constant time: what an `lru_cache` keeps its slots in, or the turns of the tasks of a scheduler. | `new`, `len`, `is_empty`, `size`, `contains`, `front`, `back`, `after`, `push_front`, `remove`, `move_to_front` |

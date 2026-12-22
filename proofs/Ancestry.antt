@@ -1,0 +1,368 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Ancestry ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, Some, None, Option, ◌+◌, ◌-◌, ◌++◌, ◌∷◌, [], refl, true, false, eqb
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, has_some
+from Rattle.rattle_ds.specs.Ancestry use Above, IsForest, Jumps, Lowest, Meets, climb, lands, parent_in, parents, root_after
+from Rattle.rattle_ds.crate.proofs.AncestryLaws use Together, above_deep, above_is, ends, one_step, same_depth, apart_later, apart_now, at_parents, fall, grown, here, jump_at, lands_le, lands_less, longer, lowest, missing, moved, new_child, new_root, onward, parent_child, parent_root, parents_length, parents_pushed, root_there, roots_apart, same_row, shallow, shorter, starts, stepped, too_far
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev Row : Type 0
+Row = ℕ × ℕ × ℕ
+
+pub ancestry-impl-Ancestry-len-returns {𝓁} : needs.ancestry-impl-Ancestry-len-returns-goal {𝓁}
+ancestry-impl-Ancestry-len-returns known =
+  known.len.ensures.value ∙ sym (ap length known.fields_of-self.is ∙ parents_length known.fields_of-self.table)
+
+-- What a view of the table reads, the table has.
+seen : {view table : List Row} {i : ℕ} {row : Row} → view ≡ table → get_elem? view i ≡ Some row → get_elem? table i ≡ Some row
+seen {i = i} same at = ap (λ l. get_elem? l i) (sym same) ∙ at
+
+-- The new node's own row.
+last_row : (t : List Row) (new : Row) → get_elem? (t ++ [ new ]) (length t) ≡ Some new
+last_row t new = at_end t new
+
+abbrev none : Option ℕ
+none = None
+
+rooted : (t : List Row) (n : ℕ) → n ≡ length t → IsForest t → IsForest (t ++ [ (n, 0, n) ])
+rooted t n is forest = subst (λ (n : ℕ). IsForest (t ++ [ (n, 0, n) ])) (sym is)
+  (grown t (length t, 0, length t) forest (new_root t (last_row t (length t, 0, length t))))
+
+pub ancestry-impl-Ancestry-add_root-invariant_of-self {𝓁} : needs.ancestry-impl-Ancestry-add_root-invariant_of-self-goal {𝓁}
+ancestry-impl-Ancestry-add_root-invariant_of-self known =
+  let t = known.fields_of-self.table in let forest = known.invariant_of-self.valid in
+  record { valid = subst IsForest (sym known.push.ensures.value) (rooted t known.len-node.result known.len-node.ensures.value forest) }
+
+pub ancestry-impl-Ancestry-add_root-returns-clause-number {𝓁} : needs.ancestry-impl-Ancestry-add_root-returns-clause-number-goal {𝓁}
+ancestry-impl-Ancestry-add_root-returns-clause-number known =
+  let t = known.fields_of-self.table in known.len-node.ensures.value ∙ sym (ap length known.fields_of-self.is ∙ parents_length t)
+
+pub ancestry-impl-Ancestry-add_root-returns {𝓁} : needs.ancestry-impl-Ancestry-add_root-returns-goal {𝓁}
+ancestry-impl-Ancestry-add_root-returns known =
+  let t = known.fields_of-self.table in let n = known.len-node.result in
+  known.end-self ∙ ap parents known.push.ensures.value ∙ parents_pushed t (n, 0, n) ∙ ap (λ l. l ++ [ none ]) (sym known.fields_of-self.is)
+
+pub ancestry-impl-Ancestry-add_child-returns-then-parent-node-clause-added {𝓁} : needs.ancestry-impl-Ancestry-add_child-returns-then-parent-node-clause-added-goal {𝓁}
+ancestry-impl-Ancestry-add_child-returns-then-parent-node-clause-added known small =
+  let t = known.fields_of-self.table in let n : length known.args.self.old ≡ known.len-node.result = sym (known.len-node.ensures.value ∙ sym (ap length known.fields_of-self.is ∙ parents_length t)) in
+  absurd (omega only (small, n, known.if-parent-node.is))
+
+pub ancestry-impl-Ancestry-add_child-invariant_of-self {𝓁} : needs.ancestry-impl-Ancestry-add_child-invariant_of-self-goal {𝓁}
+ancestry-impl-Ancestry-add_child-invariant_of-self known =
+  let t = known.fields_of-self.table in let forest = known.invariant_of-self.valid in
+  let same = known.as_slice.ensures.value in let row = known.below-row.result in let p = known.args.parent in
+  let small : p < length t = omega only (known.if-parent-node.is, known.len-node.ensures.value) in
+  let above = has_some t p small in let e = known.below-row.ensures in
+  let up : get_elem? t row.0 ≡ Some above.0 = ap (get_elem? t) e.parent ∙ above.1 in
+  record { valid = subst IsForest (sym known.push.ensures.value)
+    (grown t row forest (new_child t row above.0 (last_row t row) up (e.depth above.0 (ap (λ l. get_elem? l p) same ∙ above.1)) (subst (λ t. Jumps t row) same e.jump))) }
+
+pub ancestry-impl-Ancestry-add_child-returns-clause-added {𝓁} : needs.ancestry-impl-Ancestry-add_child-returns-clause-added-goal {𝓁}
+ancestry-impl-Ancestry-add_child-returns-clause-added known small =
+  let t = known.fields_of-self.table in let n : length known.args.self.old ≡ known.len-node.result = sym (known.len-node.ensures.value ∙ sym (ap length known.fields_of-self.is ∙ parents_length t)) in let row = known.below-row.result in let p = known.args.parent in
+  let some = known.if-parent-node.is in
+  let above = has_some t p (omega only (some, known.len-node.ensures.value)) in let e = known.below-row.ensures in
+  let deep = e.depth above.0 (ap (λ l. get_elem? l p) known.as_slice.ensures.value ∙ above.1) in
+  (ap Some (sym n), known.end-self ∙ ap parents known.push.ensures.value ∙ parents_pushed t row
+     ∙ ap (λ x. parents t ++ [ x ]) (parent_child row (omega only (deep)) ∙ ap Some e.parent)
+     ∙ ap (λ l. l ++ [ Some p ]) (sym known.fields_of-self.is))
+
+pub ancestry-impl-Ancestry-add_child-returns-clause-refused {𝓁} : needs.ancestry-impl-Ancestry-add_child-returns-clause-refused-goal {𝓁}
+ancestry-impl-Ancestry-add_child-returns-clause-refused known far =
+  let t = known.fields_of-self.table in let n : length known.args.self.old ≡ known.len-node.result = sym (known.len-node.ensures.value ∙ sym (ap length known.fields_of-self.is ∙ parents_length t)) in
+  absurd (omega only (far, n, known.if-parent-node.is))
+
+-- A number past the end of the table is past the end of its model.
+past : (t : List Row) (model : List (Option ℕ)) (n v : ℕ) → model ≡ parents t → n ≡ length t → n ≤ v → length model ≤ v
+past t model n v is size far = omega only (ap length is, parents_length t, size, far)
+
+pub ancestry-impl-Ancestry-parent-returns-then-node-len {𝓁} : needs.ancestry-impl-Ancestry-parent-returns-then-node-len-goal {𝓁}
+ancestry-impl-Ancestry-parent-returns-then-node-len known =
+  sym (missing known.args.self.now 1 known.args.node (past known.fields_of-self.table known.args.self.now known.len.result known.args.node known.fields_of-self.is known.len.ensures.value known.if-node-len.is))
+
+pub ancestry-impl-Ancestry-parent-returns-then-row-eq0 {𝓁} : needs.ancestry-impl-Ancestry-parent-returns-then-row-eq0-goal {𝓁}
+ancestry-impl-Ancestry-parent-returns-then-row-eq0 known =
+  let t = known.fields_of-self.table in let v = known.args.node in let row = known.element-value.value in
+  let at = seen {i = v} known.deref-row.ensures.value known.element-value.is in
+  sym (ap (λ up. climb up 1 v) known.fields_of-self.is ∙ stepped t 0 v v row (here t v row at) at ∙ parent_root row known.if-row-eq0.is)
+
+pub ancestry-impl-Ancestry-parent-returns {𝓁} : needs.ancestry-impl-Ancestry-parent-returns-goal {𝓁}
+ancestry-impl-Ancestry-parent-returns known =
+  let t = known.fields_of-self.table in let v = known.args.node in let row = known.element-value.value in
+  let at = seen {i = v} known.deref-row.ensures.value known.element-value.is in
+  sym (ap (λ up. climb up 1 v) known.fields_of-self.is ∙ stepped t 0 v v row (here t v row at) at ∙ parent_child row (let x = known.if-row-eq0.is in omega only (x)))
+
+pub ancestry-impl-Ancestry-depth-returns-then-node-len-clause-none {𝓁} : needs.ancestry-impl-Ancestry-depth-returns-then-node-len-clause-none-goal {𝓁}
+ancestry-impl-Ancestry-depth-returns-then-node-len-clause-none known _ =
+  past known.fields_of-self.table known.args.self.now known.len.result known.args.node known.fields_of-self.is known.len.ensures.value known.if-node-len.is
+
+pub ancestry-impl-Ancestry-depth-returns-clause-some {𝓁} : needs.ancestry-impl-Ancestry-depth-returns-clause-some-goal {𝓁}
+ancestry-impl-Ancestry-depth-returns-clause-some known steps is =
+  let t = known.fields_of-self.table in let v = known.args.node in let row = known.element-value.value in
+  let at = seen {i = v} known.deref.ensures.value known.element-value.is in
+  let same : row.1 ≡ steps = grind_qf only (is) in
+  subst (λ up. root_after up steps v) (sym known.fields_of-self.is) (subst (λ k. root_after (parents t) k v) same (root_there t known.invariant_of-self.valid v row at))
+
+pub ancestry-impl-Ancestry-ancestor-returns-then-node-len {𝓁} : needs.ancestry-impl-Ancestry-ancestor-returns-then-node-len-goal {𝓁}
+ancestry-impl-Ancestry-ancestor-returns-then-node-len known =
+  sym (missing known.args.self.now known.args.steps known.args.node (past known.fields_of-self.table known.args.self.now known.len.result known.args.node known.fields_of-self.is known.len.ensures.value known.if-node-len.is))
+
+pub ancestry-impl-Ancestry-ancestor-returns-then-steps-depth {𝓁} : needs.ancestry-impl-Ancestry-ancestor-returns-then-steps-depth-goal {𝓁}
+ancestry-impl-Ancestry-ancestor-returns-then-steps-depth known =
+  let t = known.fields_of-self.table in let v = known.args.node in let row = known.element-value.value in
+  let at = seen {i = v} known.deref-depth.ensures.value known.element-value.is in
+  sym (ap (λ up. climb up known.args.steps v) known.fields_of-self.is ∙ too_far t known.invariant_of-self.valid known.args.steps v row at known.if-steps-depth.is)
+
+pub ancestry-impl-Ancestry-ancestor-returns {𝓁} : needs.ancestry-impl-Ancestry-ancestor-returns-goal {𝓁}
+ancestry-impl-Ancestry-ancestor-returns known =
+  let t = known.fields_of-self.table in let forest = known.invariant_of-self.valid in let v = known.args.node in
+  let row = known.element-value.value in let steps = known.args.steps in
+  let at = seen {i = v} known.deref-depth.ensures.value known.element-value.is in
+  let small = known.if-steps-depth.is in
+  let same = known.as_slice.ensures.value in
+  sym (ap (λ up. climb up steps v) known.fields_of-self.is
+    ∙ ap (λ k. climb (parents t) k v) (let e : steps ≡ row.1 - (row.1 - steps) = omega only (small) in e)
+    ∙ subst (λ t. climb (parents t) (row.1 - (row.1 - steps)) v ≡ Some known.seek.result) same (known.seek.ensures.value row (ap (λ l. get_elem? l v) same ∙ at)))
+
+pub ancestry-impl-Ancestry-is_above-returns-then-node-len-clause-no {𝓁} : needs.ancestry-impl-Ancestry-is_above-returns-then-node-len-clause-no-goal {𝓁}
+ancestry-impl-Ancestry-is_above-returns-then-node-len-clause-no known _ (k, up) =
+  elim known.after-if-top-len-2.branch [
+    inl way ↦ (let e = ends known.args.self.now known.fields_of-self.table known.fields_of-self.is known.invariant_of-self.valid k known.args.node known.args.top up in
+      omega only (e, way.if-top-len.is, known.len.ensures.value))
+  | inr way ↦ (let e = starts known.args.self.now k known.args.node known.args.top up in
+      omega only (e, past known.fields_of-self.table known.args.self.now way.len-else-top-len.result known.args.node known.fields_of-self.is way.len-else-top-len.ensures.value way.if-node-len.is))
+  ]
+
+pub ancestry-impl-Ancestry-is_above-returns-then-depth-deref-clause-no {𝓁} : needs.ancestry-impl-Ancestry-is_above-returns-then-depth-deref-clause-no-goal {𝓁}
+ancestry-impl-Ancestry-is_above-returns-then-depth-deref-clause-no known _ above =
+  let t = known.fields_of-self.table in let forest = known.invariant_of-self.valid in let v = known.args.node in
+  let high = known.element-value.value in let row = known.element-value-2.value in let top = known.args.top in
+  let at_top = seen {i = top} known.deref-depth.ensures.value known.element-value.is in
+  let at_v = seen {i = v} known.deref.ensures.value known.element-value-2.is in
+  let there = subst (λ up. Above up top v) known.fields_of-self.is above in
+  absurd (omega only (above_deep t forest top v high row at_top at_v there, known.if-depth-deref.is))
+
+pub ancestry-impl-Ancestry-is_above-returns-clause-no {𝓁} : needs.ancestry-impl-Ancestry-is_above-returns-clause-no-goal {𝓁}
+ancestry-impl-Ancestry-is_above-returns-clause-no known is above =
+  let t = known.fields_of-self.table in let forest = known.invariant_of-self.valid in let v = known.args.node in
+  let high = known.element-value.value in let row = known.element-value-2.value in let top = known.args.top in
+  let at_top = seen {i = top} known.deref-depth.ensures.value known.element-value.is in
+  let at_v = seen {i = v} known.deref.ensures.value known.element-value-2.is in
+  let there = subst (λ up. Above up top v) known.fields_of-self.is above in
+  let same = known.as_slice.ensures.value in
+  let way = subst (λ t. climb (parents t) (row.1 - high.1) v ≡ Some known.seek.result) same (known.seek.ensures.value row (ap (λ l. get_elem? l v) same ∙ at_v)) in
+  let e = above_is t forest top v known.seek.result high row at_top at_v way there in
+  grind_qf only (e, is)
+
+pub ancestry-impl-Ancestry-lowest_common-returns-then-second-len {𝓁} : needs.ancestry-impl-Ancestry-lowest_common-returns-then-second-len-goal {𝓁}
+ancestry-impl-Ancestry-lowest_common-returns-then-second-len known top (i, one) (j, two) =
+  elim known.after-if-first-len-2.branch [
+    inl way ↦ (let e = starts known.args.self.now i known.args.first top one in
+      omega only (e, past known.fields_of-self.table known.args.self.now known.len.result known.args.first known.fields_of-self.is known.len.ensures.value way.if-first-len.is))
+  | inr way ↦ (let e = starts known.args.self.now j known.args.second top two in
+      omega only (e, past known.fields_of-self.table known.args.self.now way.len-else-first-len.result known.args.second known.fields_of-self.is way.len-else-first-len.ensures.value way.if-second-len.is))
+  ]
+
+pub ancestry-impl-Ancestry-lowest_common-meet-requires-clause-level {𝓁} : needs.ancestry-impl-Ancestry-lowest_common-meet-requires-clause-level-goal {𝓁}
+ancestry-impl-Ancestry-lowest_common-meet-requires-clause-level known =
+  let t = known.fields_of-self.table in let forest = known.invariant_of-self.valid in
+  let x = known.element-value.value in let y = known.element-value-2.value in let depth = known.lesser-depth.result in
+  let at_x = seen {i = known.args.first} known.deref.ensures.value known.element-value.is in
+  let at_y = seen {i = known.args.second} known.deref-2.ensures.value known.element-value-2.is in
+  let less = known.lesser-depth.ensures.value in
+  let to_a = subst (λ t. climb (parents t) (x.1 - depth) known.args.first ≡ Some known.seek-a.result) known.as_slice.ensures.value
+    (known.seek-a.ensures.value x (ap (λ l. get_elem? l known.args.first) known.as_slice.ensures.value ∙ at_x)) in
+  let to_b = subst (λ t. climb (parents t) (y.1 - depth) known.args.second ≡ Some known.seek-b.result) known.as_slice-2.ensures.value
+    (known.seek-b.ensures.value y (ap (λ l. get_elem? l known.args.second) known.as_slice-2.ensures.value ∙ at_y)) in
+  let f = (fall t forest (x.1 - depth) known.args.first known.seek-a.result x at_x to_a).0 in
+  let g = (fall t forest (y.1 - depth) known.args.second known.seek-b.result y at_y to_b).0 in
+  let same = known.as_slice-3.ensures.value in
+  (f.0, g.0, ap (λ l. get_elem? l known.seek-a.result) same ∙ f.1, ap (λ l. get_elem? l known.seek-b.result) same ∙ g.1, omega only (f.2, g.2, less))
+
+pub ancestry-impl-Ancestry-lowest_common-returns {𝓁} : needs.ancestry-impl-Ancestry-lowest_common-returns-goal {𝓁}
+ancestry-impl-Ancestry-lowest_common-returns known =
+  let t = known.fields_of-self.table in let forest = known.invariant_of-self.valid in
+  let x = known.element-value.value in let y = known.element-value-2.value in let depth = known.lesser-depth.result in
+  let at_x = seen {i = known.args.first} known.deref.ensures.value known.element-value.is in
+  let at_y = seen {i = known.args.second} known.deref-2.ensures.value known.element-value-2.is in
+  let less = known.lesser-depth.ensures.value in
+  let to_a = subst (λ t. climb (parents t) (x.1 - depth) known.args.first ≡ Some known.seek-a.result) known.as_slice.ensures.value
+    (known.seek-a.ensures.value x (ap (λ l. get_elem? l known.args.first) known.as_slice.ensures.value ∙ at_x)) in
+  let to_b = subst (λ t. climb (parents t) (y.1 - depth) known.args.second ≡ Some known.seek-b.result) known.as_slice-2.ensures.value
+    (known.seek-b.ensures.value y (ap (λ l. get_elem? l known.args.second) known.as_slice-2.ensures.value ∙ at_y)) in
+  subst (λ up. Lowest up known.args.first known.args.second known.meet.result) (sym known.fields_of-self.is)
+    (lowest t forest known.args.first known.args.second known.seek-a.result known.seek-b.result depth x y at_x at_y less.0 less.1 to_a to_b known.meet.result
+      (subst (λ t. Meets (parents t) known.seek-a.result known.seek-b.result known.meet.result) known.as_slice-3.ensures.value known.meet.ensures.value) less.2)
+
+pub ancestry-below-in_bounds-table-2 {𝓁} : needs.ancestry-below-in_bounds-table-2-goal {𝓁}
+ancestry-below-in_bounds-table-2 known =
+  let t = known.args.table.now in let forest = known.requires.valid in let p = known.args.parent in let row = known.element-table.value in
+  let near = jump_at t forest p row known.element-table.is in
+  at_bound t row.2 near.1
+
+pub ancestry-below-in_bounds-table-3 {𝓁} : needs.ancestry-below-in_bounds-table-3-goal {𝓁}
+ancestry-below-in_bounds-table-3 known =
+  let t = known.args.table.now in let forest = known.requires.valid in let p = known.args.parent in let row = known.element-table.value in
+  let near = jump_at t forest p row known.element-table.is in
+  let over = known.element-table-2.value in
+  let deep : over.1 ≡ lands row.1 = ap (λ (r : Row). r.1) (same_row (get_elem? t row.2) over near.0 known.element-table-2.is near.1) ∙ near.2 in
+  let next = jump_at t forest row.2 over known.element-table-2.is in
+  at_bound t over.2 next.1
+
+pub ancestry-below-overflow_sub-row {𝓁} : needs.ancestry-below-overflow_sub-row-goal {𝓁}
+ancestry-below-overflow_sub-row known =
+  let t = known.args.table.now in let forest = known.requires.valid in let p = known.args.parent in let row = known.element-table.value in
+  let near = jump_at t forest p row known.element-table.is in
+  let over = known.element-table-2.value in
+  let deep : over.1 ≡ lands row.1 = ap (λ (r : Row). r.1) (same_row (get_elem? t row.2) over near.0 known.element-table-2.is near.1) ∙ near.2 in
+  let next = jump_at t forest row.2 over known.element-table-2.is in
+  omega only (deep, lands_le row.1)
+
+pub ancestry-below-overflow_sub-over {𝓁} : needs.ancestry-below-overflow_sub-over-goal {𝓁}
+ancestry-below-overflow_sub-over known =
+  let t = known.args.table.now in let forest = known.requires.valid in let p = known.args.parent in let row = known.element-table.value in
+  let near = jump_at t forest p row known.element-table.is in
+  let over = known.element-table-2.value in
+  let deep : over.1 ≡ lands row.1 = ap (λ (r : Row). r.1) (same_row (get_elem? t row.2) over near.0 known.element-table-2.is near.1) ∙ near.2 in
+  let next = jump_at t forest row.2 over known.element-table-2.is in
+  let far = known.element-table-3.value in
+  let deeper : far.1 ≡ lands over.1 = ap (λ (r : Row). r.1) (same_row (get_elem? t over.2) far next.0 known.element-table-3.is next.1) ∙ next.2 in
+  omega only (deeper, lands_le over.1)
+
+pub ancestry-below-overflow_add-result {𝓁} : needs.ancestry-below-overflow_add-result-goal {𝓁}
+ancestry-below-overflow_add-result known =
+  let t = known.args.table.now in let forest = known.requires.valid in let p = known.args.parent in let row = known.element-table.value in
+  omega only (shallow t forest (suc p) p row omega known.element-table.is, known.requires.bound, known.ranges.table-length)
+
+pub ancestry-below-overflow_add-result-2 {𝓁} : needs.ancestry-below-overflow_add-result-2-goal {𝓁}
+ancestry-below-overflow_add-result-2 known =
+  let t = known.args.table.now in let forest = known.requires.valid in let p = known.args.parent in let row = known.element-table.value in
+  omega only (shallow t forest (suc p) p row omega known.element-table.is, known.requires.bound, known.ranges.table-length)
+
+pub ancestry-below-returns-then-row-over-clause-jump {𝓁} : needs.ancestry-below-returns-then-row-over-clause-jump-goal {𝓁}
+ancestry-below-returns-then-row-over-clause-jump known =
+  let t = known.args.table.now in let forest = known.requires.valid in let p = known.args.parent in let row = known.element-table.value in
+  let near = jump_at t forest p row known.element-table.is in
+  let over = known.element-table-2.value in
+  let deep : over.1 ≡ lands row.1 = ap (λ (r : Row). r.1) (same_row (get_elem? t row.2) over near.0 known.element-table-2.is near.1) ∙ near.2 in
+  let next = jump_at t forest row.2 over known.element-table-2.is in
+  let far = known.element-table-3.value in
+  let deeper : far.1 ≡ lands over.1 = ap (λ (r : Row). r.1) (same_row (get_elem? t over.2) far next.0 known.element-table-3.is next.1) ∙ next.2 in
+  subst (λ d. Jumps t (p, d, over.2)) (let e : suc row.1 ≡ row.1 + 1 = omega in e) (longer t forest p row over known.element-table.is known.element-table-2.is deep
+    (known.if-row-over.is ∙ ap (λ d. over.1 - d) deeper))
+
+pub ancestry-below-returns-clause-jump {𝓁} : needs.ancestry-below-returns-clause-jump-goal {𝓁}
+ancestry-below-returns-clause-jump known =
+  let t = known.args.table.now in let forest = known.requires.valid in let p = known.args.parent in let row = known.element-table.value in
+  let near = jump_at t forest p row known.element-table.is in
+  let over = known.element-table-2.value in
+  let deep : over.1 ≡ lands row.1 = ap (λ (r : Row). r.1) (same_row (get_elem? t row.2) over near.0 known.element-table-2.is near.1) ∙ near.2 in
+  let next = jump_at t forest row.2 over known.element-table-2.is in
+  let far = known.element-table-3.value in
+  let deeper : far.1 ≡ lands over.1 = ap (λ (r : Row). r.1) (same_row (get_elem? t over.2) far next.0 known.element-table-3.is next.1) ∙ next.2 in
+  subst (λ d. Jumps t (p, d, p)) (let e : suc row.1 ≡ row.1 + 1 = omega in e) (shorter t p row over known.element-table.is deep (λ e. known.if-row-over.is (e ∙ sym (ap (λ d. over.1 - d) deeper))))
+
+pub ancestry-seek-loop-row-init {𝓁} : needs.ancestry-seek-loop-row-init-goal {𝓁}
+ancestry-seek-loop-row-init known =
+  let deep = known.requires.deep in let t = known.args.table.now in let v = known.args.node in
+  (at_bound t v deep.1, (λ start at. (start, at, (let s = same_row (get_elem? t v) start deep.0 at deep.1 in let e : start.1 ≡ deep.0.1 = ap (λ (r : Row). r.1) s in omega only (e, deep.2)), omega,
+    ap (λ k. climb (parents t) k v) (let e : start.1 - start.1 ≡ 0 = omega in e) ∙ here t v start at)))
+
+pub ancestry-seek-in_bounds-table-2 {𝓁} : needs.ancestry-seek-in_bounds-table-2-goal {𝓁}
+ancestry-seek-in_bounds-table-2 known =
+  let t = known.args.table.now in at_bound t known.element-table.value.2 (jump_at t known.requires.valid known.loop-row.at known.element-table.value known.element-table.is).1
+
+pub ancestry-seek-loop-row-preserved {𝓁} : needs.ancestry-seek-loop-row-preserved-goal {𝓁}
+ancestry-seek-loop-row-preserved known =
+  let t = known.args.table.now in let forest = known.requires.valid in let at = known.loop-row.at in let row = known.element-table.value in
+  let old = known.loop-row.invariant in let deep = known.requires.deep in let depth = known.args.depth in let here_ = known.element-table.is in
+  let low : depth ≤ row.1 = (let o = old.1 deep.0 deep.1 in let e = ap (λ (r : Row). r.1) (same_row (get_elem? t at) row o.0 here_ o.1) in omega only (e, o.2)) in
+  let strict : depth < row.1 = (let n = known.if-row-depth.is in omega only (low, n)) in
+  let more = one_step t at row here_ (omega only (strict)) in
+  let j : ℕ = 1 in
+  let bound : depth + j ≤ row.1 = omega only (strict) in
+  (at_bound t row.0 (fall t forest j at row.0 row here_ more).0.1, (λ start is.
+    let o = old.1 start is in let e = ap (λ (r : Row). r.1) (same_row (get_elem? t at) row o.0 here_ o.1) in
+    moved t forest j known.args.node at row.0 depth start row here_ (omega only (e, o.3))
+      (ap (λ d. climb (parents t) (start.1 - d) known.args.node) e ∙ o.4) more bound))
+
+pub ancestry-seek-loop-row-preserved-2 {𝓁} : needs.ancestry-seek-loop-row-preserved-2-goal {𝓁}
+ancestry-seek-loop-row-preserved-2 known =
+  let t = known.args.table.now in let forest = known.requires.valid in let at = known.loop-row.at in let row = known.element-table.value in
+  let old = known.loop-row.invariant in let deep = known.requires.deep in let depth = known.args.depth in let here_ = known.element-table.is in
+  let low : depth ≤ row.1 = (let o = old.1 deep.0 deep.1 in let e = ap (λ (r : Row). r.1) (same_row (get_elem? t at) row o.0 here_ o.1) in omega only (e, o.2)) in
+  let strict : depth < row.1 = (let n = known.if-row-depth.is in omega only (low, n)) in
+  let near = jump_at t forest at row here_ in
+  let landed = ap (λ (r : Row). r.1) (same_row (get_elem? t row.2) known.element-table-2.value near.0 known.element-table-2.is near.1) ∙ near.2 in
+  let more = (forest at row here_).jump in
+  let j = row.1 - lands row.1 in
+  let bound : depth + j ≤ row.1 = omega only (known.if-table-depth.is, landed, lands_le row.1) in
+  (at_bound t row.2 (fall t forest j at row.2 row here_ more).0.1, (λ start is.
+    let o = old.1 start is in let e = ap (λ (r : Row). r.1) (same_row (get_elem? t at) row o.0 here_ o.1) in
+    moved t forest j known.args.node at row.2 depth start row here_ (omega only (e, o.3))
+      (ap (λ d. climb (parents t) (start.1 - d) known.args.node) e ∙ o.4) more bound))
+
+pub ancestry-seek-loop-row-smaller-2 {𝓁} : needs.ancestry-seek-loop-row-smaller-2-goal {𝓁}
+ancestry-seek-loop-row-smaller-2 known =
+  let t = known.args.table.now in let forest = known.requires.valid in let at = known.loop-row.at in let row = known.element-table.value in
+  let old = known.loop-row.invariant in let deep = known.requires.deep in let depth = known.args.depth in let here_ = known.element-table.is in
+  let low : depth ≤ row.1 = (let o = old.1 deep.0 deep.1 in let e = ap (λ (r : Row). r.1) (same_row (get_elem? t at) row o.0 here_ o.1) in omega only (e, o.2)) in
+  let strict : depth < row.1 = (let n = known.if-row-depth.is in omega only (low, n)) in
+  let f = (fall t forest (row.1 - lands row.1) at row.2 row here_ (forest at row here_).jump).1 in
+  omega only (f, lands_less row.1 (omega only (strict)))
+
+pub ancestry-meet-loop-a-init {𝓁} : needs.ancestry-meet-loop-a-init-goal {𝓁}
+ancestry-meet-loop-a-init known =
+  let level = known.requires.level in let t = known.args.table.now in
+  (at_bound t known.args.first level.2, at_bound t known.args.second level.3,
+   (0, here t known.args.first level.0 level.2, here t known.args.second level.1 level.3, (λ _ _ _ _. omega)))
+
+pub ancestry-meet-returns-then-x-eq0 {𝓁} : needs.ancestry-meet-returns-then-x-eq0-goal {𝓁}
+ancestry-meet-returns-then-x-eq0 known =
+  let t = known.args.table.now in let forest = known.requires.valid in let first = known.args.first in let second = known.args.second in
+  let a = known.loop-a.a in let b = known.loop-a.b in let ra = known.element-table.value in let rb = known.element-table-2.value in
+  let at_a = known.element-table.is in let at_b = known.element-table-2.is in let old = known.loop-a.invariant in
+  let level = known.requires.level in
+  roots_apart t forest first second a b ra rb at_a at_b known.if-x-eq0.is known.if-a-b.is old.2
+
+pub ancestry-meet-loop-a-preserved {𝓁} : needs.ancestry-meet-loop-a-preserved-goal {𝓁}
+ancestry-meet-loop-a-preserved known =
+  let t = known.args.table.now in let forest = known.requires.valid in let first = known.args.first in let second = known.args.second in
+  let a = known.loop-a.a in let b = known.loop-a.b in let ra = known.element-table.value in let rb = known.element-table-2.value in
+  let at_a = known.element-table.is in let at_b = known.element-table-2.is in let old = known.loop-a.invariant in
+  let level = known.requires.level in
+  let same = same_depth t forest first second a b level.0 level.1 ra rb level.2 level.3 level.4 at_a at_b old.2 in
+  let some : 0 < ra.1 = (let n = known.if-x-eq0.is in omega only (n)) in
+  let on_a = one_step t a ra at_a some in let on_b = one_step t b rb at_b (omega only (same, some)) in
+  (at_bound t ra.0 (fall t forest 1 a ra.0 ra at_a on_a).0.1, at_bound t rb.0 (fall t forest 1 b rb.0 rb at_b on_b).0.1,
+   onward t forest 1 first second a b ra.0 rb.0 ra rb at_a at_b old.2 on_a on_b (apart_now t a b ra rb at_a at_b known.if-a-b.is))
+
+pub ancestry-meet-loop-a-preserved-2 {𝓁} : needs.ancestry-meet-loop-a-preserved-2-goal {𝓁}
+ancestry-meet-loop-a-preserved-2 known =
+  let t = known.args.table.now in let forest = known.requires.valid in let first = known.args.first in let second = known.args.second in
+  let a = known.loop-a.a in let b = known.loop-a.b in let ra = known.element-table.value in let rb = known.element-table-2.value in
+  let at_a = known.element-table.is in let at_b = known.element-table-2.is in let old = known.loop-a.invariant in
+  let level = known.requires.level in
+  let same = same_depth t forest first second a b level.0 level.1 ra rb level.2 level.3 level.4 at_a at_b old.2 in
+  let some : 0 < ra.1 = (let n = known.if-x-eq0.is in omega only (n)) in
+  let j = ra.1 - lands ra.1 in
+  let on_a = (forest a ra at_a).jump in
+  let on_b = ap (λ d. climb (parents t) (d - lands d) b) same ∙ (forest b rb at_b).jump in
+  (at_bound t ra.2 (fall t forest j a ra.2 ra at_a on_a).0.1, at_bound t rb.2 (fall t forest j b rb.2 rb at_b on_b).0.1,
+   onward t forest j first second a b ra.2 rb.2 ra rb at_a at_b old.2 on_a on_b
+     (apart_later t forest j a b ra.2 rb.2 ra rb at_a at_b on_a on_b known.if-x-y.is))
+
+pub ancestry-meet-loop-a-smaller-2 {𝓁} : needs.ancestry-meet-loop-a-smaller-2-goal {𝓁}
+ancestry-meet-loop-a-smaller-2 known =
+  let t = known.args.table.now in let forest = known.requires.valid in let first = known.args.first in let second = known.args.second in
+  let a = known.loop-a.a in let b = known.loop-a.b in let ra = known.element-table.value in let rb = known.element-table-2.value in
+  let at_a = known.element-table.is in let at_b = known.element-table-2.is in let old = known.loop-a.invariant in
+  let level = known.requires.level in
+  let some : 0 < ra.1 = (let n = known.if-x-eq0.is in omega only (n)) in
+  let f = (fall t forest (ra.1 - lands ra.1) a ra.2 ra at_a (forest a ra at_a).jump).1 in
+  omega only (f, lands_less ra.1 some)
+

@@ -1,0 +1,74 @@
+-- Forests given by each node's parent, and the ways up through them.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, eqb, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
+from native.List use get_elem?
+
+-- `node`, if there is anything at its place.
+abbrev pub present : {A : Type 0} → Option A → ℕ → Option ℕ
+present None _ = None
+present (Some _) node = Some node
+
+abbrev pub flat : Option (Option ℕ) → Option ℕ
+flat None = None
+flat (Some up) = up
+
+-- The parent of a node that was found.
+abbrev pub over : List (Option ℕ) → Option ℕ → Option ℕ
+over _ None = None
+over up (Some node) = flat (get_elem? up node)
+
+-- The node that is `steps` above `node`, if there is one.
+abbrev pub climb : List (Option ℕ) → (steps node : ℕ) → Option ℕ
+climb up zero node = present (get_elem? up node) node
+climb up (suc steps) node = over up (climb up steps node)
+
+-- `top` is `node`, or some steps above it.
+abbrev pub Above : List (Option ℕ) → (top node : ℕ) → Type 0
+Above up top node = (steps : ℕ) × (climb up steps node ≡ Some top)
+
+-- After so many steps there is a node, and it has no parent.
+abbrev pub root_after : List (Option ℕ) → (steps node : ℕ) → Type 0
+root_after up steps node = (root : ℕ) × (climb up steps node ≡ Some root) × (get_elem? up root ≡ Some None)
+
+-- The lowest node above both, or that none is above both.
+abbrev pub Lowest : List (Option ℕ) → (a b : ℕ) → Option ℕ → Type 0
+Lowest up a b None = (top : ℕ) → Above up top a → ¬ (Above up top b)
+Lowest up a b (Some low) = Above up low a × Above up low b × ((top : ℕ) → Above up top a → Above up top b → Above up top low)
+
+-- The fewest steps that lead from both to one node, or that no number does.
+abbrev pub Meets : List (Option ℕ) → (a b : ℕ) → Option ℕ → Type 0
+Meets up a b None = (steps top : ℕ) → climb up steps a ≡ Some top → ¬ (climb up steps b ≡ Some top)
+Meets up a b (Some low) = (least : ℕ) × (climb up least a ≡ Some low) × (climb up least b ≡ Some low)
+  × ((steps top : ℕ) → climb up steps a ≡ Some top → climb up steps b ≡ Some top → least ≤ steps)
+
+-- ---- How it is stored: a node's parent, its depth, and where it jumps to.
+
+abbrev pub parent_in : (ℕ × ℕ × ℕ) → Option ℕ
+parent_in row = cond (eqb row.1 0) None (Some row.0)
+
+abbrev pub parents : List (ℕ × ℕ × ℕ) → List (Option ℕ)
+parents [] = []
+parents (row ∷ rest) = parent_in row ∷ parents rest
+
+abbrev pub chosen : (depth over far : ℕ) → ℕ
+chosen depth over far = cond (eqb (depth - over) (over - far)) far depth
+
+-- The depth that nodes at `depth` jump to. It is `lands`, for any `fuel` above `depth`.
+abbrev pub lands_in : (fuel depth : ℕ) → ℕ
+lands_in zero _ = 0
+lands_in (suc fuel) zero = 0
+lands_in (suc fuel) (suc depth) = chosen depth (lands_in fuel depth) (lands_in fuel (lands_in fuel depth))
+
+abbrev pub lands : ℕ → ℕ
+lands depth = lands_in (suc depth) depth
+
+-- A new node with this row would jump to where its depth says.
+abbrev pub Jumps : List (ℕ × ℕ × ℕ) → (ℕ × ℕ × ℕ) → Type 0
+Jumps table row = (steps : ℕ) × (suc steps ≡ row.1 - lands row.1) × (climb (parents table) steps row.0 ≡ Some row.2)
+
+pub record Good (table : List (ℕ × ℕ × ℕ)) (node : ℕ) (row : ℕ × ℕ × ℕ) : Type 0 where
+  pub jump : climb (parents table) (row.1 - lands row.1) node ≡ Some row.2
+  pub up : 0 < row.1 → (row.0 < node) × ((above : ℕ × ℕ × ℕ) × (get_elem? table row.0 ≡ Some above) × (suc above.1 ≡ row.1))
+
+abbrev pub IsForest : List (ℕ × ℕ × ℕ) → Type 0
+IsForest table = (node : ℕ) (row : ℕ × ℕ × ℕ) → get_elem? table node ≡ Some row → Good table node row
