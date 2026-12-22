@@ -2,15 +2,18 @@
 //!
 //! It sorts by one byte after the other, from the lowest to the highest, and each time keeps the order of the
 //! numbers with the same byte. It takes O(n) steps for each byte that the greatest number has, always an even
-//! number of bytes, and memory for a copy of the numbers. So it is best for many numbers of few bytes, such as
-//! ids and times in seconds. A list of at most 256 numbers is left to `merge_sort`.
+//! number of bytes, and memory for a copy of the numbers. So it is best for many numbers below 2^32, such as
+//! ids and times in seconds. If a number is greater, or there are at most 256, it is no faster than `quick_sort`,
+//! so it leaves them to it. Numbers that are sorted already, or in strictly reverse order, take one look at each.
 //!
 //! ```
-//! let mut ids = vec![90_000_000_000, 17, 4_000_000];
-//! radix_sort(&mut ids);          // [17, 4_000_000, 90_000_000_000]
+//! let mut ids = vec![3_000_000_000, 17, 4_000_000];
+//! radix_sort(&mut ids);          // [17, 4_000_000, 3_000_000_000]
 //! ```
 
-use crate::merge_sort::{copy, merge_sort};
+use crate::insertion_sort::sort_run;
+use crate::merge_sort::copy;
+use crate::quick_sort::quick_sort;
 
 ghost { from Rattle.rattle_ds.specs.RadixSort use by_digit, digit, part };
 ghost { from native.List use get_elem? as item_at };
@@ -21,15 +24,28 @@ pub fn radix_sort(items: &mut [u64])
     ensures sorted { (i j x y : ℕ) → i < j → item_at items.new i ≡ Some x → item_at items.new j ≡ Some y → x ≤ y }
 {
     if items.len() <= 256 {
-        merge_sort(items);
+        quick_sort(items);
+        return;
+    }
+    if sort_run(items) {
         return;
     }
     let most = greatest(items);
+    if most >> 32 > 0 {
+        quick_sort(items);
+        return;
+    }
     let mut spare = copy(items);
     let mut shift = 0;
-    while shift < 64 && most >> shift > 0 {
-        pass(items, spare.as_mut_slice(), shift);
-        pass(spare.as_slice(), items, shift + 8);
+    while shift < 32 && most >> shift > 0 {
+        // How many numbers have each byte stays the same when they move, so both are counted at once.
+        let mut places = [0usize; 256];
+        let mut next = [0usize; 256];
+        count(items, &mut places, &mut next, shift);
+        add_up(items, &mut places, shift);
+        add_up(items, &mut next, shift + 8);
+        pass(items, spare.as_mut_slice(), &mut places, shift);
+        pass(spare.as_slice(), items, &mut next, shift + 8);
         shift += 16;
     }
 }
@@ -51,15 +67,14 @@ fn greatest(items: &[u64]) -> u64
 }
 
 /// Puts the numbers of `from` into `to`, in the order of their byte at `shift`. Those with the same byte stay
-/// in the order they had.
-fn pass(from: &[u64], to: &mut [u64], shift: u64)
+/// in the order they had. `places` says where the first with each byte belongs.
+fn pass(from: &[u64], to: &mut [u64], places: &mut [usize], shift: u64)
     requires same { length to.old ≡ length from.now }
     requires shift { shift < 64 }
+    requires size { length places.old ≡ 256 }
+    requires starts { (v c : ℕ) → item_at places.old v ≡ Some c → c ≡ length (by_digit (digit shift) from.now v) }
     ensures { to.new ≡ by_digit (digit shift) from.now 256 }
 {
-    let mut places = [0usize; 256];
-    count(from, &mut places, shift);
-    add_up(from, &mut places, shift);
     let mut i = 0;
     while i < from.len() {
         let item = from[i];
@@ -80,17 +95,21 @@ fn byte_at(item: u64, shift: u64) -> usize
     ((item >> shift) % 256) as usize
 }
 
-/// Counts how many numbers have each byte.
-fn count(from: &[u64], counts: &mut [usize], shift: u64)
-    requires shift { shift < 64 }
+/// Counts how many numbers have each byte at `shift`, and at the one after it.
+fn count(from: &[u64], counts: &mut [usize], next: &mut [usize], shift: u64)
+    requires shift { shift < 56 }
     requires size { length counts.old ≡ 256 }
+    requires next_size { length next.old ≡ 256 }
     requires none { (v c : ℕ) → item_at counts.old v ≡ Some c → c ≡ 0 }
-    ensures { (v c : ℕ) → item_at counts.new v ≡ Some c → c ≡ length (part (digit shift) v from.now) }
+    requires next_none { (v c : ℕ) → item_at next.old v ≡ Some c → c ≡ 0 }
+    ensures counted { (v c : ℕ) → item_at counts.new v ≡ Some c → c ≡ length (part (digit shift) v from.now) }
+    ensures next_counted { (v c : ℕ) → item_at next.new v ≡ Some c → c ≡ length (part (digit (shift + 8)) v from.now) }
 {
     let mut i = 0;
     while i < from.len() {
-        let byte = byte_at(from[i], shift);
-        counts[byte] += 1;
+        let item = from[i];
+        counts[byte_at(item, shift)] += 1;
+        next[byte_at(item, shift + 8)] += 1;
         i += 1;
     }
 }

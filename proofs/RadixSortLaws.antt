@@ -294,3 +294,50 @@ under most shift none = let a = lt-mul-div-succ most (power_some shift) in
 
 pub zeros : (n v c : ℕ) → get_elem? (replicate n 0) v ≡ Some c → c ≡ 0
 zeros n v c at = at_repeated n 0 v c at
+
+mod _ (d e : ℕ → ℕ) where
+  part_join : (v : ℕ) (xs ys : List ℕ) → length (part d v (xs ++ ys)) ≡ length (part d v xs) + length (part d v ys)
+  part_join v [] ys = omega
+  part_join v (x ∷ xs) ys = let rest = part_join v xs ys in elim (which (d x) v) [
+      inl same ↦ let a = ap length (part_here d v x (xs ++ ys) same) in let b = ap length (part_here d v x xs same) in omega (rest, a, b)
+    | inr other ↦ let a = ap length (part_other d v x (xs ++ ys) other) in let b = ap length (part_other d v x xs other) in omega (rest, a, b)
+    ]
+
+  abbrev moved : (v n : ℕ) → List ℕ → ℕ
+  moved v n xs = length (part d v (by_digit e xs n))
+
+  moved_none : (v n x : ℕ) (xs : List ℕ) → n ≤ e x → moved v n (x ∷ xs) ≡ moved v n xs
+  moved_none v zero x xs far = refl
+  moved_none v (suc n) x xs far =
+    let a = part_join v (by_digit e (x ∷ xs) n) (part e n (x ∷ xs)) in let b = part_join v (by_digit e xs n) (part e n xs) in
+    let rest = moved_none v n x xs (omega far) in
+    let c = ap (λ l. length (part d v l)) (part_other e n x xs (λ s. omega (s, far))) in omega (a, b, c, rest)
+
+  moved_one : (v n x : ℕ) (xs : List ℕ) → e x < n → moved v n (x ∷ xs) ≡ length (part d v (x ∷ [])) + moved v n xs
+  moved_one v zero x xs near = absurd (omega near)
+  moved_one v (suc n) x xs near =
+    let a = part_join v (by_digit e (x ∷ xs) n) (part e n (x ∷ xs)) in let b = part_join v (by_digit e xs n) (part e n xs) in
+    elim (which (e x) n) [
+      inl same ↦ let rest = moved_none v n x xs (omega same) in
+        let c = ap (λ l. length (part d v l)) (part_here e n x xs same) in let f = part_join v (x ∷ []) (part e n xs) in omega (a, b, c, f, rest)
+    | inr other ↦ let rest = moved_one v n x xs (omega (near, other)) in
+        let c = ap (λ l. length (part d v l)) (part_other e n x xs other) in omega (a, b, c, rest)
+    ]
+
+  -- A pass by one digit doesn't change how many numbers have another one.
+  part_kept : (n v : ℕ) (xs : List ℕ) → ((x : ℕ) → e x < n) → moved v n xs ≡ length (part d v xs)
+  part_kept zero v [] low = refl
+  part_kept (suc n) v [] low = nothing (suc n)
+    where
+      nothing : (n : ℕ) → moved v n [] ≡ 0
+      nothing zero = refl
+      nothing (suc n) = let a = part_join v (by_digit e [] n) [] in let rest = nothing n in omega (a, rest)
+  part_kept n v (x ∷ xs) low =
+    let a = moved_one v n x xs (low x) in let rest = part_kept n v xs low in let b = part_join v (x ∷ []) xs in omega (a, rest, b)
+
+  -- So it doesn't change where they start.
+  pub start_kept : (n : ℕ) (xs : List ℕ) → ((x : ℕ) → e x < n) → (v : ℕ) → length (by_digit d (by_digit e xs n) v) ≡ length (by_digit d xs v)
+  start_kept n xs low zero = refl
+  start_kept n xs low (suc v) =
+    let a = length-append (by_digit d (by_digit e xs n) v) (part d v (by_digit e xs n)) in let b = length-append (by_digit d xs v) (part d v xs) in
+    let rest = start_kept n xs low v in let k = part_kept n v xs low in omega (a, b, rest, k)
