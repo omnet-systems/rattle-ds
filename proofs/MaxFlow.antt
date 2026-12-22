@@ -3,15 +3,16 @@ mod MaxFlow ⦃this_target : ThisTarget⦄ where
 
 use Rattle.rattle_ds.crate.needs as needs
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌, ◌^◌
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, has_some
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, has_some, with_last
 from Rattle.rattle_ds.crate.proofs.DijkstraLaws use none_done
 from Rattle.rattle_ds.crate.proofs.MaxFlowLaws use
-    before, done_new, flow_starts, full_cut, hunting_count, hunting_more, hunting_next, hunting_shut, hunting_skip, hunting_starts, room_none, room_there, some_room, total_most, total_none, trail_more,
+    before, climbing_back, climbing_long, climbing_on, done_new, flow_starts, full_cut, hunting_count, hunting_more, hunting_next, hunting_shut, hunting_skip, hunting_starts, room_none, room_there, slack_aside, slack_back, slack_on, some_room, total_most, total_none,
+    trail_before, trail_more, trail_nodes,
     under_cut, walking_step
 from Rattle.rattle_ds.specs.Bridges use Named
 from Rattle.rattle_ds.specs.Dijkstra use Done, undone
 from Rattle.rattle_ds.specs.Graph use Net
-from Rattle.rattle_ds.specs.MaxFlow use Hunting, IsCut, IsFlow, Room, Shut, Step, Trail, Walking
+from Rattle.rattle_ds.specs.MaxFlow use Climbing, Hunting, IsCut, IsFlow, Room, Shut, Step, Trail, Walking, slack
 from Rattle.rattle_ds.specs.SpanningTree use Edges
 from native.List use get_elem?, length-append, replicate, set
 from std.Path use ap, subst, sym, ◌∙◌
@@ -89,7 +90,11 @@ max_flow-run-loop-seen-smaller known =
   let a = known.args in
   let most = total_most a.len a.edges.now a.source a.sink known.borrow-2.new (known.loop-seen.total + known.send-amount.result) known.send-amount.ensures.flow (2 ^ 64)
     (λ i f at. omega only (known.ranges-returned-value-2.value-items i f at)) in
-  omega only (most, known.send-amount.ensures.some, known.total.is)
+  let more = known.fill-total.ensures.more in
+  let last = total_most a.len a.edges.now a.source a.sink known.borrow-3.new known.fill-total.result
+    (subst (λ n. IsFlow n a.edges.now a.source a.sink known.borrow-3.new known.fill-total.result) known.doubled-graph.ensures.size known.fill-total.ensures.flow) (2 ^ 64)
+    (λ i f at. omega only (known.ranges-returned-value-4.value-items i f at)) in
+  omega only (last, known.send-amount.ensures.some, more)
 
 -- ---- hunt
 
@@ -262,3 +267,125 @@ max_flow-send-shift-requires-clause-flow known = let a = known.args in (edge_bou
 pub max_flow-send-loop-at-preserved {𝓁} : needs.max_flow-send-loop-at-preserved-goal {𝓁}
 max_flow-send-loop-at-preserved known =
   let a = known.args in walking_step a.len a.edges.now a.source a.sink a.total known.element-queue.value.3 a.queue.now a.flows.old known.loop-at.flows known.loop-at.at known.requires.trail known.loop-at.invariant known.loop-at-test.is known.element-queue-2.value known.element-queue-2.is known.element-queue-3.value known.borrow-shift.new known.element-queue-3.is known.shift.ensures.value
+
+pub max_flow-run-levels_of-levels-requires-clause-before {𝓁} : needs.max_flow-run-levels_of-levels-requires-clause-before-goal {𝓁}
+max_flow-run-levels_of-levels-requires-clause-before known k x past at =
+  let a = known.args in let queue = known.hunt-queue.result in let same = known.as_slice-3.ensures.value in
+  let g = known.doubled-graph in let seen = known.borrow-as_mut_slice.new in
+  let there : Done seen a.sink = ap (λ l. get_elem? l a.sink) (sym known.deref.ensures.value) ∙ known.element-value.is ∙ ap Some known.if-not-deref.is in
+  let trail = known.hunt-queue.ensures.trail (subst (λ l. Done l a.sink) (known.as_mut_slice.ensures.after ∙ known.end-value) there) in
+  subst (λ (q : List Step). x.1 < length q) (sym same)
+    (trail_before g.result.size a.edges.now known.as_slice.result.now a.source queue trail k x past (ap (λ (q : List Step). get_elem? q k) (sym same) ∙ at))
+
+-- ---- fill
+
+pub max_flow-fill-overflow_add-total {𝓁} : needs.max_flow-fill-overflow_add-total-goal {𝓁}
+max_flow-fill-overflow_add-total known =
+  let a = known.args in
+  let most = total_most known.len-2.result a.edges.now a.source a.sink known.borrow-send.new (known.loop-found.total + known.send-amount.result) known.send-amount.ensures.flow (2 ^ 64)
+    (λ i f at. omega only (known.ranges-returned-flows.flows-items i f at)) in
+  omega only (most, known.ranges.edges-length, known.wide_words.address_space)
+
+pub max_flow-fill-loop-found-smaller {𝓁} : needs.max_flow-fill-loop-found-smaller-goal {𝓁}
+max_flow-fill-loop-found-smaller known =
+  let a = known.args in
+  let most = total_most known.len-2.result a.edges.now a.source a.sink known.borrow-send.new (known.loop-found.total + known.send-amount.result) known.send-amount.ensures.flow (2 ^ 64)
+    (λ i f at. omega only (known.ranges-returned-flows.flows-items i f at)) in
+  omega only (most, known.send-amount.ensures.some, known.total.is)
+
+-- ---- walk
+
+pub max_flow-walk-loop-upto-preserved {𝓁} : needs.max_flow-walk-loop-upto-preserved-goal {𝓁}
+max_flow-walk-loop-upto-preserved known =
+  let a = known.args in let net = a.graph.now in let l = known.loop-upto in let x = known.element-value.value in let it = l.invariant in let r = known.requires in
+  let at_x : get_elem? l.way known.top.result ≡ Some x = ap (λ (q : List Step). get_elem? q known.top.result) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let whole : l.way ≡ known.borrow-pop.new ++ [ x ] =
+    with_last l.way (length l.way - 1) (omega only (climbing_long a.edges.now net a.flows.now a.source l.way l.levels l.cursors it)) (ap (λ n. get_elem? l.way n) (sym (known.top.is ∙ ap (λ n. n - 1) known.len.ensures.value)) ∙ at_x)
+      ∙ ap (λ q. q ++ [ x ]) (sym known.pop.ensures.rest) in
+  climbing_back a.edges.now net a.flows.now a.source l.way l.levels l.cursors it known.top.result x at_x (known.top.is ∙ ap (λ n. n - 1) known.len.ensures.value) known.borrow-pop.new whole known.if-top-eq0.is
+
+pub max_flow-walk-loop-upto-smaller {𝓁} : needs.max_flow-walk-loop-upto-smaller-goal {𝓁}
+max_flow-walk-loop-upto-smaller known =
+  let a = known.args in let net = a.graph.now in let l = known.loop-upto in let x = known.element-value.value in let it = l.invariant in let r = known.requires in
+  let at_x : get_elem? l.way known.top.result ≡ Some x = ap (λ (q : List Step). get_elem? q known.top.result) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let whole : l.way ≡ known.borrow-pop.new ++ [ x ] =
+    with_last l.way (length l.way - 1) (omega only (climbing_long a.edges.now net a.flows.now a.source l.way l.levels l.cursors it)) (ap (λ n. get_elem? l.way n) (sym (known.top.is ∙ ap (λ n. n - 1) known.len.ensures.value)) ∙ at_x)
+      ∙ ap (λ q. q ++ [ x ]) (sym known.pop.ensures.rest) in
+  slack_back a.edges.now net a.flows.now a.source l.way l.levels l.cursors it known.top.result x at_x (known.top.is ∙ ap (λ n. n - 1) known.len.ensures.value) known.borrow-pop.new whole known.if-top-eq0.is r.source known.element-levels.value known.element-levels.is
+
+pub max_flow-walk-loop-upto-smaller-2 {𝓁} : needs.max_flow-walk-loop-upto-smaller-2-goal {𝓁}
+max_flow-walk-loop-upto-smaller-2 known =
+  let a = known.args in let net = a.graph.now in let l = known.loop-upto in let x = known.element-value.value in let it = l.invariant in let r = known.requires in
+  let at_x : get_elem? l.way known.top.result ≡ Some x = ap (λ (q : List Step). get_elem? q known.top.result) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let lt : known.element-cursors.value < length (net.row x.0) = omega only (known.if-upto-len.is, known.len-2.ensures.value, ap length known.arcs-arcs.ensures.value) in
+  slack_aside a.edges.now net a.flows.now a.source l.way l.levels l.cursors it known.top.result x at_x known.element-cursors.value known.element-cursors.is lt
+
+pub max_flow-walk-loop-upto-smaller-3 {𝓁} : needs.max_flow-walk-loop-upto-smaller-3-goal {𝓁}
+max_flow-walk-loop-upto-smaller-3 known =
+  let a = known.args in let net = a.graph.now in let l = known.loop-upto in let x = known.element-value.value in let it = l.invariant in let r = known.requires in
+  let at_x : get_elem? l.way known.top.result ≡ Some x = ap (λ (q : List Step). get_elem? q known.top.result) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let lt : known.element-cursors.value < length (net.row x.0) = omega only (known.if-upto-len.is, known.len-2.ensures.value, ap length known.arcs-arcs.ensures.value) in
+  slack_aside a.edges.now net a.flows.now a.source l.way l.levels l.cursors it known.top.result x at_x known.element-cursors.value known.element-cursors.is lt
+
+pub max_flow-walk-room-left-requires-clause-edge {𝓁} : needs.max_flow-walk-room-left-requires-clause-edge-goal {𝓁}
+max_flow-walk-room-left-requires-clause-edge known =
+  let a = known.args in let net = a.graph.now in let l = known.loop-upto in let x = known.element-value.value in let it = l.invariant in let r = known.requires in
+  let at_x : get_elem? l.way known.top.result ≡ Some x = ap (λ (q : List Step). get_elem? q known.top.result) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let arc = known.element-arcs.value in
+  let at = ap (λ r. get_elem? r known.element-cursors.value) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let named = r.doubled.real x.0 arc.0 arc.1 (known.element-cursors.value, at) in
+  let (e, (at_e, _)) = named in let bound = at_bound a.edges.now arc.1 at_e in
+  bound
+
+pub max_flow-walk-room-left-requires-clause-flow {𝓁} : needs.max_flow-walk-room-left-requires-clause-flow-goal {𝓁}
+max_flow-walk-room-left-requires-clause-flow known =
+  let a = known.args in let net = a.graph.now in let l = known.loop-upto in let x = known.element-value.value in let it = l.invariant in let r = known.requires in
+  let at_x : get_elem? l.way known.top.result ≡ Some x = ap (λ (q : List Step). get_elem? q known.top.result) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let arc = known.element-arcs.value in
+  let at = ap (λ r. get_elem? r known.element-cursors.value) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let named = r.doubled.real x.0 arc.0 arc.1 (known.element-cursors.value, at) in
+  let (e, (at_e, _)) = named in let bound = at_bound a.edges.now arc.1 at_e in
+  omega only (bound, r.long)
+
+pub max_flow-walk-loop-upto-preserved-4 {𝓁} : needs.max_flow-walk-loop-upto-preserved-4-goal {𝓁}
+max_flow-walk-loop-upto-preserved-4 known =
+  let a = known.args in let net = a.graph.now in let l = known.loop-upto in let x = known.element-value.value in let it = l.invariant in let r = known.requires in
+  let at_x : get_elem? l.way known.top.result ≡ Some x = ap (λ (q : List Step). get_elem? q known.top.result) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let arc = known.element-arcs.value in
+  let at = ap (λ r. get_elem? r known.element-cursors.value) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let named = r.doubled.real x.0 arc.0 arc.1 (known.element-cursors.value, at) in
+  let (e, (at_e, _)) = named in let bound = at_bound a.edges.now arc.1 at_e in
+  let (f, at_f) = has_some a.flows.now arc.1 (omega only (bound, r.long)) in let least = known.lesser.ensures.value in
+  let nodes = trail_nodes net.size a.edges.now a.flows.now a.source l.way it.trail r.source r.within in
+  let room = room_there net.size a.edges.now a.flows.now arc.1 x.0 arc.0 known.room-left.result e f at_e at_f (known.room-left.ensures.value e f at_e at_f) named
+    (nodes known.top.result x at_x) (known.arcs-arcs.ensures.inside known.element-cursors.value arc at) in
+  let some : 0 < known.lesser.result = positive known.room-left.result x.3 known.lesser.result known.if-left-eq0.is
+    (some_room net.size a.edges.now a.flows.now a.source l.way it.trail known.top.result x at_x) least.1.1 in
+  let next = climbing_on a.edges.now net a.flows.now a.source l.way l.levels l.cursors it known.top.result x at_x (known.top.is ∙ ap (λ n. n - 1) known.len.ensures.value) arc.0 arc.1 known.room-left.result known.lesser.result room some least.0 least.1.0
+    known.element-levels-2.value known.element-levels.value known.element-levels-2.is known.element-levels.is known.if-levels-levels.is in
+  subst (λ q. Climbing net.size a.edges.now a.flows.now a.source q l.levels l.cursors) (sym known.push-2.ensures.value) next
+
+pub max_flow-walk-returns-then-next-sink-clause-trail {𝓁} : needs.max_flow-walk-returns-then-next-sink-clause-trail-goal {𝓁}
+max_flow-walk-returns-then-next-sink-clause-trail known _ =
+  let a = known.args in let net = a.graph.now in let l = known.loop-upto in let x = known.element-value.value in let it = l.invariant in let r = known.requires in
+  let at_x : get_elem? l.way known.top.result ≡ Some x = ap (λ (q : List Step). get_elem? q known.top.result) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let arc = known.element-arcs.value in
+  let at = ap (λ r. get_elem? r known.element-cursors.value) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let named = r.doubled.real x.0 arc.0 arc.1 (known.element-cursors.value, at) in
+  let (e, (at_e, _)) = named in let bound = at_bound a.edges.now arc.1 at_e in
+  let (f, at_f) = has_some a.flows.now arc.1 (omega only (bound, r.long)) in let least = known.lesser.ensures.value in
+  let nodes = trail_nodes net.size a.edges.now a.flows.now a.source l.way it.trail r.source r.within in
+  let room = room_there net.size a.edges.now a.flows.now arc.1 x.0 arc.0 known.room-left.result e f at_e at_f (known.room-left.ensures.value e f at_e at_f) named
+    (nodes known.top.result x at_x) (known.arcs-arcs.ensures.inside known.element-cursors.value arc at) in
+  let some : 0 < known.lesser.result = positive known.room-left.result x.3 known.lesser.result known.if-left-eq0.is
+    (some_room net.size a.edges.now a.flows.now a.source l.way it.trail known.top.result x at_x) least.1.1 in
+  let next = climbing_on a.edges.now net a.flows.now a.source l.way l.levels l.cursors it known.top.result x at_x (known.top.is ∙ ap (λ n. n - 1) known.len.ensures.value) arc.0 arc.1 known.room-left.result known.lesser.result room some least.0 least.1.0
+    known.element-levels-2.value known.element-levels.value known.element-levels-2.is known.element-levels.is known.if-levels-levels.is in
+  subst (Trail net.size a.edges.now a.flows.now a.source) (sym known.push-2.ensures.value) next.trail
+
+pub max_flow-walk-loop-upto-smaller-4 {𝓁} : needs.max_flow-walk-loop-upto-smaller-4-goal {𝓁}
+max_flow-walk-loop-upto-smaller-4 known =
+  let a = known.args in let net = a.graph.now in let l = known.loop-upto in let x = known.element-value.value in let it = l.invariant in let r = known.requires in
+  let at_x : get_elem? l.way known.top.result ≡ Some x = ap (λ (q : List Step). get_elem? q known.top.result) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  subst (λ q. slack net q l.levels l.cursors < slack net l.way l.levels l.cursors) (sym known.push-2.ensures.value)
+    (slack_on a.edges.now net a.flows.now a.source l.way l.levels l.cursors it r.within r.source (known.element-arcs.value.0, known.top.result, known.element-arcs.value.1, known.lesser.result))

@@ -6,12 +6,16 @@ from Rattle.rattle_ds.crate.proofs.DijkstraLaws use done_or, none_done, undone_s
 from Rattle.rattle_ds.crate.proofs.GraphLaws use tested
 from Rattle.rattle_ds.crate.proofs.GraphPaths use at_copies
 from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, same_or
+from Rattle.rattle_ds.crate.proofs.PigeonLaws use pigeons
+from Rattle.rattle_ds.crate.proofs.TopologicalSortLaws use nonzeros_less, total_fewer
 from Rattle.rattle_ds.specs.Bridges use Doubled, Named
 from Rattle.rattle_ds.specs.Dijkstra use Done, undone
 from Rattle.rattle_ds.specs.Graph use Net, sum_to
-from Rattle.rattle_ds.specs.MaxFlow use Comes, Hunting, IsCut, IsFlow, Room, Sending, Shut, Step, Trail, Walking, capacities, capacity, crosses, cut_cost, enters, given, leaves, load, on
+from Rattle.rattle_ds.specs.MaxFlow use Comes, Climbing, Hunting, IsCut, IsFlow, Room, Sending, Shut, Step, Trail, Walking, ahead, capacities, capacity, crosses, cut_cost, enters, given, leaves, load, on, slack
 from Rattle.rattle_ds.specs.SpanningTree use Edges
-from native.List use get_elem?, get_or, get_elem?-eq-get_or, get_or-eq_default, length-append, length-replicate, length-set, replicate, set
+from Rattle.rattle_ds.specs.TopologicalSort use nonzeros
+from native.List use get_elem?, get_or, get_elem?-eq-get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length-append, length-replicate, length-set, replicate, set
+from native.Nat use mul-le-mul
 from std.Path use ap, subst, sym, ◌∙◌
 
 -- ---- Sums
@@ -330,6 +334,31 @@ mod _ (len : ℕ) (es : Edges) (source sink : ℕ) (total amount : ℕ) where
 
 -- ---- The way back
 
+pub trail_one : (len : ℕ) (es : Edges) (fs : List ℕ) (source amount : ℕ) → 0 < amount → Trail len es fs source [ (source, 0, 0, amount) ]
+trail_one len es fs source amount some = record {
+    begins = ((source, 0, 0, amount), (refl, (refl, some)));
+    comes = λ k x past at. absurd (omega only (at_bound first k at, past));
+    once = λ j k x y a b _. omega only (at_bound first j a, at_bound first k b);
+  }
+  where
+    first : List Step
+    first = [ (source, 0, 0, amount) ]
+
+nodes_of : List Step → List ℕ
+nodes_of [] = []
+nodes_of (x ∷ rest) = x.0 ∷ nodes_of rest
+
+nodes_long : (l : List Step) → length (nodes_of l) ≡ length l
+unfolding nodes_of
+nodes_long [] = refl
+nodes_long (x ∷ rest) = ap suc (nodes_long rest)
+
+node_at : (l : List Step) (i v : ℕ) → get_elem? (nodes_of l) i ≡ Some v → (x : Step) × ((get_elem? l i ≡ Some x) × (x.0 ≡ v))
+unfolding nodes_of
+node_at [] i v at = absurd (grind_qf only (at))
+node_at (x ∷ rest) zero v at = (x, (refl, grind_qf only (at)))
+node_at (x ∷ rest) (suc i) v at = node_at rest i v at
+
 mod _ (len : ℕ) (es : Edges) (fs : List ℕ) (source : ℕ) (queue : List Step) (it : Trail len es fs source queue) where
   -- The steps on the way back from a step take other edges than it does.
   pub other_edge : (at : ℕ) (x : Step) → 0 < at → get_elem? queue at ≡ Some x → (k : ℕ) (y : Step) → 0 < k → k ≤ x.1 → get_elem? queue k ≡ Some y → y.2 ≢ x.2
@@ -363,6 +392,53 @@ mod _ (len : ℕ) (es : Edges) (fs : List ℕ) (source : ℕ) (queue : List Step
         omega only (some, ap (λ (x : Step). x.3) same)
     | inr past ↦ let (_, (_, (_, (some, _)))) = it.comes k x past at in some
     ]
+
+  -- One more step, to a node that isn't on the trail.
+  mod _ (head : ℕ) (x : Step) (at : get_elem? queue head ≡ Some x) (next i left amount : ℕ) (room : Room len es fs i x.0 next left)
+      (some : 0 < amount) (le : amount ≤ left) (most : amount ≤ x.3) (fresh : (k : ℕ) (y : Step) → get_elem? queue k ≡ Some y → y.0 ≢ next) where
+    abbrev step_new : Step
+    step_new = (next, head, i, amount)
+
+    step_older : (k : ℕ) (y : Step) → get_elem? queue k ≡ Some y → get_elem? (queue ++ [ step_new ]) k ≡ Some y
+    step_older k y at_y = at_front queue [ step_new ] k (at_bound queue k at_y) ∙ at_y
+
+    pub trail_push : Trail len es fs source (queue ++ [ (next, head, i, amount) ])
+    trail_push = record {
+        begins = let (y, (at_y, is)) = it.begins in (y, (step_older 0 y at_y, is));
+        comes = λ k y past at_y. elim (at_pushed queue step_new k y at_y) [
+            inl old ↦ let (p, (at_p, rest)) = it.comes k y past old.1 in (p, (step_older y.1 p at_p, rest))
+          | inr is ↦ subst (Comes len es fs (queue ++ [ step_new ]) k) (sym is.1)
+              (x, (step_older head x at, (omega only (is.0, at_bound queue head at), (some, (most, (left, (room, le)))))))
+          ];
+        once = λ j k y z a b same. elim (at_pushed queue step_new j y a) [
+            inl one ↦ elim (at_pushed queue step_new k z b) [
+                inl two ↦ it.once j k y z one.1 two.1 same
+              | inr two ↦ absurd (fresh j y one.1 (same ∙ ap (λ (x : Step). x.0) two.1))
+              ]
+          | inr one ↦ elim (at_pushed queue step_new k z b) [
+                inl two ↦ absurd (fresh k z two.1 (sym same ∙ ap (λ (x : Step). x.0) one.1))
+              | inr two ↦ omega only (one.0, two.0)
+              ]
+          ];
+      }
+
+  -- Every step is at a node, and comes from a place in the queue.
+  pub trail_nodes : source < len → ((i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → get_elem? es i ≡ Some e → get_elem? fs i ≡ Some f → f ≤ capacity len e)
+      → (k : ℕ) (x : Step) → get_elem? queue k ≡ Some x → x.0 < len
+  trail_nodes small within k x at = let cases : (k ≡ 0) ⊎ (0 < k) = omega in elim cases [
+      inl is ↦ let (y, (at_y, (here, _))) = it.begins in let a = ap (get_elem? queue) is in let same : x ≡ y = grind_qf only (a, at, at_y) in
+        omega only (small, here, ap (λ (x : Step). x.0) same)
+    | inr past ↦
+        let (y, (_, (_, (some, (_, (r, ((e, (f, (at_e, (at_f, ends)))), le))))))) = it.comes k x past at in
+        let fits = within x.2 e f at_e at_f in
+        elim (capacity_none len e) [
+          inr none ↦ absurd (elim ends [ inl w ↦ omega only (w.1.1, none, some, le) | inr w ↦ omega only (w.1.1, none, some, le, fits) ])
+        | inl ok ↦ elim ends [ inl w ↦ omega only (w.1.0, ok.1) | inr w ↦ omega only (w.0, ok.0) ]
+        ]
+    ]
+
+  pub trail_before : (k : ℕ) (x : Step) → 0 < k → get_elem? queue k ≡ Some x → x.1 < length queue
+  trail_before k x past at = let (y, (at_y, _)) = it.comes k x past at in at_bound queue x.1 at_y
 
 -- What was sent so far on the way back. The steps up to `at` find their edges as they were.
 pub walking_starts : (len : ℕ) (es : Edges) (source sink total : ℕ) (fs : List ℕ) (queue : List Step) (at : ℕ) (x : Step) → IsFlow len es source sink fs total
@@ -421,11 +497,7 @@ mod _ (len : ℕ) (es : Edges) (source sink total amount : ℕ) (queue : List St
 pub hunting_starts : (es : Edges) (net : Net) (fs : List ℕ) (source amount : ℕ) → source < net.size → 0 < amount
     → Hunting net.size es net fs source [ (source, 0, 0, amount) ] (set (replicate net.size false) source true) 0 0
 hunting_starts es net fs source amount small some = record {
-    trail = record {
-      begins = ((source, 0, 0, amount), (refl, (refl, some)));
-      comes = λ k x past at. absurd (omega only (at_bound first k at, past));
-      once = λ j k x y a b _. omega only (at_bound first j a, at_bound first k b);
-    };
+    trail = trail_one net.size es fs source amount some;
     long = length-set blank source true ∙ length-replicate net.size false;
     there = λ v done. (0, ((source, 0, 0, amount), (refl, elim (same_or v source) [
         inl is ↦ sym is | inr other ↦ absurd (none_done net.size v (sym (at_set_other blank source v true other) ∙ done)) ])));
@@ -502,24 +574,7 @@ mod _ (es : Edges) (net : Net) (fs : List ℕ) (source : ℕ) (queue : List Step
       fresh k y at_y is = let a = ap (get_elem? seen) is in let b = it.marked k y at_y in grind_qf only (a, b, un)
 
       pub trail_more : Trail net.size es fs source (queue ++ [ new ])
-      trail_more = record {
-          begins = let (y, (at_y, is)) = it.trail.begins in (y, (older 0 y at_y, is));
-          comes = λ k y past at_y. elim (at_pushed queue new k y at_y) [
-              inl old ↦ let (p, (at_p, rest)) = it.trail.comes k y past old.1 in (p, (older y.1 p at_p, rest))
-            | inr is ↦ subst (Comes net.size es fs (queue ++ [ new ]) k) (sym is.1)
-                (x, (older head x at, (omega only (is.0, at_bound queue head at), (some, (most, (left, (room, le)))))))
-            ];
-          once = λ j k y z a b same. elim (at_pushed queue new j y a) [
-              inl one ↦ elim (at_pushed queue new k z b) [
-                  inl two ↦ it.trail.once j k y z one.1 two.1 same
-                | inr two ↦ absurd (fresh j y one.1 (same ∙ ap (λ (x : Step). x.0) two.1))
-                ]
-            | inr one ↦ elim (at_pushed queue new k z b) [
-                  inl two ↦ absurd (fresh k z two.1 (sym same ∙ ap (λ (x : Step). x.0) one.1))
-                | inr two ↦ omega only (one.0, two.0)
-                ]
-            ];
-        }
+      trail_more = trail_push net.size es fs source queue it.trail head x at next i left amount room some le most fresh
 
       pub done_new : Done (set seen next true) next
       done_new = at_set_same seen next true wide
@@ -584,3 +639,124 @@ mod _ (len : ℕ) (es : Edges) (fs : List ℕ) (i u v found : ℕ) (e : ℕ × �
       inl x ↦ elim it [ inl w ↦ omega only (x.1.1, two', w.1, none, g_is, capacity_le len e) | inr w ↦ absurd (w.0 (omega only (x.0, zero'))) ]
     | inr x ↦ elim it [ inl w ↦ absurd (other (omega only (x.0, zero', w.0))) | inr w ↦ omega only (x.1.1, g_is, w.1, none) ]
     ]
+
+-- ---- Ways on which the levels rise
+
+sum_less : (f g : ℕ → ℕ) (i n : ℕ) → ((x : ℕ) → f x ≤ g x) → f i < g i → i < n → sum_to f n < sum_to g n
+sum_less f g i zero le less lt = absurd (omega only (lt))
+sum_less f g i (suc n) le less lt = elim (same_or i n) [
+    inl is ↦ let a = ap f is in let b = ap g is in omega only (total_fewer f g le n, less, a, b)
+  | inr other ↦ omega only (sum_less f g i n le less (omega only (lt, other)), le n)
+  ]
+
+fewer : (a b n s t : ℕ) → a < b → s ≤ n + t → a * suc n + s < b * suc n + t
+fewer a b n s t less le = let m : suc a * suc n ≤ b * suc n = mul-le-mul less (let e : suc n ≤ suc n = omega in e) in
+  let e : suc a * suc n ≡ a * suc n + suc n = omega in omega only (m, e, le)
+
+pub climbing_starts : (len : ℕ) (es : Edges) (fs : List ℕ) (source amount : ℕ) (levels cursors : List ℕ) → 0 < amount → length levels ≡ len → length cursors ≡ len
+    → Climbing len es fs source [ (source, 0, 0, amount) ] levels cursors
+climbing_starts len es fs source amount levels cursors some long wide = record {
+    trail = trail_one len es fs source amount some; long = long; wide = wide;
+    rising = λ j k x y a b lt _ at. absurd (omega only (lt, at_bound {A = Step} [ (source, 0, 0, amount) ] k at));
+  }
+
+mod _ (es : Edges) (net : Net) (fs : List ℕ) (source : ℕ) (way : List Step) (levels cursors : List ℕ) (it : Climbing net.size es fs source way levels cursors) where
+  pub climbing_long : 0 < length way
+  climbing_long = let (x, (at, _)) = it.trail.begins in at_bound way 0 at
+
+  mod _ (within : (i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → get_elem? es i ≡ Some e → get_elem? fs i ≡ Some f → f ≤ capacity net.size e) (small : source < net.size) where
+    -- No node is on the way twice, so the way is no longer than there are nodes.
+    pub climbing_short : length way ≤ net.size
+    climbing_short = let cases : (length way ≤ net.size) ⊎ (net.size < length way) = omega in elim cases [
+        inl fits ↦ fits
+      | inr long ↦
+          let (i, j, v, lt, at_i, at_j) = pigeons (nodes_of way) net.size
+            (λ i v at. let (x, (at_x, is)) = node_at way i v at in omega only (trail_nodes net.size es fs source way it.trail small within i x at_x, is)) (omega only (long, nodes_long way)) in
+          let (x, (at_x, x_is)) = node_at way i v at_i in let (y, (at_y, y_is)) = node_at way j v at_j in
+          absurd (omega only (lt, it.trail.once i j x y at_x at_y (x_is ∙ sym y_is)))
+      ]
+
+    pub slack_on : (new : Step) → slack net (way ++ [ new ]) levels cursors < slack net way levels cursors
+    slack_on new = omega only (climbing_short, length-append way [ new ])
+
+  mod _ (top : ℕ) (x : Step) (at : get_elem? way top ≡ Some x) where
+    pub climbing_aside : (c : ℕ) → Climbing net.size es fs source way levels (set cursors x.0 c)
+    climbing_aside c = record { trail = it.trail; long = it.long; wide = length-set cursors x.0 c ∙ it.wide; rising = it.rising }
+
+    pub slack_aside : (c : ℕ) → get_elem? cursors x.0 ≡ Some c → c < length (net.row x.0) → slack net way levels (set cursors x.0 (c + 1)) < slack net way levels cursors
+    slack_aside c at_c lt =
+      let bound = at_bound cursors x.0 at_c in
+      let was : get_or cursors x.0 0 ≡ c = (let e = get_elem?-eq-get_or cursors 0 bound in grind_qf only (e, at_c)) in
+      let now = get_or-set_same cursors x.0 (c + 1) 0 bound in
+      let less = sum_less (ahead net (set cursors x.0 (c + 1))) (ahead net cursors) x.0 net.size
+        (λ u. elim (same_or u x.0) [
+            inl is ↦ let a = ap (λ u. get_or (set cursors x.0 (c + 1)) u 0) is in let b = ap (λ u. get_or cursors u 0) is in omega only (a, b, was, now)
+          | inr other ↦ omega only (get_or-set-ne cursors x.0 u (c + 1) 0 (λ e. other (sym e)))
+          ])
+        (omega only (was, now, lt)) (omega only (bound, it.wide)) in
+      fewer (sum_to (ahead net (set cursors x.0 (c + 1))) net.size + nonzeros levels) (sum_to (ahead net cursors) net.size + nonzeros levels) net.size
+        (suc net.size - length way) (suc net.size - length way) (omega only (less)) omega
+
+    mod _ (last : top ≡ length way - 1) where
+      -- One step more, to a node of a greater level.
+      mod _ (next i left amount : ℕ) (room : Room net.size es fs i x.0 next left) (some : 0 < amount) (le : amount ≤ left) (most : amount ≤ x.3)
+          (a b : ℕ) (at_a : get_elem? levels x.0 ≡ Some a) (at_b : get_elem? levels next ≡ Some b) (up : a < b) where
+        lower : (k : ℕ) (y : Step) (c : ℕ) → get_elem? way k ≡ Some y → get_elem? levels y.0 ≡ Some c → c < b
+        lower k y c at_y at_c = elim (same_or k top) [
+            inl is ↦ let here = ap (get_elem? way) is in let same : y ≡ x = grind_qf only (here, at_y, at) in
+              let e = ap (λ (x : Step). get_elem? levels x.0) same in let f : c ≡ a = grind_qf only (e, at_c, at_a) in omega only (f, up)
+          | inr other ↦ omega only (it.rising k top y x c a (omega only (other, last, at_bound way k at_y)) at_y at at_c at_a, up)
+          ]
+
+        pub climbing_on : Climbing net.size es fs source (way ++ [ (next, top, i, amount) ]) levels cursors
+        climbing_on = record {
+            trail = trail_push net.size es fs source way it.trail top x at next i left amount room some le most
+              (λ k y at_y is. let less = lower k y b at_y (ap (get_elem? levels) is ∙ at_b) in omega only (less));
+            long = it.long; wide = it.wide;
+            rising = λ j k y z c d lt at_y at_z at_c at_d. elim (at_pushed way (next, top, i, amount) k z at_z) [
+                inl old ↦ it.rising j k y z c d lt (front j y (omega only (lt, old.0)) at_y) old.1 at_c at_d
+              | inr is ↦
+                  let to = ap (λ (x : Step). get_elem? levels x.0) is.1 in let same : d ≡ b = grind_qf only (to, at_d, at_b) in
+                  omega only (lower j y c (front j y (omega only (lt, is.0)) at_y) at_c, same)
+              ];
+          }
+          where
+            front : (j : ℕ) (y : Step) → j < length way → get_elem? (way ++ [ (next, top, i, amount) ]) j ≡ Some y → get_elem? way j ≡ Some y
+            front j y lt at_y = sym (at_front way [ (next, top, i, amount) ] j lt) ∙ at_y
+
+      -- One step back, and the node is given up.
+      mod _ (rest : List Step) (whole : way ≡ rest ++ [ x ]) (more : top ≢ 0) where
+        rest_long : length rest ≡ top
+        rest_long = omega only (ap length whole, length-append rest [ x ], last)
+
+        still : (k : ℕ) (y : Step) → get_elem? rest k ≡ Some y → get_elem? way k ≡ Some y
+        still k y at_y = ap (λ (l : List Step). get_elem? l k) whole ∙ at_front rest [ x ] k (at_bound rest k at_y) ∙ at_y
+
+        kept : (k : ℕ) (y : Step) → k < top → get_elem? way k ≡ Some y → get_elem? rest k ≡ Some y
+        kept k y lt at_y = sym (at_front rest [ x ] k (omega only (lt, rest_long))) ∙ ap (λ (l : List Step). get_elem? l k) (sym whole) ∙ at_y
+
+        away : (k : ℕ) (y : Step) → get_elem? rest k ≡ Some y → y.0 ≢ x.0
+        away k y at_y is = omega only (it.trail.once k top y x (still k y at_y) at is, at_bound rest k at_y, rest_long)
+
+        pub climbing_back : Climbing net.size es fs source rest (set levels x.0 0) cursors
+        climbing_back = record {
+            trail = record {
+              begins = let (y, (at_y, is)) = it.trail.begins in (y, (kept 0 y (omega only (more)) at_y, is));
+              comes = λ k y past at_y.
+                let (p, (at_p, (lt, room))) = it.trail.comes k y past (still k y at_y) in
+                (p, (kept y.1 p (omega only (lt, at_bound rest k at_y, rest_long)) at_p, (lt, room)));
+              once = λ j k y z a b. it.trail.once j k y z (still j y a) (still k z b);
+            };
+            long = length-set levels x.0 0 ∙ it.long; wide = it.wide;
+            rising = λ j k y z c d lt at_y at_z at_c at_d. it.rising j k y z c d lt (still j y at_y) (still k z at_z)
+              (sym (at_set_other levels x.0 y.0 0 (away j y at_y)) ∙ at_c) (sym (at_set_other levels x.0 z.0 0 (away k z at_z)) ∙ at_d);
+          }
+
+        pub slack_back : source < net.size → (a : ℕ) → get_elem? levels x.0 ≡ Some a → slack net rest (set levels x.0 0) cursors < slack net way levels cursors
+        slack_back small a at_a =
+          let (y, (at_y, (is, _))) = it.trail.begins in
+          let (c, at_c) = has_some levels y.0 (omega only (is, small, it.long)) in
+          let up = it.rising 0 top y x c a (omega only (more)) at_y at at_c at_a in
+          let one = nonzeros_less levels x.0 (a - 1) (at_a ∙ ap Some (let e : a ≡ suc (a - 1) = omega only (up) in e)) in
+          fewer (sum_to (ahead net cursors) net.size + nonzeros (set levels x.0 0)) (sum_to (ahead net cursors) net.size + nonzeros levels) net.size
+            (suc net.size - length rest) (suc net.size - length way) (omega only (one)) (omega only (rest_long, more))

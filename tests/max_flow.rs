@@ -37,6 +37,32 @@ pub fn test() {
             }
         }
     }
+    // Larger ones, where a flow and a cut that agree prove each other right.
+    for size in [40usize, 150] {
+        for count in [3 * size, 12 * size] {
+            for near in [4usize, size] {
+                let edges: Vec<(usize, usize, u64)> = (0..count)
+                    .map(|_| {
+                        let from = random.below(size);
+                        (from, (from + random.below(near)) % size, random.below(50) as u64)
+                    })
+                    .collect();
+                let (total, flows) = max_flow(size, &edges, 0, size - 1);
+                let mut net = vec![0i128; size];
+                for (&(from, to, capacity), &flow) in edges.iter().zip(&flows) {
+                    assert!(flow <= capacity);
+                    net[from] += flow as i128;
+                    net[to] -= flow as i128;
+                }
+                assert_eq!(net[0], total as i128);
+                assert!(net[1..size - 1].iter().all(|&left| left == 0));
+                let (price, sides) = min_cut(size, &edges, 0, size - 1).unwrap();
+                let cost: u128 = edges.iter().filter(|e| sides[e.0] && !sides[e.1]).map(|e| e.2 as u128).sum();
+                assert!(sides[0] && !sides[size - 1]);
+                assert_eq!((price, cost), (total, total));
+            }
+        }
+    }
     let pipes = [(0, 1, 3), (0, 2, 2), (1, 2, 5), (1, 3, 2), (2, 3, 3)];
     assert_eq!(max_flow(4, &pipes, 0, 3), (5, vec![3, 2, 1, 2, 3]));
     assert_eq!(min_cut(4, &pipes, 0, 3), Some((5, vec![true, false, false, false])));

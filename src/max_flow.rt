@@ -8,9 +8,9 @@
 //! min_cut(4, &pipes, 0, 3)     // Some((5, [true, false, false, false]))
 //! ```
 //!
-//! An edge is `(from, to, capacity)`. It finds shortest ways with room left, one after the other, as Edmonds and Karp
-//! do. With `n` nodes and `m` edges that takes time proportional to `n * m * (n + m)` at worst, and usually far
-//! less. The running time is not part of what is proved.
+//! An edge is `(from, to, capacity)`. This is Dinic's algorithm: rounds of a search from `source`, each followed by
+//! sending along every shortest way with room left. With `n` nodes and `m` edges that takes time proportional to
+//! `n * n * m` at worst, and usually far less. The running time is not part of what is proved.
 
 use crate::bridges::doubled;
 use crate::graph::Graph;
@@ -83,8 +83,106 @@ fn run(len: usize, edges: &[(usize, usize, u64)], source: usize, sink: usize) ->
             return (total, flows, seen);
         }
         let amount = send(len, edges, queue.as_slice(), source, sink, total, flows.as_mut_slice());
+        let mut levels = levels_of(len, queue.as_slice());
+        total = fill(&graph, edges, levels.as_mut_slice(), source, sink, total + amount as u128, flows.as_mut_slice());
+    }
+}
+
+/// Sends more along every way it finds on which the levels rise, until none is left.
+fn fill(graph: &Graph, edges: &[(usize, usize, u64)], levels: &mut [usize], source: usize, sink: usize, begin: u128, flows: &mut [u64]) -> u128
+    requires doubled { Doubled edges.now graph.now }
+    requires levels { length levels.old ≡ graph.now.size }
+    requires source { source < graph.now.size }
+    requires apart { source ≢ sink }
+    requires flow { IsFlow graph.now.size edges.now source sink flows.old begin }
+    ensures flow { IsFlow graph.now.size edges.now source sink flows.new result }
+    ensures more { begin ≤ result }
+{
+    let mut total = begin;
+    let mut cursors = nowhere(graph.len());
+    loop {
+        let (found, way) = walk(graph, edges, flows, source, sink, levels, cursors.as_mut_slice());
+        if !found {
+            return total;
+        }
+        let amount = send(graph.len(), edges, way.as_slice(), source, sink, total, flows);
         total += amount as u128;
     }
+}
+
+/// Looks for a way from `source` to `sink` with room left, on which the levels rise. `cursors` says for each node which
+/// of its arcs to try next. A node that leads nowhere gets level 0, so that it isn't tried again.
+fn walk(
+    graph: &Graph,
+    edges: &[(usize, usize, u64)],
+    flows: &[u64],
+    source: usize,
+    sink: usize,
+    levels: &mut [usize],
+    cursors: &mut [usize],
+) -> (bool, Vec<(usize, usize, usize, u64)>)
+    requires doubled { Doubled edges.now graph.now }
+    requires long { length flows.now ≡ length edges.now }
+    requires within { (i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → item_at edges.now i ≡ Some e → item_at flows.now i ≡ Some f → f ≤ capacity graph.now.size e }
+    requires source { source < graph.now.size }
+    requires levels { length levels.old ≡ graph.now.size }
+    requires cursors { length cursors.old ≡ graph.now.size }
+    ensures trail { result.0 ≡ true → Trail graph.now.size edges.now flows.now source result.1 }
+    ensures last { result.0 ≡ true → (x : Step) × ((item_at result.1 (length result.1 - 1) ≡ Some x) × (x.0 ≡ sink)) }
+{
+    let mut way = Vec::new();
+    way.push((source, 0, 0, u64::MAX));
+    loop {
+        let top = way.len() - 1;
+        let (node, _, _, most) = way[top];
+        let arcs = graph.arcs(node);
+        let upto = cursors[node];
+        if upto >= arcs.len() {
+            if top == 0 {
+                return (false, way);
+            }
+            levels[node] = 0;
+            way.pop();
+            continue;
+        }
+        let (next, edge) = arcs[upto];
+        if levels[next] <= levels[node] {
+            cursors[node] = upto + 1;
+            continue;
+        }
+        let left = room(edges, flows, edge as usize, node);
+        if left == 0 {
+            cursors[node] = upto + 1;
+            continue;
+        }
+        way.push((next, top, edge as usize, lesser(left, most)));
+        if next == sink {
+            return (true, way);
+        }
+    }
+}
+
+/// How many steps from the start each node is, by the queue of `hunt`, and 0 for those that it didn't find.
+fn levels_of(len: usize, queue: &[(usize, usize, usize, u64)]) -> Vec<usize>
+    requires nodes { (k : ℕ) (x : Step) → item_at queue.now k ≡ Some x → x.0 < len }
+    requires before { (k : ℕ) (x : Step) → 0 < k → item_at queue.now k ≡ Some x → x.1 < length queue.now }
+    ensures { length result ≡ len }
+{
+    let mut levels = nowhere(len);
+    let mut k = 1;
+    while k < queue.len() {
+        let (node, before, _, _) = queue[k];
+        levels[node] = levels[queue[before].0].saturating_add(1);
+        k += 1;
+    }
+    levels
+}
+
+/// `count` times 0.
+fn nowhere(count: usize) -> Vec<usize>
+    ensures { result ≡ replicate count 0 }
+{
+    vec![0; count]
 }
 
 /// `count` times 0.

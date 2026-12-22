@@ -1,9 +1,10 @@
 -- Flows through a network, and cuts that part it. An edge is `(from, to, capacity)`.
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use Bool, List, Some, [], cond, eqb, false, length, ltb, not, true, ℕ, ◌&&◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, eqb, false, length, ltb, not, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
 from Rattle.rattle_ds.specs.Dijkstra use Done
-from Rattle.rattle_ds.specs.Graph use Joins, Net
+from Rattle.rattle_ds.specs.Graph use Net, sum_to
 from Rattle.rattle_ds.specs.SpanningTree use Edges
+from Rattle.rattle_ds.specs.TopologicalSort use nonzeros
 from native.List use get_elem?, get_or
 
 -- What an edge can carry: nothing if one of its ends isn't a node.
@@ -102,3 +103,19 @@ abbrev pub Walking : (len : ℕ) → Edges → (source sink total amount : ℕ) 
 Walking len edges source sink total amount queue flows now at = (x : Step) × ((get_elem? queue at ≡ Some x) × ((amount ≤ x.3)
   × (((k : ℕ) (y : Step) → 0 < k → k ≤ at → get_elem? queue k ≡ Some y → get_elem? now y.2 ≡ get_elem? flows y.2)
   × Sending len edges source sink now total amount x.0)))
+
+-- ---- The ways on which the levels rise. `way` is the one that is being tried, from `source` on.
+pub record Climbing (len : ℕ) (edges : Edges) (flows : List ℕ) (source : ℕ) (way : List Step) (levels cursors : List ℕ) : Type 0 where
+  pub trail : Trail len edges flows source way
+  pub long : length levels ≡ len
+  pub wide : length cursors ≡ len
+  pub rising : (j k : ℕ) (x y : Step) (a b : ℕ) → j < k → get_elem? way j ≡ Some x → get_elem? way k ≡ Some y
+      → get_elem? levels x.0 ≡ Some a → get_elem? levels y.0 ≡ Some b → a < b
+
+-- The arcs that are still to be tried at a node.
+abbrev pub ahead : Net → (cursors : List ℕ) → ℕ → ℕ
+ahead net cursors u = length (net.row u) - get_or cursors u 0
+
+-- What is left to do: arcs to try, nodes to give up, and steps to take.
+abbrev pub slack : Net → (way : List Step) → (levels cursors : List ℕ) → ℕ
+slack net way levels cursors = (sum_to (ahead net cursors) net.size + nonzeros levels) * suc net.size + (suc net.size - length way)
