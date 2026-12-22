@@ -232,6 +232,83 @@ The members, each of them once.
     ensures distinct { Distinct self.now.items }
     ensures small { (x : ℕ) → among self.now.items x ≡ true → x < self.now.limit }
 
+## rattle_ds::flat_map
+
+A map kept as one sorted list of entries: the smallest and the fastest to read of the ordered maps.
+
+`get`, `get_mut` and `contains_key` take O(log n) comparisons over memory that is side by side.
+`insert` of a new key and `remove` also move every later entry, so prefer the standard `BTreeMap` for
+a large map that changes often. The contracts are the same as for `BTreeMap`.
+
+```
+let mut ages = FlatMap::new();
+ages.insert("Ada", 36);        // None
+ages.insert("Ada", 37);        // Some(36), the old value
+ages.get(&"Ada");              // Some(&37)
+ages.as_slice();               // [("Ada", 37)], in order of the keys
+ages.remove(&"Ada");           // Some(37)
+```
+
+pub struct FlatMap<K: Ord, V>
+Entries in order of their keys, where no two keys are equal.
+
+FlatMap: pub fn new() -> FlatMap<K, V>
+A map of nothing.
+    ensures { result ≡ [] }
+
+FlatMap: pub fn len(&self) -> usize
+How many entries there are.
+    ensures { result ≡ length self.now }
+
+FlatMap: pub fn is_empty(&self) -> bool
+Whether there are none.
+    ensures { result ≡ eqb (length self.now) 0 }
+
+FlatMap: pub fn get(&self, key: &K) -> Option<&V>
+The value for `key`, if it has one.
+    ensures { seen result ≡ lookup (K-Ord.cmp key.now) self.now }
+
+FlatMap: pub fn get_mut(&mut self, key: &K) -> Option<&mut V>
+The value for `key`, to change in place.
+    ensures { Lends K-Ord.cmp self.old self.new (K-Ord.cmp key.now) result }
+
+FlatMap: pub fn contains_key(&self, key: &K) -> bool
+Whether `key` has a value.
+    ensures { result ≡ has (K-Ord.cmp key.now) self.now }
+
+FlatMap: pub fn insert(&mut self, key: K, value: V) -> Option<V> where K: Drop,
+Gives `key` this value, and returns the one that it had. A key that is there already stays, and the new one is dropped.
+    ensures old { result ≡ lookup (K-Ord.cmp key) self.old }
+    ensures alters {
+        Alters K-Ord.cmp self.old self.new (K-Ord.cmp key) (Some (key, value)) (Some value)
+    }
+
+FlatMap: pub fn remove(&mut self, key: &K) -> Option<V> where K: Drop,
+Takes out the entry for `key`, and returns its value.
+    ensures old { result ≡ lookup (K-Ord.cmp key.now) self.old }
+    ensures alters { Alters K-Ord.cmp self.old self.new (K-Ord.cmp key.now) None None }
+
+FlatMap: pub fn rank(&self, key: &K) -> usize
+How many keys are less than `key`: where it is in `as_slice`, or where it would go.
+    ensures { Reached (K-Ord.cmp key.now) self.now result }
+
+FlatMap: pub fn first(&self) -> Option<&(K, V)>
+The entry with the least key.
+    ensures { Reads self.now 0 result }
+
+FlatMap: pub fn last(&self) -> Option<&(K, V)>
+The entry with the greatest key.
+    ensures { Reads self.now (length self.now - 1) result }
+
+FlatMap: pub fn as_slice(&self) -> &[(K, V)]
+Every entry, in order of the keys.
+    ensures entries { result.now ≡ self.now }
+    ensures ascends { Ascends K-Ord.cmp self.now }
+
+FlatMap: pub fn clear(&mut self) where K: Drop, V: Drop,
+Takes everything out.
+    ensures { self.new ≡ [] }
+
 ## rattle_ds::min_stack
 
 A stack that always knows its least item.

@@ -1,0 +1,188 @@
+//! A map kept as one sorted list of entries: the smallest and the fastest to read of the ordered maps.
+//!
+//! `get`, `get_mut` and `contains_key` take O(log n) comparisons over memory that is side by side.
+//! `insert` of a new key and `remove` also move every later entry, so prefer the standard `BTreeMap` for
+//! a large map that changes often. The contracts are the same as for `BTreeMap`.
+//!
+//! ```
+//! let mut ages = FlatMap::new();
+//! ages.insert("Ada", 36);        // None
+//! ages.insert("Ada", 37);        // Some(36), the old value
+//! ages.get(&"Ada");              // Some(&37)
+//! ages.as_slice();               // [("Ada", 37)], in order of the keys
+//! ages.remove(&"Ada");           // Some(37)
+//! ```
+
+use core::cmp::{Ord, Ordering};
+use core::marker::Model;
+use core::mem;
+use std::vec::Vec;
+
+ghost { from Rattle.std.specs.Collections.BTree use Alters, Ascends, BTreeMap, Lends, has, lookup, seen };
+ghost { from Rattle.rattle_ds.specs.FlatMap use Located, Reached };
+ghost { from Rattle.rattle_ds.specs.Reads use Reads };
+
+/// Entries in order of their keys, where no two keys are equal.
+#[derive(Drop)]
+#[keyed_by(Ord)]
+pub struct FlatMap<K: Ord, V> {
+    entries: Vec<(K, V)>,
+    ghost ascends: { Ascends K-Ord.cmp entries },
+}
+
+impl<K: Ord, V> Model for FlatMap<K, V> {
+    ghost Value = { BTreeMap K V };
+    ghost FlatMap = { λ entries. entries };
+}
+
+impl<K: Ord, V> FlatMap<K, V> {
+    /// A map of nothing.
+    pub fn new() -> FlatMap<K, V>
+        ensures { result ≡ [] }
+    {
+        FlatMap { entries: Vec::new() }
+    }
+
+    /// How many entries there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.entries.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.entries.len() == 0
+    }
+
+    /// The value for `key`, if it has one.
+    pub fn get(&self, key: &K) -> Option<&V>
+        ensures { seen result ≡ lookup (K-Ord.cmp key.now) self.now }
+    {
+        let entries = self.entries.as_slice();
+        match locate(entries, key) {
+            Ok(at) => return Some(&entries[at].1),
+            Err(_) => return None,
+        }
+    }
+
+    /// The value for `key`, to change in place.
+    pub fn get_mut(&mut self, key: &K) -> Option<&mut V>
+        ensures { Lends K-Ord.cmp self.old self.new (K-Ord.cmp key.now) result }
+    {
+        match locate(self.entries.as_slice(), key) {
+            Ok(at) => {
+                let entries = self.entries.as_mut_slice();
+                return Some(&mut entries[at].1);
+            }
+            Err(_) => return None,
+        }
+    }
+
+    /// Whether `key` has a value.
+    pub fn contains_key(&self, key: &K) -> bool
+        ensures { result ≡ has (K-Ord.cmp key.now) self.now }
+    {
+        match locate(self.entries.as_slice(), key) {
+            Ok(_) => return true,
+            Err(_) => return false,
+        }
+    }
+
+    /// Gives `key` this value, and returns the one that it had. A key that is there already stays, and
+    /// the new one is dropped.
+    pub fn insert(&mut self, key: K, value: V) -> Option<V>
+    where
+        K: Drop,
+        ensures old { result ≡ lookup (K-Ord.cmp key) self.old }
+        ensures alters {
+            Alters K-Ord.cmp self.old self.new (K-Ord.cmp key) (Some (key, value)) (Some value)
+        }
+    {
+        match locate(self.entries.as_slice(), &key) {
+            Ok(at) => {
+                let entries = self.entries.as_mut_slice();
+                return Some(mem::replace(&mut entries[at].1, value));
+            }
+            Err(at) => {
+                self.entries.insert(at, (key, value));
+                return None;
+            }
+        }
+    }
+
+    /// Takes out the entry for `key`, and returns its value.
+    pub fn remove(&mut self, key: &K) -> Option<V>
+    where
+        K: Drop,
+        ensures old { result ≡ lookup (K-Ord.cmp key.now) self.old }
+        ensures alters { Alters K-Ord.cmp self.old self.new (K-Ord.cmp key.now) None None }
+    {
+        match locate(self.entries.as_slice(), key) {
+            Ok(at) => return Some(self.entries.remove(at).1),
+            Err(_) => return None,
+        }
+    }
+
+    /// How many keys are less than `key`: where it is in `as_slice`, or where it would go.
+    pub fn rank(&self, key: &K) -> usize
+        ensures { Reached (K-Ord.cmp key.now) self.now result }
+    {
+        match locate(self.entries.as_slice(), key) {
+            Ok(at) => return at,
+            Err(at) => return at,
+        }
+    }
+
+    /// The entry with the least key.
+    pub fn first(&self) -> Option<&(K, V)>
+        ensures { Reads self.now 0 result }
+    {
+        self.entries.as_slice().first()
+    }
+
+    /// The entry with the greatest key.
+    pub fn last(&self) -> Option<&(K, V)>
+        ensures { Reads self.now (length self.now - 1) result }
+    {
+        self.entries.as_slice().last()
+    }
+
+    /// Every entry, in order of the keys.
+    pub fn as_slice(&self) -> &[(K, V)]
+        ensures entries { result.now ≡ self.now }
+        ensures ascends { Ascends K-Ord.cmp self.now }
+    {
+        self.entries.as_slice()
+    }
+
+    /// Takes everything out.
+    pub fn clear(&mut self)
+    where
+        K: Drop,
+        V: Drop,
+        ensures { self.new ≡ [] }
+    {
+        self.entries.clear();
+    }
+}
+
+/// Where `key` is, or where it belongs.
+fn locate<K: Ord, V>(entries: &[(K, V)], key: &K) -> Result<usize, usize>
+    requires ascends { Ascends K-Ord.cmp entries.now }
+    ensures { Located (K-Ord.cmp key.now) entries.now result }
+{
+    let mut low = 0;
+    let mut high = entries.len();
+    while low < high {
+        let middle = low + (high - low) / 2;
+        match key.cmp(&entries[middle].0) {
+            Ordering::Less => high = middle,
+            Ordering::Equal => return Ok(middle),
+            Ordering::Greater => low = middle + 1,
+        }
+    }
+    Err(low)
+}

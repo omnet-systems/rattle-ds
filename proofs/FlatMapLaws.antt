@@ -1,0 +1,202 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Traits.Cmp use flipped
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering
+from Rattle.std.specs.Collections.BTree use Alters, Ascends, Each, IsValid, altered, keyed, lookup, put
+from Rattle.rattle_ds.specs.FlatMap use Located, Reached
+from RattleGenerated.Prelude use Err, List, None, Ok, Option, Some, [], drop, inl, inr, length, refl, take, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ⊤
+from native.List use get_elem?, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {K V : Type 0} where
+  -- What is before `at` has lesser keys.
+  abbrev pub Before : (K → Ordering) → List (K × V) → ℕ → Type 0
+  Before query entries at = (i : ℕ) (it : K × V) → i < at → get_elem? entries i ≡ Some it → query it.0 ≡ Greater
+
+  abbrev pub NextIsMore : (K → Ordering) → List (K × V) → ℕ → Type 0
+  NextIsMore query entries at = (it : K × V) → get_elem? entries at ≡ Some it → query it.0 ≡ Less
+
+  mod _ (query : K → Ordering) where
+    pub lookup_at : (entries : List (K × V)) (at : ℕ) (it : K × V) → Before query entries at → get_elem? entries at ≡ Some it
+        → query it.0 ≡ Equal → lookup query entries ≡ Some it.1
+    lookup_at [] at it _ there _ = absurd (let b = at_bound [] at there in omega)
+    lookup_at (first ∷ rest) zero it _ there equal =
+        let is : first ≡ it = grind_qf only (there) in
+        let e = ap (λ it. query it.0) is ∙ equal in grind_qf only (e, is)
+    lookup_at (first ∷ rest) (suc at) it before there equal =
+        let e = before 0 first omega refl in
+        let more = lookup_at rest at it (λ i it lt at. before (suc i) it omega at) there equal in grind_qf only (e, more)
+
+    pub lookup_none : (entries : List (K × V)) (at : ℕ) → at ≤ length entries → Before query entries at → NextIsMore query entries at
+        → lookup query entries ≡ None
+    lookup_none [] at _ _ _ = refl
+    lookup_none (first ∷ rest) zero _ _ more = let e = more first refl in grind_qf only (e)
+    lookup_none (first ∷ rest) (suc at) within before more =
+        let e = before 0 first omega refl in
+        let none = lookup_none rest at omega (λ i it lt at. before (suc i) it omega at) more in grind_qf only (e, none)
+
+    pub altered_same : (added : Option (K × V)) (value : V) (entries : List (K × V)) (at : ℕ) (it : K × V) → Before query entries at
+        → get_elem? entries at ≡ Some it → query it.0 ≡ Equal
+        → altered query added (Some value) entries ≡ set entries at (it.0, value)
+    altered_same added value [] at it _ there _ = absurd (let b = at_bound [] at there in omega)
+    altered_same added value (first ∷ rest) zero it _ there equal =
+        let is : first ≡ it = grind_qf only (there) in
+        let e = ap (λ it. query it.0) is ∙ equal in grind_qf only (e, is)
+    altered_same added value (first ∷ rest) (suc at) it before there equal =
+        let e = before 0 first omega refl in
+        let more = altered_same added value rest at it (λ i it lt at. before (suc i) it omega at) there equal in grind_qf only (e, more)
+
+    pub altered_out : (added : Option (K × V)) (entries : List (K × V)) (at : ℕ) (it : K × V) → Before query entries at
+        → get_elem? entries at ≡ Some it → query it.0 ≡ Equal
+        → altered query added None entries ≡ take at entries ++ drop (at + 1) entries
+    altered_out added [] at it _ there _ = absurd (let b = at_bound [] at there in omega)
+    altered_out added (first ∷ rest) zero it _ there equal =
+        let is : first ≡ it = grind_qf only (there) in
+        let e = ap (λ it. query it.0) is ∙ equal in grind_qf only (e, is)
+    altered_out added (first ∷ rest) (suc at) it before there equal =
+        let e = before 0 first omega refl in
+        let more = altered_out added rest at it (λ i it lt at. before (suc i) it omega at) there equal in grind_qf only (e, more)
+
+    pub altered_in : (added : Option (K × V)) (value : Option V) (entries : List (K × V)) (at : ℕ) → at ≤ length entries
+        → Before query entries at → NextIsMore query entries at
+        → altered query added value entries ≡ take at entries ++ put added (drop at entries)
+    altered_in added value [] zero _ _ _ = refl
+    altered_in added value [] (suc at) within _ _ = absurd omega
+    altered_in added value (first ∷ rest) zero _ _ more = let e = more first refl in grind_qf only (e)
+    altered_in added value (first ∷ rest) (suc at) within before more =
+        let e = before 0 first omega refl in
+        let next = altered_in added value rest at omega (λ i it lt at. before (suc i) it omega at) more in grind_qf only (e, next)
+
+  pub each_at : {P : K × V → Type 0} (entries : List (K × V)) (i : ℕ) (it : K × V) → Each P entries → get_elem? entries i ≡ Some it → P it
+  each_at [] i it _ there = absurd (let b = at_bound [] i there in omega)
+  each_at {P} (first ∷ rest) zero it each there = let is : first ≡ it = grind_qf only (there) in subst P is each.0
+  each_at (first ∷ rest) (suc i) it each there = each_at rest i it each.1 there
+
+  pub each_more : {P Q : K × V → Type 0} → ((it : K × V) → P it → Q it) → (entries : List (K × V)) → Each P entries → Each Q entries
+  each_more f [] _ = tt
+  each_more f (first ∷ rest) each = (f first each.0, each_more f rest each.1)
+
+  mod _ {cmp : K → K → Ordering} (order : IsTotalOrder cmp) where
+    pub ordered : (entries : List (K × V)) → Ascends cmp entries → (i j : ℕ) (x y : K × V) → i < j
+        → get_elem? entries i ≡ Some x → get_elem? entries j ≡ Some y → cmp x.0 y.0 ≡ Less
+    ordered [] _ i j x y _ a _ = absurd (let b = at_bound [] i a in omega)
+    ordered (first ∷ rest) up zero zero x y lt a b = absurd omega
+    ordered (first ∷ rest) up (suc i) zero x y lt a b = absurd omega
+    ordered (first ∷ rest) up zero (suc j) x y _ a b =
+        let is : first ≡ x = grind_qf only (a) in
+        ap (λ it. cmp it.0 y.0) (sym is) ∙ each_at rest j y up.0 b
+    ordered (first ∷ rest) up (suc i) (suc j) x y lt a b = ordered rest up.1 i j x y omega a b
+
+    -- What is added has the key that is sought.
+    abbrev pub HasKey : K → Option (K × V) → Type 0
+    HasKey key None = ⊤
+    HasKey key (Some it) = it.0 ≡ key
+
+    put_each : {P : K × V → Type 0} (added : Option (K × V)) (rest : List (K × V)) → ((it : K × V) → added ≡ Some it → P it)
+        → Each P rest → Each P (put added rest)
+    put_each None rest _ each = each
+    put_each (Some it) rest is each = (is it refl, each)
+
+    key_of : (key : K) (added : Option (K × V)) → HasKey key added → (it : K × V) → added ≡ Some it → it.0 ≡ key
+    key_of key None _ it is = absurd (grind_qf only (is))
+    key_of key (Some a) has it is = let e : a ≡ it = grind_qf only (is) in ap (λ it. it.0) (sym e) ∙ has
+
+    by_order : (r : Ordering) → (r ≡ Less) ⊎ ((r ≡ Equal) ⊎ (r ≡ Greater))
+    by_order Less = inl refl
+    by_order Equal = inr (inl refl)
+    by_order Greater = inr (inr refl)
+
+    -- One key less than all that are there stays so.
+    each_altered : (key low : K) (added : Option (K × V)) (value : Option V) → HasKey key added → cmp low key ≡ Less
+        → (entries : List (K × V)) → Each (λ it. cmp low it.0 ≡ Less) entries
+        → Each (λ it. cmp low it.0 ≡ Less) (altered (cmp key) added value entries)
+    each_altered key low added value has less [] _ =
+        put_each added [] (λ it is. ap (cmp low) (key_of key added has it is) ∙ less) tt
+    each_altered key low added value has less (first ∷ rest) each = elim (by_order (cmp key first.0)) [
+        inl before ↦ subst (Each (λ it. cmp low it.0 ≡ Less)) (sym (at_less before))
+          (put_each added (first ∷ rest) (λ it is. ap (cmp low) (key_of key added has it is) ∙ less) each)
+      | inr (inl same) ↦ subst (Each (λ it. cmp low it.0 ≡ Less)) (sym (at_same same)) (kept value)
+      | inr (inr after) ↦ subst (Each (λ it. cmp low it.0 ≡ Less)) (sym (at_more after))
+          (each.0, each_altered key low added value has less rest each.1)
+      ]
+      where
+        at_less : cmp key first.0 ≡ Less → altered (cmp key) added value (first ∷ rest) ≡ put added (first ∷ rest)
+        at_less e = grind_qf only (e)
+        at_same : cmp key first.0 ≡ Equal → altered (cmp key) added value (first ∷ rest) ≡ put (keyed first.0 value) rest
+        at_same e = grind_qf only (e)
+        at_more : cmp key first.0 ≡ Greater → altered (cmp key) added value (first ∷ rest) ≡ first ∷ altered (cmp key) added value rest
+        at_more e = grind_qf only (e)
+        kept : (value : Option V) → Each (λ it. cmp low it.0 ≡ Less) (put (keyed first.0 value) rest)
+        kept None = each.1
+        kept (Some value) = (each.0, each.1)
+
+    pub ascends_altered : (key : K) (added : Option (K × V)) (value : Option V) → HasKey key added
+        → (entries : List (K × V)) → Ascends cmp entries → Ascends cmp (altered (cmp key) added value entries)
+    ascends_altered key None value has [] up = tt
+    ascends_altered key (Some it) value has [] up = (tt, tt)
+    ascends_altered key added value has (first ∷ rest) up = elim (by_order (cmp key first.0)) [
+        inl before ↦ subst (Ascends cmp) (sym (at_less before)) (start added has before)
+      | inr (inl same) ↦ subst (Ascends cmp) (sym (at_same same)) (kept value)
+      | inr (inr after) ↦ subst (Ascends cmp) (sym (at_more after))
+          (each_altered key first.0 added value has (flipped order after) rest up.0, ascends_altered key added value has rest up.1)
+      ]
+      where
+        at_less : cmp key first.0 ≡ Less → altered (cmp key) added value (first ∷ rest) ≡ put added (first ∷ rest)
+        at_less e = grind_qf only (e)
+        at_same : cmp key first.0 ≡ Equal → altered (cmp key) added value (first ∷ rest) ≡ put (keyed first.0 value) rest
+        at_same e = grind_qf only (e)
+        at_more : cmp key first.0 ≡ Greater → altered (cmp key) added value (first ∷ rest) ≡ first ∷ altered (cmp key) added value rest
+        at_more e = grind_qf only (e)
+        start : (added : Option (K × V)) → HasKey key added → cmp key first.0 ≡ Less → Ascends cmp (put added (first ∷ rest))
+        start None _ _ = up
+        start (Some it) has before = let less = ap (λ k. cmp k first.0) has ∙ before in
+            ((less, each_more (λ other more. order.trans it.0 first.0 other.0 less more) rest up.0), up)
+        kept : (value : Option V) → Ascends cmp (put (keyed first.0 value) rest)
+        kept None = up.1
+        kept (Some value) = (up.0, up.1)
+
+    pub alters : (key : K) (added : Option (K × V)) (value : Option V) (old new : List (K × V)) → HasKey key added → Ascends cmp old
+        → new ≡ altered (cmp key) added value old → Alters cmp old new (cmp key) added value
+    alters key added value old new has up is =
+        ((record { ascends = up }, record { ascends = subst (Ascends cmp) (sym is) (ascends_altered key added value has old up) }), is)
+
+    -- ---- the search
+
+    pub all_less : (key : K) (entries : List (K × V)) → Ascends cmp entries → (m : ℕ) (x : K × V) → get_elem? entries m ≡ Some x
+        → cmp key x.0 ≢ Greater → (i : ℕ) (it : K × V) → m < i → get_elem? entries i ≡ Some it → cmp key it.0 ≡ Less
+    all_less key entries up m x there not_more i it lt at = let next = ordered entries up m i x it lt there at in
+        elim (by_order (cmp key x.0)) [
+          inl less ↦ order.trans key x.0 it.0 less next
+        | inr (inl same) ↦ order.congr key x.0 it.0 same ∙ next
+        | inr (inr more) ↦ absurd (not_more more)
+        ]
+
+    pub all_more : (key : K) (entries : List (K × V)) → Ascends cmp entries → (m : ℕ) (x : K × V) → get_elem? entries m ≡ Some x
+        → cmp key x.0 ≢ Less → (i : ℕ) (it : K × V) → i < m → get_elem? entries i ≡ Some it → cmp key it.0 ≡ Greater
+    all_more key entries up m x there not_less i it lt at = let next = ordered entries up i m it x lt at there in
+        elim (by_order (cmp key x.0)) [
+          inl less ↦ absurd (not_less less)
+        | inr (inl same) ↦ order.congr key x.0 it.0 same ∙ flipped order next
+        | inr (inr more) ↦ flipped order (order.trans it.0 x.0 key next (flipped order more))
+        ]
+
+  pub same_there : {o : Option (K × V)} {x y : K × V} → o ≡ Some x → o ≡ Some y → x ≡ y
+  same_there p q = grind_qf only (p, q)
+
+  -- What a search that found it tells of the entry there.
+  pub found : (query : K → Ordering) (entries : List (K × V)) (at : ℕ) → Located query entries (Ok at)
+      → (it : K × V) → get_elem? entries at ≡ Some it → Before query entries at × (query it.0 ≡ Equal)
+  found query entries at is it there = (is.0.before, ap (λ it. query it.0) (same_there there is.1.1) ∙ is.1.2)
+
+  pub inside : (query : K → Ordering) (entries : List (K × V)) (at : ℕ) → Located query entries (Ok at) → at < length entries
+  inside query entries at is = at_bound entries at is.1.1
+
+  pub missing : (query : K → Ordering) (entries : List (K × V)) (at : ℕ) → Located query entries (Err at)
+      → (at ≤ length entries) × Before query entries at × NextIsMore query entries at
+  missing query entries at is = (is.0.within, is.0.before, λ it there. is.1 at it omega there)
+
+  pub absent : (query : K → Ordering) (entries : List (K × V)) (at : ℕ) → Located query entries (Err at) → lookup query entries ≡ None
+  absent query entries at is = let m = missing query entries at is in lookup_none query entries at m.0 m.1 m.2
+
+pub subst2 : {A B : Type 0} (P : A → B → Type 0) {a b : A} {c d : B} → a ≡ b → c ≡ d → P a c → P b d
+subst2 P p q it = coe 0 1 (k. P (p k) (q k)) it

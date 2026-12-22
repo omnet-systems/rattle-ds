@@ -5,6 +5,7 @@ mod bit_set;
 mod difference;
 mod edit_distance;
 mod fenwick;
+mod flat_map;
 mod gcd;
 mod graph;
 mod heap;
@@ -31,6 +32,7 @@ fn main() {
     support::run("difference", &only, difference::test);
     support::run("edit_distance", &only, edit_distance::test);
     support::run("fenwick", &only, fenwick::test);
+    support::run("flat_map", &only, flat_map::test);
     support::run("gcd", &only, gcd::test);
     support::run("graph", &only, graph::test);
     support::run("heap", &only, heap::test);
