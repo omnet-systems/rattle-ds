@@ -1,0 +1,31 @@
+from RattleGenerated.Prelude use ThisTarget
+mod RateLimiter ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Rattle.rattle_ds.crate.proofs.RateLimiterLaws use token_limit, token_needed, window_limit, window_needed
+from Rattle.rattle_ds.specs.RateLimiter use Window, allowed_in, later, lets
+from RattleGenerated.Prelude use List, [], false, max, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub rate_limiter-impl-TokenBucket-new-returns-clause-limit {𝓁} : needs.rate_limiter-impl-TokenBucket-new-returns-clause-limit-goal {𝓁}
+rate_limiter-impl-TokenBucket-new-returns-clause-limit known = token_limit known.args.burst known.args.interval
+
+pub rate_limiter-impl-TokenBucket-new-returns-clause-needed {𝓁} : needs.rate_limiter-impl-TokenBucket-new-returns-clause-needed-goal {𝓁}
+rate_limiter-impl-TokenBucket-new-returns-clause-needed known = token_needed known.args.burst known.args.interval
+
+abbrev made : (limit span : ℕ) → Window
+made limit span = record { times = []; limit = limit; span = span; time = 0 }
+
+pub rate_limiter-impl-SlidingWindow-new-returns-clause-limit {𝓁} : needs.rate_limiter-impl-SlidingWindow-new-returns-clause-limit-goal {𝓁}
+rate_limiter-impl-SlidingWindow-new-returns-clause-limit known =
+  let limit = known.args.limit in let span = max known.args.span 1 in
+  let is : record { times = known.new.result.items; limit = known.new.result.capacity; span = known.if-span-eq0.value; time = 0 } ≡ made limit span = grind in
+  subst (λ it. (calls : List ℕ) (from : ℕ) → allowed_in it calls from (from + span) ≤ limit) (sym is) (window_limit limit span)
+
+pub rate_limiter-impl-SlidingWindow-new-returns-clause-needed {𝓁} : needs.rate_limiter-impl-SlidingWindow-new-returns-clause-needed-goal {𝓁}
+rate_limiter-impl-SlidingWindow-new-returns-clause-needed known =
+  let limit = known.args.limit in let span = max known.args.span 1 in
+  let is : record { times = known.new.result.items; limit = known.new.result.capacity; span = known.if-span-eq0.value; time = 0 } ≡ made limit span = grind in
+  subst (λ it. (calls : List ℕ) (now : ℕ) → lets (later it calls) now ≡ false
+      → (from : ℕ) × (from ≤ max (later it calls).time now) × (max (later it calls).time now < from + span) × (allowed_in it calls from (from + span) ≡ limit))
+    (sym is) (λ calls now. window_needed limit span calls now omega)

@@ -1,6 +1,6 @@
 # Catalog
 
-84 modules with 390 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+85 modules with 397 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -95,6 +95,12 @@
 | [`suffix_array`](src/suffix_array.rt) | The suffix array: where each ending of a text starts, in the order of a dictionary. | `suffix_array`, `matches` |
 | [`edit_distance`](src/edit_distance.rt) | The edit distance of two lists: the fewest single items to change, remove or insert to get from one to the other. | `edit_distance` |
 | [`lcs`](src/lcs.rt) | A longest common subsequence of two lists: the most items that both have in the same order, though not always next to each other. | `lcs_length`, `lcs` |
+
+## Run a service
+
+| Module | What it does | Functions |
+|---|---|---|
+| [`rate_limiter`](src/rate_limiter.rt) | Limits how often something may happen: requests of one user, attempts to log in, or calls to a paid service. | `new`, `allow`, `when`, `available` |
 
 ## Encode and compress
 

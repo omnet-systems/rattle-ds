@@ -1,0 +1,406 @@
+from Rattle.rattle_ds.crate.proofs.LinkedOrderLaws use by_bool
+from Rattle.rattle_ds.specs.RateLimiter use Bucket, Window, after, allowed_in, allows, asked, called, later, lets, spent
+from Rattle.rattle_ds.specs.RingBuffer use pushed
+from RattleGenerated.Prelude use Bool, List, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, refl, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use get_or, lengths
+from native.Nat use add-mul
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Tokens
+
+-- One call, for a bucket with this burst and interval.
+pub record Step (burst interval : ℕ) (was : Bucket) (now count : ℕ) (now_is : Bucket) : Type 0 where
+  pub way : ((allows was now count ≡ true) × (now_is.full ≡ max was.full (max was.time now) + count * interval)
+        × (count * interval ≤ burst * interval) × (was.full + count * interval ≤ max was.time now + burst * interval))
+      ⊎ ((allows was now count ≡ false) × (now_is.full ≡ was.full)
+        × ((burst * interval < count * interval) ⊎ (max was.time now + burst * interval < was.full + count * interval)))
+
+one_step : (was : Bucket) (now count : ℕ) → Step was.burst was.interval was now count (asked was now count)
+one_step was now count =
+    let burst = was.burst in let interval = was.interval in elim (by_bool (allows was now count)) [
+      inl sure ↦ record { way = inl (sure,
+          ap (λ b. cond b (max was.full (max was.time now) + count * interval) was.full) sure,
+          grind only (sure), grind only (sure)) }
+    | inr no_ ↦ record { way = inr (no_,
+          ap (λ b. cond b (max was.full (max was.time now) + count * interval) was.full) no_,
+          (let cases : (burst * interval < count * interval) ⊎ (count * interval ≤ burst * interval) = omega in elim cases [
+            inl more ↦ inl more
+          | inr fits ↦ inr (grind only (no_, fits))
+          ])) }
+    ]
+
+mod _ (burst interval : ℕ) where
+  abbrev start : Bucket
+  start = record { burst = burst; interval = interval; time = 0; full = 0 }
+
+  -- What is allowed fits: the burst has room for it, and so has the time.
+  pub same_burst : (calls : List (ℕ × ℕ)) → (after start calls).burst ≡ burst
+  same_burst [] = refl
+  same_burst (_ ∷ earlier) = same_burst earlier
+
+  pub same_interval : (calls : List (ℕ × ℕ)) → (after start calls).interval ≡ interval
+  same_interval [] = refl
+  same_interval (_ ∷ earlier) = same_interval earlier
+
+  step : (was : Bucket) (now count : ℕ) → was.burst ≡ burst → was.interval ≡ interval → Step burst interval was now count (asked was now count)
+  step was now count bursts intervals = subst (λ i. Step burst i was now count (asked was now count)) intervals
+      (subst (λ b. Step b was.interval was now count (asked was now count)) bursts (one_step was now count))
+
+  -- Nothing was allowed after `full`, and what was allowed since any time before it took no longer than that.
+  -- The clock has not gone past the last time.
+  pub spent_most : (calls : List (ℕ × ℕ)) (from to : ℕ) → spent start calls from to * interval ≤ (after start calls).full - from
+  spent_most [] from to = omega
+  spent_most (call ∷ earlier) from to =
+      let was = after start earlier in let less = spent_most earlier from to in let t = max was.time call.0 in
+      let window = leb from t && leb t to in let is = step was call.0 call.1 (same_burst earlier) (same_interval earlier) in
+      elim is.way [
+        inl it ↦ elim (by_bool window) [
+          inl inside ↦
+            (let e : cond (allows was call.0 call.1 && window) call.1 0 ≡ call.1 = (let a = it.0 in grind_qf only (a, inside)) in
+             let le : from ≤ t = grind only (inside) in let f = it.1 in
+             let m = add-mul call.1 (spent start earlier from to) interval in
+             let n = ap (λ c. (c + spent start earlier from to) * interval) e in omega)
+        | inr outside ↦
+            (let e : cond (allows was call.0 call.1 && window) call.1 0 ≡ 0 = (let a = it.0 in grind_qf only (a, outside)) in
+             let f = it.1 in let n = ap (λ c. (c + spent start earlier from to) * interval) e in omega)
+        ]
+      | inr it ↦
+          (let e : cond (allows was call.0 call.1 && window) call.1 0 ≡ 0 = (let a = it.0 in grind_qf only (a)) in
+           let f = it.1 in let n = ap (λ c. (c + spent start earlier from to) * interval) e in omega)
+      ]
+
+  pub token_limit : (calls : List (ℕ × ℕ)) (from to : ℕ) → from ≤ to → spent start calls from to * interval ≤ burst * interval + (to - from)
+  token_limit [] from to le = omega
+  token_limit (call ∷ earlier) from to le =
+      let was = after start earlier in let less = token_limit earlier from to le in let most = spent_most earlier from to in
+      let t = max was.time call.0 in
+      let window = leb from t && leb t to in let is = step was call.0 call.1 (same_burst earlier) (same_interval earlier) in
+      elim is.way [
+        inl it ↦ elim (by_bool window) [
+          inl inside ↦
+            (let e : cond (allows was call.0 call.1 && window) call.1 0 ≡ call.1 = (let a = it.0 in grind_qf only (a, inside)) in
+             let low : from ≤ t = grind only (inside) in let high : t ≤ to = grind only (inside) in
+             let fits = it.2 in let time = it.3 in
+             let m = add-mul call.1 (spent start earlier from to) interval in
+             let n = ap (λ c. (c + spent start earlier from to) * interval) e in omega)
+        | inr outside ↦
+            (let e : cond (allows was call.0 call.1 && window) call.1 0 ≡ 0 = (let a = it.0 in grind_qf only (a, outside)) in
+             let n = ap (λ c. (c + spent start earlier from to) * interval) e in omega)
+        ]
+      | inr it ↦
+          (let e : cond (allows was call.0 call.1 && window) call.1 0 ≡ 0 = (let a = it.0 in grind_qf only (a)) in
+           let n = ap (λ c. (c + spent start earlier from to) * interval) e in omega)
+      ]
+
+  -- No call came after the latest time.
+  spent_late : (calls : List (ℕ × ℕ)) (from to : ℕ) → (after start calls).time ≤ to → spent start calls from to ≡ spent start calls from (after start calls).time
+  spent_late [] from to le = refl
+  spent_late (call ∷ earlier) from to le =
+      let was = after start earlier in let t = max was.time call.0 in
+      let a = spent_late earlier from to omega in let b = spent_late earlier from t omega in
+      let high : leb t to ≡ true = grind only (le) in let same : leb t t ≡ true = grind in
+      let rest : spent start earlier from to ≡ spent start earlier from t = a ∙ sym b in
+      ap (λ h. cond (allows was call.0 call.1 && (leb from t && h)) call.1 0 + spent start earlier from to) (high ∙ sym same)
+        ∙ ap (λ n. cond (allows was call.0 call.1 && (leb from t && leb t t)) call.1 0 + n) rest
+
+  -- Since some time, the bucket was never full, and what was allowed since then is all that it lacks.
+  busy_since : (calls : List (ℕ × ℕ)) → (from : ℕ) × (from ≤ (after start calls).time)
+      × ((after start calls).full ≡ from + spent start calls from (after start calls).time * interval)
+  busy_since [] = (0, omega, omega)
+  busy_since (call ∷ earlier) =
+      let was = after start earlier in let t = max was.time call.0 in let before = busy_since earlier in
+      let is = step was call.0 call.1 (same_burst earlier) (same_interval earlier) in
+      let same : leb t t ≡ true = grind in
+      elim is.way [
+        inl it ↦ elim (by_bool (leb t was.full)) [
+          inl still ↦
+            (let from = before.0 in let low : leb from t ≡ true = (let le = before.1 in let le2 : from ≤ t = omega in grind only (le2)) in
+             let e : cond (allows was call.0 call.1 && (leb from t && leb t t)) call.1 0 ≡ call.1 = (let a = it.0 in grind_qf only (a, low, same)) in
+             let m = add-mul call.1 (spent start earlier from t) interval in
+             let n = ap (λ c. (c + spent start earlier from t) * interval) e in
+             let late = ap (λ s. s * interval) (spent_late earlier from t omega) in
+             let full = before.2 in let f = it.1 in let yet : t ≤ was.full = grind only (still) in
+             (from, (let le = before.1 in omega), omega))
+        | inr idle ↦
+            (let e : cond (allows was call.0 call.1 && (leb t t && leb t t)) call.1 0 ≡ call.1 = (let a = it.0 in grind_qf only (a, same)) in
+             let m = add-mul call.1 (spent start earlier t t) interval in
+             let n = ap (λ c. (c + spent start earlier t t) * interval) e in
+             let none = spent_most earlier t t in
+             let f = it.1 in let yet : was.full < t = grind only (idle) in
+             (t, omega, omega))
+        ]
+      | inr it ↦
+          (let from = before.0 in
+           let e : cond (allows was call.0 call.1 && (leb from t && leb t t)) call.1 0 ≡ 0 = (let a = it.0 in grind_qf only (a)) in
+           let n = ap (λ c. (c + spent start earlier from t) * interval) e in
+           let late = ap (λ s. s * interval) (spent_late earlier from t omega) in
+           let full = before.2 in let f = it.1 in
+           (from, (let le = before.1 in omega), omega))
+      ]
+
+  pub token_needed : (calls : List (ℕ × ℕ)) (now count : ℕ) → allows (after start calls) now count ≡ false
+      → (from : ℕ) × (from ≤ max (after start calls).time now)
+          × (burst * interval + (max (after start calls).time now - from)
+              < (spent start calls from (max (after start calls).time now) + count) * interval)
+  token_needed calls now count no_ =
+      let was = after start calls in let t = max was.time now in let before = busy_since calls in
+      let is = step was now count (same_burst calls) (same_interval calls) in
+      elim is.way [
+        inl it ↦ (let sure = it.0 in absurd (grind_qf only (sure, no_)))
+      | inr it ↦ elim it.2 [
+          inl large ↦ (let m = add-mul (spent start calls t t) count interval in (t, omega, omega))
+        | inr late ↦
+            (let from = before.0 in let m = add-mul (spent start calls from t) count interval in
+             let n = ap (λ s. s * interval) (spent_late calls from t omega) in let full = before.2 in
+             let le = before.1 in (from, omega, omega))
+        ]
+      ]
+
+-- ---- A window
+
+pushed_by : (limit : ℕ) (times : List ℕ) (t : ℕ) (room : Bool) → ltb (length times) limit ≡ room
+    → pushed limit times t ≡ cond room (times ++ [ t ]) (drop 1 (times ++ [ t ]))
+pushed_by limit times t room is = ap (λ b. cond b (times ++ [ t ]) (drop 1 (times ++ [ t ]))) is
+
+-- How many times are at `from` or after it.
+abbrev since : ℕ → List ℕ → ℕ
+since from [] = 0
+since from (t ∷ rest) = cond (leb from t) 1 0 + since from rest
+
+-- The times go up, from `low` to `high`.
+abbrev Rises : ℕ → List ℕ → ℕ → Type 0
+Rises low [] high = low ≤ high
+Rises low (t ∷ rest) high = (low ≤ t) × Rises t rest high
+
+rises_more : (low : ℕ) (times : List ℕ) (high t : ℕ) → Rises low times high → high ≤ t → Rises low (times ++ [ t ]) t
+rises_more low [] high t up le = (omega, omega)
+rises_more low (x ∷ rest) high t up le = (up.0, rises_more x rest high t up.1 le)
+
+rises_to : (low : ℕ) (times : List ℕ) (high t : ℕ) → Rises low times high → high ≤ t → Rises low times t
+rises_to low [] high t up le = omega
+rises_to low (x ∷ rest) high t up le = (up.0, rises_to x rest high t up.1 le)
+
+rises_from : (low x : ℕ) (rest : List ℕ) (high : ℕ) → low ≤ x → Rises x rest high → Rises low rest high
+rises_from low x [] high le up = omega
+rises_from low x (y ∷ rest) high le up = (omega (up.0), up.1)
+
+rises_over : (low : ℕ) (times : List ℕ) (high : ℕ) → Rises low times high → low ≤ high
+rises_over low [] high up = up
+rises_over low (x ∷ rest) high up = let a = up.0 in let b = rises_over x rest high up.1 in omega
+
+since_most : (from : ℕ) (times : List ℕ) → since from times ≤ length times
+since_most from [] = omega
+since_most from (t ∷ rest) = let more = since_most from rest in elim (by_bool (leb from t)) [
+    inl sure ↦ (let e : cond {A = ℕ} (leb from t) 1 0 ≡ 1 = ap (λ b. cond b 1 0) sure in omega)
+  | inr no_ ↦ (let e : cond {A = ℕ} (leb from t) 1 0 ≡ 0 = ap (λ b. cond b 1 0) no_ in omega)
+  ]
+
+since_all : (from low : ℕ) (times : List ℕ) (high : ℕ) → from ≤ low → Rises low times high → since from times ≡ length times
+since_all from low [] high le up = refl
+since_all from low (t ∷ rest) high le up =
+    let a = up.0 in let e : cond {A = ℕ} (leb from t) 1 0 ≡ 1 = (let sure : leb from t ≡ true = (let b : from ≤ t = omega in grind only (b)) in ap (λ b. cond b 1 0) sure) in
+    let more = since_all from t rest high omega up.1 in omega
+
+since_more : (from : ℕ) (times : List ℕ) (t : ℕ) → since from (times ++ [ t ]) ≡ since from times + cond (leb from t) 1 0
+since_more from [] t = omega
+since_more from (x ∷ rest) t = let more = since_more from rest t in omega
+
+-- What one call does to the times.
+abbrev Turn : (limit span : ℕ) (times new : List ℕ) → (t : ℕ) → Bool → Type 0
+Turn limit span times new t b =
+    ((b ≡ true) × (length times < limit) × (new ≡ times ++ [ t ]))
+    ⊎ ((b ≡ true) × ((x : ℕ) × (rest : List ℕ) × (times ≡ x ∷ rest) × (0 < limit) × (limit ≤ length times) × (x + span ≤ t) × (new ≡ rest ++ [ t ])))
+    ⊎ ((b ≡ false) × (new ≡ times) × (limit ≤ length times) × ((limit ≡ 0) ⊎ ((x : ℕ) × (rest : List ℕ) × (times ≡ x ∷ rest) × (t < x + span))))
+
+nothing_short : (times : List ℕ) (limit : ℕ) → limit ≤ length times → 0 < limit → (x : ℕ) × (rest : List ℕ) × (times ≡ x ∷ rest)
+nothing_short [] limit le some = absurd omega
+nothing_short (x ∷ rest) limit le some = (x, rest, refl)
+
+one_turn : (was : Window) (now : ℕ) → Turn was.limit was.span was.times (called was now).times (max was.time now) (lets was now)
+one_turn was now =
+    let t = max was.time now in let times = was.times in let limit = was.limit in
+    let kept : (b : Bool) → lets was now ≡ b → (called was now).times ≡ cond b (pushed limit times t) times =
+      λ b e. ap (λ b. cond b (pushed limit times t) times) e in
+    elim (by_bool (ltb (length times) limit)) [
+      inl room ↦
+        (let ok : lets was now ≡ true = grind_qf only (room) in
+         inl (ok, grind only (room), kept true ok ∙ pushed_by limit times t true room))
+    | inr full ↦
+        (let le : limit ≤ length times = grind only (full) in
+         let cases : (limit ≡ 0) ⊎ (0 < limit) = omega in elim cases [
+           inl none ↦ (let zero_is : ltb 0 limit ≡ false = grind only (none) in
+             let no_ : lets was now ≡ false = grind_qf only (full, zero_is) in inr (inr (no_, kept false no_, le, inl none)))
+         | inr some ↦
+             (let some_is : ltb 0 limit ≡ true = grind only (some) in
+              let cut = nothing_short times limit le some in let x = cut.0 in let rest = cut.1 in let is = cut.2 in
+              let first : get_or times 0 0 ≡ x = ap (λ l. get_or l 0 0) is in
+              elim (by_bool (leb (get_or times 0 0 + was.span) t)) [
+                inl free ↦
+                  (let ok : lets was now ≡ true = grind_qf only (full, some_is, free) in
+                   inr (inl (ok, (x, rest, is, some, le, (let f = grind_le _ _ free in omega),
+                     kept true ok ∙ pushed_by limit times t false full ∙ ap (λ l. drop 1 (l ++ [ t ])) is))))
+              | inr busy ↦
+                  (let no_ : lets was now ≡ false = grind_qf only (full, some_is, busy) in
+                   inr (inr (no_, kept false no_, le, inr (x, rest, is, (let f = grind_gt _ _ busy in omega)))))
+              ])
+         ])
+    ]
+  where
+    grind_le : (a b : ℕ) → leb a b ≡ true → a ≤ b
+    grind_le a b h = grind only (h)
+    grind_gt : (a b : ℕ) → leb a b ≡ false → b < a
+    grind_gt a b h = grind only (h)
+
+mod _ (limit span : ℕ) where
+  abbrev fresh : Window
+  fresh = record { times = []; limit = limit; span = span; time = 0 }
+
+  same_limit : (calls : List ℕ) → (later fresh calls).limit ≡ limit
+  same_limit [] = refl
+  same_limit (_ ∷ earlier) = same_limit earlier
+
+  same_span : (calls : List ℕ) → (later fresh calls).span ≡ span
+  same_span [] = refl
+  same_span (_ ∷ earlier) = same_span earlier
+
+  turn : (was : Window) (now : ℕ) → was.limit ≡ limit → was.span ≡ span → Turn limit span was.times (called was now).times (max was.time now) (lets was now)
+  turn was now limits spans = subst (λ s. Turn limit s was.times (called was now).times (max was.time now) (lets was now)) spans
+      (subst (λ l. Turn l was.span was.times (called was now).times (max was.time now) (lets was now)) limits (one_turn was now))
+
+  turn_at : (now : ℕ) (earlier : List ℕ) → Turn limit span (later fresh earlier).times (later fresh (now ∷ earlier)).times
+      (max (later fresh earlier).time now) (lets (later fresh earlier) now)
+  turn_at now earlier = turn (later fresh earlier) now (same_limit earlier) (same_span earlier)
+
+  -- The times are in order, and there are no more than the limit.
+  in_order : (calls : List ℕ) → Rises 0 (later fresh calls).times (later fresh calls).time × (length (later fresh calls).times ≤ limit)
+  in_order [] = (omega, omega)
+  in_order (now ∷ earlier) =
+      let was = later fresh earlier in let t = max was.time now in let before = in_order earlier in elim (turn_at now earlier) [
+        inl it ↦ (subst (λ l. Rises 0 l t) (sym it.2) (rises_more 0 was.times was.time t before.0 omega),
+          (let n = ap length it.2 in let m : length (was.times ++ [ t ]) ≡ length was.times + 1 = grind only (lengths) in let a = it.1 in omega))
+      | inr other ↦ elim other [
+          inl it ↦ (let x = it.1.0 in let rest = it.1.1 in let is = it.1.2 in let new = it.1.6 in
+            let up = subst (λ l. Rises 0 l was.time) is before.0 in
+            (subst (λ l. Rises 0 l t) (sym new) (rises_more 0 rest was.time t (rises_from 0 x rest was.time omega up.1) omega),
+             (let n = ap length new in let m : length (rest ++ [ t ]) ≡ length rest + 1 = grind only (lengths) in let a = ap length is in let b = before.1 in omega)))
+        | inr it ↦ (subst (λ l. Rises 0 l t) (sym it.1) (rises_to 0 was.times was.time t before.0 omega), (let n = ap length it.1 in let b = before.1 in omega))
+        ]
+      ]
+
+  -- What one call adds to the count.
+  abbrev adds : (b : Bool) (t from to : ℕ) → ℕ
+  adds b t from to = cond (b && (leb from t && ltb t to)) 1 0
+
+  adds_none : (b : Bool) (t from to : ℕ) → b ≡ false → adds b t from to ≡ 0
+  adds_none b t from to is = ap (λ b. adds b t from to) is
+
+  -- Only the times that the window has can be in a stretch of time, or else it is full of them.
+  counted_by : (calls : List ℕ) (from to : ℕ)
+      → (allowed_in fresh calls from to ≤ since from (later fresh calls).times)
+        ⊎ ((limit ≤ length (later fresh calls).times) × (since from (later fresh calls).times ≡ length (later fresh calls).times))
+  counted_by [] from to = inl omega
+  counted_by (now ∷ earlier) from to =
+      let was = later fresh earlier in let t = max was.time now in let b = lets was now in let before = counted_by earlier from to in
+      let some : adds b t from to ≤ cond {A = ℕ} (leb from t) 1 0 = at_most b (leb from t) (ltb t to) in
+      elim (turn_at now earlier) [
+        inl it ↦ (let new = ap (since from) it.2 ∙ since_more from was.times t in elim before [
+            inl few ↦ inl omega
+          | inr many ↦ (let a = many.0 in let c = it.1 in absurd omega)
+          ])
+      | inr other ↦ elim other [
+          inl it ↦ (let x = it.1.0 in let rest = it.1.1 in let is = it.1.2 in let new = ap (since from) it.1.6 ∙ since_more from rest t in
+            let up = subst (λ l. Rises 0 l was.time) is (in_order earlier).0 in
+            let size : length (rest ++ [ t ]) ≡ length rest + 1 = grind only (lengths) in
+            let long = ap length it.1.6 in let old = ap length is in let full = it.1.4 in
+            elim (by_bool (leb from x)) [
+              inl high ↦ (let le : from ≤ x = grind only (high) in
+                let up2 = rises_more x rest was.time t up.1 omega in
+                inr (omega, ap (since from) it.1.6 ∙ since_all from x (rest ++ [ t ]) t le up2 ∙ sym long))
+            | inr low ↦ (let drops : since from was.times ≡ cond {A = ℕ} false 1 0 + since from rest = ap (since from) is ∙ ap (λ b. cond {A = ℕ} b 1 0 + since from rest) low in
+                elim before [
+                  inl few ↦ inl omega
+                | inr many ↦ (let a = many.1 in let c = since_most from rest in absurd omega)
+                ])
+            ])
+        | inr it ↦ (let none = adds_none b t from to it.0 in let same = ap (since from) it.1 in let long = ap length it.1 in elim before [
+            inl few ↦ inl omega
+          | inr many ↦ (let a = many.0 in let c = many.1 in inr (omega, omega))
+          ])
+        ]
+      ]
+    where
+      at_most : (a b c : Bool) → cond {A = ℕ} (a && (b && c)) 1 0 ≤ cond {A = ℕ} b 1 0
+      at_most true true true = omega
+      at_most true true false = omega
+      at_most true false c = omega
+      at_most false true c = omega
+      at_most false false c = omega
+
+  pub window_limit : (calls : List ℕ) (from : ℕ) → allowed_in fresh calls from (from + span) ≤ limit
+  window_limit [] from = omega
+  window_limit (now ∷ earlier) from =
+      let was = later fresh earlier in let t = max was.time now in let b = lets was now in let before = window_limit earlier from in
+      let to = from + span in
+      elim (by_bool (b && (leb from t && ltb t to))) [
+        inr out ↦ (let none : adds b t from to ≡ 0 = ap (λ b. cond {A = ℕ} b 1 0) out in omega)
+      | inl inside ↦ (let one : adds b t from to ≡ 1 = ap (λ b. cond {A = ℕ} b 1 0) inside in
+          let high : t < to = grind only (inside) in
+          let known = counted_by earlier from to in let most = since_most from was.times in
+          elim (turn_at now earlier) [
+            inl it ↦ elim known [
+              inl few ↦ (let a = it.1 in omega)
+            | inr many ↦ (let a = it.1 in let c = many.0 in absurd omega)
+            ]
+          | inr other ↦ elim other [
+              inl it ↦ (let x = it.1.0 in let rest = it.1.1 in let is = it.1.2 in let some = it.1.3 in let gone = it.1.5 in
+                let low : leb from x ≡ false = (let lt : x < from = omega in grind only (lt)) in
+                let drops : since from was.times ≡ cond {A = ℕ} false 1 0 + since from rest = ap (since from) is ∙ ap (λ b. cond {A = ℕ} b 1 0 + since from rest) low in
+                let c = since_most from rest in let size = ap length is in let fits = (in_order earlier).1 in
+                elim known [
+                  inl few ↦ omega
+                | inr many ↦ (let a = many.1 in absurd omega)
+                ])
+            | inr it ↦ (let no_ = it.0 in absurd (grind_qf only (no_, inside)))
+            ]
+          ])
+      ]
+
+  -- Every time in the window was allowed.
+  counted_all : (calls : List ℕ) (from to : ℕ) → (later fresh calls).time < to → since from (later fresh calls).times ≤ allowed_in fresh calls from to
+  counted_all [] from to lt = omega
+  counted_all (now ∷ earlier) from to lt =
+      let was = later fresh earlier in let t = max was.time now in let b = lets was now in let before = counted_all earlier from to omega in
+      let high : ltb t to ≡ true = grind only (lt) in
+      let one : b ≡ true → adds b t from to ≡ cond {A = ℕ} (leb from t) 1 0 = λ sure. ap (λ b. cond {A = ℕ} b 1 0) (all_of _ _ _ sure high) in
+      elim (turn_at now earlier) [
+        inl it ↦ (let new = ap (since from) it.2 ∙ since_more from was.times t in let e = one it.0 in omega)
+      | inr other ↦ elim other [
+          inl it ↦ (let rest = it.1.1 in let new = ap (since from) it.1.6 ∙ since_more from rest t in let e = one it.0 in
+            let old = ap (since from) it.1.2 in omega)
+        | inr it ↦ (let same = ap (since from) it.1 in omega)
+        ]
+      ]
+    where
+      all_of : (a b c : Bool) → a ≡ true → c ≡ true → (a && (b && c)) ≡ b
+      all_of a b c x y = grind_qf only (x, y)
+
+  pub window_needed : (calls : List ℕ) (now : ℕ) → 0 < span → lets (later fresh calls) now ≡ false
+      → (from : ℕ) × (from ≤ max (later fresh calls).time now) × (max (later fresh calls).time now < from + span)
+        × (allowed_in fresh calls from (from + span) ≡ limit)
+  window_needed calls now some refused =
+      let was = later fresh calls in let t = max was.time now in elim (turn_at now calls) [
+        inl it ↦ (let ok = it.0 in absurd (grind_qf only (ok, refused)))
+      | inr other ↦ elim other [
+          inl it ↦ (let ok = it.0 in absurd (grind_qf only (ok, refused)))
+        | inr it ↦ elim it.3 [
+            inl none ↦ (let most = window_limit calls t in (t, omega, omega, omega))
+          | inr busy ↦ (let x = busy.0 in let rest = busy.1 in let is = busy.2 in let lt = busy.3 in
+              let most = window_limit calls x in let ordered = subst (λ l. Rises 0 l was.time) is (in_order calls).0 in
+              let below = rises_over x rest was.time ordered.1 in
+              let all = ap (since x) is ∙ since_all x x (x ∷ rest) was.time omega (omega, ordered.1) in
+              let size = ap length is in let long = it.2 in
+              let least = counted_all calls x (x + span) omega in
+              (x, omega, lt, omega))
+          ]
+        ]
+      ]

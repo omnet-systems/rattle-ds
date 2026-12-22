@@ -1,0 +1,87 @@
+-- Limits on how often something may happen, and what they allow over any list of calls.
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, leb, length, ltb, max, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.rattle_ds.specs.RingBuffer use pushed
+from native.List use get_or
+
+-- ---- Tokens
+
+-- `full` is the time at which the bucket would have all its tokens again.
+pub record Bucket : Type 0 where
+  pub burst : ℕ
+  pub interval : ℕ
+  -- The latest time that was given.
+  pub time : ℕ
+  pub full : ℕ
+
+-- Whether `count` tokens are there at `now`. A clock that goes back counts as one that stands still.
+abbrev pub allows : Bucket → (now count : ℕ) → Bool
+allows it now count =
+    leb (count * it.interval) (it.burst * it.interval)
+      && leb (it.full + count * it.interval) (max it.time now + it.burst * it.interval)
+
+-- The bucket when `count` were asked for at `now`.
+abbrev pub asked : Bucket → (now count : ℕ) → Bucket
+asked it now count = record {
+    burst = it.burst;
+    interval = it.interval;
+    time = max it.time now;
+    full = cond (allows it now count) (max it.full (max it.time now) + count * it.interval) it.full
+  }
+
+-- The bucket after some calls, each with its time and its count. The last one comes first in the list.
+abbrev pub after : Bucket → List (ℕ × ℕ) → Bucket
+after it [] = it
+after it (call ∷ earlier) = asked (after it earlier) call.0 call.1
+
+-- How much those calls were allowed from one time to another, with both included.
+abbrev pub spent : Bucket → List (ℕ × ℕ) → (from to : ℕ) → ℕ
+spent it [] _ _ = 0
+spent it (call ∷ earlier) from to =
+    cond (allows (after it earlier) call.0 call.1
+        && (leb from (max (after it earlier).time call.0) && leb (max (after it earlier).time call.0) to)) call.1 0
+      + spent it earlier from to
+
+-- The first time from `now` on at which `count` is allowed, or nothing if there is none before 2^64.
+abbrev pub FirstTime : (at_time : ℕ → Bool) → (now : ℕ) → Option ℕ → Type 0
+FirstTime at_time now (Some time) =
+    (now ≤ time) × (at_time time ≡ true) × ((t : ℕ) → now ≤ t → t < time → at_time t ≡ false)
+FirstTime at_time now None = (t : ℕ) → now ≤ t → t < 2 ^ 64 → at_time t ≡ false
+
+-- What is there: exactly the counts up to this are allowed, or every count if it is nothing.
+abbrev pub Available : (Bucket) → (now : ℕ) → Option ℕ → Type 0
+Available it now (Some most) = (count : ℕ) → allows it now count ≡ leb count most
+Available it now None = (count : ℕ) → allows it now count ≡ true
+
+-- ---- A window
+
+-- The times of the last things that were allowed, the oldest first.
+pub record Window : Type 0 where
+  pub times : List ℕ
+  pub limit : ℕ
+  pub span : ℕ
+  pub time : ℕ
+
+abbrev pub lets : Window → (now : ℕ) → Bool
+lets it now =
+    ltb (length it.times) it.limit || (ltb 0 it.limit && leb (get_or it.times 0 0 + it.span) (max it.time now))
+
+abbrev pub called : Window → (now : ℕ) → Window
+called it now = record {
+    times = cond (lets it now) (pushed it.limit it.times (max it.time now)) it.times;
+    limit = it.limit;
+    span = it.span;
+    time = max it.time now
+  }
+
+-- The window after calls at these times, where the last one comes first in the list.
+abbrev pub later : Window → List ℕ → Window
+later it [] = it
+later it (now ∷ earlier) = called (later it earlier) now
+
+-- How many of those calls were allowed at `from` or after it, but before `to`.
+abbrev pub allowed_in : Window → List ℕ → (from to : ℕ) → ℕ
+allowed_in it [] _ _ = 0
+allowed_in it (now ∷ earlier) from to =
+    cond (lets (later it earlier) now
+        && (leb from (max (later it earlier).time now) && ltb (max (later it earlier).time now) to)) 1 0
+      + allowed_in it earlier from to

@@ -3096,6 +3096,87 @@ A longest common subsequence, as the index of each of its items in the one list 
     ensures common { IsCommon T-PartialEq.eq one.now other.now 0 0 result }
     ensures most { (pairs : List (ℕ × ℕ)) → IsCommon T-PartialEq.eq one.now other.now 0 0 pairs → length pairs ≤ length result }
 
+# Run a service
+
+## rattle_ds::rate_limiter
+
+Limits how often something may happen: requests of one user, attempts to log in, or calls to a paid service.
+
+`TokenBucket` allows a burst, and then a steady rate. It is four numbers, so keep one for each user.
+`SlidingWindow` allows at most `limit` in any stretch of `span`, and remembers up to `limit` times. Every
+function takes constant time.
+
+You give the time, as a number that grows, in a unit that you choose: milliseconds since the start will do.
+A limiter goes by the latest time that it was given, so a clock that goes back counts as one that stands
+still.
+
+```
+let mut calls = TokenBucket::new(10, 200);         // 10 at once, then one each 200 ms
+if !calls.allow(now, 1) {
+    let retry_at = calls.when(now, 1);             // Some(the first time when 1 is allowed)
+}
+let mut logins = SlidingWindow::new(5, 60_000);    // 5 in any minute
+logins.allow(now);                                 // true, and false the sixth time in a minute
+```
+
+It is proved for every list of calls that no stretch of time gets more than its limit, and that nothing is
+refused unless allowing it would break that limit.
+
+pub struct TokenBucket
+Tokens that come at a steady rate, up to `burst` of them. What is allowed takes some.
+
+TokenBucket: pub fn new(burst: u64, interval: u64) -> TokenBucket
+A full bucket of `burst` tokens, where one more comes each `interval`. If that is 0, there is no limit.  `limit` and `needed` are about any list of calls of `allow`, the last one first. `limit` says that from one time to another, no more is allowed than `burst` and one for each `interval` between them. `needed` says that what is refused would have broken this limit, for some stretch of time up to now.
+    ensures is { result ≡ record { burst = burst; interval = interval; time = 0; full = 0 } }
+    ensures limit {
+        (calls : List (ℕ × ℕ)) (from to : ℕ) → from ≤ to
+        → spent result calls from to * interval ≤ burst * interval + (to - from)
+    }
+    ensures needed {
+        (calls : List (ℕ × ℕ)) (now count : ℕ) → allows (after result calls) now count ≡ false
+        → (from : ℕ) × (from ≤ max (after result calls).time now)
+        × (burst * interval + (max (after result calls).time now - from)
+        < (spent result calls from (max (after result calls).time now) + count) * interval)
+    }
+
+TokenBucket: pub fn allow(&mut self, now: u64, count: u64) -> bool
+Takes `count` tokens at the time `now`. It is false, and takes none, if there aren't so many.
+    ensures value { result ≡ allows self.old now count }
+    ensures becomes { self.new ≡ asked self.old now count }
+
+TokenBucket: pub fn when(&self, now: u64, count: u64) -> Option<u64>
+The first time from `now` on when `allow` would give `count` tokens, if nothing else takes any. It is `None` if they never come, which is so if `count` is more than the burst, or not before 2^64.
+    ensures { FirstTime (λ time. allows self.now time count) now result }
+
+TokenBucket: pub fn available(&self, now: u64) -> Option<u64>
+How many tokens there are at the time `now`: `allow` gives up to that many, and no more. It is `None` if there is no limit.
+    ensures { Available self.now now result }
+
+pub struct SlidingWindow
+The times of the last `limit` things that were allowed.
+
+SlidingWindow: pub fn new(limit: usize, span: u64) -> SlidingWindow
+Allows `limit` things in any stretch of time that is `span` long. A span of 0 counts as 1.  `limit` and `needed` are about calls of `allow` at any list of times, the last one first. `limit` says that from any time on, no more than `limit` are allowed before `span` has gone by. `needed` says that when one is refused, there are `limit` already in such a stretch of time that has now in it.
+    ensures is { result ≡ record { times = []; limit = limit; span = max span 1; time = 0 } }
+    ensures limit {
+        (calls : List ℕ) (from : ℕ) → allowed_in result calls from (from + max span 1) ≤ limit
+    }
+    ensures needed {
+        (calls : List ℕ) (now : ℕ) → lets (later result calls) now ≡ false
+        → (from : ℕ) × (from ≤ max (later result calls).time now)
+        × (max (later result calls).time now < from + max span 1)
+        × (allowed_in result calls from (from + max span 1) ≡ limit)
+    }
+
+SlidingWindow: pub fn allow(&mut self, now: u64) -> bool
+Whether one more is allowed at the time `now`, and if so, counts it.
+    ensures value { result ≡ lets self.old now }
+    ensures becomes { self.new ≡ called self.old now }
+
+SlidingWindow: pub fn when(&self, now: u64) -> Option<u64>
+The first time from `now` on when `allow` would be true, if it isn't called before. It is `None` if the limit is 0, or if that isn't before 2^64.
+    ensures { FirstTime (λ time. lets self.now time) now result }
+
 # Encode and compress
 
 ## rattle_ds::hex
