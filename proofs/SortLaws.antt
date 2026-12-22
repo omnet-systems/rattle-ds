@@ -1,7 +1,7 @@
 -- What sorting steps keep.
-from RattleGenerated.Prelude use List, length, Option, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌-◌, ◌+◌, ◌⊎◌, inl, inr, cond, eqb
+from RattleGenerated.Prelude use List, length, Option, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌-◌, ◌+◌, ◌⊎◌, inl, inr, cond, eqb, ltb, ◌++◌
 from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_itself, at_most_trans
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front
 from Rattle.core.specs.Sequences.Sort use IsStable
 from Rattle.core.specs.Traits.Cmp use Equal, IsAtMost, IsSorted, IsTotalOrder, Less, Ordering
 from Rattle.rattle_ds.crate.proofs.HeapLaws use at_most_by, at_most_of_less, same_item, which
@@ -122,3 +122,44 @@ mod _ {A : Type 0} {cmp : A → A → Ordering} where
   pub all_sorted : (n : ℕ) (list : List A) → length list ≤ n → IsSortedTo cmp n list → IsSorted cmp list
   all_sorted n list enough sorted i j x y below at_x at_y =
     let b = at_bound list j at_y in sorted i j x y below omega at_x at_y
+
+  -- Two parts that are each put in order on their own.
+  pub stable_join : (a a' b b' : List A) → length a' ≡ length a → IsStable cmp record { old = a; new = a'; } → IsStable cmp record { old = b; new = b'; }
+      → IsStable cmp record { old = a ++ b; new = a' ++ b'; }
+  stable_join a a' b b' same first second = (source, from, keeps)
+    where
+      n : ℕ
+      n = length a
+      source : ℕ → ℕ
+      source i = cond (ltb i n) (first.0 i) (n + second.0 (i - n))
+      low : (i : ℕ) → i < n → source i ≡ first.0 i
+      low i e = grind
+      high : (i : ℕ) → n ≤ i → source i ≡ n + second.0 (i - n)
+      high i e = let e' : ¬ (i < n) = λ q. omega in grind
+      parts : (i : ℕ) (x : A) → get_elem? (a' ++ b') i ≡ Some x
+          → ((i < n) × (get_elem? a' i ≡ Some x)) ⊎ ((n ≤ i) × (get_elem? b' (i - n) ≡ Some x))
+      parts i x at = let split : (i < n) ⊎ (n ≤ i) = omega in elim split [
+          inl l ↦ inl (l, sym (at_front a' b' i (omega (l, same))) ∙ at)
+        | inr h ↦ inr (h, sym (at_back a' b' i (i - n) (omega (h, same))) ∙ at)
+        ]
+      from : (i : ℕ) (x : A) → get_elem? (a' ++ b') i ≡ Some x → get_elem? (a ++ b) (source i) ≡ Some x
+      from i x at = elim (parts i x at) [
+          inl l ↦ let f = first.1 i x l.1 in let k = at_bound a (first.0 i) f in
+            ap (get_elem? (a ++ b)) (low i l.0) ∙ at_front a b (first.0 i) k ∙ f
+        | inr h ↦ let s = second.1 (i - n) x h.1 in
+            ap (get_elem? (a ++ b)) (high i h.0) ∙ at_back a b (n + second.0 (i - n)) (second.0 (i - n)) refl ∙ s
+        ]
+      keeps : (i j : ℕ) (x y : A) → i < j → get_elem? (a' ++ b') i ≡ Some x → get_elem? (a' ++ b') j ≡ Some y → cmp x y ≡ Equal → source i < source j
+      keeps i j x y below at_x at_y equal = elim (parts i x at_x) [
+          inl li ↦ elim (parts j y at_y) [
+              inl lj ↦ let r = first.2 i j x y below li.1 lj.1 equal in
+                let p = low i li.0 in let q = low j lj.0 in omega (r, p, q)
+            | inr hj ↦ let k = at_bound a (first.0 i) (first.1 i x li.1) in
+                let p = low i li.0 in let q = high j hj.0 in omega (k, p, q)
+            ]
+        | inr hi ↦ elim (parts j y at_y) [
+              inl lj ↦ absurd (omega (hi.0, lj.0, below))
+            | inr hj ↦ let r = second.2 (i - n) (j - n) x y (omega (hi.0, hj.0, below)) hi.1 hj.1 equal in
+                let p = high i hi.0 in let q = high j hj.0 in omega (r, p, q)
+            ]
+        ]

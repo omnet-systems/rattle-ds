@@ -1,0 +1,58 @@
+//! A fast stable sort.
+//!
+//! It takes O(n log n) steps whatever the order of the elements, and memory for a copy of them. It is
+//! stable: equal elements stay in the order they had, so to sort by two keys, sort by the lesser one first.
+//!
+//! ```
+//! let mut items = vec![(2, 'b'), (1, 'x'), (2, 'a')];
+//! merge_sort(&mut items);        // [(1, 'x'), (2, 'a'), (2, 'b')]
+//! ```
+
+use core::cmp::Ord;
+use core::marker::Copy;
+use std::vec::Vec;
+
+use crate::insertion_sort::insertion_sort;
+use crate::merge::merge_into;
+
+ghost { from Rattle.core.specs.Sequences.Sort use IsStable };
+
+/// Sorts `items` from the least to the greatest.
+pub fn merge_sort<T: Ord + Copy>(items: &mut [T])
+    ensures permutes { specs.Perm items.new items.old }
+    ensures sorted { specs.IsSorted T-Ord.cmp items.new }
+    ensures stable { IsStable T-Ord.cmp items }
+{
+    let mut spare = copy(items);
+    sort_beside(items, spare.as_mut_slice());
+}
+
+/// The same elements again.
+pub(crate) fn copy<T: Copy>(items: &[T]) -> Vec<T>
+    ensures { result ≡ items.now }
+{
+    let mut all = items.to_vec();
+    all.as_mut_slice().copy_from_slice(items);
+    all
+}
+
+/// Sorts `items`. `spare` has the same elements at first, and anything in the end.
+fn sort_beside<T: Ord + Copy>(items: &mut [T], spare: &mut [T])
+    requires same { spare.old ≡ items.old }
+    ensures permutes { specs.Perm items.new items.old }
+    ensures sorted { specs.IsSorted T-Ord.cmp items.new }
+    ensures stable { IsStable T-Ord.cmp items }
+{
+    let count = items.len();
+    if count <= 16 {
+        insertion_sort(items);
+        return;
+    }
+    let middle = count / 2;
+    let (spare_low, spare_high) = spare.split_at_mut(middle);
+    let (low, high) = items.split_at_mut(middle);
+    // Each half is sorted into `spare`, and merged back from there.
+    sort_beside(spare_low, low);
+    sort_beside(spare_high, high);
+    merge_into(spare_low, spare_high, items);
+}
