@@ -1,0 +1,121 @@
+from RattleGenerated.Prelude use ThisTarget
+mod TopologicalSort ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], eqb, false, inl, inr, length, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.rattle_ds.crate.proofs.TopologicalSortLaws use
+    counted_next, counted_small, counted_starts, counted_turn, ordered_acyclic, same_number, seeded_skip, seeded_starts, seeded_take, sorted_cycle,
+    sorted_order, sorting_free, sorting_less, sorting_starts, sorting_take, sorting_turn, sorting_waits
+from Rattle.rattle_ds.specs.Graph use Cyclic, Joins, Net
+from Rattle.rattle_ds.specs.TopologicalSort use Counted, IsOrder, Seeded, Sorting
+from native.List use get_elem?, replicate, set, take-length
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- count_row
+
+pub topological_sort-count_row-overflow_add-waits {𝓁} : needs.topological_sort-count_row-overflow_add-waits-goal {𝓁}
+topological_sort-count_row-overflow_add-waits known =
+  let u = known.args.u in let upto = known.loop-upto.upto in let arc = known.element-arcs.value in
+  let at = ap (λ r. get_elem? r upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let small = counted_small known.args.graph.now known.loop-upto.waits u upto arc.0 arc.1 known.element-waits.value known.loop-upto.invariant at known.element-waits.is
+    known.requires.node (known.len.ensures.closed.inside u upto arc at) in
+  omega (small, known.arc_count.ensures.value)
+
+pub topological_sort-count_row-loop-upto-preserved {𝓁} : needs.topological_sort-count_row-loop-upto-preserved-goal {𝓁}
+topological_sort-count_row-loop-upto-preserved known =
+  let u = known.args.u in let upto = known.loop-upto.upto in let arc = known.element-arcs.value in
+  let at = ap (λ r. get_elem? r upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let next : upto + 1 ≡ known.upto.result = omega in
+  subst (Counted known.args.graph.now (set known.loop-upto.waits arc.0 (known.element-waits.value + 1)) u) next
+    (counted_next known.args.graph.now known.loop-upto.waits u upto arc.0 arc.1 known.element-waits.value known.loop-upto.invariant at known.element-waits.is)
+
+pub topological_sort-count_row-returns {𝓁} : needs.topological_sort-count_row-returns-goal {𝓁}
+topological_sort-count_row-returns known = subst (λ w. Counted known.args.graph.now w (known.args.u + 1) 0) (sym known.end-waits)
+  (counted_turn known.args.graph.now known.loop-upto.waits known.args.u known.loop-upto.upto known.loop-upto.invariant
+    (omega (known.loop-upto-test.is, ap length known.arcs-arcs.ensures.value, known.len-2.ensures.value)))
+
+-- ---- idle
+
+nonzero : (l : List ℕ) (i a : ℕ) → get_elem? l i ≡ Some a → a ≢ 0 → get_elem? l i ≡ Some (suc (a - 1))
+nonzero l i a at some = let e : a ≡ suc (a - 1) = omega in at ∙ ap Some e
+
+pub topological_sort-idle-loop-i-preserved {𝓁} : needs.topological_sort-idle-loop-i-preserved-goal {𝓁}
+topological_sort-idle-loop-i-preserved known =
+  let next : known.loop-i.i + 1 ≡ known.i.result = omega in
+  (subst (Seeded known.args.waits.now known.loop-i.order) next
+    (seeded_skip known.args.waits.now known.loop-i.order known.loop-i.i (known.element-waits.value - 1) known.loop-i.invariant.0
+      (nonzero known.args.waits.now known.loop-i.i known.element-waits.value known.element-waits.is omega)), omega)
+
+pub topological_sort-idle-loop-i-preserved-2 {𝓁} : needs.topological_sort-idle-loop-i-preserved-2-goal {𝓁}
+topological_sort-idle-loop-i-preserved-2 known =
+  let next : known.loop-i.i + 1 ≡ known.i.result = omega in let zeroed : known.element-waits.value ≡ 0 = omega in
+  (subst (Seeded known.args.waits.now known.borrow-push.new) next
+    (subst (λ o. Seeded known.args.waits.now o (known.loop-i.i + 1)) (sym known.push.ensures.value)
+      (seeded_take known.args.waits.now known.loop-i.order known.loop-i.i known.loop-i.invariant.0 (known.element-waits.is ∙ ap Some zeroed))), omega)
+
+-- ---- release_all
+
+pub topological_sort-release_all-loop-head-init {𝓁} : needs.topological_sort-release_all-loop-head-init-goal {𝓁}
+topological_sort-release_all-loop-head-init known = (replicate known.args.graph.now.size false,
+  sorting_starts known.args.graph.now known.len-size.ensures.closed known.args.waits.old known.args.order.old known.requires.counted known.requires.seeded)
+
+is_eq : (a b : ℕ) (r : Bool) → r ≡ eqb a b → ((r ≡ true) × (a ≡ b)) ⊎ ((r ≡ false) × (a ≢ b))
+is_eq a b r is = grind
+
+pub topological_sort-release_all-returns-clause-order {𝓁} : needs.topological_sort-release_all-returns-clause-order-goal {𝓁}
+topological_sort-release_all-returns-clause-order known so =
+  let (done, it) = known.loop-head.invariant in let net = known.args.graph.now in
+  let same : length known.loop-head.order ≡ net.size = grind only (so, known.len-2.ensures.value, known.len-size.ensures.value) in
+  let ordered = subst (IsOrder net) (sym known.end-order)
+    (sorted_order net known.len-size.ensures.closed known.loop-head.waits known.loop-head.order done known.loop-head.head it (omega) same) in
+  (ordered, ordered_acyclic net known.args.order.new known.len-size.ensures.closed ordered)
+
+pub topological_sort-release_all-returns-clause-cycle {𝓁} : needs.topological_sort-release_all-returns-clause-cycle-goal {𝓁}
+topological_sort-release_all-returns-clause-cycle known so =
+  let (done, it) = known.loop-head.invariant in let net = known.args.graph.now in
+  sorted_cycle net known.len-size.ensures.closed known.loop-head.waits known.loop-head.order done known.loop-head.head it (omega)
+    (grind only (so, known.len-2.ensures.value, known.len-size.ensures.value))
+
+-- ---- release
+
+pub topological_sort-release-loop-upto-init {𝓁} : needs.topological_sort-release-loop-upto-init-goal {𝓁}
+topological_sort-release-loop-upto-init known = let (done, it) = known.requires.sorting in
+  (set done known.args.node true, sorting_take known.args.graph.now known.len.ensures.closed known.args.waits.old known.args.order.old done known.args.head known.args.node it known.requires.node)
+
+pub topological_sort-release-overflow_sub-left {𝓁} : needs.topological_sort-release-overflow_sub-left-goal {𝓁}
+topological_sort-release-overflow_sub-left known =
+  let (done, it) = known.loop-upto.invariant in let arc = known.element-arcs.value in
+  let at = ap (λ r. get_elem? r known.loop-upto.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  sorting_waits known.args.graph.now known.len.ensures.closed known.loop-upto.waits known.loop-upto.order done (known.args.head + 1) known.args.node known.loop-upto.upto
+    arc.0 arc.1 known.element-waits.value it at known.element-waits.is
+
+pub topological_sort-release-loop-upto-preserved {𝓁} : needs.topological_sort-release-loop-upto-preserved-goal {𝓁}
+topological_sort-release-loop-upto-preserved known =
+  let (done, it) = known.loop-upto.invariant in let arc = known.element-arcs.value in let upto = known.loop-upto.upto in
+  let at = ap (λ r. get_elem? r upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let next : upto + 1 ≡ known.upto.result = omega in let t_at = known.element-waits.is ∙ ap Some (omega) in
+  (done, subst (Sorting known.args.graph.now (set known.loop-upto.waits arc.0 known.left.result) known.loop-upto.order done (known.args.head + 1) known.args.node) next
+    (sorting_less known.args.graph.now known.len.ensures.closed known.loop-upto.waits known.loop-upto.order done (known.args.head + 1) known.args.node upto
+      arc.0 arc.1 known.left.result it at t_at omega))
+
+pub topological_sort-release-loop-upto-preserved-2 {𝓁} : needs.topological_sort-release-loop-upto-preserved-2-goal {𝓁}
+topological_sort-release-loop-upto-preserved-2 known =
+  let (done, it) = known.loop-upto.invariant in let arc = known.element-arcs.value in let upto = known.loop-upto.upto in
+  let at = ap (λ r. get_elem? r upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let next : upto + 1 ≡ known.upto.result = omega in 
+  let some = sorting_waits known.args.graph.now known.len.ensures.closed known.loop-upto.waits known.loop-upto.order done (known.args.head + 1) known.args.node upto
+    arc.0 arc.1 known.element-waits.value it at known.element-waits.is in let t_at = known.element-waits.is ∙ ap Some (omega (some)) in
+  (done, subst (Sorting known.args.graph.now (set known.loop-upto.waits arc.0 known.left.result) known.borrow-push.new done (known.args.head + 1) known.args.node) next
+    (subst (λ o. Sorting known.args.graph.now (set known.loop-upto.waits arc.0 known.left.result) o done (known.args.head + 1) known.args.node (upto + 1)) (sym known.push.ensures.value)
+      (sorting_free known.args.graph.now known.len.ensures.closed known.loop-upto.waits known.loop-upto.order done (known.args.head + 1) known.args.node upto
+        arc.0 arc.1 known.left.result it at t_at omega)))
+
+pub topological_sort-release-returns {𝓁} : needs.topological_sort-release-returns-goal {𝓁}
+topological_sort-release-returns known =
+  let (done, it) = known.loop-upto.invariant in let net = known.args.graph.now in
+  (done, subst (λ w. Sorting net w known.args.order.new done (known.args.head + 1) net.size 0) (sym known.end-waits)
+    (subst (λ o. Sorting net known.loop-upto.waits o done (known.args.head + 1) net.size 0) (sym known.end-order)
+      (sorting_turn net known.len.ensures.closed known.loop-upto.waits known.loop-upto.order done (known.args.head + 1) known.args.node known.loop-upto.upto it
+        (omega (known.loop-upto-test.is, ap length known.arcs-arcs.ensures.value, known.len-2.ensures.value)))))

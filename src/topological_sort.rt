@@ -1,0 +1,135 @@
+//! An order of a graph's nodes in which every arc leads forward, by taking away nodes that no arc leads to.
+//!
+//! ```text
+//! let tasks = Graph::from_edges(4, &[(3, 1, 0), (1, 0, 0), (3, 2, 0)]);
+//! topological_sort(&tasks)       // Some([3, 1, 2, 0])
+//! has_cycle(&tasks)              // false
+//! ```
+//!
+//! Both take time proportional to the graph's nodes and arcs. Weights play no part.
+
+use crate::graph::Graph;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Graph use Cyclic };
+ghost { from Rattle.rattle_ds.specs.TopologicalSort use Counted, IsOrder, Seeded, Sorting };
+ghost { from native.List use get_elem? as item_at, replicate };
+
+/// Every node once, so that each arc leads from an earlier node to a later one. `None` if there is no such order.
+/// Proved: `None` means that some path leads from a node back to itself, and `Some` that none does.
+pub fn topological_sort(graph: &Graph) -> Option<Vec<usize>>
+    ensures order { (order : List ℕ) → result ≡ Some order → IsOrder graph.now order × ¬ (Cyclic graph.now) }
+    ensures cycle { result ≡ None → Cyclic graph.now }
+{
+    let size = graph.len();
+    let mut waits = filled(size, 0);
+    count_all(graph, waits.as_mut_slice());
+    let mut order = idle(waits.as_slice());
+    if release_all(graph, waits.as_mut_slice(), &mut order) {
+        return Some(order);
+    }
+    None
+}
+
+/// Whether some path leads from a node back to itself.
+pub fn has_cycle(graph: &Graph) -> bool
+    ensures yes { result ≡ true → Cyclic graph.now }
+    ensures no { result ≡ false → ¬ (Cyclic graph.now) }
+{
+    match topological_sort(graph) {
+        None => true,
+        Some(_) => false,
+    }
+}
+
+/// `count` times `value`.
+fn filled(count: usize, value: usize) -> Vec<usize>
+    ensures { result ≡ replicate count value }
+{
+    vec![value; count]
+}
+
+/// Counts the arcs that lead to each node.
+fn count_all(graph: &Graph, waits: &mut [usize])
+    requires { waits.old ≡ replicate graph.now.size 0 }
+    ensures { Counted graph.now waits.new graph.now.size 0 }
+{
+    let size = graph.len();
+    let mut u = 0;
+    while u < size {
+        count_row(graph, u, waits);
+        u += 1;
+    }
+}
+
+/// ... from the node `u`.
+fn count_row(graph: &Graph, u: usize, waits: &mut [usize])
+    requires node { u < graph.now.size }
+    requires counted { Counted graph.now waits.old u 0 }
+    ensures { Counted graph.now waits.new (u + 1) 0 }
+{
+    let _ = graph.len();
+    let _ = graph.arc_count();
+    let arcs = graph.arcs(u);
+    let mut upto = 0;
+    while upto < arcs.len() {
+        let to = arcs[upto].0;
+        waits[to] += 1;
+        upto += 1;
+    }
+}
+
+/// The nodes that wait for nothing.
+fn idle(waits: &[usize]) -> Vec<usize>
+    ensures { Seeded waits.now result (length waits.now) }
+{
+    let mut order = Vec::with_capacity(waits.len());
+    let mut i = 0;
+    while i < waits.len() {
+        if waits[i] != 0 {
+            i += 1;
+            continue;
+        }
+        order.push(i);
+        i += 1;
+    }
+    order
+}
+
+/// Appends each node once the nodes that lead to it are in the order. It is false if some never are.
+fn release_all(graph: &Graph, waits: &mut [usize], order: &mut Vec<usize>) -> bool
+    requires counted { Counted graph.now waits.old graph.now.size 0 }
+    requires seeded { Seeded waits.old order.old graph.now.size }
+    ensures order { result ≡ true → IsOrder graph.now order.new × ¬ (Cyclic graph.now) }
+    ensures cycle { result ≡ false → Cyclic graph.now }
+{
+    let size = graph.len();
+    let mut head = 0;
+    while head < order.len() {
+        let node = order[head];
+        release(graph, head, node, waits, order);
+        head += 1;
+    }
+    order.len() == size
+}
+
+/// The node at `head` is done, so the nodes that it leads to wait for less.
+fn release(graph: &Graph, head: usize, node: usize, waits: &mut [usize], order: &mut Vec<usize>)
+    requires node { item_at order.old head ≡ Some node }
+    requires sorting { (done : List Bool) × Sorting graph.now waits.old order.old done head graph.now.size 0 }
+    ensures { (done : List Bool) × Sorting graph.now waits.new order.new done (head + 1) graph.now.size 0 }
+{
+    let _ = graph.len();
+    let arcs = graph.arcs(node);
+    let mut upto = 0;
+    while upto < arcs.len() {
+        let to = arcs[upto].0;
+        upto += 1;
+        let left = waits[to] - 1;
+        waits[to] = left;
+        if left != 0 {
+            continue;
+        }
+        order.push(to);
+    }
+}

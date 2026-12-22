@@ -1,0 +1,449 @@
+-- Taking away the nodes that no arc leads to gives an order, or what is left has a cycle.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, drop_next, has_some, same_or_not, take_at
+from Rattle.rattle_ds.crate.proofs.DijkstraLaws use done_or, none_done, undone_all, undone_set
+from Rattle.rattle_ds.crate.proofs.GraphPaths use extended, joined
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed
+from Rattle.rattle_ds.specs.Dijkstra use Done, undone
+from Rattle.rattle_ds.specs.Graph use Closed, Cyclic, Joins, Leads, Net, sum_to
+from Rattle.rattle_ds.specs.TopologicalSort use Counted, IsOrder, Seeded, Sorting, arcs_in, arcs_to, nonzeros, tally
+from native.List use drop, drop_of_length-le, get_elem?, length-append, length-replicate, length-set, length-take, replicate, set, take, take-length
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Counting arcs
+
+hit : (v : ℕ) (arc : ℕ × ℕ) (rest : List (ℕ × ℕ)) → arc.0 ≡ v → arcs_to v (arc ∷ rest) ≡ suc (arcs_to v rest)
+hit v arc rest is = grind
+miss : (v : ℕ) (arc : ℕ × ℕ) (rest : List (ℕ × ℕ)) → arc.0 ≢ v → arcs_to v (arc ∷ rest) ≡ arcs_to v rest
+miss v arc rest other = grind
+
+pub arcs_to_append : (v : ℕ) (l m : List (ℕ × ℕ)) → arcs_to v (l ++ m) ≡ arcs_to v l + arcs_to v m
+arcs_to_append v [] m = omega
+arcs_to_append v (arc ∷ l) m = let rest = arcs_to_append v l m in elim (same_or_not arc.0 v) [
+    inl is ↦ omega (hit v arc (l ++ m) is, hit v arc l is, rest)
+  | inr other ↦ omega (miss v arc (l ++ m) other, miss v arc l other, rest)
+  ]
+
+pub arcs_to_few : (v : ℕ) (l : List (ℕ × ℕ)) → arcs_to v l ≤ length l
+arcs_to_few v [] = omega
+arcs_to_few v (arc ∷ l) = elim (same_or_not arc.0 v) [
+    inl is ↦ omega (hit v arc l is, arcs_to_few v l) | inr other ↦ omega (miss v arc l other, arcs_to_few v l) ]
+
+-- If some arc is counted, there is one.
+pub arc_found : (v : ℕ) (l : List (ℕ × ℕ)) → 0 < arcs_to v l → (k w : ℕ) × (get_elem? l k ≡ Some (v, w))
+arc_found v [] some = absurd (omega only (some))
+arc_found v (arc ∷ l) some = elim (same_or_not arc.0 v) [
+    inl is ↦ (0, arc.1, ap (λ v. Some (v, arc.1)) is)
+  | inr other ↦ let (k, w, at) = arc_found v l (omega (miss v arc l other, some)) in (suc k, w, at)
+  ]
+
+pub arc_counts : (v w : ℕ) (l : List (ℕ × ℕ)) (k : ℕ) → get_elem? l k ≡ Some (v, w) → 0 < arcs_to v l
+arc_counts v w [] k at = absurd (grind_qf only (at))
+arc_counts v w (arc ∷ l) zero at = let is : arc.0 ≡ v = grind_qf only (at) in omega (hit v arc l is)
+arc_counts v w (arc ∷ l) (suc k) at = let more = arc_counts v w l k at in elim (same_or_not arc.0 v) [
+    inl is ↦ omega (hit v arc l is) | inr other ↦ omega (miss v arc l other, more) ]
+
+pub total_fewer : (f g : ℕ → ℕ) → ((x : ℕ) → f x ≤ g x) → (n : ℕ) → sum_to f n ≤ sum_to g n
+total_fewer f g le zero = omega
+total_fewer f g le (suc n) = omega (total_fewer f g le n, le n)
+
+pub total_more : (f : ℕ → ℕ) (n m : ℕ) → n < m → sum_to f n + f n ≤ sum_to f m
+total_more f n zero lt = absurd (omega only (lt))
+total_more f n (suc m) lt = elim (same_or_not n m) [
+    inl is ↦ omega (ap (sum_to f) is, ap f is) | inr other ↦ omega (total_more f n m (omega only (lt, other))) ]
+
+-- ---- Sums over what isn't marked
+
+pub tally_set : (f : ℕ → ℕ) (base : ℕ) (l : List Bool) (v : ℕ) → get_elem? l v ≡ Some false
+    → f (base + v) + tally f base (set l v true) ≡ tally f base l
+tally_set f base [] v at = absurd (grind_qf only (at))
+tally_set f base (false ∷ rest) zero at = let e : base + 0 ≡ base = omega in ap (λ n. f n + tally f (suc base) rest) e
+tally_set f base (true ∷ rest) zero at = absurd (grind_qf only (at))
+tally_set f base (false ∷ rest) (suc v) at = let e : base + suc v ≡ suc base + v = omega in
+  omega (tally_set f (suc base) rest v at, ap f e)
+tally_set f base (true ∷ rest) (suc v) at = let e : base + suc v ≡ suc base + v = omega in
+  omega (tally_set f (suc base) rest v at, ap f e)
+
+pub tally_has : (f : ℕ → ℕ) (base : ℕ) (l : List Bool) (v : ℕ) → get_elem? l v ≡ Some false → f (base + v) ≤ tally f base l
+tally_has f base l v at = omega (tally_set f base l v at)
+
+pub tally_found : (f : ℕ → ℕ) (base : ℕ) (l : List Bool) → 0 < tally f base l
+    → (v : ℕ) × (get_elem? l v ≡ Some false) × (0 < f (base + v))
+tally_found f base [] some = absurd (omega only (some))
+tally_found f base (true ∷ rest) some = let (v, at, more) = tally_found f (suc base) rest some in let e : suc base + v ≡ base + suc v = omega in
+  (suc v, at, subst (λ n. 0 < f n) e more)
+tally_found f base (false ∷ rest) some = let cases : (0 < f base) ⊎ (f base ≡ 0) = omega in elim cases [
+    inl here ↦ let e : base ≡ base + 0 = omega in (0, refl, subst (λ n. 0 < f n) e here)
+  | inr none ↦ let (v, at, more) = tally_found f (suc base) rest (omega only (none, some)) in let e : suc base + v ≡ base + suc v = omega in
+      (suc v, at, subst (λ n. 0 < f n) e more)
+  ]
+
+abbrev pub shifted : (ℕ → ℕ) → ℕ → ℕ → ℕ
+shifted f base n = f (base + n)
+
+total_front : (f : ℕ → ℕ) (base n : ℕ) → sum_to (shifted f base) (suc n) ≡ f base + sum_to (shifted f (suc base)) n
+total_front f base zero = let e : base + 0 ≡ base = omega in omega (ap f e)
+total_front f base (suc n) = let e : base + suc n ≡ suc base + n = omega in omega (total_front f base n, ap f e)
+
+tally_from : (f : ℕ → ℕ) (base n : ℕ) → tally f base (replicate n false) ≡ sum_to (shifted f base) n
+unfolding replicate
+tally_from f base zero = refl
+tally_from f base (suc n) = ap (λ t. f base + t) (tally_from f (suc base) n) ∙ sym (total_front f base n)
+
+total_same : (f g : ℕ → ℕ) → ((x : ℕ) → f x ≡ g x) → (n : ℕ) → sum_to f n ≡ sum_to g n
+total_same f g same zero = refl
+total_same f g same (suc n) = omega (total_same f g same n, same n)
+
+pub tally_all : (f : ℕ → ℕ) (n : ℕ) → tally f 0 (replicate n false) ≡ sum_to f n
+tally_all f n = tally_from f 0 n ∙ total_same (shifted f 0) f (λ x. let e : 0 + x ≡ x = omega in ap f e) n
+
+-- ---- Numbers that aren't zero
+
+pub nonzeros_same : (l : List ℕ) (v a b : ℕ) → get_elem? l v ≡ Some (suc a) → nonzeros (set l v (suc b)) ≡ nonzeros l
+nonzeros_same [] v a b at = absurd (grind_qf only (at))
+nonzeros_same (zero ∷ rest) zero a b at = absurd (let e : 0 ≡ suc a = grind_qf only (at) in omega only (e))
+nonzeros_same (suc x ∷ rest) zero a b at = refl
+nonzeros_same (zero ∷ rest) (suc v) a b at = nonzeros_same rest v a b at
+nonzeros_same (suc x ∷ rest) (suc v) a b at = ap suc (nonzeros_same rest v a b at)
+
+pub nonzeros_less : (l : List ℕ) (v a : ℕ) → get_elem? l v ≡ Some (suc a) → suc (nonzeros (set l v 0)) ≡ nonzeros l
+nonzeros_less [] v a at = absurd (grind_qf only (at))
+nonzeros_less (zero ∷ rest) zero a at = absurd (let e : 0 ≡ suc a = grind_qf only (at) in omega only (e))
+nonzeros_less (suc x ∷ rest) zero a at = refl
+nonzeros_less (zero ∷ rest) (suc v) a at = nonzeros_less rest v a at
+nonzeros_less (suc x ∷ rest) (suc v) a at = ap suc (nonzeros_less rest v a at)
+
+pub nonzeros_found : (l : List ℕ) → 0 < nonzeros l → (v a : ℕ) × (get_elem? l v ≡ Some (suc a))
+nonzeros_found [] some = absurd (omega only (some))
+nonzeros_found (zero ∷ rest) some = let (v, a, at) = nonzeros_found rest some in (suc v, a, at)
+nonzeros_found (suc x ∷ rest) some = (0, x, refl)
+
+pub nonzeros_none : (l : List ℕ) → nonzeros l ≡ 0 → (v a : ℕ) → get_elem? l v ≡ Some a → a ≡ 0
+nonzeros_none [] none v a at = absurd (grind_qf only (at))
+nonzeros_none (suc x ∷ rest) none v a at = absurd (omega only (none))
+nonzeros_none (zero ∷ rest) none zero a at = grind_qf only (at)
+nonzeros_none (zero ∷ rest) none (suc v) a at = nonzeros_none rest none v a at
+
+nonzeros_append : (l : List ℕ) (a : ℕ) → nonzeros (l ++ [ a ]) ≡ nonzeros l + nonzeros [ a ]
+nonzeros_append [] a = omega
+nonzeros_append (zero ∷ rest) a = nonzeros_append rest a
+nonzeros_append (suc x ∷ rest) a = omega (nonzeros_append rest a)
+
+pub same_number : (l : List ℕ) (v a b : ℕ) → get_elem? l v ≡ Some a → get_elem? l v ≡ Some b → a ≡ b
+same_number l v a b one other = grind_qf only (one, other)
+
+-- ---- Counting the arcs into each node
+
+zero_at : (n v : ℕ) → v < n → get_elem? {A = ℕ} (replicate n 0) v ≡ Some 0
+unfolding replicate
+zero_at zero v lt = absurd (omega only (lt))
+zero_at (suc n) zero _ = refl
+zero_at (suc n) (suc v) lt = zero_at n v (omega only (lt))
+
+mod _ (net : Net) where
+  pub counted_starts : Counted net (replicate net.size 0) 0 0
+  counted_starts = (length-replicate net.size 0, λ v lt. zero_at net.size v lt)
+
+  pub counted_next : (waits : List ℕ) (u upto t w c : ℕ) → Counted net waits u upto → get_elem? (net.row u) upto ≡ Some (t, w)
+      → get_elem? waits t ≡ Some c → Counted net (set waits t (c + 1)) u (upto + 1)
+  counted_next waits u upto t w c (long, counts) at t_at = (length-set waits t (c + 1) ∙ long, λ v lt.
+      let more = arcs_to_append v (take upto (net.row u)) [ (t, w) ] in
+      let taken = ap (arcs_to v) (ap (λ n. take n (net.row u)) (one_up upto) ∙ take_at (net.row u) upto at) in
+      elim (same_or_not v t) [
+        inl is ↦ let new = hit v (t, w) [] (sym is) in let old = same_number waits v c _ (ap (get_elem? waits) is ∙ t_at) (counts v lt) in
+          ap (get_elem? (set waits t (c + 1))) is ∙ at_set_same waits t (c + 1) (at_bound waits t t_at) ∙ ap Some (omega (old, new, more, taken))
+      | inr other ↦ let new = miss v (t, w) [] (λ is. other (sym is)) in
+          at_set_other waits t v (c + 1) other ∙ counts v lt ∙ ap Some (omega (new, more, taken))
+      ])
+    where
+      one_up : (n : ℕ) → n + 1 ≡ suc n
+      one_up n = omega
+
+  pub counted_turn : (waits : List ℕ) (u upto : ℕ) → Counted net waits u upto → length (net.row u) ≤ upto → Counted net waits (u + 1) 0
+  counted_turn waits u upto (long, counts) all = (long, λ v lt.
+    let whole = ap (arcs_to v) (taken_all (net.row u) upto all) in let e : u + 1 ≡ suc u = omega in
+    counts v lt ∙ ap Some (omega (whole, ap (sum_to (arcs_in net v)) e)))
+    where
+      taken_all : (l : List (ℕ × ℕ)) (n : ℕ) → length l ≤ n → take n l ≡ l
+      taken_all [] zero le = refl
+      taken_all [] (suc n) le = refl
+      taken_all (x ∷ l) zero le = absurd (omega only (le))
+      taken_all (x ∷ l) (suc n) le = ap (λ l. x ∷ l) (taken_all l n (omega only (le)))
+
+  -- The counts are no more than there are arcs.
+  pub counted_small : (waits : List ℕ) (u upto t w c : ℕ) → Counted net waits u upto → get_elem? (net.row u) upto ≡ Some (t, w)
+      → get_elem? waits t ≡ Some c → u < net.size → t < net.size → c + 1 ≤ sum_to (λ u. length (net.row u)) net.size
+  counted_small waits u upto t w c it at t_at u_in t_in =
+    let (_, counts) = counted_next waits u upto t w c it at t_at in
+    let now = same_number (set waits t (c + 1)) t (c + 1) _ (at_set_same waits t (c + 1) (at_bound waits t t_at)) (counts t t_in) in
+    let few = arcs_to_few t (take (upto + 1) (net.row u)) in
+    let part : length (take (upto + 1) (net.row u)) ≤ length (net.row u) = omega (length-take (upto + 1) (net.row u)) in
+    let less = total_fewer (arcs_in net t) (λ u. length (net.row u)) (λ u. arcs_to_few t (net.row u)) u in
+    let more = total_more (λ u. length (net.row u)) u net.size u_in in
+    omega (now, few, part, less, more)
+
+-- ---- The nodes that wait for nothing at first
+
+pub seeded_starts : (waits : List ℕ) → Seeded waits [] 0
+seeded_starts waits = record {
+  idle = λ k v at. absurd (grind_qf only (at)); found = λ v lt. absurd (omega only (lt));
+  once = λ j k v at. absurd (grind_qf only (at)); full = none waits;
+}
+  where
+    none : (l : List ℕ) → nonzeros (take 0 l) + 0 ≡ 0
+    none [] = refl
+    none (x ∷ l) = refl
+
+pub seeded_skip : (waits order : List ℕ) (i a : ℕ) → Seeded waits order i → get_elem? waits i ≡ Some (suc a) → Seeded waits order (i + 1)
+seeded_skip waits order i a it at = record {
+  idle = λ k v v_at. let (lt, zeroed) = it.idle k v v_at in (omega only (lt), zeroed);
+  found = λ v lt v_at. elim (same_or_not v i) [
+      inr other ↦ it.found v (omega only (lt, other)) v_at
+    | inl is ↦ absurd (omega only (same_number waits i (suc a) 0 at (subst (λ v. get_elem? waits v ≡ Some 0) is v_at)))
+    ];
+  once = it.once;
+  full = let e : i + 1 ≡ suc i = omega in
+    omega (it.full, ap nonzeros (ap (λ n. take n waits) e ∙ take_at waits i at), nonzeros_append (take i waits) (suc a));
+}
+
+pub seeded_take : (waits order : List ℕ) (i : ℕ) → Seeded waits order i → get_elem? waits i ≡ Some 0 → Seeded waits (order ++ [ i ]) (i + 1)
+seeded_take waits order i it at = record {
+  idle = λ k v v_at. elim (at_pushed order i k v v_at) [
+      inl old ↦ let (lt, zeroed) = it.idle k v old.1 in (omega only (lt), zeroed)
+    | inr new ↦ (omega only (new.1), ap (get_elem? waits) new.1 ∙ at)
+    ];
+  found = λ v lt v_at. elim (same_or_not v i) [
+      inr other ↦ let (k, k_at) = it.found v (omega only (lt, other)) v_at in (k, at_front order [ i ] k (at_bound order k k_at) ∙ k_at)
+    | inl is ↦ (length order, at_end order i ∙ ap Some (sym is))
+    ];
+  once = λ j k v j_at k_at. elim (at_pushed order i j v j_at) [
+      inl j_old ↦ elim (at_pushed order i k v k_at) [
+          inl k_old ↦ it.once j k v j_old.1 k_old.1 | inr k_new ↦ absurd (omega only ((it.idle j v j_old.1).0, k_new.1)) ]
+    | inr j_new ↦ elim (at_pushed order i k v k_at) [
+          inl k_old ↦ absurd (omega only ((it.idle k v k_old.1).0, j_new.1)) | inr k_new ↦ j_new.0 ∙ sym k_new.0 ]
+    ];
+  full = let e : i + 1 ≡ suc i = omega in
+    omega (it.full, ap nonzeros (ap (λ n. take n waits) e ∙ take_at waits i at), nonzeros_append (take i waits) 0, length-append order [ i ]);
+}
+
+none_marked : (n v : ℕ) → v < n → get_elem? (replicate n false) v ≡ Some false
+none_marked n v lt = elim (done_or (replicate n false) v (omega (length-replicate n false, lt))) [
+    inr not ↦ not | inl was ↦ absurd (none_done n v was) ]
+
+-- ---- Releasing what waits for a node
+
+mod _ (net : Net) (closed : Closed net) where
+  no_arcs : (v upto : ℕ) → arcs_to v (drop upto (net.row net.size)) ≡ 0
+  no_arcs v upto = ap (λ r. arcs_to v (drop upto r)) (closed.outside net.size omega) ∙ empty upto
+    where
+      empty : (n : ℕ) → arcs_to v (drop n []) ≡ 0
+      empty zero = refl
+      empty (suc n) = refl
+
+  leaves_inside : (u v w : ℕ) → Joins net u v w → u < net.size
+  leaves_inside u v w (k, at) = let cases : (u < net.size) ⊎ (net.size ≤ u) = omega in elim cases [
+      inl lt ↦ lt | inr far ↦ absurd (let e = ap (λ r. get_elem? r k) (closed.outside u far) in grind_qf only (e, at)) ]
+
+  pub sorting_starts : (waits order : List ℕ) → Counted net waits net.size 0 → Seeded waits order net.size
+      → Sorting net waits order (replicate net.size false) 0 net.size 0
+  sorting_starts waits order (long, counts) seeds = record {
+    long = long; wide = length-replicate net.size false;
+    counts = λ v lt. counts v lt ∙ ap Some (omega (tally_all (arcs_in net v) net.size, none v (net.row net.size), no_arcs v 0));
+    early = λ u at. absurd (none_done net.size u at); late = λ k u lt. absurd (omega only (lt));
+    idle = λ k v at. (seeds.idle k v at).1; found = λ v at. seeds.found v (omega (at_bound waits v at, long)) at; once = seeds.once;
+    after = λ k u v w at joins. let (lt, zeroed) = seeds.idle k v at in let inside = leaves_inside u v w joins in
+      let some = arc_counts v w (net.row u) joins.0 joins.1 in let more = total_more (arcs_in net v) u net.size inside in
+      let nothing = same_number waits v 0 _ zeroed (counts v lt) in absurd (omega (some, more, nothing));
+    full = omega (seeds.full, ap nonzeros (whole waits net.size long)); begun = omega;
+  }
+    where
+      none : (v : ℕ) (l : List (ℕ × ℕ)) → arcs_to v (take 0 l) ≡ 0
+      none v [] = refl
+      none v (x ∷ l) = refl
+      whole : (l : List ℕ) (n : ℕ) → length l ≡ n → take n l ≡ l
+      whole l n is = ap (λ n. take n l) (sym is) ∙ take-length l
+
+  mod _ (waits order : List ℕ) (done : List Bool) where
+    -- The next node of the order is done.
+    pub sorting_take : (head v : ℕ) → Sorting net waits order done head net.size 0 → get_elem? order head ≡ Some v
+        → Sorting net waits order (set done v true) (head + 1) v 0
+    sorting_take head v it at = record {
+      long = it.long; wide = length-set done v true ∙ it.wide; idle = it.idle; found = it.found; once = it.once; after = it.after; full = it.full;
+      counts = λ x lt. let e : 0 + v ≡ v = omega in
+        it.counts x lt ∙ ap Some (omega (tally_set (arcs_in net x) 0 done v not_done, ap (arcs_in net x) e, no_arcs x 0));
+      early = λ u u_at. elim (same_or_not u v) [
+          inl is ↦ (head, omega, at ∙ ap Some (sym is))
+        | inr other ↦ let (k, lt, k_at) = it.early u (sym (at_set_other done v u true other) ∙ u_at) in (k, omega only (lt), k_at)
+        ];
+      late = λ k u lt k_at. elim (same_or_not u v) [
+          inl is ↦ ap (get_elem? (set done v true)) is ∙ at_set_same done v true (at_bound done v not_done)
+        | inr other ↦ at_set_other done v u true other ∙ it.late k u (elim (same_or_not k head) [
+              inr apart ↦ omega only (lt, apart)
+            | inl is ↦ absurd (other (same_number order head u v (ap (get_elem? order) (sym is) ∙ k_at) at)) ]) k_at
+        ];
+      begun = omega (at_bound order head at);
+    }
+      where
+        not_done : get_elem? done v ≡ Some false
+        not_done = elim (done_or done v (omega (at_bound waits v (it.idle head v at), it.long, it.wide))) [
+            inr not ↦ not
+          | inl was ↦ let (k, lt, k_at) = it.early v was in absurd (omega only (it.once k head v k_at at, lt))
+          ]
+
+    mod _ (head node upto t w c : ℕ) (it : Sorting net waits order done head node upto) (at : get_elem? (net.row node) upto ≡ Some (t, w))
+        (t_at : get_elem? waits t ≡ Some (suc c)) where
+      fewer : (v : ℕ) → v < net.size → get_elem? (set waits t c) v ≡ Some (tally (arcs_in net v) 0 done + arcs_to v (drop (upto + 1) (net.row node)))
+      fewer v lt = let next = ap (arcs_to v) (drop_next (net.row node) upto at) in elim (same_or_not v t) [
+          inl is ↦ let old = same_number waits v (suc c) _ (ap (get_elem? waits) is ∙ t_at) (it.counts v lt) in
+            ap (get_elem? (set waits t c)) is ∙ at_set_same waits t c (at_bound waits t t_at)
+              ∙ ap Some (omega (old, next, hit v (t, w) (drop (upto + 1) (net.row node)) (sym is)))
+        | inr other ↦ at_set_other waits t v c other ∙ it.counts v lt
+              ∙ ap Some (omega (next, miss v (t, w) (drop (upto + 1) (net.row node)) (λ is. other (sym is))))
+        ]
+      not_t : (k v : ℕ) → get_elem? order k ≡ Some v → v ≢ t
+      not_t k v k_at is = omega only (same_number waits t 0 (suc c) (ap (get_elem? waits) (sym is) ∙ it.idle k v k_at) t_at)
+
+      -- One arc fewer leads to `t`, but others do.
+      pub sorting_less : 0 < c → Sorting net (set waits t c) order done head node (upto + 1)
+      sorting_less some = record {
+        long = length-set waits t c ∙ it.long; wide = it.wide; counts = fewer; early = it.early; late = it.late; once = it.once; after = it.after;
+        begun = it.begun;
+        idle = λ k v k_at. at_set_other waits t v c (not_t k v k_at) ∙ it.idle k v k_at;
+        found = λ v v_at. elim (same_or_not v t) [
+            inl is ↦ absurd (omega only (same_number (set waits t c) t c 0 (at_set_same waits t c (at_bound waits t t_at))
+              (ap (get_elem? (set waits t c)) (sym is) ∙ v_at), some))
+          | inr other ↦ it.found v (sym (at_set_other waits t v c other) ∙ v_at)
+          ];
+        full = let e : suc (c - 1) ≡ c = omega in
+          omega (it.full, ap (λ c. nonzeros (set waits t c)) (sym e), nonzeros_same waits t c (c - 1) t_at);
+      }
+
+      -- It was the last arc to `t`.
+      pub sorting_free : c ≡ 0 → Sorting net (set waits t c) (order ++ [ t ]) done head node (upto + 1)
+      sorting_free none = record {
+        long = length-set waits t c ∙ it.long; wide = it.wide; counts = fewer;
+        early = λ u u_at. let (k, lt, k_at) = it.early u u_at in (k, lt, stay k u k_at);
+        late = λ k u lt k_at. elim (at_pushed order t k u k_at) [ inl old ↦ it.late k u lt old.1 | inr new ↦ absurd (omega only (new.0, lt, it.begun)) ];
+        idle = λ k v k_at. elim (at_pushed order t k v k_at) [
+            inl old ↦ at_set_other waits t v c (not_t k v old.1) ∙ it.idle k v old.1
+          | inr new ↦ ap (get_elem? (set waits t c)) new.1 ∙ t_zero
+          ];
+        found = λ v v_at. elim (same_or_not v t) [
+            inl is ↦ (length order, at_end order t ∙ ap Some (sym is))
+          | inr other ↦ let (k, k_at) = it.found v (sym (at_set_other waits t v c other) ∙ v_at) in (k, stay k v k_at)
+          ];
+        once = λ j k v j_at k_at. elim (at_pushed order t j v j_at) [
+            inl j_old ↦ elim (at_pushed order t k v k_at) [
+                inl k_old ↦ it.once j k v j_old.1 k_old.1 | inr k_new ↦ absurd (not_t j v j_old.1 k_new.1) ]
+          | inr j_new ↦ elim (at_pushed order t k v k_at) [
+                inl k_old ↦ absurd (not_t k v k_old.1 j_new.1) | inr k_new ↦ j_new.0 ∙ sym k_new.0 ]
+          ];
+        after = λ k u v x k_at joins. elim (at_pushed order t k v k_at) [
+            inl old ↦ let (j, lt, j_at) = it.after k u v x old.1 joins in (j, lt, stay j u j_at)
+          | inr new ↦ let (j, lt, j_at) = it.early u (freed u x (subst (λ v. Joins net u v x) new.1 joins)) in
+              (j, omega only (lt, it.begun, new.0), stay j u j_at)
+          ];
+        full = omega (it.full, ap (λ c. nonzeros (set waits t c)) none, nonzeros_less waits t c t_at, length-append order [ t ]);
+        begun = omega (it.begun, length-append order [ t ]);
+      }
+        where
+          stay : (k v : ℕ) → get_elem? order k ≡ Some v → get_elem? (order ++ [ t ]) k ≡ Some v
+          stay k v k_at = at_front order [ t ] k (at_bound order k k_at) ∙ k_at
+          t_zero : get_elem? (set waits t c) t ≡ Some 0
+          t_zero = at_set_same waits t c (at_bound waits t t_at) ∙ ap Some none
+          freed : (u x : ℕ) → Joins net u t x → Done done u
+          freed u x joins = let inside = leaves_inside u t x joins in elim (done_or done u (omega (inside, it.wide))) [
+              inl was ↦ was
+            | inr not ↦ let e : 0 + u ≡ u = omega in
+                let have = same_number (set waits t c) t 0 _ t_zero (fewer t (omega (at_bound waits t t_at, it.long))) in
+                absurd (omega (tally_has (arcs_in net t) 0 done u not, ap (arcs_in net t) e, arc_counts t x (net.row u) joins.0 joins.1, have))
+            ]
+
+    pub sorting_turn : (head node upto : ℕ) → Sorting net waits order done head node upto → length (net.row node) ≤ upto
+        → Sorting net waits order done head net.size 0
+    sorting_turn head node upto it all = record {
+      long = it.long; wide = it.wide; early = it.early; late = it.late; idle = it.idle; found = it.found; once = it.once; after = it.after;
+      full = it.full; begun = it.begun;
+      counts = λ v lt. it.counts v lt ∙ ap Some (omega (ap (arcs_to v) (drop_of_length-le (net.row node) {i = upto} all), no_arcs v 0));
+    }
+
+    -- The arc that is taken away was counted.
+    pub sorting_waits : (head node upto t w c : ℕ) → Sorting net waits order done head node upto → get_elem? (net.row node) upto ≡ Some (t, w)
+        → get_elem? waits t ≡ Some c → 0 < c
+    sorting_waits head node upto t w c it at t_at =
+      let c_is = same_number waits t c _ t_at (it.counts t (omega (at_bound waits t t_at, it.long))) in
+      omega (c_is, ap (arcs_to t) (drop_next (net.row node) upto at), hit t (t, w) (drop (upto + 1) (net.row node)) refl)
+
+    mod _ (head : ℕ) (it : Sorting net waits order done head net.size 0) (over : length order ≤ head) where
+      pub sorted_order : length order ≡ net.size → IsOrder net order
+      sorted_order long = record {
+        long = long;
+        every = λ v lt. let (a, at) = has_some waits v (omega (lt, it.long)) in let none : nonzeros waits ≡ 0 = omega (it.full, long) in
+          it.found v (at ∙ ap Some (nonzeros_none waits none v a at));
+        once = it.once;
+        forward = λ j k u v w j_at k_at joins. let (i, lt, i_at) = it.after k u v w k_at joins in omega only (it.once i j u i_at j_at, lt);
+      }
+
+      -- Every node that waits, waits for one that waits.
+      comes_from : (v a : ℕ) → get_elem? waits v ≡ Some (suc a) → (u b w : ℕ) × (get_elem? waits u ≡ Some (suc b)) × Joins net u v w
+      comes_from v a at =
+        let c = same_number waits v (suc a) _ at (it.counts v (omega (at_bound waits v at, it.long))) in
+        let (u, not, some) = tally_found (arcs_in net v) 0 done (omega (c, no_arcs v 0)) in
+        let e : 0 + u ≡ u = omega in
+        let (k, w, joins) = arc_found v (net.row u) (subst (λ u. 0 < arcs_in net v u) e some) in
+        let (b, u_at) = has_some waits u (omega (at_bound done u not, it.wide, it.long)) in
+        elim b as (λ b. get_elem? waits u ≡ Some b → (u b w : ℕ) × (get_elem? waits u ≡ Some (suc b)) × Joins net u v w) [
+          zero ↦ λ u_at. let (k, k_at) = it.found u u_at in let was = it.late k u (omega (at_bound order k k_at, over)) k_at in
+            absurd (grind_qf only (was, not))
+        | suc b ↦ λ u_at. (u, b, w, u_at, (k, joins))
+        ] u_at
+
+      -- Going back from node to node, marking each, comes to one that is marked.
+      back : (fuel : ℕ) (marks : List Bool) → undone marks ≤ fuel → length marks ≡ net.size → (v a : ℕ) → get_elem? waits v ≡ Some (suc a)
+          → ((x : ℕ) → Done marks x → (path : List (ℕ × ℕ)) × Leads net v path x) → Cyclic net
+      back zero marks few long v a at paths =
+        let (u, b, w, u_at, joins) = comes_from v a at in
+        elim (done_or marks u (omega (at_bound waits u u_at, it.long, long))) [
+          inl was ↦ let (path, leads) = paths u was in (u, (v, w), path, (joins, leads))
+        | inr not ↦ absurd (omega (undone_set marks u not, few))
+        ]
+      back (suc fuel) marks few long v a at paths =
+        let (u, b, w, u_at, joins) = comes_from v a at in
+        elim (done_or marks u (omega (at_bound waits u u_at, it.long, long))) [
+          inl was ↦ let (path, leads) = paths u was in (u, (v, w), path, (joins, leads))
+        | inr not ↦ back fuel (set marks u true) (omega (undone_set marks u not, few)) (length-set marks u true ∙ long) u b u_at
+            (λ x x_at. elim (same_or_not x u) [
+                inl is ↦ ([], sym is)
+              | inr other ↦ let (path, leads) = paths x (sym (at_set_other marks u x true other) ∙ x_at) in ((v, w) ∷ path, (joins, leads))
+              ])
+        ]
+
+      pub sorted_cycle : length order ≢ net.size → Cyclic net
+      sorted_cycle short = let cases : (0 < nonzeros waits) ⊎ (nonzeros waits ≡ 0) = omega in elim cases [
+          inr none ↦ absurd (short (omega (it.full, none)))
+        | inl some ↦ let (v, a, at) = nonzeros_found waits some in let v_in : v < net.size = omega (at_bound waits v at, it.long) in
+            let all = undone_set (replicate net.size false) v (none_marked net.size v v_in) in
+            back net.size (set (replicate net.size false) v true) (omega (all, undone_all net.size))
+              (length-set (replicate net.size false) v true ∙ length-replicate net.size false) v a at
+              (λ x x_at. elim (same_or_not x v) [
+                  inl is ↦ ([], sym is)
+                | inr other ↦ absurd (none_done net.size x (sym (at_set_other (replicate net.size false) v x true other) ∙ x_at))
+                ])
+        ]
+
+-- ---- An order leaves no room for a cycle
+
+pub ordered_acyclic : (net : Net) (order : List ℕ) → Closed net → IsOrder net order → Cyclic net → ⊥
+ordered_acyclic net order closed it (v, arc, rest, leads) =
+  let (j, at) = it.every v (leaves_inside net closed v arc.0 arc.1 leads.0) in
+  let (k, k_at, lt) = along v arc rest v leads j at in omega only (it.once j k v at k_at, lt)
+  where
+    ahead : (u v w j : ℕ) → Joins net u v w → get_elem? order j ≡ Some u → (k : ℕ) × (get_elem? order k ≡ Some v) × (j < k)
+    ahead u v w j joins at = let (i, arc_at) = joins in let (k, k_at) = it.every v (closed.inside u i (v, w) arc_at) in
+      (k, k_at, it.forward j k u v w at k_at joins)
+    along : (a : ℕ) (arc : ℕ × ℕ) (rest : List (ℕ × ℕ)) (b : ℕ) → Leads net a (arc ∷ rest) b → (j : ℕ) → get_elem? order j ≡ Some a
+        → (k : ℕ) × (get_elem? order k ≡ Some b) × (j < k)
+    along a arc [] b (first, is) j at = let (k, k_at, lt) = ahead a arc.0 arc.1 j first at in (k, k_at ∙ ap Some is, lt)
+    along a arc (next ∷ rest) b (first, more) j at = let (k, k_at, lt) = ahead a arc.0 arc.1 j first at in
+      let (i, i_at, less) = along arc.0 next rest b more k k_at in (i, i_at, omega only (lt, less))

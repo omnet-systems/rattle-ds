@@ -42,6 +42,7 @@ mod slab;
 mod spanning_tree;
 mod sparse_set;
 mod sparse_table;
+mod topological_sort;
 mod union_find;
 mod z_function;
 
@@ -89,6 +90,7 @@ fn main() {
     support::run("spanning_tree", &only, spanning_tree::test);
     support::run("sparse_set", &only, sparse_set::test);
     support::run("sparse_table", &only, sparse_table::test);
+    support::run("topological_sort", &only, topological_sort::test);
     support::run("union_find", &only, union_find::test);
     support::run("z_function", &only, z_function::test);
 }

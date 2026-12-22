@@ -1,0 +1,59 @@
+-- Orders of a graph's nodes in which every arc leads forward, and what holds while one is built.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, eqb, false, length, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
+from Rattle.rattle_ds.specs.Dijkstra use Done
+from Rattle.rattle_ds.specs.Graph use Joins, Net, sum_to
+from native.List use drop, get_elem?, take
+
+-- `order` has every node, once, and every arc leads from an earlier place to a later one.
+pub record IsOrder (net : Net) (order : List ℕ) : Type 0 where
+  pub long : length order ≡ net.size
+  pub every : (v : ℕ) → v < net.size → (k : ℕ) × (get_elem? order k ≡ Some v)
+  pub once : (j k v : ℕ) → get_elem? order j ≡ Some v → get_elem? order k ≡ Some v → j ≡ k
+  pub forward : (j k u v w : ℕ) → get_elem? order j ≡ Some u → get_elem? order k ≡ Some v → Joins net u v w → j < k
+
+-- How many of the arcs lead to `v`.
+abbrev pub arcs_to : (v : ℕ) → List (ℕ × ℕ) → ℕ
+arcs_to v [] = 0
+arcs_to v (arc ∷ rest) = cond (eqb arc.0 v) (suc (arcs_to v rest)) (arcs_to v rest)
+
+-- The sum of `f` over the numbers from `base` on that aren't marked.
+abbrev pub tally : (f : ℕ → ℕ) → (base : ℕ) → List Bool → ℕ
+tally f base [] = 0
+tally f base (true ∷ rest) = tally f (suc base) rest
+tally f base (false ∷ rest) = f base + tally f (suc base) rest
+
+abbrev pub arcs_in : Net → (v u : ℕ) → ℕ
+arcs_in net v u = arcs_to v (net.row u)
+
+abbrev pub nonzeros : List ℕ → ℕ
+nonzeros [] = 0
+nonzeros (zero ∷ rest) = nonzeros rest
+nonzeros (suc _ ∷ rest) = suc (nonzeros rest)
+
+-- Every node counts the arcs that lead to it from the nodes below `u`, and from the first `upto` arcs of `u`.
+abbrev pub Counted : Net → (waits : List ℕ) → (u upto : ℕ) → Type 0
+Counted net waits u upto = (length waits ≡ net.size)
+    × ((v : ℕ) → v < net.size → get_elem? waits v ≡ Some (sum_to (arcs_in net v) u + arcs_to v (take upto (net.row u))))
+
+-- `order` holds the numbers below `i` that wait for nothing.
+pub record Seeded (waits order : List ℕ) (i : ℕ) : Type 0 where
+  pub idle : (k v : ℕ) → get_elem? order k ≡ Some v → (v < i) × (get_elem? waits v ≡ Some 0)
+  pub found : (v : ℕ) → v < i → get_elem? waits v ≡ Some 0 → (k : ℕ) × (get_elem? order k ≡ Some v)
+  pub once : (j k v : ℕ) → get_elem? order j ≡ Some v → get_elem? order k ≡ Some v → j ≡ k
+  pub full : nonzeros (take i waits) + length order ≡ i
+
+-- The first `head` of `order` are done. A node waits for the arcs that lead to it from nodes that aren't,
+-- and for those of `node` from its arc `upto` on.
+pub record Sorting (net : Net) (waits order : List ℕ) (done : List Bool) (head node upto : ℕ) : Type 0 where
+  pub long : length waits ≡ net.size
+  pub wide : length done ≡ net.size
+  pub counts : (v : ℕ) → v < net.size → get_elem? waits v ≡ Some (tally (arcs_in net v) 0 done + arcs_to v (drop upto (net.row node)))
+  pub early : (u : ℕ) → Done done u → (k : ℕ) × (k < head) × (get_elem? order k ≡ Some u)
+  pub late : (k u : ℕ) → k < head → get_elem? order k ≡ Some u → Done done u
+  pub idle : (k v : ℕ) → get_elem? order k ≡ Some v → get_elem? waits v ≡ Some 0
+  pub found : (v : ℕ) → get_elem? waits v ≡ Some 0 → (k : ℕ) × (get_elem? order k ≡ Some v)
+  pub once : (j k v : ℕ) → get_elem? order j ≡ Some v → get_elem? order k ≡ Some v → j ≡ k
+  pub after : (k u v w : ℕ) → get_elem? order k ≡ Some v → Joins net u v w → (j : ℕ) × (j < k) × (get_elem? order j ≡ Some u)
+  pub full : nonzeros waits + length order ≡ net.size
+  pub begun : head ≤ length order

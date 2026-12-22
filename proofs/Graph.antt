@@ -8,8 +8,8 @@ from RattleGenerated.Prelude use List, Some, [], false, inl, inr, length, refl, 
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
 from Rattle.rattle_ds.crate.proofs.GraphLaws use
     filled_rows, filled_stored, filling_next, filling_start, leaves_ends, leaves_mine, leaves_other, leaving_no, leaving_none,
-    leaving_yes, points_end, points_here, points_past, row_at, stored_closed, tested
-from Rattle.rattle_ds.specs.Graph use Closed, Filling, Net, Points, Stored, leaves, leaving, net, row_of
+    leaving_yes, points_end, points_here, points_past, row_at, rows_total, stored_closed, tested
+from Rattle.rattle_ds.specs.Graph use Closed, Filling, Net, Points, Stored, leaves, leaving, net, row_of, sum_to
 from native.List use
     drop, drop-take, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, get_or-replicate,
     get_or-set-ne, get_or-set_same, length-replicate, length-set, set, take
@@ -170,3 +170,24 @@ graph-impl-Graph-arcs-returns-then-u-len-clause-inside known k arc at =
 pub graph-impl-Graph-len-returns-clause-closed {𝓁} : needs.graph-impl-Graph-len-returns-clause-closed-goal {𝓁}
 graph-impl-Graph-len-returns-clause-closed known = subst Closed (sym known.fields_of-self.is)
   (stored_closed known.fields_of-self.start known.fields_of-self.arcs known.invariant_of-self.stored)
+
+-- What the first and the last place of `start` hold.
+row_ends : (start : List ℕ) (arcs : List (ℕ × ℕ)) → Stored start arcs → (one two : List ℕ) (last a b : ℕ) → one ≡ start → two ≡ start
+    → last ≡ length start → get_elem? one (last - 1) ≡ Some a → get_elem? two 0 ≡ Some b
+    → (b ≤ a) × (a - b ≡ sum_to (λ u. length (row_of start arcs u)) (length start - 1))
+row_ends start arcs it one two last a b is also n_is at_a at_b =
+  let sums = rows_total start arcs it (length start - 1) (omega (it.some)) in
+  let end = got start (length start - 1) (ap (λ l. get_elem? l (length start - 1)) (sym is) ∙ ap (λ n. get_elem? one (n - 1)) (sym n_is) ∙ at_a) in
+  let begin = got start 0 (ap (λ l. get_elem? l 0) (sym also) ∙ at_b) in
+  (omega (sums, end, begin), omega (sums, end, begin))
+
+pub graph-impl-Graph-arc_count-overflow_sub-result {𝓁} : needs.graph-impl-Graph-arc_count-overflow_sub-result-goal {𝓁}
+graph-impl-Graph-arc_count-overflow_sub-result known =
+  (row_ends known.fields_of-self.start known.fields_of-self.arcs known.invariant_of-self.stored known.deref.result.now known.deref-2.result.now known.len.result
+    known.element-value.value known.element-value-2.value known.deref.ensures.value known.deref-2.ensures.value known.len.ensures.value known.element-value.is known.element-value-2.is).0
+
+pub graph-impl-Graph-arc_count-returns {𝓁} : needs.graph-impl-Graph-arc_count-returns-goal {𝓁}
+graph-impl-Graph-arc_count-returns known =
+  (row_ends known.fields_of-self.start known.fields_of-self.arcs known.invariant_of-self.stored known.deref.result.now known.deref-2.result.now known.len.result
+    known.element-value.value known.element-value-2.value known.deref.ensures.value known.deref-2.ensures.value known.len.ensures.value known.element-value.is known.element-value-2.is).1
+    ∙ ap (λ n. sum_to (λ u. length (n.row u)) n.size) (sym known.fields_of-self.is)
