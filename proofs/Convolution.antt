@@ -1,0 +1,253 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Convolution ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, inl, inr, ◌⊎◌, ℕ, length, refl, ◌≡◌, ◌≢◌, ◌≤◌, ◌<◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from Rattle.core.specs.Traits.Clone use Appends, Equal, all_equal, or_itself
+from Rattle.rattle_ds.crate.proofs.ConvolutionLaws use
+    Doubled, Grown, P, back, both_folded, both_padded, chain_at, first_half, grown_more, halves_give, inverse_at, item_is, joined, mark, mark_obeys, other_square, pushed,
+    row_wraps, second_half, turned, turned_obeys, turns, turns_chain, turns_undone, under_append, under_set, under_take, under_zeros, weigh_shift
+from Rattle.rattle_ds.crate.proofs.LinearLaws use one_added
+from Rattle.rattle_ds.crate.proofs.RecurrenceLaws use weigh_cut, weigh_none, zeros
+from Rattle.rattle_ds.crate.proofs.SumsLaws use read
+from Rattle.rattle_ds.crate.proofs.TotalsLaws use plus_same, times_same
+from Rattle.rattle_ds.specs.Convolution use Obeys, Rooted, Under, both, convolved
+from Rattle.rattle_ds.specs.Totals use total, weigh
+from native.List use drop, get_or, get_or-set-ne, get_or-set_same, get_or-take, length-drop, length-replicate, length-set, length-take, replicate, set, take
+from native.Nat use mod-lt, mod-mod, mul-add
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Item by item
+
+pub convolution-add_times-loop-j-preserved {𝓁} : needs.convolution-add_times-loop-j-preserved-goal {𝓁}
+convolution-add_times-loop-j-preserved known =
+  let at = known.loop-j in let a = known.args in let x = known.element-items.value in let i = a.at + at.j in
+  let is_x = read a.items.now at.j known.element-items.is in let is_o = read at.out i known.element-out.is in
+  let v : known.plus-out.result ≡ (get_or at.out i 0 + a.by * get_or a.items.now at.j 0) % P =
+    known.plus-out.ensures.value ∙ plus_same known.element-out.value (get_or at.out i 0) known.times.result (a.by * get_or a.items.now at.j 0) P (ap (λ x. x % P) is_o)
+      (ap (λ x. x % P) known.times.ensures.value ∙ mod-mod (a.by * x) P ∙ ap (λ x. a.by * x % P) is_x) in
+  let long = known.len.ensures.value in
+  (one_added a.out.old at.out a.items.now a.at a.by P at.j known.j.result known.plus-out.result at.invariant.0 omega known.requires.room (omega only (known.loop-j-test.is, long)) known.j.is v,
+   under_set at.out i known.plus-out.result at.invariant.1 (subst (λ x. x < P) (sym v) (mod-lt (get_or at.out i 0 + a.by * get_or a.items.now at.j 0) omega)))
+
+pub convolution-plain-loop-i-init {𝓁} : needs.convolution-plain-loop-i-init-goal {𝓁}
+convolution-plain-loop-i-init known =
+  let e = known.vec!from_zero-out.ensures in let n = known.args.need in
+  (omega, e.len, subst Under (sym e.elements) (under_zeros n),
+   λ t. ap (λ x. x % P) (ap (λ l. weigh l t) e.elements ∙ weigh_none (replicate {A = ℕ} n 0) t (zeros n)))
+
+pub convolution-padded-loop-i-preserved {𝓁} : needs.convolution-padded-loop-i-preserved-goal {𝓁}
+convolution-padded-loop-i-preserved known =
+  let at = known.loop-i in let old = at.invariant in let items = known.args.items.now in let i = at.i in let v = known.element-items.value % P in let next = known.i.is in
+  let long = known.len.ensures.value in let fits = known.requires in
+  let after : known.borrow-deref_mut.new ≡ set at.out i v = sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ l. set l i v) known.deref_mut.ensures.before in
+  let inside : i < length at.out = omega only (known.loop-i-test.is, long, fits, old.1) in
+  let other : (k : ℕ) → i ≢ k → get_or known.borrow-deref_mut.new k 0 ≡ get_or at.out k 0 = λ k ne. ap (λ l. get_or l k 0) after ∙ get_or-set-ne at.out i k v 0 ne in
+  (omega only (known.loop-i-test.is, long, next), ap length after ∙ length-set at.out i v ∙ old.1,
+   (λ k less. elim (let c : (k ≡ i) ⊎ (k < i) = omega only (less, next) in c) [
+       inl here ↦ ap (λ k. get_or known.borrow-deref_mut.new k 0) here ∙ ap (λ l. get_or l i 0) after ∙ get_or-set_same at.out i v 0 inside ∙ ap (λ x. x % P) (read items i known.element-items.is) ∙ ap (λ k. get_or items k 0 % P) (sym here)
+     | inr before ↦ other k (λ e. omega only (e, before)) ∙ old.2 k before ]),
+   (λ k past. other k (λ e. omega only (e, past, next)) ∙ old.3 k (omega only (past, next))))
+
+-- ---- In halves
+
+pub convolution-cyclic-split-requires-clause-front {𝓁} : needs.convolution-cyclic-split-requires-clause-front-goal {𝓁}
+convolution-cyclic-split-requires-clause-front known = subst Under (sym known.split_at_mut-f0.ensures.front) (under_take known.args.f.old (known.len-n.result / 2) known.requires.f)
+
+pub convolution-cyclic-split-2-requires-clause-front {𝓁} : needs.convolution-cyclic-split-2-requires-clause-front-goal {𝓁}
+convolution-cyclic-split-2-requires-clause-front known = subst Under (sym known.split_at_mut-g0.ensures.front) (under_take known.args.g.old (known.len-n.result / 2) known.requires.g)
+
+pub convolution-cyclic-returns-clause-under {𝓁} : needs.convolution-cyclic-returns-clause-under-goal {𝓁}
+convolution-cyclic-returns-clause-under known =
+  let is : known.args.f.new ≡ known.borrow-join.new ++ known.borrow-join-2.new = known.end-f ∙ known.split_at_mut-f0.ensures.writes_back ∙ ap (λ l. l ++ known.split_at_mut-f0.result.1.new) known.end-f0 ∙ ap (λ l. known.borrow-join.new ++ l) known.end-f1 in
+  subst Under (sym is) (under_append known.borrow-join.new known.borrow-join-2.new known.join.ensures.front_under known.join.ensures.rest_under)
+
+pub convolution-cyclic-returns-clause-unnamed-3 {𝓁} : needs.convolution-cyclic-returns-clause-unnamed-3-goal {𝓁}
+convolution-cyclic-returns-clause-unnamed-3 known t obeys =
+  let is : known.args.f.new ≡ known.borrow-join.new ++ known.borrow-join-2.new = known.end-f ∙ known.split_at_mut-f0.ensures.writes_back ∙ ap (λ l. l ++ known.split_at_mut-f0.result.1.new) known.end-f0 ∙ ap (λ l. known.borrow-join.new ++ l) known.end-f1 in
+  let f = known.args.f.old in let g = known.args.g.old in let c = known.args.c in let node = known.args.node in let h = known.len-n.result / 2 in
+  let table = known.requires.ready in let w = known.element-roots.value in let v = known.element-inverses.value in
+  let is_w : w ≡ get_or known.args.roots.now node 0 = read known.args.roots.now node known.element-roots.is in
+  let is_v : v ≡ get_or known.args.inverses.now node 0 = read known.args.inverses.now node known.element-inverses.is in
+  let inside : node < length known.args.roots.now = (let l = known.len.ensures.value in omega only (known.if-node-len.is, l)) in
+  let fits : w ≤ P = (let u = table.1 node in omega only (u, is_w)) in
+  let inverse : v * (2 * w) % P ≡ 1 = ap (λ v. v * (2 * w) % P) is_v ∙ ap (λ w. get_or known.args.inverses.now node 0 * (2 * w) % P) is_w ∙ table.4 node inside in
+  let root : w * w % P ≡ c % P = ap (λ w. w * w % P) is_w ∙ known.requires.root inside in
+  let long : length f ≡ h + h = (let l = known.len-n.ensures.value in let o = known.if-n-eq1.is in omega only (l, o)) in
+  let long_g : length g ≡ h + h = sym known.requires.same ∙ long in
+  let F = known.split_at_mut-f0 in let G = known.split_at_mut-g0 in
+  let lf0 : length F.result.0.old ≡ h = ap length F.ensures.front ∙ length-take h f ∙ omega only (long) in
+  let lf1 : length F.result.1.old ≡ h = ap length F.ensures.rest ∙ length-drop h f ∙ omega only (long) in
+  let lg0 : length G.result.0.old ≡ h = ap length G.ensures.front ∙ length-take h g ∙ omega only (long_g) in
+  let lg1 : length G.result.1.old ≡ h = ap length G.ensures.rest ∙ length-drop h g ∙ omega only (long_g) in
+  let A0 = known.borrow-split-2.new in let A1 = known.borrow-split.new in let B0 = known.borrow-split-4.new in let B1 = known.borrow-split-3.new in
+  let X0 = known.borrow-cyclic-2.new in let X1 = known.borrow-cyclic-5.new in
+  let la0 = known.split.ensures.front_size ∙ lf0 in let la1 = known.split.ensures.rest_size ∙ lf1 in let lb0 = known.split-2.ensures.front_size ∙ lg0 in let lb1 = known.split-2.ensures.rest_size ∙ lg1 in
+  let lx0 = known.cyclic.ensures.size ∙ la0 in let lx1 = known.cyclic-2.ensures.size ∙ la1 in
+  let t0 = turned t h w in let t1 = turned t h (P - w) in
+  let by_c : Obeys t (h + h) c = subst (λ n. Obeys t n c) long obeys in
+  let o0 : Obeys t0 h w = turned_obeys t h w c root by_c in
+  let o1 : Obeys t1 h (P - w) = turned_obeys t h (P - w) c (other_square w fits ∙ root) by_c in
+  let left : weigh X0 t0 % P ≡ both f g t0 % P =
+    known.cyclic.ensures.unnamed-3 t0 (subst (λ n. Obeys t0 n w) (sym la0) o0)
+    ∙ both_folded f g A0 B0 h w t0 long long_g la0 lb0 (first_half f F.result.0.old F.result.1.old A0 h w F.ensures.front F.ensures.rest lf0 known.split.ensures.sums)
+        (first_half g G.result.0.old G.result.1.old B0 h w G.ensures.front G.ensures.rest lg0 known.split-2.ensures.sums) o0 in
+  let right : weigh X1 t1 % P ≡ both f g t1 % P =
+    known.cyclic-2.ensures.unnamed-3 t1 (subst (λ n. Obeys t1 n (P - w)) (sym la1) o1)
+    ∙ both_folded f g A1 B1 h (P - w) t1 long long_g la1 lb1 (second_half f F.result.0.old F.result.1.old A1 h w fits F.ensures.front F.ensures.rest lf0 known.split.ensures.gaps)
+        (second_half g G.result.0.old G.result.1.old B1 h w fits G.ensures.front G.ensures.rest lg0 known.split-2.ensures.gaps) o1 in
+  let J = known.join.ensures in
+  ap (λ l. weigh l t % P) is
+  ∙ halves_give f g (known.borrow-join.new ++ known.borrow-join-2.new) X0 X1 h v w c t fits inverse
+      (joined known.borrow-join.new known.borrow-join-2.new X0 X1 h v w t fits (J.front_size ∙ lx0) (J.rest_size ∙ lx1) lx0 lx1
+        (λ j less. J.sums j (omega only (less, lx0))) (λ j less. J.gaps j (omega only (less, lx0))) inverse)
+      left right
+
+-- ---- Item by item, around the end
+
+filled : (n : ℕ) (old new : List ℕ) → old ≡ [] → Appends (or_itself {A = ℕ} Equal) (take n old) (replicate (n - length old) 0) new → new ≡ replicate n 0
+filled n old new none is =
+  is.2 ∙ ap (λ c. take n old ++ c) (all_equal {R = or_itself {A = ℕ} Equal} (λ x y e. elim e [ inl a ↦ a | inr a ↦ a ]) (replicate (n - length old) 0) is.0 is.1)
+  ∙ ap (λ l. take n l ++ replicate (n - length l) 0) none ∙ ap (λ l. l ++ replicate (n - 0) 0) (empty n) ∙ ap (λ k. replicate {A = ℕ} k 0) (let e : n - 0 ≡ n = omega in e)
+ where
+  empty : (n : ℕ) → take {A = ℕ} n [] ≡ []
+  empty zero = refl
+  empty (suc n) = refl
+
+pub convolution-small-loop-i-init {𝓁} : needs.convolution-small-loop-i-init-goal {𝓁}
+convolution-small-loop-i-init known =
+  let n = known.len-n.result in let is : known.borrow-resize.new ≡ replicate n 0 = filled n known.borrow-clear.new known.borrow-resize.new known.clear.ensures.empties known.resize.ensures.value in
+  (omega, ap length is ∙ length-replicate {A = ℕ} n 0, subst Under (sym is) (under_zeros n),
+   λ t _. ap (λ x. x % P) (ap (λ l. weigh l t) is ∙ weigh_none (replicate {A = ℕ} n 0) t (zeros n)))
+
+pub convolution-small-loop-i-preserved {𝓁} : needs.convolution-small-loop-i-preserved-goal {𝓁}
+convolution-small-loop-i-preserved known =
+  let at = known.loop-i in let old = at.invariant in let f = known.args.f.old in let g = known.args.g.now in let c = known.args.c in let n = known.len-n.result in let i = at.i in let next = known.i.is in
+  let x = known.element-f.value in let is_x = read f i known.element-f.is in let long : length g ≡ n = sym known.requires.same ∙ sym known.len-n.ensures.value in
+  let one = known.add_times.ensures in let two = known.add_times-2.ensures in
+  let start = known.as_mut_slice.ensures.before in let middle : known.as_mut_slice-2.result.old ≡ known.borrow.new = known.as_mut_slice-2.ensures.before ∙ known.as_mut_slice.ensures.after ∙ known.end-value in
+  let after = known.as_mut_slice-2.ensures.after ∙ known.end-value-2 in
+  let G1 : known.index.result.now ≡ take (n - i) g = known.index.ensures.value in let G2 : known.index-2.result.now ≡ drop (n - i) g = known.index-2.ensures.value in
+  (omega only (known.loop-i-test.is, next), ap length after ∙ two.size ∙ ap length middle ∙ one.size ∙ ap length start ∙ old.1, subst Under (sym after) two.under,
+   λ t obeys.
+     let S = total i (λ i. get_or f i 0 * weigh g (λ j. t (i + j))) in
+     let U = x * weigh (take (n - i) g) (λ j. t (i + j)) in let V = x * c % P * weigh (drop (n - i) g) (λ j. t (0 + j)) in
+     ap (λ l. weigh l t % P) after ∙ two.weight t
+     ∙ ap (λ l. (weigh l t + known.times.result * weigh known.index-2.result.now (λ j. t (0 + j))) % P) middle
+     ∙ ap (λ b. (weigh known.borrow.new t + b * weigh known.index-2.result.now (λ j. t (0 + j))) % P) known.times.ensures.value
+     ∙ ap (λ l. (weigh known.borrow.new t + x * c % P * weigh l (λ j. t (0 + j))) % P) G2
+     ∙ plus_same (weigh known.borrow.new t) (S + U) V V P
+         (one.weight t ∙ ap (λ l. (weigh l t + x * weigh known.index.result.now (λ j. t (i + j))) % P) start ∙ ap (λ l. (weigh at.spare t + x * weigh l (λ j. t (i + j))) % P) G1
+            ∙ plus_same (weigh at.spare t) S U U P (old.3 t obeys) refl) refl
+     ∙ ap (λ z. z % P) (let e : S + U + V ≡ S + (U + V) = omega in e)
+     ∙ plus_same S S (U + V) (x * weigh g (λ j. t (i + j))) P refl (row_wraps g n i c x t (omega only (known.loop-i-test.is)) long obeys)
+     ∙ ap (λ x. (S + x * weigh g (λ j. t (i + j))) % P) is_x
+     ∙ ap (λ k. total k (λ i. get_or f i 0 * weigh g (λ j. t (i + j))) % P) (let e : suc i ≡ known.i.result = omega only (next) in e))
+
+-- ---- The pairs
+
+pub convolution-split-loop-j-preserved {𝓁} : needs.convolution-split-loop-j-preserved-goal {𝓁}
+convolution-split-loop-j-preserved known =
+  let at = known.loop-j in let old = at.invariant in let F = known.args.front.old in let R = known.args.rest.old in let w = known.args.w in let j = at.j in let next = known.j.is in
+  let inside : j < length at.front = (let l = known.len.ensures.value in omega only (l, known.loop-j-test.is)) in
+  let inside_r : j < length at.rest = (let s = known.requires.same in omega only (inside, old.1, old.2, s)) in
+  let is_a : known.element-front.value ≡ get_or F j 0 = read at.front j known.element-front.is ∙ (old.7 j omega).0 in
+  let is_b : known.times-b.result ≡ w * get_or R j 0 % P = known.times-b.ensures.value ∙ ap (λ x. w * x % P) (read at.rest j known.element-rest.is ∙ (old.7 j omega).1) in
+  let x = known.plus-front.result in let y = known.minus-rest.result in
+  let small : x < P = subst (λ x. x < P) (sym known.plus-front.ensures.value) (mod-lt (known.element-front.value + known.times-b.result) omega) in
+  let m = mod-mod (w * get_or R j 0) P in
+  (omega only (inside, next, length-set at.front j x), length-set at.front j x ∙ old.1, length-set at.rest j y ∙ old.2, under_set at.front j x old.3 small,
+   (λ k less. elim (let c : (k ≡ j) ⊎ (k < j) = omega only (less, next) in c) [
+       inl here ↦ ap (λ k. get_or (set at.front j x) k 0) here ∙ get_or-set_same at.front j x 0 inside ∙ known.plus-front.ensures.value
+         ∙ plus_same known.element-front.value (get_or F j 0) known.times-b.result (w * get_or R j 0) P (ap (λ x. x % P) is_a) (ap (λ x. x % P) is_b ∙ m)
+         ∙ ap (λ k. (get_or F k 0 + w * get_or R k 0) % P) (sym here)
+     | inr before ↦ get_or-set-ne at.front j k x 0 (λ e. omega only (e, before)) ∙ old.4 k before ]),
+   (λ k less. elim (let c : (k ≡ j) ⊎ (k < j) = omega only (less, next) in c) [
+       inl here ↦ ap (λ k. (get_or (set at.rest j y) k 0 + w * get_or R k 0) % P) here ∙ ap (λ y. (y + w * get_or R j 0) % P) (get_or-set_same at.rest j y 0 inside_r)
+         ∙ plus_same y y (w * get_or R j 0) known.times-b.result P refl (sym (ap (λ x. x % P) is_b ∙ m)) ∙ known.minus-rest.ensures.unnamed-2 ∙ is_a ∙ ap (λ k. get_or F k 0) (sym here)
+     | inr before ↦ ap (λ y. (y + w * get_or R k 0) % P) (get_or-set-ne at.rest j k y 0 (λ e. omega only (e, before))) ∙ old.5 k before ]),
+   (λ k less. elim (let c : (k ≡ j) ⊎ (k < j) = omega only (less, next) in c) [
+       inl here ↦ subst (λ v. v < P) (sym (ap (λ k. get_or (set at.rest j y) k 0) here ∙ get_or-set_same at.rest j y 0 inside_r)) known.minus-rest.ensures.below
+     | inr before ↦ subst (λ v. v < P) (sym (get_or-set-ne at.rest j k y 0 (λ e. omega only (e, before)))) (old.6 k before) ]),
+   (λ k past. (get_or-set-ne at.front j k x 0 (λ e. omega only (e, past, next)) ∙ (old.7 k (omega only (past, next))).0, get_or-set-ne at.rest j k y 0 (λ e. omega only (e, past, next)) ∙ (old.7 k (omega only (past, next))).1)))
+
+pub convolution-join-loop-j-preserved {𝓁} : needs.convolution-join-loop-j-preserved-goal {𝓁}
+convolution-join-loop-j-preserved known =
+  let at = known.loop-j in let old = at.invariant in let F = known.args.front.old in let R = known.args.rest.old in let v = known.args.v in let j = at.j in let next = known.j.is in
+  let inside : j < length at.front = (let l = known.len.ensures.value in omega only (l, known.loop-j-test.is)) in
+  let inside_r : j < length at.rest = (let s = known.requires.same in omega only (inside, old.1, old.2, s)) in
+  let a = known.element-front.value in let b = known.element-rest.value in
+  let is_a : a ≡ get_or F j 0 = read at.front j known.element-front.is ∙ (old.7 j omega).0 in
+  let is_b : b ≡ get_or R j 0 = read at.rest j known.element-rest.is ∙ (old.7 j omega).1 in
+  let x = known.halved-front.result in let y = known.times-rest.result in let d = known.minus.result in
+  let gap : (y + v * b) % P ≡ v * a % P =
+    plus_same y (v * d) (v * b) (v * b) P (ap (λ x. x % P) known.times-rest.ensures.value ∙ mod-mod (v * d) P) refl ∙ ap (λ x. x % P) (sym (mul-add v d b))
+    ∙ times_same v v (d + b) a P refl (sym (mod-mod (d + b) P) ∙ ap (λ x. x % P) known.minus.ensures.unnamed-2) in
+  (omega only (inside, next, length-set at.front j x), length-set at.front j x ∙ old.1, length-set at.rest j y ∙ old.2, under_set at.front j x old.3 known.halved-front.ensures.below,
+   (λ k less. elim (let c : (k ≡ j) ⊎ (k < j) = omega only (less, next) in c) [
+       inl here ↦ ap (λ k. (get_or (set at.front j x) k 0 + get_or (set at.front j x) k 0) % P) here ∙ ap (λ x. (x + x) % P) (get_or-set_same at.front j x 0 inside)
+         ∙ known.halved-front.ensures.unnamed-2 ∙ known.plus.ensures.value ∙ ap (λ a. (a + b) % P) is_a ∙ ap (λ b. (get_or F j 0 + b) % P) is_b ∙ ap (λ k. (get_or F k 0 + get_or R k 0) % P) (sym here)
+     | inr before ↦ ap (λ x. (x + x) % P) (get_or-set-ne at.front j k x 0 (λ e. omega only (e, before))) ∙ old.4 k before ]),
+   (λ k less. elim (let c : (k ≡ j) ⊎ (k < j) = omega only (less, next) in c) [
+       inl here ↦ ap (λ k. (get_or (set at.rest j y) k 0 + v * get_or R k 0) % P) here ∙ ap (λ y. (y + v * get_or R j 0) % P) (get_or-set_same at.rest j y 0 inside_r)
+         ∙ ap (λ b. (y + v * b) % P) (sym is_b) ∙ gap ∙ ap (λ a. v * a % P) is_a ∙ ap (λ k. v * get_or F k 0 % P) (sym here)
+     | inr before ↦ ap (λ y. (y + v * get_or R k 0) % P) (get_or-set-ne at.rest j k y 0 (λ e. omega only (e, before))) ∙ old.5 k before ]),
+   (λ k less. elim (let c : (k ≡ j) ⊎ (k < j) = omega only (less, next) in c) [
+       inl here ↦ subst (λ v. v < P) (sym (ap (λ k. get_or (set at.rest j y) k 0) here ∙ get_or-set_same at.rest j y 0 inside_r ∙ known.times-rest.ensures.value)) (mod-lt (v * d) omega)
+     | inr before ↦ subst (λ v. v < P) (sym (get_or-set-ne at.rest j k y 0 (λ e. omega only (e, before)))) (old.6 k before) ]),
+   (λ k past. (get_or-set-ne at.front j k x 0 (λ e. omega only (e, past, next)) ∙ (old.7 k (omega only (past, next))).0, get_or-set-ne at.rest j k y 0 (λ e. omega only (e, past, next)) ∙ (old.7 k (omega only (past, next))).1)))
+
+-- ---- The tables
+
+pub convolution-tables-loop-i-preserved {𝓁} : needs.convolution-tables-loop-i-preserved-goal {𝓁}
+convolution-tables-loop-i-preserved known =
+  let at = known.loop-i in let old = at.invariant in let L = known.len-size.result in let i = at.i in let next = known.i.is in let level = known.loop-roots.level in
+  let less = known.loop-i-test.is in let e : suc i ≡ known.i.result = omega only (next) in
+  let r0 = known.loop-roots.roots in let v0 = known.loop-roots.inverses in
+  let is_r : known.times.result ≡ get_or r0 i 0 * get_or turns level 0 % P =
+    known.times.ensures.value ∙ ap (λ x. x * known.element-value-2.value % P) (read known.deref.result.now i known.element-value.is ∙ ap (λ l. get_or l i 0) known.deref.ensures.value ∙ old.1.1 i less)
+    ∙ ap (λ x. get_or r0 i 0 * x % P) (read turns level known.element-value-2.is) in
+  let is_v : known.times-then-level-lt31.result ≡ get_or v0 i 0 * get_or back level 0 % P =
+    known.times-then-level-lt31.ensures.value ∙ ap (λ x. x * known.element-value-4.value % P) (read known.deref-then-level-lt31.result.now i known.element-value-3.is ∙ ap (λ l. get_or l i 0) known.deref-then-level-lt31.ensures.value ∙ old.2.1 i less)
+    ∙ ap (λ x. get_or v0 i 0 * x % P) (read back level known.element-value-4.is) in
+  (omega only (less, next),
+   subst (λ l. Doubled r0 l L (get_or turns level 0) known.i.result) (sym known.push-then-level-lt31.ensures.value) (subst (λ n. Doubled r0 (at.roots ++ (known.times.result ∷ [])) L (get_or turns level 0) n) e (pushed r0 at.roots L (get_or turns level 0) i known.times.result old.1 is_r)),
+   subst (λ l. Doubled v0 l L (get_or back level 0) known.i.result) (sym known.push-then-level-lt31-2.ensures.value) (subst (λ n. Doubled v0 (at.inverses ++ (known.times-then-level-lt31.result ∷ [])) L (get_or back level 0) n) e (pushed v0 at.inverses L (get_or back level 0) i known.times-then-level-lt31.result old.2 is_v)))
+
+pub convolution-tables-loop-roots-preserved {𝓁} : needs.convolution-tables-loop-roots-preserved-goal {𝓁}
+convolution-tables-loop-roots-preserved known =
+  let at = known.loop-roots in let in_it = known.loop-i.invariant in let L = known.len-size.result in let level = at.level in
+  let e : known.loop-i.i ≡ L = omega only (in_it.0, known.loop-i-test.is) in let next = known.level.is in let less = known.if-level-lt31.is in
+  let R = subst (λ n. Doubled at.roots known.loop-i.roots L (get_or turns level 0) n) e in_it.1 in
+  let V = subst (λ n. Doubled at.inverses known.loop-i.inverses L (get_or back level 0) n) e in_it.2 in
+  (subst (Grown turns known.loop-i.roots known.loop-i.inverses) (let f : suc level ≡ known.level.result = omega only (next) in f)
+     (grown_more turns back at.roots at.inverses known.loop-i.roots known.loop-i.inverses level L at.invariant.0 less known.len-size.ensures.value refl (chain_at turns turns_chain) (inverse_at turns back turns_undone level less) R V),
+   omega only (less, next))
+
+-- ---- The product
+
+pub convolution-multiply-returns-then-need-clause-items {𝓁} : needs.convolution-multiply-returns-then-need-clause-items-goal {𝓁}
+convolution-multiply-returns-then-need-clause-items known l inside =
+  let a = known.args.a.now in let b = known.args.b.now in let n = known.need.result in let e = known.plain.ensures in
+  let la = known.len-2.ensures.value in let lb = known.len-3.ensures.value in let is = known.need.is in let long = e.long in
+  item_is a b known.plain.result n l (omega only (la, lb, is)) (omega only (long)) inside e.under (e.unnamed-3 (mark n l))
+
+pub convolution-multiply-returns-clause-items {𝓁} : needs.convolution-multiply-returns-clause-items-goal {𝓁}
+convolution-multiply-returns-clause-items known l inside =
+  let a = known.args.a.now in let b = known.args.b.now in let n = known.need.result in let N = known.size.result in let F = known.borrow.new in
+  let la = known.len-2.ensures.value in let lb = known.len-3.ensures.value in let is = known.need.is in
+  let f = known.padded-left in let g = known.padded-right in let C = known.cyclic.ensures in
+  let old_f = known.as_mut_slice.ensures.before in let old_g = known.as_mut_slice-2.ensures.before in
+  let cut : known.borrow-truncate.new ≡ take n F = known.truncate.ensures.keeps ∙ ap (take n) (known.as_mut_slice.ensures.after ∙ known.end-value-2) in
+  let long : length F ≡ N = C.size ∙ ap length old_f ∙ f.ensures.long in
+  let fits : n ≤ N = (let i = known.loop-piece.invariant.1 in let e = known.size.is in omega only (i, e)) in
+  let low : (l < n) × (l < N) = (let e = ap length cut ∙ length-take n F in omega only (e, inside, long, fits)) in
+  let sum : length a + length b ≡ n + 1 = (let s = known.if-len-eq0-else-len-eq0.is in let t = known.len-else-len-eq0.ensures.value in omega only (la, lb, is, s, t)) in
+  let some_a : length a ≤ length f.result = (let e = f.ensures.long in omega only (e, fits, sum, la, lb, is)) in
+  let some_b : length b ≤ length g.result = (let e = g.ensures.long in let s = known.if-len-eq0.is in let t = known.len.ensures.value in omega only (e, fits, sum, s, t)) in
+  let same : weigh F (mark N l) % P ≡ both a b (mark N l) % P =
+    C.unnamed-3 (mark N l) (subst (λ k. Obeys (mark N l) k 1) (sym (ap length old_f ∙ f.ensures.long)) (mark_obeys N l))
+    ∙ ap (λ x. both x known.as_mut_slice-2.result.old (mark N l) % P) old_f ∙ ap (λ y. both f.result y (mark N l) % P) old_g
+    ∙ both_padded a b f.result g.result (mark N l) some_a some_b f.ensures.items g.ensures.items in
+  ap (λ x. get_or x l 0) cut ∙ get_or-take n F l 0 low.0 ∙ item_is a b F N l (omega only (sum, fits)) (omega only (long)) (omega only (long, low)) C.under same

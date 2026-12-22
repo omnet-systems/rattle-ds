@@ -1,0 +1,61 @@
+//! Numbers modulo the prime 2^64 - 2^32 + 1, where the remainder of a product takes only a few additions.
+//!
+//! It is what `convolution` is made of, and only for use within the library. Every result is less than the prime.
+
+/// 2^64 - 2^32 + 1.
+pub(crate) const PRIME: u64 = 0xFFFF_FFFF_0000_0001;
+
+/// What 2^64 leaves.
+const LEFT: u64 = 0xFFFF_FFFF;
+
+#[inline]
+pub(crate) fn plus(a: u64, b: u64) -> u64
+    requires { (a < 18446744069414584321) × (b < 18446744069414584321) }
+    ensures { result ≡ (a + b) % 18446744069414584321 }
+{
+    // This is a + b - PRIME, or that and 2^64 more.
+    let (sum, under) = a.overflowing_sub(PRIME - b);
+    if under { sum.wrapping_add(PRIME) } else { sum }
+}
+
+#[inline]
+pub(crate) fn minus(a: u64, b: u64) -> u64
+    requires { (a < 18446744069414584321) × (b < 18446744069414584321) }
+    ensures below { result < 18446744069414584321 }
+    ensures { (result + b) % 18446744069414584321 ≡ a }
+{
+    let (rest, under) = a.overflowing_sub(b);
+    if under { rest.wrapping_add(PRIME) } else { rest }
+}
+
+/// Half of `a`, which is what gives `a` when added to itself.
+#[inline]
+pub(crate) fn halved(a: u64) -> u64
+    requires { a < 18446744069414584321 }
+    ensures below { result < 18446744069414584321 }
+    ensures { (result + result) % 18446744069414584321 ≡ a }
+{
+    if a % 2 == 0 { a / 2 } else { a / 2 + 9223372034707292161 }
+}
+
+#[inline]
+pub(crate) fn times(a: u64, b: u64) -> u64
+    ensures { result ≡ a * b % 18446744069414584321 }
+{
+    reduced(a as u128 * b as u128)
+}
+
+#[inline]
+pub(crate) fn reduced(number: u128) -> u64
+    ensures { result ≡ number % 18446744069414584321 }
+{
+    let low = (number % (1 << 64)) as u64;
+    let high = (number >> 64) as u64;
+    // 2^64 leaves 2^32 - 1, and 2^96 leaves -1.
+    let (rest, under) = low.overflowing_sub(high >> 32);
+    let rest = if under { rest.wrapping_sub(LEFT) } else { rest };
+    let (sum, over) = rest.overflowing_add((high % (1 << 32)) * LEFT);
+    // This happens half of the time, so a branch would often be guessed wrong.
+    let sum = sum + LEFT * over as u64;
+    if sum < PRIME { sum } else { sum - PRIME }
+}

@@ -24,6 +24,7 @@ mod coin_change;
 mod components;
 mod consistent_hash;
 mod convex_hull;
+mod convolution;
 mod count_min;
 mod counting_sort;
 mod crc32;
@@ -135,6 +136,7 @@ fn main() {
     support::run("components", &only, components::test);
     support::run("consistent_hash", &only, consistent_hash::test);
     support::run("convex_hull", &only, convex_hull::test);
+    support::run("convolution", &only, convolution::test);
     support::run("count_min", &only, count_min::test);
     support::run("counting_sort", &only, counting_sort::test);
     support::run("crc32", &only, crc32::test);

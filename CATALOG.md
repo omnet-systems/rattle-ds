@@ -1,6 +1,6 @@
 # Catalog
 
-114 modules with 539 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+116 modules with 540 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -163,6 +163,7 @@
 | [`words`](src/words.rt) | Arithmetic on numbers of any size, as slices of words of 64 bits with the lowest first. |  |
 | [`extended_gcd`](src/extended_gcd.rt) | Bézout's identity, inverses modulo a number, and the Chinese remainder theorem. | `extended_gcd`, `mod_inverse`, `chinese_remainder` |
 | [`matrix_power`](src/matrix_power.rt) | Products and powers of square matrices of whole numbers, modulo a number. | `multiply`, `power` |
+| [`convolution`](src/convolution.rt) | The product of two polynomials, or in other words every sum of products `a[0] b[l] + a[1] b[l - 1] + …`, in O(n log n) by a number-theoretic transform. | `multiply` |
 
 ## Best choices
 
@@ -178,5 +179,6 @@
 
 | Module | What it does | Functions |
 |---|---|---|
+| [`field`](src/field.rt) | Numbers modulo the prime 2^64 - 2^32 + 1, where the remainder of a product takes only a few additions. |  |
 | [`linear`](src/linear.rt) | Sums of rows of numbers modulo a number. |  |
 | [`recurrence`](src/recurrence.rt) | Far terms of sequences like Fibonacci's, in which each term is a sum of the terms before it, each times a constant. | `nth_term`, `fibonacci` |

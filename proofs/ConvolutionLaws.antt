@@ -1,0 +1,430 @@
+-- Products modulo x^n - c, in halves and item by item.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ◌∷◌, ⊤, ◌++◌, cond, eqb, false, true, ltb, length, inl, inr, ◌⊎◌, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, refl
+from Rattle.rattle_ds.crate.proofs.MatrixPowerLaws use total_only
+from Rattle.rattle_ds.crate.proofs.RecurrenceLaws use zeros
+from Rattle.rattle_ds.crate.proofs.TotalsLaws use minus_same, plus_same, times_same, total_add, total_joined, total_mod, total_none, total_same, total_scale
+from Rattle.rattle_ds.specs.Convolution use Obeys, Rooted, Under, both, convolved
+from Rattle.rattle_ds.specs.Totals use total, weigh
+from native.List use drop, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-eq_default, get_or-set-ne, get_or-set_same, get_or-take, length-append, length-drop, length-set, length-take, replicate, set, take
+from native.Nat use add-mul, add-mul-mod_self_left, mod-add-mod, mod-eq_of_lt, mod-lt, mod-mod, mul-add, mul_assoc, mul_comm, zero-mul
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The prime.
+abbrev pub P : ℕ
+P = 18446744069414584321
+
+-- ---- What sums of weights do
+
+pub weigh_mod : (l : List ℕ) (a b : ℕ → ℕ) → ((i : ℕ) → a i % P ≡ b i % P) → weigh l a % P ≡ weigh l b % P
+weigh_mod l a b same = total_mod (length l) P (λ i. get_or l i 0 * a i) (λ i. get_or l i 0 * b i) (λ i _. times_same (get_or l i 0) (get_or l i 0) (a i) (b i) P refl (same i))
+
+pub weigh_times : (l : List ℕ) (k : ℕ) (a t : ℕ → ℕ) → ((i : ℕ) → a i % P ≡ k * t i % P) → weigh l a % P ≡ k * weigh l t % P
+weigh_times l k a t same =
+  weigh_mod l a (λ i. k * t i) same
+  ∙ ap (λ x. x % P) (total_same (length l) (λ i. get_or l i 0 * (k * t i)) (λ i. k * (get_or l i 0 * t i)) (λ i _. swap (get_or l i 0) k (t i)) ∙ total_scale (length l) k (λ i. get_or l i 0 * t i))
+ where
+  swap : (x k u : ℕ) → x * (k * u) ≡ k * (x * u)
+  swap x k u = grind only (mul_assoc, mul_comm)
+
+pub weigh_linear : (l : List ℕ) (k : ℕ) (a t b : ℕ → ℕ) → ((i : ℕ) → a i % P ≡ (k * t i + b i) % P) → weigh l a % P ≡ (k * weigh l t + weigh l b) % P
+weigh_linear l k a t b same =
+  weigh_mod l a (λ i. k * t i + b i) same
+  ∙ ap (λ x. x % P) (total_same (length l) (λ i. get_or l i 0 * (k * t i + b i)) (λ i. k * (get_or l i 0 * t i) + get_or l i 0 * b i) (λ i _. swap (get_or l i 0) k (t i) (b i))
+      ∙ total_add (length l) (λ i. k * (get_or l i 0 * t i)) (λ i. get_or l i 0 * b i) ∙ ap (λ x. x + weigh l b) (total_scale (length l) k (λ i. get_or l i 0 * t i)))
+ where
+  swap : (x k u v : ℕ) → x * (k * u + v) ≡ k * (x * u) + x * v
+  swap x k u v = mul-add x (k * u) v ∙ ap (λ y. y + x * v) (let e : x * (k * u) ≡ k * (x * u) = grind only (mul_assoc, mul_comm) in e)
+
+pub both_linear : (f g : List ℕ) (k : ℕ) (a t b : ℕ → ℕ) → ((i : ℕ) → a i % P ≡ (k * t i + b i) % P) → both f g a % P ≡ (k * both f g t + both f g b) % P
+both_linear f g k a t b same =
+  weigh_linear f k (λ i. weigh g (λ j. a (i + j))) (λ i. weigh g (λ j. t (i + j))) (λ i. weigh g (λ j. b (i + j)))
+    (λ i. weigh_linear g k (λ j. a (i + j)) (λ j. t (i + j)) (λ j. b (i + j)) (λ j. same (i + j)))
+
+pub weigh_parts : (l : List ℕ) (k : ℕ) (w : ℕ → ℕ) → k ≤ length l → weigh l w ≡ weigh (take k l) w + weigh (drop k l) (λ j. w (k + j))
+weigh_parts l k w fits =
+  let r = length l - k in let front : length (take k l) ≡ k = length-take k l ∙ omega only (fits) in let back = length-drop k l in
+  ap (λ n. total n (λ i. get_or l i 0 * w i)) (let e : length l ≡ k + r = omega only (fits) in e) ∙ total_joined k r (λ i. get_or l i 0 * w i)
+  ∙ ap (λ x. x + total r (λ j. get_or l (k + j) 0 * w (k + j)))
+      (total_same k (λ i. get_or l i 0 * w i) (λ i. get_or (take k l) i 0 * w i) (λ i less. ap (λ x. x * w i) (sym (get_or-take k l i 0 less))) ∙ ap (λ n. total n (λ i. get_or (take k l) i 0 * w i)) (sym front))
+  ∙ ap (λ x. weigh (take k l) w + x)
+      (total_same r (λ j. get_or l (k + j) 0 * w (k + j)) (λ j. get_or (drop k l) j 0 * w (k + j)) (λ j _. ap (λ x. x * w (k + j)) (sym (get_or-drop k l j 0))) ∙ ap (λ n. total n (λ j. get_or (drop k l) j 0 * w (k + j))) (sym back))
+
+-- ---- In halves
+
+-- Folding the second half onto the first one keeps the sum for weights that grow by `w` from half to half.
+pub folded : (f half : List ℕ) (h w : ℕ) (t : ℕ → ℕ) → length f ≡ h + h → length half ≡ h
+    → ((j : ℕ) → j < h → get_or half j 0 % P ≡ (get_or f j 0 + w * get_or f (h + j) 0) % P) → Obeys t h w → weigh half t % P ≡ weigh f t % P
+folded f half h w t long short is obeys =
+  ap (λ n. total n (λ j. get_or half j 0 * t j) % P) short
+  ∙ total_mod h P (λ j. get_or half j 0 * t j) (λ j. get_or f j 0 * t j + get_or f (h + j) 0 * t (h + j)) (λ j less.
+      let a = get_or f j 0 in let b = get_or f (h + j) 0 in
+      times_same (get_or half j 0) (a + w * b) (t j) (t j) P (is j less) refl
+      ∙ ap (λ x. x % P) (add-mul a (w * b) (t j) ∙ ap (λ x. a * t j + x) (let e : w * b * t j ≡ b * (w * t j) = grind only (mul_assoc, mul_comm) in e))
+      ∙ plus_same (a * t j) (a * t j) (b * (w * t j)) (b * t (h + j)) P refl
+          (times_same b b (w * t j) (t (h + j)) P refl (sym (obeys j) ∙ ap (λ n. t n % P) (let e : j + h ≡ h + j = omega in e))))
+  ∙ ap (λ x. x % P) (total_add h (λ j. get_or f j 0 * t j) (λ j. get_or f (h + j) 0 * t (h + j)) ∙ sym (total_joined h h (λ j. get_or f j 0 * t j)) ∙ ap (λ n. total n (λ j. get_or f j 0 * t j)) (sym long))
+
+pub both_folded : (f g f1 g1 : List ℕ) (h w : ℕ) (t : ℕ → ℕ) → length f ≡ h + h → length g ≡ h + h → length f1 ≡ h → length g1 ≡ h
+    → ((j : ℕ) → j < h → get_or f1 j 0 % P ≡ (get_or f j 0 + w * get_or f (h + j) 0) % P)
+    → ((j : ℕ) → j < h → get_or g1 j 0 % P ≡ (get_or g j 0 + w * get_or g (h + j) 0) % P) → Obeys t h w → both f1 g1 t % P ≡ both f g t % P
+both_folded f g f1 g1 h w t long_f long_g short_f short_g is_f is_g obeys =
+  weigh_mod f1 (λ i. weigh g1 (λ j. t (i + j))) (λ i. weigh g (λ j. t (i + j)))
+    (λ i. folded g g1 h w (λ j. t (i + j)) long_g short_g is_g (λ j. ap (λ n. t n % P) (let e : i + (j + h) ≡ i + j + h = omega in e) ∙ obeys (i + j)))
+  ∙ folded f f1 h w (λ i. weigh g (λ j. t (i + j))) long_f short_f is_f
+      (λ i. weigh_times g w (λ j. t (i + h + j)) (λ j. t (i + j)) (λ j. ap (λ n. t n % P) (let e : i + h + j ≡ i + j + h = omega in e) ∙ obeys (i + j)))
+
+-- What was subtracted, as something added.
+pub gap_is : (a b w x : ℕ) → w ≤ P → (x + w * b) % P ≡ a → x % P ≡ (a + (P - w) * b) % P
+gap_is a b w x fits is =
+  let v = P - w in
+  sym (add-mul-mod_self_left x P b)
+  ∙ ap (λ t. t % P) (let e = add-mul w v b in let f = ap (λ s. s * b) (let g : w + v ≡ P = omega only (fits) in g) in let g : x + P * b ≡ x + w * b + v * b = omega only (e, f) in g)
+  ∙ sym (mod-add-mod (x + w * b) P (v * b)) ∙ ap (λ a. (a + v * b) % P) is
+
+pub other_square : (w : ℕ) → w ≤ P → (P - w) * (P - w) % P ≡ w * w % P
+other_square w fits =
+  let v = P - w in let sum : v + w ≡ P = omega only (fits) in
+  sym (add-mul-mod_self_left (v * v) P w)
+  ∙ ap (λ t. t % P) (let a = ap (λ s. s * w) (sym sum) ∙ add-mul v w w in let b = ap (λ s. s * v) (sym sum) ∙ add-mul v w v in let c = mul_comm v w in let e : v * v + P * w ≡ w * w + P * v = omega only (a, b, c) in e)
+  ∙ add-mul-mod_self_left (w * w) P v
+
+-- The weights for a half.
+abbrev pub turned : (t : ℕ → ℕ) (h w : ℕ) → ℕ → ℕ
+turned t h w = λ i. w * t i + t (i + h)
+
+pub turned_obeys : (t : ℕ → ℕ) (h w c : ℕ) → w * w % P ≡ c % P → Obeys t (h + h) c → Obeys (turned t h w) h w
+turned_obeys t h w c root obeys i =
+  let a = t i in let b = t (i + h) in
+  plus_same (w * b) (w * b) (t (i + h + h)) (w * (w * a)) P refl
+    (ap (λ n. t n % P) (let e : i + h + h ≡ i + (h + h) = omega in e) ∙ obeys i ∙ times_same c (w * w) a a P (sym root) refl ∙ ap (λ x. x % P) (mul_assoc w w a))
+  ∙ ap (λ x. x % P) (let e = mul-add w (w * a) b in let f : w * b + w * (w * a) ≡ w * (w * a + b) = omega only (e) in f)
+
+-- One pair, back from its halves.
+pair_back : (x y a b v w s u : ℕ) → w ≤ P → (x + x) % P ≡ (a + b) % P → (y + v * b) % P ≡ v * a % P → v * (2 * w) % P ≡ 1
+    → (2 * w * (x * s + y * u) + b * ((P - w) * s + u)) % P ≡ a * (w * s + u) % P
+pair_back x y a b v w s u fits sums gaps inverse =
+  let q = P - w in let k = 2 * w in
+  let one : (z : ℕ) → k * (v * z) % P ≡ z % P = λ z.
+    ap (λ t. t % P) (let e : k * (v * z) ≡ v * k * z = grind only (mul_assoc, mul_comm) in e) ∙ times_same (v * k) 1 z z P (inverse ∙ refl) refl ∙ ap (λ t. t % P) (let e : 1 * z ≡ z = omega in e) in
+  let ups : (k * y + b) % P ≡ a % P =
+    plus_same (k * y) (k * y) b (k * (v * b)) P refl (sym (one b)) ∙ ap (λ t. t % P) (sym (mul-add k y (v * b))) ∙ times_same k k (y + v * b) (v * a) P refl gaps ∙ one a in
+  let downs : (k * x + b * q) % P ≡ a * w % P =
+    ap (λ t. t % P) (let e : k * x ≡ w * (x + x) = double w x in ap (λ z. z + b * q) e)
+    ∙ plus_same (w * (x + x)) (w * (a + b)) (b * q) (b * q) P (times_same w w (x + x) (a + b) P refl sums) refl
+    ∙ ap (λ t. t % P) (let e = mul-add w a b in let f = mul_comm w a in let g = mul_comm w b in let h = mul-add b w q in let i = ap (λ s. b * s) (let j : w + q ≡ P = omega only (fits) in j) in let j = mul_comm b P in
+        let z : w * (a + b) + b * q ≡ a * w + P * b = omega only (e, f, g, h, i, j) in z)
+    ∙ add-mul-mod_self_left (a * w) P b in
+  ap (λ t. t % P) (spread k x s y u b q)
+  ∙ plus_same ((k * x + b * q) * s) (a * w * s) ((k * y + b) * u) (a * u) P (times_same (k * x + b * q) (a * w) s s P downs refl) (times_same (k * y + b) a u u P ups refl)
+  ∙ ap (λ t. t % P) (let e = mul-add a (w * s) u in let f = mul_assoc a w s in let g : a * w * s + a * u ≡ a * (w * s + u) = omega only (e, f) in g)
+ where
+  double : (w x : ℕ) → 2 * w * x ≡ w * (x + x)
+  double w x = let a = mul-add w x x in let b : 2 * w * x ≡ 2 * (w * x) = mul_assoc 2 w x in omega only (a, b)
+  spread : (k x s y u b q : ℕ) → k * (x * s + y * u) + b * (q * s + u) ≡ (k * x + b * q) * s + (k * y + b) * u
+  spread k x s y u b q =
+    let a1 = mul-add k (x * s) (y * u) in let a2 = mul-add b (q * s) u in let a3 = add-mul (k * x) (b * q) s in let a4 = add-mul (k * y) b u in
+    let b1 = mul_assoc k x s in let b2 = mul_assoc k y u in let b3 = mul_assoc b q s in omega only (a1, a2, a3, a4, b1, b2, b3)
+
+pub joined : (x y a b : List ℕ) (h v w : ℕ) (t : ℕ → ℕ) → w ≤ P → length x ≡ h → length y ≡ h → length a ≡ h → length b ≡ h
+    → ((j : ℕ) → j < h → (get_or x j 0 + get_or x j 0) % P ≡ (get_or a j 0 + get_or b j 0) % P)
+    → ((j : ℕ) → j < h → (get_or y j 0 + v * get_or b j 0) % P ≡ v * get_or a j 0 % P) → v * (2 * w) % P ≡ 1
+    → (2 * w * weigh (x ++ y) t + weigh b (turned t h (P - w))) % P ≡ weigh a (turned t h w) % P
+joined x y a b h v w t fits lx ly la lb sums gaps inverse =
+  let k = 2 * w in let all = x ++ y in
+  let pair = λ (j : ℕ). get_or x j 0 * t j + get_or y j 0 * t (j + h) in let other = λ (j : ℕ). get_or b j 0 * turned t h (P - w) j in
+  let whole : weigh all t ≡ total h pair =
+    ap (λ n. total n (λ i. get_or all i 0 * t i)) (length-append x y ∙ (let e : length x + length y ≡ h + h = omega only (lx, ly) in e)) ∙ total_joined h h (λ i. get_or all i 0 * t i)
+    ∙ sym (total_add h (λ i. get_or all i 0 * t i) (λ i. get_or all (h + i) 0 * t (h + i)))
+    ∙ total_same h (λ i. get_or all i 0 * t i + get_or all (h + i) 0 * t (h + i)) pair (λ j less.
+        ap (λ z. z * t j + get_or all (h + j) 0 * t (h + j)) (get_or-append x y 0 j (omega only (less, lx)))
+        ∙ ap (λ z. get_or x j 0 * t j + z * t (h + j)) (get_or-append_right x y 0 (h + j) (omega only (lx)) ∙ ap (λ n. get_or y n 0) (let e : h + j - length x ≡ j = omega only (lx) in e))
+        ∙ ap (λ n. get_or x j 0 * t j + get_or y j 0 * t n) (let e : h + j ≡ j + h = omega in e)) in
+  ap (λ z. (k * z + weigh b (turned t h (P - w))) % P) whole ∙ ap (λ n. (k * total h pair + total n other) % P) lb
+  ∙ ap (λ z. (z + total h other) % P) (sym (total_scale h k pair)) ∙ ap (λ z. z % P) (sym (total_add h (λ j. k * pair j) other))
+  ∙ total_mod h P (λ j. k * pair j + other j) (λ j. get_or a j 0 * turned t h w j)
+      (λ j less. pair_back (get_or x j 0) (get_or y j 0) (get_or a j 0) (get_or b j 0) v w (t j) (t (j + h)) fits (sums j less) (gaps j less) inverse)
+  ∙ ap (λ n. total n (λ j. get_or a j 0 * turned t h w j) % P) (sym la)
+
+-- So the two halves of the product give the product.
+pub halves_give : (f g out a b : List ℕ) (h v w c : ℕ) (t : ℕ → ℕ) → w ≤ P → v * (2 * w) % P ≡ 1
+    → (2 * w * weigh out t + weigh b (turned t h (P - w))) % P ≡ weigh a (turned t h w) % P
+    → weigh a (turned t h w) % P ≡ both f g (turned t h w) % P → weigh b (turned t h (P - w)) % P ≡ both f g (turned t h (P - w)) % P
+    → weigh out t % P ≡ both f g t % P
+halves_give f g out a b h v w c t fits inverse whole left right =
+  let k = 2 * w in let W = weigh out t in let D = both f g t in let R = both f g (turned t h (P - w)) in
+  let split : both f g (turned t h w) % P ≡ (k * D + R) % P = both_linear f g k (turned t h w) t (turned t h (P - w)) (λ i.
+    sym (add-mul-mod_self_left (w * t i + t (i + h)) P (t i))
+    ∙ ap (λ z. z % P) (let a = add-mul w (P - w) (t i) in let b = ap (λ s. s * t i) (let e : w + (P - w) ≡ P = omega only (fits) in e) in let d : 2 * w * t i ≡ 2 * (w * t i) = mul_assoc 2 w (t i) in
+        let e : w * t i + t (i + h) + P * t i ≡ 2 * w * t i + ((P - w) * t i + t (i + h)) = omega only (a, b, d) in e)) in
+  let same : k * W % P ≡ k * D % P = minus_same (k * W) (k * D) R P omega
+    (plus_same (k * W) (k * W) R (weigh b (turned t h (P - w))) P refl (sym right) ∙ whole ∙ left ∙ split) in
+  let one : (z : ℕ) → v * (k * z) % P ≡ z % P = λ z.
+    ap (λ t. t % P) (sym (mul_assoc v k z)) ∙ times_same (v * k) 1 z z P inverse refl ∙ ap (λ t. t % P) (let e : 1 * z ≡ z = omega in e) in
+  sym (one W) ∙ times_same v v (k * W) (k * D) P refl same ∙ one D
+
+-- ---- Item by item
+
+-- One row, whose end comes back in at the front.
+pub row_wraps : (g : List ℕ) (n i c x : ℕ) (t : ℕ → ℕ) → i ≤ n → length g ≡ n → Obeys t n c
+    → (x * weigh (take (n - i) g) (λ j. t (i + j)) + x * c % P * weigh (drop (n - i) g) (λ j. t (0 + j))) % P ≡ x * weigh g (λ j. t (i + j)) % P
+row_wraps g n i c x t fits long obeys =
+  let F = weigh (take (n - i) g) (λ j. t (i + j)) in let B = weigh (drop (n - i) g) (λ j. t (0 + j)) in let C = weigh (drop (n - i) g) (λ j. t (i + (n - i + j))) in
+  let turns : C % P ≡ c * B % P = weigh_times (drop (n - i) g) c (λ j. t (i + (n - i + j))) (λ j. t (0 + j)) (λ j. ap (λ n. t n % P) (let e : i + (n - i + j) ≡ 0 + j + n = omega only (fits) in e) ∙ obeys (0 + j)) in
+  plus_same (x * F) (x * F) (x * c % P * B) (x * C) P refl
+    (times_same (x * c % P) (x * c) B B P (mod-mod (x * c) P) refl ∙ ap (λ z. z % P) (mul_assoc x c B) ∙ times_same x x (c * B) C P refl (sym turns))
+  ∙ ap (λ z. z % P) (sym (mul-add x F C) ∙ ap (λ z. x * z) (sym (weigh_parts g (n - i) (λ j. t (i + j)) (omega only (long)))))
+
+-- ---- Reading an item
+
+pub total_longer : (k n : ℕ) (f : ℕ → ℕ) → k ≤ n → ((i : ℕ) → k ≤ i → f i ≡ 0) → total n f ≡ total k f
+total_longer k n f fits none =
+  ap (λ n. total n f) (let e : n ≡ k + (n - k) = omega only (fits) in e) ∙ total_joined k (n - k) f
+  ∙ (let z = total_none (n - k) (λ i. f (k + i)) (λ i _. none (k + i) omega) in omega only (z))
+
+-- 1 at `l`, and at every `n` places from there.
+abbrev pub mark : (n l : ℕ) → ℕ → ℕ
+mark n l i = cond (eqb (i % n) l) 1 0
+
+mark_on : (n l i : ℕ) → i < n → i ≡ l → mark n l i ≡ 1
+mark_on n l i less on = let e : eqb (i % n) l ≡ true = (let m = mod-eq_of_lt less in grind only (m, on)) in ap (λ b. cond b 1 0) e
+
+mark_off : (n l i : ℕ) → i < n → i ≢ l → mark n l i ≡ 0
+mark_off n l i less off = let e : eqb (i % n) l ≡ false = (let m = mod-eq_of_lt less in grind only (m, off)) in ap (λ b. cond b 1 0) e
+
+pub mark_obeys : (n l : ℕ) → Obeys (mark n l) n 1
+mark_obeys n l i =
+  ap (λ r. cond (eqb r l) 1 0 % P) (ap (λ m. (i + m) % n) (let e : n ≡ n * 1 = omega in e) ∙ add-mul-mod_self_left i n 1) ∙ ap (λ x. x % P) (let e : mark n l i ≡ 1 * mark n l i = omega in e)
+
+-- The item of `b` that goes with item `i` of `a`.
+abbrev partner : (b : List ℕ) (l i : ℕ) → ℕ
+partner b l i = cond (ltb l i) 0 (get_or b (l - i) 0)
+
+partner_near : (b : List ℕ) (l i : ℕ) → i ≤ l → partner b l i ≡ get_or b (l - i) 0
+partner_near b l i near = let e : ltb l i ≡ false = grind only (near) in ap (λ c. cond c 0 (get_or b (l - i) 0)) e
+
+partner_past : (b : List ℕ) (l i : ℕ) → l < i → partner b l i ≡ 0
+partner_past b l i past = let e : ltb l i ≡ true = grind only (past) in ap (λ c. cond c 0 (get_or b (l - i) 0)) e
+
+partner_is : (b : List ℕ) (n l i : ℕ) → i + length b ≤ n → weigh b (λ j. mark n l (i + j)) ≡ partner b l i
+partner_is b n l i fits =
+  let f = λ (j : ℕ). get_or b j 0 * mark n l (i + j) in
+  let off : (j : ℕ) → j < length b → i + j ≢ l → f j ≡ 0 = λ j less ne. ap (λ m. get_or b j 0 * m) (mark_off n l (i + j) (omega only (fits, less)) ne) ∙ omega in
+  elim (let c : (l < i) ⊎ ((i ≤ l) × (l - i < length b)) ⊎ ((i ≤ l) × (length b ≤ l - i)) = omega in c) [
+      inl past ↦ total_none (length b) f (λ j less. off j less (λ e. omega only (e, past))) ∙ sym (partner_past b l i past)
+    | inr (inl near) ↦
+        total_only_in (length b) (l - i) f near.1 (λ j less ne. off j less (λ e. ne (omega only (e, near.0))))
+        ∙ ap (λ m. get_or b (l - i) 0 * m) (mark_on n l (i + (l - i)) (omega only (fits, near)) (omega only (near.0))) ∙ (let e : get_or b (l - i) 0 * 1 ≡ get_or b (l - i) 0 = omega in e) ∙ sym (partner_near b l i near.0)
+    | inr (inr far) ↦ total_none (length b) f (λ j less. off j less (λ e. omega only (e, less, far))) ∙ sym (partner_near b l i far.0 ∙ get_or-eq_default b 0 far.1) ]
+ where
+  total_only_in : (n k : ℕ) (f : ℕ → ℕ) → k < n → ((i : ℕ) → i < n → i ≢ k → f i ≡ 0) → total n f ≡ f k
+  total_only_in n k f inside others =
+    let g = λ (i : ℕ). cond (eqb i k) (f k) 0 in
+    let at : g k ≡ f k = (let e : eqb k k ≡ true = grind in ap (λ b. cond b (f k) 0) e) in
+    let away : (i : ℕ) → i ≢ k → g i ≡ 0 = λ i ne. (let e : eqb i k ≡ false = grind only (ne) in ap (λ b. cond b (f k) 0) e) in
+    total_same n f g (λ i less. elim (let c : (i ≡ k) ⊎ (i ≢ k) = omega in c) [ inl e ↦ ap f e ∙ sym at ∙ sym (ap g e) | inr ne ↦ others i less ne ∙ sym (away i ne) ])
+    ∙ total_only n k g inside away ∙ at
+
+pub marked : (a b : List ℕ) (n l : ℕ) → length a + length b ≤ n + 1 → both a b (mark n l) ≡ convolved a b l
+marked a b n l fits =
+  let f = λ (i : ℕ). get_or a i 0 * partner b l i in let m = length a + (l + 1) in
+  total_same (length a) (λ i. get_or a i 0 * weigh b (λ j. mark n l (i + j))) f (λ i less. ap (λ x. get_or a i 0 * x) (partner_is b n l i (omega only (fits, less))))
+  ∙ sym (total_longer (length a) m f omega (λ i past. ap (λ x. x * partner b l i) (get_or-eq_default a 0 past) ∙ zero-mul (partner b l i)))
+  ∙ total_longer (l + 1) m f omega (λ i past. ap (λ x. get_or a i 0 * x) (partner_past b l i (omega only (past))) ∙ omega)
+  ∙ total_same (l + 1) f (λ i. get_or a i 0 * get_or b (l - i) 0) (λ i less. ap (λ x. get_or a i 0 * x) (partner_near b l i (omega only (less))))
+
+pub item_is : (a b out : List ℕ) (n l : ℕ) → length a + length b ≤ n + 1 → length out ≤ n → l < length out → Under out
+    → weigh out (mark n l) % P ≡ both a b (mark n l) % P → get_or out l 0 ≡ convolved a b l % P
+item_is a b out n l fits short inside under same =
+  let itself : weigh out (mark n l) ≡ get_or out l 0 = total_same (length out) (λ i. get_or out i 0 * mark n l i) (λ i. get_or out i 0 * mark n l (0 + i)) (λ i _. ap (λ j. get_or out i 0 * mark n l j) (let e : i ≡ 0 + i = omega in e)) ∙ partner_is out n l 0 (omega only (short)) ∙ partner_near out l 0 omega ∙ ap (λ n. get_or out n 0) (let e : l - 0 ≡ l = omega in e) in
+  sym (mod-eq_of_lt (under l)) ∙ ap (λ x. x % P) (sym itself) ∙ same ∙ ap (λ x. x % P) (marked a b n l fits)
+
+pub padded_same : (a f : List ℕ) (w : ℕ → ℕ) → length a ≤ length f → ((i : ℕ) → get_or f i 0 ≡ get_or a i 0 % P) → weigh f w % P ≡ weigh a w % P
+padded_same a f w fits is =
+  total_mod (length f) P (λ i. get_or f i 0 * w i) (λ i. get_or a i 0 * w i) (λ i _. times_same (get_or f i 0) (get_or a i 0) (w i) (w i) P (ap (λ x. x % P) (is i) ∙ mod-mod (get_or a i 0) P) refl)
+  ∙ ap (λ x. x % P) (total_longer (length a) (length f) (λ i. get_or a i 0 * w i) fits (λ i past. ap (λ x. x * w i) (get_or-eq_default a 0 past) ∙ zero-mul (w i)))
+
+pub both_padded : (a b f g : List ℕ) (t : ℕ → ℕ) → length a ≤ length f → length b ≤ length g → ((i : ℕ) → get_or f i 0 ≡ get_or a i 0 % P) → ((i : ℕ) → get_or g i 0 ≡ get_or b i 0 % P)
+    → both f g t % P ≡ both a b t % P
+both_padded a b f g t fits_a fits_b is_a is_b =
+  weigh_mod f (λ i. weigh g (λ j. t (i + j))) (λ i. weigh b (λ j. t (i + j))) (λ i. padded_same b g (λ j. t (i + j)) fits_b is_b) ∙ padded_same a f (λ i. weigh b (λ j. t (i + j))) fits_a is_a
+
+-- ---- The tables of roots
+
+-- The constants of the module.
+abbrev pub turns : List ℕ
+turns =
+    281474976710656 ∷ 18446744069397807105 ∷ 17293822564807737345 ∷ 70368744161280 ∷ 549755813888 ∷
+    17870292113338400769 ∷ 13797081185216407910 ∷ 1803076106186727246 ∷ 11353340290879379826 ∷
+    455906449640507599 ∷ 17492915097719143606 ∷ 1532612707718625687 ∷ 16207902636198568418 ∷
+    17776499369601055404 ∷ 6115771955107415310 ∷ 12380578893860276750 ∷ 9306717745644682924 ∷
+    18146160046829613826 ∷ 3511170319078647661 ∷ 17654865857378133588 ∷ 5416168637041100469 ∷
+    16905767614792059275 ∷ 9713644485405565297 ∷ 5456943929260765144 ∷ 17096174751763063430 ∷
+    1213594585890690845 ∷ 6414415596519834757 ∷ 16116352524544190054 ∷ 9123114210336311365 ∷
+    4614640910117430873 ∷ 1753635133440165772 ∷ []
+
+abbrev pub back : List ℕ
+back =
+    18446462594437873665 ∷ 1099511627520 ∷ 68719476736 ∷ 18446744069414322177 ∷ 18302628881338728449 ∷
+    18442240469787213841 ∷ 2117504431143841456 ∷ 4459017075746761332 ∷ 4295002282146690441 ∷
+    8548973421900915981 ∷ 11164456749895610016 ∷ 3968367389790187850 ∷ 4654242210262998966 ∷
+    1553425662128427817 ∷ 7868944258580147481 ∷ 14744321562856667967 ∷ 2513567076326282710 ∷
+    5089696809409609209 ∷ 17260140776825220475 ∷ 11898519751787946856 ∷ 15307271466853436433 ∷
+    5456584715443070302 ∷ 1219213613525454263 ∷ 13843946492009319323 ∷ 16884827967813875098 ∷
+    10516896061424301529 ∷ 4514835231089717636 ∷ 16488041148801377373 ∷ 16303955383020744715 ∷
+    10790884855407511297 ∷ 8554224884056360729 ∷ []
+
+-- That each number is the square of the next.
+abbrev pub Chain : List ℕ → Type 0
+Chain [] = ⊤
+Chain (x ∷ []) = ⊤
+Chain (x ∷ y ∷ l) = (y * y % P ≡ x) × Chain (y ∷ l)
+
+pub chain_at : (l : List ℕ) → Chain l → (k : ℕ) → suc k < length l → get_or l (suc k) 0 * get_or l (suc k) 0 % P ≡ get_or l k 0
+chain_at [] c k inside = absurd (omega only (inside))
+chain_at (x ∷ []) c k inside = absurd (omega only (inside))
+chain_at (x ∷ y ∷ l) c zero inside = c.0
+chain_at (x ∷ y ∷ l) c (suc k) inside = chain_at (y ∷ l) c.1 k (omega only (inside))
+
+abbrev pub Inverses : (a b : List ℕ) → Type 0
+Inverses [] b = ⊤
+Inverses (x ∷ a) [] = ⊥
+Inverses (x ∷ a) (y ∷ b) = (y * x % P ≡ 1) × Inverses a b
+
+pub inverse_at : (a b : List ℕ) → Inverses a b → (k : ℕ) → k < length a → get_or b k 0 * get_or a k 0 % P ≡ 1
+inverse_at [] b c k inside = absurd (omega only (inside))
+inverse_at (x ∷ a) [] c k inside = absurd c
+inverse_at (x ∷ a) (y ∷ b) c zero inside = c.0
+inverse_at (x ∷ a) (y ∷ b) c (suc k) inside = inverse_at a b c.1 k (omega only (inside))
+
+pub turns_chain : Chain turns
+turns_chain = (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt))))))))))))))))))))))))))))))
+
+pub turns_undone : Inverses turns back
+turns_undone = (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt)))))))))))))))))))))))))))))))
+
+-- What is known when the tables hold the first `2 ^ level` roots: `H` is half of that.
+abbrev pub Grown : (turns roots inverses : List ℕ) (level : ℕ) → Type 0
+Grown turns roots inverses level = Rooted roots inverses × (get_or roots 0 0 ≡ 1)
+  × (((level ≡ 0) × (length roots ≡ 1))
+     ⊎ ((H : ℕ) × (0 < H) × (0 < level) × (length roots ≡ H + H) × ((i : ℕ) → i < H → get_or roots (H + i) 0 ≡ get_or roots i 0 * get_or turns (level - 1) 0 % P)))
+
+-- One more doubling, from tables of `L` to those of `2 L`.
+abbrev pub Doubled : (old new : List ℕ) (L turn done : ℕ) → Type 0
+Doubled old new L turn done = (length new ≡ L + done) × ((i : ℕ) → i < L → get_or new i 0 ≡ get_or old i 0) × ((i : ℕ) → i < done → get_or new (L + i) 0 ≡ get_or old i 0 * turn % P)
+
+pub pushed : (old now : List ℕ) (L turn i : ℕ) (v : ℕ) → Doubled old now L turn i → v ≡ get_or old i 0 * turn % P → Doubled old (now ++ (v ∷ [])) L turn (suc i)
+pushed old now L turn i v is value =
+  let near : (k : ℕ) → k < L + i → get_or (now ++ (v ∷ [])) k 0 ≡ get_or now k 0 = λ k less. get_or-append now (v ∷ []) 0 k (omega only (less, is.0)) in
+  (length-append now (v ∷ []) ∙ (let l = is.0 in let e : length now + 1 ≡ L + suc i = omega only (l) in e),
+   (λ k less. near k omega ∙ is.1 k less),
+   (λ k less. elim (let c : (k ≡ i) ⊎ (k < i) = omega only (less) in c) [
+       inl here ↦ get_or-append_right now (v ∷ []) 0 (L + k) (omega only (here, is.0)) ∙ ap (λ n. get_or (v ∷ []) n 0) (let l = is.0 in let e : L + k - length now ≡ 0 = omega only (l, here) in e) ∙ value ∙ ap (λ i. get_or old i 0 * turn % P) (sym here)
+     | inr before ↦ near (L + k) (omega only (before)) ∙ is.2 k before ]))
+
+both_ways : (x y : ℕ) → x % P ≡ y → x % P ≡ y % P
+both_ways x y e = sym (mod-mod x P) ∙ ap (λ z. z % P) e
+
+square_times : (a t m : ℕ) → m ≡ a * t % P → m * m % P ≡ a * a * (t * t) % P
+square_times a t m is =
+  let e = ap (λ x. x % P) is ∙ mod-mod (a * t) P in
+  times_same m (a * t) m (a * t) P e e ∙ ap (λ x. x % P) (let e : a * t * (a * t) ≡ a * a * (t * t) = grind only (mul_assoc, mul_comm) in e)
+
+-- `m` is a root with one more turn `t`, and `n` is its square with one more turn `u`, the square of `t`.
+even_root : (a b t u m n : ℕ) → a * a % P ≡ b → t * t % P ≡ u → m ≡ a * t % P → n ≡ b * u % P → m * m % P ≡ n
+even_root a b t u m n root turn is_m is_n = square_times a t m is_m ∙ times_same (a * a) b (t * t) u P (both_ways (a * a) b root) (both_ways (t * t) u turn) ∙ sym is_n
+
+odd_root : (a b t u m n : ℕ) → (a * a + b) % P ≡ 0 → t * t % P ≡ u → m ≡ a * t % P → n ≡ b * u % P → (m * m + n) % P ≡ 0
+odd_root a b t u m n root turn is_m is_n =
+  plus_same (m * m) (a * a * u) n (b * u) P (square_times a t m is_m ∙ times_same (a * a) (a * a) (t * t) u P refl (both_ways (t * t) u turn)) (ap (λ x. x % P) is_n ∙ mod-mod (b * u) P)
+  ∙ ap (λ x. x % P) (sym (add-mul (a * a) b u)) ∙ times_same (a * a + b) 0 u u P (both_ways (a * a + b) 0 root) refl ∙ ap (λ x. x % P) (zero-mul u)
+
+inverse_more : (r v t b r2 v2 : ℕ) → v * (2 * r) % P ≡ 1 → b * t % P ≡ 1 → r2 ≡ r * t % P → v2 ≡ v * b % P → v2 * (2 * r2) % P ≡ 1
+inverse_more r v t b r2 v2 one two is_r is_v =
+  times_same v2 (v * b) (2 * r2) (2 * (r * t)) P (ap (λ x. x % P) is_v ∙ mod-mod (v * b) P) (times_same 2 2 r2 (r * t) P refl (ap (λ x. x % P) is_r ∙ mod-mod (r * t) P))
+  ∙ ap (λ x. x % P) (mixed v b r t) ∙ times_same (v * (2 * r)) 1 (b * t) 1 P (both_ways (v * (2 * r)) 1 one) (both_ways (b * t) 1 two)
+ where
+  mixed : (v b r t : ℕ) → v * b * (2 * (r * t)) ≡ v * (2 * r) * (b * t)
+  mixed v b r t = grind only (mul_assoc, mul_comm)
+
+pub grown_more : (turns back roots inverses roots2 inverses2 : List ℕ) (level L : ℕ) → Grown turns roots inverses level → level < length turns → L ≡ length roots
+    → (get_or turns 0 0 * get_or turns 0 0 + 1) % P ≡ 0 → ((k : ℕ) → suc k < length turns → get_or turns (suc k) 0 * get_or turns (suc k) 0 % P ≡ get_or turns k 0)
+    → get_or back level 0 * get_or turns level 0 % P ≡ 1
+    → Doubled roots roots2 L (get_or turns level 0) L → Doubled inverses inverses2 L (get_or back level 0) L → Grown turns roots2 inverses2 (suc level)
+grown_more turns back roots inverses roots2 inverses2 level L old inside is_L first chain undo R V =
+  let T = get_or turns level 0 in let B = get_or back level 0 in let table = old.0 in let r = λ (i : ℕ). get_or roots i 0 in let r2 = λ (i : ℕ). get_or roots2 i 0 in
+  let long : length roots2 ≡ L + L = R.0 in
+  let some : 0 < L = elim old.2 [ inl one ↦ omega only (one.1, is_L) | inr two ↦ omega only (two.1, two.3, is_L) ] in
+  let squares : (H : ℕ) → 0 < level → T * T % P ≡ get_or turns (level - 1) 0 = λ _ up.
+    let e : level ≡ suc (level - 1) = omega only (up) in ap (λ n. get_or turns n 0 * get_or turns n 0 % P) e ∙ chain (level - 1) (omega only (e, inside)) in
+  ((V.0 ∙ sym long,
+    (λ i. elim (let c : (i < L) ⊎ (((L ≤ i) × (i < L + L)) ⊎ (L + L ≤ i)) = omega in c) [
+        inl low ↦ subst (λ x. x < P) (sym (R.1 i low)) (table.1 i)
+      | inr (inl high) ↦ subst (λ x. x < P) (sym (ap r2 (let e : i ≡ L + (i - L) = omega only (high) in e) ∙ R.2 (i - L) (omega only (high)))) (mod-lt (r (i - L) * T) omega)
+      | inr (inr past) ↦ subst (λ x. x < P) (sym (get_or-eq_default roots2 0 (omega only (long, past)))) omega ]),
+    (λ i less. elim (let c : (2 * i < L) ⊎ (L ≤ 2 * i) = omega in c) [
+        inl low ↦ ap (λ x. x * x % P) (R.1 (2 * i) low) ∙ table.2 i (omega only (low, is_L)) ∙ sym (R.1 i (omega only (low)))
+      | inr high ↦ elim old.2 [
+            inl one ↦ absurd (omega only (one.1, is_L, high, less, long))
+          | inr two ↦
+              let H = two.0 in let q = i - H in let l = two.3 in
+              even_root (r (2 * q)) (r q) T (get_or turns (level - 1) 0) (r2 (2 * i)) (r2 i) (table.2 q (omega only (l, high, less, long, is_L))) (squares H two.2)
+                (ap r2 (let e : 2 * i ≡ L + 2 * q = omega only (is_L, l, high) in e) ∙ R.2 (2 * q) (omega only (l, high, less, long, is_L)))
+                (R.1 i (omega only (less, long)) ∙ ap r (let e : i ≡ H + q = omega only (high, l, is_L) in e) ∙ two.4 q (omega only (l, high, less, long, is_L))) ] ]),
+    (λ i less. elim (let c : (2 * i + 1 < L) ⊎ (L ≤ 2 * i + 1) = omega in c) [
+        inl low ↦ ap (λ x. (x * x + r2 i) % P) (R.1 (2 * i + 1) low) ∙ ap (λ x. (r (2 * i + 1) * r (2 * i + 1) + x) % P) (R.1 i (omega only (low))) ∙ table.3 i (omega only (low, is_L))
+      | inr high ↦ elim old.2 [
+            inl one ↦
+              let zero_i : i ≡ 0 = omega only (one.1, is_L, less, long) in
+              plus_same (r2 (2 * i + 1) * r2 (2 * i + 1)) (T * T) (r2 i) 1 P
+                (square_times (r 0) T (r2 (2 * i + 1)) (ap r2 (let e : 2 * i + 1 ≡ L + 0 = omega only (zero_i, one.1, is_L) in e) ∙ R.2 0 some) ∙ ap (λ x. x * x * (T * T) % P) old.1 ∙ ap (λ x. x % P) (let e : 1 * 1 * (T * T) ≡ T * T = omega in e))
+                (ap (λ x. x % P) (ap r2 zero_i ∙ R.1 0 some ∙ old.1))
+              ∙ ap (λ n. (get_or turns n 0 * get_or turns n 0 + 1) % P) one.0 ∙ first
+          | inr two ↦
+              let H = two.0 in let q = i - H in let l = two.3 in
+              odd_root (r (2 * q + 1)) (r q) T (get_or turns (level - 1) 0) (r2 (2 * i + 1)) (r2 i) (table.3 q (omega only (l, high, less, long, is_L))) (squares H two.2)
+                (ap r2 (let e : 2 * i + 1 ≡ L + (2 * q + 1) = omega only (is_L, l, high) in e) ∙ R.2 (2 * q + 1) (omega only (l, high, less, long, is_L)))
+                (R.1 i (omega only (less, long)) ∙ ap r (let e : i ≡ H + q = omega only (high, l, is_L) in e) ∙ two.4 q (omega only (l, high, less, long, is_L))) ] ]),
+    (λ i less. elim (let c : (i < L) ⊎ (L ≤ i) = omega in c) [
+        inl low ↦ ap (λ v. v * (2 * r2 i) % P) (V.1 i low) ∙ ap (λ x. get_or inverses i 0 * (2 * x) % P) (R.1 i low) ∙ table.4 i (omega only (low, is_L))
+      | inr high ↦
+          let q = i - L in let at : i ≡ L + q = omega only (high) in let inside : q < L = omega only (less, long, high) in
+          inverse_more (r q) (get_or inverses q 0) T B (r2 i) (get_or inverses2 i 0) (table.4 q (omega only (inside, is_L))) undo (ap r2 at ∙ R.2 q inside) (ap (λ n. get_or inverses2 n 0) at ∙ V.2 q inside) ])),
+   R.1 0 some ∙ old.1,
+   inr (L, some, omega, long, λ i less. R.2 i less ∙ ap (λ x. x * T % P) (sym (R.1 i less)) ∙ ap (λ n. r2 i * get_or turns n 0 % P) (let e : level ≡ suc level - 1 = omega in e)))
+
+-- ---- What the functions give, in terms of the whole list
+
+pub first_half : (f front rest a : List ℕ) (h w : ℕ) → front ≡ take h f → rest ≡ drop h f → length front ≡ h
+    → ((j : ℕ) → j < length front → get_or a j 0 ≡ (get_or front j 0 + w * get_or rest j 0) % P) → (j : ℕ) → j < h → get_or a j 0 % P ≡ (get_or f j 0 + w * get_or f (h + j) 0) % P
+first_half f front rest a h w is_front is_rest long sums j less =
+  ap (λ x. x % P) (sums j (omega only (long, less))) ∙ mod-mod (get_or front j 0 + w * get_or rest j 0) P
+  ∙ ap (λ x. (x + w * get_or rest j 0) % P) (ap (λ l. get_or l j 0) is_front ∙ get_or-take h f j 0 less) ∙ ap (λ x. (get_or f j 0 + w * x) % P) (ap (λ l. get_or l j 0) is_rest ∙ get_or-drop h f j 0)
+
+pub second_half : (f front rest a : List ℕ) (h w : ℕ) → w ≤ P → front ≡ take h f → rest ≡ drop h f → length front ≡ h
+    → ((j : ℕ) → j < length front → (get_or a j 0 + w * get_or rest j 0) % P ≡ get_or front j 0) → (j : ℕ) → j < h → get_or a j 0 % P ≡ (get_or f j 0 + (P - w) * get_or f (h + j) 0) % P
+second_half f front rest a h w fits is_front is_rest long gaps j less =
+  gap_is (get_or f j 0) (get_or f (h + j) 0) w (get_or a j 0) fits
+    (ap (λ x. (get_or a j 0 + w * x) % P) (sym (ap (λ l. get_or l j 0) is_rest ∙ get_or-drop h f j 0)) ∙ gaps j (omega only (long, less)) ∙ ap (λ l. get_or l j 0) is_front ∙ get_or-take h f j 0 less)
+
+pub under_append : (a b : List ℕ) → Under a → Under b → Under (a ++ b)
+under_append a b under_a under_b i = elim (let c : (i < length a) ⊎ (length a ≤ i) = omega in c) [
+    inl front ↦ subst (λ x. x < P) (sym (get_or-append a b 0 i front)) (under_a i)
+  | inr rest ↦ subst (λ x. x < P) (sym (get_or-append_right a b 0 i rest)) (under_b (i - length a)) ]
+
+pub under_take : (l : List ℕ) (k : ℕ) → Under l → Under (take k l)
+under_take l k under i = elim (let c : (i < k) ⊎ (k ≤ i) = omega in c) [
+    inl front ↦ subst (λ x. x < P) (sym (get_or-take k l i 0 front)) (under i)
+  | inr rest ↦ subst (λ x. x < P) (sym (get_or-eq_default (take k l) 0 (let e = length-take k l in omega only (e, rest)))) omega ]
+
+pub under_set : (l : List ℕ) (k v : ℕ) → Under l → v < P → Under (set l k v)
+under_set l k v under small i = elim (let c : ((i ≡ k) × (k < length l)) ⊎ (((i ≡ k) × (length l ≤ k)) ⊎ (k ≢ i)) = omega in c) [
+    inl on ↦ subst (λ x. x < P) (sym (ap (λ i. get_or (set l k v) i 0) on.0 ∙ get_or-set_same l k v 0 on.1)) small
+  | inr (inl past) ↦ subst (λ x. x < P) (sym (get_or-eq_default (set l k v) 0 (let e = length-set l k v in omega only (e, past)))) omega
+  | inr (inr off) ↦ subst (λ x. x < P) (sym (get_or-set-ne l k i v 0 off)) (under i) ]
+
+pub under_zeros : (n : ℕ) → Under (replicate {A = ℕ} n 0)
+under_zeros n i = subst (λ x. x < P) (sym (zeros n i)) omega
+
+pub weigh_shift : (l : List ℕ) (t : ℕ → ℕ) → weigh l (λ j. t (0 + j)) ≡ weigh l t
+weigh_shift l t = total_same (length l) (λ j. get_or l j 0 * t (0 + j)) (λ j. get_or l j 0 * t j) (λ j _. ap (λ n. get_or l j 0 * t n) (let e : 0 + j ≡ j = omega in e))
