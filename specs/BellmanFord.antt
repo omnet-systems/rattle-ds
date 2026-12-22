@@ -1,0 +1,60 @@
+-- Paths over a list of edges whose weights may be negative.
+from RattleGenerated.Prelude use List, None, Option, Some, [], length, pos, ℕ, ℤ, ◌*◌, ◌+◌, ◌+ℤ◌, ◌<◌, ◌<ℤ◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌∷◌, ◌^◌, ◌⊎◌
+from native.List use get_elem?
+
+-- The list has an edge from `u` to `v` with weight `w`, and both are among the nodes `0..len`.
+abbrev pub Hop : (len : ℕ) → List (ℕ × ℕ × ℤ) → (u v : ℕ) → ℤ → Type 0
+Hop len edges u v w = (k : ℕ) × (get_elem? edges k ≡ Some (u, v, w)) × (u < len) × (v < len)
+
+-- `path` leads from `from` to `to`. It lists where each edge leads, and its weight.
+abbrev pub Goes : (len : ℕ) → List (ℕ × ℕ × ℤ) → (from : ℕ) → List (ℕ × ℤ) → (to : ℕ) → Type 0
+Goes len edges from [] to = from ≡ to
+Goes len edges from (step ∷ rest) to = Hop len edges from step.0 step.1 × Goes len edges step.0 rest to
+
+abbrev pub sum : List (ℕ × ℤ) → ℤ
+sum [] = pos 0
+sum (step ∷ rest) = step.1 +ℤ sum rest
+
+-- The least cost of any path to `to`, or that no path leads there.
+abbrev pub Best : (len : ℕ) → List (ℕ × ℕ × ℤ) → (from to : ℕ) → Option ℤ → Type 0
+Best len edges from to None = (path : List (ℕ × ℤ)) → ¬ (Goes len edges from path to)
+Best len edges from to (Some c) = ((path : List (ℕ × ℤ)) × Goes len edges from path to × (sum path ≡ c))
+    × ((path : List (ℕ × ℤ)) → Goes len edges from path to → c ≤ℤ sum path)
+
+-- A cycle that can be reached from `from`, and whose weights add up to less than nothing.
+abbrev pub NegativeRound : (len : ℕ) → List (ℕ × ℕ × ℤ) → (from : ℕ) → Type 0
+NegativeRound len edges from = (v : ℕ) × (way round : List (ℕ × ℤ)) × Goes len edges from way v × Goes len edges v round v
+    × (sum round <ℤ pos 0)
+
+-- ---- What holds between rounds.
+
+abbrev pub Costs : List (Option ℤ) → ℕ → ℤ → Type 0
+Costs costs v c = get_elem? costs v ≡ Some (Some c)
+
+abbrev pub Bounded : (r : ℕ) → List (Option ℤ) → Type 0
+Bounded r costs = (v : ℕ) (c : ℤ) → Costs costs v c → (c ≤ℤ pos (r * 2 ^ 63)) × (pos 0 ≤ℤ c +ℤ pos (r * 2 ^ 63))
+
+-- The least costs of the paths with at most `r` edges.
+pub record Exact (len : ℕ) (edges : List (ℕ × ℕ × ℤ)) (source r : ℕ) (costs : List (Option ℤ)) : Type 0 where
+  pub long : length costs ≡ len
+  pub bound : Bounded r costs
+  pub real : (v : ℕ) (c : ℤ) → Costs costs v c → (path : List (ℕ × ℤ)) × Goes len edges source path v × (length path ≤ r) × (sum path ≡ c)
+  pub least : (v : ℕ) (path : List (ℕ × ℤ)) → Goes len edges source path v → length path ≤ r → (c : ℤ) × Costs costs v c × (c ≤ℤ sum path)
+
+-- Some cost is new, or less than it was.
+abbrev pub Better : (old new : List (Option ℤ)) → Type 0
+Better old new = (v : ℕ) × (c : ℤ) × Costs new v c × ((d : ℤ) → Costs old v d → c <ℤ d)
+
+-- Some node costs less than every path to it with at most `r` edges.
+abbrev pub Ahead : (len : ℕ) → List (ℕ × ℕ × ℤ) → (source r : ℕ) → List (Option ℤ) → Type 0
+Ahead len edges source r costs = (v : ℕ) × (c : ℤ) × Costs costs v c
+    × ((path : List (ℕ × ℤ)) → Goes len edges source path v → length path ≤ r → c <ℤ sum path)
+
+-- After the first `i` edges of a round.
+pub record Rounding (len : ℕ) (edges : List (ℕ × ℕ × ℤ)) (costs next : List (Option ℤ)) (i : ℕ) : Type 0 where
+  pub long : length next ≡ len
+  pub from_old : (v : ℕ) (c : ℤ) → Costs next v c → Costs costs v c
+      ⊎ ((u : ℕ) × (d w : ℤ) × Costs costs u d × Hop len edges u v w × (c ≡ d +ℤ w) × (w ≤ℤ pos (2 ^ 63)) × (pos 0 ≤ℤ w +ℤ pos (2 ^ 63)))
+  pub kept : (v : ℕ) (c : ℤ) → Costs costs v c → (e : ℤ) × Costs next v e × (e ≤ℤ c)
+  pub done : (j u v : ℕ) (w d : ℤ) → j < i → get_elem? edges j ≡ Some (u, v, w) → u < len → v < len → Costs costs u d
+      → (e : ℤ) × Costs next v e × (e ≤ℤ d +ℤ w)

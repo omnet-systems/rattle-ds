@@ -1,0 +1,189 @@
+-- Rounds over all edges find the least costs of longer and longer paths.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], false, inl, inr, length, pos, refl, true, ℕ, ℤ,
+    ◌*◌, ◌+◌, ◌+ℤ◌, ◌++◌, ◌-◌, ◌<◌, ◌<ℤ◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌∷◌, ◌^◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, has_some, same_or_not
+from Rattle.rattle_ds.crate.proofs.GraphPaths use at_copies
+from Rattle.rattle_ds.crate.proofs.PigeonLaws use pigeons
+from Rattle.rattle_ds.specs.BellmanFord use Ahead, Best, Better, Bounded, Costs, Exact, Goes, Hop, NegativeRound, Rounding, sum
+from native.List use get_elem?, length-append, length-replicate, length-set, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub sum_joined : (p q : List (ℕ × ℤ)) → sum (p ++ q) ≡ sum p +ℤ sum q
+sum_joined [] q = omega auto
+sum_joined (x ∷ rest) q = ap (λ n. x.1 +ℤ n) (sum_joined rest q) ∙ omega auto
+
+-- The nodes a path visits after its first.
+abbrev visits : List (ℕ × ℤ) → List ℕ
+visits [] = []
+visits (x ∷ rest) = x.0 ∷ visits rest
+
+visits_long : (p : List (ℕ × ℤ)) → length (visits p) ≡ length p
+visits_long [] = refl
+visits_long (_ ∷ rest) = ap suc (visits_long rest)
+
+mod _ (len : ℕ) (edges : List (ℕ × ℕ × ℤ)) where
+  goes_joined : (a : ℕ) (p : List (ℕ × ℤ)) (b : ℕ) (q : List (ℕ × ℤ)) (c : ℕ) → Goes len edges a p b → Goes len edges b q c → Goes len edges a (p ++ q) c
+  goes_joined a [] b q c is other = subst (λ x. Goes len edges x q c) (sym is) other
+  goes_joined a (x ∷ rest) b q c (one, more) other = (one, goes_joined x.0 rest b q c more other)
+
+  -- A path ends with an edge, or has none.
+  last_hop : (a : ℕ) (x : ℕ × ℤ) (p : List (ℕ × ℤ)) (b : ℕ) → Goes len edges a (x ∷ p) b
+      → (front : List (ℕ × ℤ)) × (u : ℕ) × (w : ℤ) × Goes len edges a front u × Hop len edges u b w × (length front ≡ length p)
+          × (sum (x ∷ p) ≡ sum front +ℤ w)
+  last_hop a x [] b (one, is) = ([], a, x.1, refl, subst (λ b. Hop len edges a b x.1) is one, refl, omega auto)
+  last_hop a x (y ∷ rest) b (one, more) =
+    let (front, u, w, goes, hop, long, total) = last_hop x.0 y rest b more in
+    (x ∷ front, u, w, (one, goes), hop, ap suc long, ap (λ n. x.1 +ℤ n) total ∙ omega auto)
+
+  -- A path cut at one of the nodes it visits.
+  cut : (a : ℕ) (p : List (ℕ × ℤ)) (b i m : ℕ) → Goes len edges a p b → get_elem? (a ∷ visits p) i ≡ Some m
+      → (front back : List (ℕ × ℤ)) × (p ≡ front ++ back) × (length front ≡ i) × Goes len edges a front m × Goes len edges m back b
+          × ((k : ℕ) → get_elem? (m ∷ visits back) k ≡ get_elem? (a ∷ visits p) (i + k))
+  cut a p b zero m goes at = let is : a ≡ m = grind_qf only (at) in
+    ([], p, refl, refl, is, subst (λ a. Goes len edges a p b) is goes, (λ k. ap (λ a. get_elem? (a ∷ visits p) k) (sym is) ∙ ap (get_elem? (a ∷ visits p)) omega))
+  cut a [] b (suc i) m goes at = absurd (grind_qf only (at))
+  cut a (x ∷ rest) b (suc i) m (one, more) at =
+    let (front, back, is, long, to, from, same) = cut x.0 rest b i m more at in
+    (x ∷ front, back, ap (λ l. x ∷ l) is, ap suc long, (one, to), from, (λ k. same k ∙ (let e : suc (i + k) ≡ suc i + k = omega in ap (get_elem? (a ∷ x.0 ∷ visits rest)) e)))
+
+  all_small : (a : ℕ) (p : List (ℕ × ℤ)) (b i m : ℕ) → a < len → Goes len edges a p b → get_elem? (a ∷ visits p) i ≡ Some m → m < len
+  all_small a p b zero m small goes at = let is : a ≡ m = grind_qf only (at) in omega only (small, is)
+  all_small a [] b (suc i) m small goes at = absurd (grind_qf only (at))
+  all_small a (x ∷ rest) b (suc i) m small (one, more) at = let (_, _, _, there) = one in all_small x.0 rest b i m there more at
+
+  pub rounding_take : (costs next : List (Option ℤ)) (i u v : ℕ) (w d c : ℤ) → Rounding len edges costs next i → get_elem? edges i ≡ Some (u, v, w)
+      → u < len → v < len → Costs costs u d → c ≡ d +ℤ w → (w ≤ℤ pos (2 ^ 63)) × (pos 0 ≤ℤ w +ℤ pos (2 ^ 63))
+      → ((x : ℤ) → Costs next v x → c <ℤ x) → Rounding len edges costs (set next v (Some c)) (i + 1)
+  rounding_take costs next i u v w d c it at u_small v_small label is (high, low) less = record {
+    long = length-set next v (Some c) ∙ it.long;
+    from_old = λ x e now. elim (same_or_not x v) [
+        inr other ↦ it.from_old x e (sym (at_set_other next v x (Some c) other) ∙ now)
+      | inl same ↦ let e_is : e ≡ c = (let a = ap (get_elem? (set next v (Some c))) same in grind_qf only (a, now, itself)) in
+          inr (u, d, w, label, (i, at ∙ ap (λ x. Some (u, x, w)) (sym same), u_small, omega only (same, v_small)), e_is ∙ is, high, low)
+      ];
+    kept = λ x e was. lowered x e (it.kept x e was);
+    done = λ j a b x f lt there a_small b_small was. elim (same_or_not j i) [
+        inr other ↦ lowered b (f +ℤ x) (it.done j a b x f (omega only (lt, other)) there a_small b_small was)
+      | inl same ↦ let e : ◌≡◌ {A = ℕ × ℕ × ℤ} (a, b, x) (u, v, w) = (let c = ap (get_elem? edges) same in grind_qf only (c, there, at)) in
+          let f_is : f ≡ d = (let c = ap (λ a. get_elem? costs a.0) e in grind_qf only (c, was, label)) in
+          (c, ap (λ a. get_elem? (set next v (Some c)) a.1) e ∙ itself, (let x_is = ap (λ a. a.2) e in omega only (auto, x_is, f_is, is)))
+      ];
+  }
+    where
+      itself : get_elem? (set next v (Some c)) v ≡ Some (Some c)
+      itself = at_set_same next v (Some c) (omega (v_small, it.long))
+      lowered : (x : ℕ) (e : ℤ) → ((f : ℤ) × Costs next x f × (f ≤ℤ e)) → (f : ℤ) × Costs (set next v (Some c)) x f × (f ≤ℤ e)
+      lowered x e (f, was, le) = elim (same_or_not x v) [
+          inr other ↦ (f, at_set_other next v x (Some c) other ∙ was, le)
+        | inl same ↦ (c, ap (get_elem? (set next v (Some c))) same ∙ itself,
+            (let l = less f (ap (get_elem? next) (sym same) ∙ was) in omega only (auto, l, le)))
+        ]
+
+  pub better_set : (costs next : List (Option ℤ)) (i v : ℕ) (c : ℤ) → Rounding len edges costs next i → v < len → ((x : ℤ) → Costs next v x → c <ℤ x)
+      → Better costs (set next v (Some c))
+  better_set costs next i v c it small less = (v, c, at_set_same next v (Some c) (omega (small, it.long)),
+    (λ d was. let (e, now, le) = it.kept v d was in let l = less e now in omega only (auto, l, le)))
+
+  mod _ (source : ℕ) where
+    pub exact_starts : source < len → Exact len edges source 0 (set (replicate len None) source (Some (pos 0)))
+    exact_starts small = record {
+      long = length-set (replicate {A = Option ℤ} len None) source (Some (pos 0)) ∙ length-replicate {A = Option ℤ} len None;
+      bound = λ v c at. let is = (only_source v c at).1 in (omega only (auto, is), omega only (auto, is));
+      real = λ v c at. let (v_is, c_is) = only_source v c at in ([], sym v_is, omega, sym c_is);
+      least = λ v path goes le. none v path goes le;
+    }
+      where
+        itself : get_elem? (set (replicate {A = Option ℤ} len None) source (Some (pos 0))) source ≡ Some (Some (pos 0))
+        itself = at_set_same (replicate {A = Option ℤ} len None) source (Some (pos 0)) (omega (small, length-replicate {A = Option ℤ} len None))
+        only_source : (v : ℕ) (c : ℤ) → Costs (set (replicate len None) source (Some (pos 0))) v c → (v ≡ source) × (c ≡ pos 0)
+        only_source v c at = elim (same_or_not v source) [
+            inl is ↦ (is, (let d = ap (get_elem? (set (replicate {A = Option ℤ} len None) source (Some (pos 0)))) is in grind_qf only (d, at, itself)))
+          | inr other ↦ absurd (let e = at_copies {A = Option ℤ} len None v (Some c) (sym (at_set_other (replicate {A = Option ℤ} len None) source v (Some (pos 0)) other) ∙ at) in grind_qf only (e))
+          ]
+        none : (v : ℕ) (path : List (ℕ × ℤ)) → Goes len edges source path v → length path ≤ 0
+            → (c : ℤ) × Costs (set (replicate len None) source (Some (pos 0))) v c × (c ≤ℤ sum path)
+        none v [] is le = (pos 0, subst (λ v. Costs (set (replicate len None) source (Some (pos 0))) v (pos 0)) is itself, omega auto)
+        none v (x ∷ rest) goes le = absurd (omega only (le))
+
+    -- ---- One round
+
+    pub exact_next : (r i : ℕ) (costs next : List (Option ℤ)) → Exact len edges source r costs → Rounding len edges costs next i → length edges ≤ i
+        → Exact len edges source (r + 1) next
+    exact_next r i costs next it new all = record {
+      long = new.long;
+      bound = λ v c at. elim (new.from_old v c at) [
+          inl old ↦ let (a, b) = it.bound v c old in (omega only (auto, a), omega only (auto, b))
+        | inr found ↦ let (u, d, w, label, _, is, high, low) = found in let (a, b) = it.bound u d label in
+            (omega only (auto, a, is, high), omega only (auto, b, is, low))
+        ];
+      real = λ v c at. elim (new.from_old v c at) [
+          inl old ↦ let (path, goes, le, total) = it.real v c old in (path, goes, omega only (le), total)
+        | inr found ↦ let (u, d, w, label, hop, is, _, _) = found in let (path, goes, le, total) = it.real u d label in
+            (path ++ [ (v, w) ], goes_joined source path u [ (v, w) ] v goes (hop, refl), omega (length-append path [ (v, w) ], le),
+              (let s = sum_joined path [ (v, w) ] in omega only (auto, s, total, is)))
+        ];
+      least = lower;
+    }
+      where
+        lower : (v : ℕ) (path : List (ℕ × ℤ)) → Goes len edges source path v → length path ≤ r + 1 → (c : ℤ) × Costs next v c × (c ≤ℤ sum path)
+        lower v [] goes le = let (c, at, below) = it.least v [] goes omega in let (e, now, less) = new.kept v c at in (e, now, omega only (auto, below, less))
+        lower v (x ∷ rest) goes le =
+          let (front, u, w, before, hop, long, total) = last_hop source x rest v goes in
+          let (d, label, below) = it.least u front before (omega only (long, le)) in
+          let (j, at, u_small, v_small) = hop in
+          let (e, now, less) = new.done j u v w d (omega only (at_bound edges j at, all)) at u_small v_small label in
+          (e, now, omega only (auto, total, below, less))
+
+    -- If a round changes nothing, the costs are least for every path.
+    pub exact_done : (r : ℕ) (costs : List (Option ℤ)) → source < len → Exact len edges source r costs → Exact len edges source (r + 1) costs
+        → (v : ℕ) (answer : Option ℤ) → get_elem? costs v ≡ Some answer → Best len edges source v answer
+    exact_done r costs small it next v answer at = go answer at
+      where
+        settled : (a : ℕ) (path : List (ℕ × ℤ)) (b : ℕ) (d : ℤ) → Goes len edges a path b → Costs costs a d → (e : ℤ) × Costs costs b e × (e ≤ℤ d +ℤ sum path)
+        settled a [] b d is label = (d, subst (λ b. Costs costs b d) is label, omega auto)
+        settled a (x ∷ rest) b d (one, more) label =
+          let (path, goes, le, total) = it.real a d label in
+          let (c, there, below) = next.least x.0 (path ++ [ x ]) (goes_joined source path a [ x ] x.0 goes (one, refl)) (omega (length-append path [ x ], le)) in
+          let (e, end, less) = settled x.0 rest b c more there in
+          (e, end, (let s = sum_joined path [ x ] in omega only (auto, s, total, below, less)))
+        every : (path : List (ℕ × ℤ)) → Goes len edges source path v → (e : ℤ) × Costs costs v e × (e ≤ℤ sum path)
+        every path goes = let (d, label, below) = it.least source [] refl omega in
+          let (e, end, less) = settled source path v d goes label in (e, end, omega only (auto, below, less))
+        go : (answer : Option ℤ) → get_elem? costs v ≡ Some answer → Best len edges source v answer
+        go None at = λ path goes. let (e, end, _) = every path goes in grind_qf only (end, at)
+        go (Some c) at = ((let (path, goes, _, total) = it.real v c at in (path, goes, total)),
+          (λ path goes. let (e, end, less) = every path goes in let is : e ≡ c = grind_qf only (end, at) in omega only (auto, is, less)))
+
+    pub ahead_next : (r : ℕ) (old new : List (Option ℤ)) → Exact len edges source r old → Better old new → Ahead len edges source r new
+    ahead_next r old new it (v, c, now, less) = (v, c, now, (λ path goes le.
+      let (d, label, below) = it.least v path goes le in let l = less d label in omega only (auto, l, below)))
+
+    -- A cost that takes as many edges as there are nodes comes from a round that costs less than nothing.
+    pub ahead_round : (costs : List (Option ℤ)) → source < len → Exact len edges source len costs → Ahead len edges source (len - 1) costs → NegativeRound len edges source
+    ahead_round costs small it (v, c, label, less) =
+      let (path, goes, le, total) = it.real v c label in
+      let cases : (length path ≤ len - 1) ⊎ (len ≤ length path) = omega in
+      elim cases [
+          inl short ↦ absurd (let l = less path goes short in omega only (auto, l, total))
+        | inr full ↦
+            let (i, j, m, lt, at_i, at_j) = pigeons (source ∷ visits path) len (λ i m at. all_small source path v i m small goes at) (omega (visits_long path, full)) in
+            let (front, back, is, i_long, to, from, same) = cut source path v i m goes at_i in
+            let e : i + (j - i) ≡ j = omega in
+            let (round, rest, is', j_long, there, on, _) = cut m back v (j - i) m from (same (j - i) ∙ ap (get_elem? (source ∷ visits path)) e ∙ at_j) in
+            let l = less (front ++ rest) (goes_joined source front m rest v to on)
+              (omega (length-append front rest, ap length is, length-append front back, ap length is', length-append round rest, j_long, lt, le)) in
+            let one = ap sum is ∙ sum_joined front back in let two = ap sum is' ∙ sum_joined round rest in let three = sum_joined front rest in
+            (m, front, round, to, there, omega only (auto, l, one, two, three, total))
+        ]
+
+pub nowhere : (len : ℕ) (edges : List (ℕ × ℕ × ℤ)) (source v : ℕ) (answer : Option ℤ) → len ≤ source → get_elem? (replicate len None) v ≡ Some answer
+    → Best len edges source v answer
+nowhere len edges source v answer far at =
+  subst (Best len edges source v) (sym (at_copies len None v answer at)) (λ path goes. none path goes)
+  where
+    none : (path : List (ℕ × ℤ)) → Goes len edges source path v → ⊥
+    none [] is = omega (is, at_bound (replicate {A = Option ℤ} len None) v at, length-replicate {A = Option ℤ} len None)
+    none (x ∷ rest) (one, _) = let (_, _, small, _) = one in omega only (small, far)

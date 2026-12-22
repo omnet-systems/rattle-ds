@@ -1,0 +1,37 @@
+-- A list with more places than there are values has one of them twice.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same, has_some, same_or_not
+from Rattle.rattle_ds.crate.proofs.DijkstraLaws use done_or, none_done, undone_all, undone_set
+from Rattle.rattle_ds.specs.Dijkstra use Done, undone
+from native.List use get_elem?, length-replicate, length-set, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+undone_some : (l : List Bool) (v : ℕ) → get_elem? l v ≡ Some false → 0 < undone l
+undone_some l v at = omega (undone_set l v at)
+
+-- `marks` has the values of the first `k` places.
+search : (l : List ℕ) (fuel k : ℕ) (marks : List Bool) → ((i v : ℕ) → get_elem? l i ≡ Some v → v < length marks)
+    → ((v : ℕ) → Done marks v → (i : ℕ) × (i < k) × (get_elem? l i ≡ Some v)) → undone marks ≤ fuel → k + undone marks < length l
+    → (i j v : ℕ) × (i < j) × (get_elem? l i ≡ Some v) × (get_elem? l j ≡ Some v)
+search l zero k marks small marked enough long =
+  let (v, at) = has_some l k (omega only (long)) in elim (done_or marks v (small k v at)) [
+      inl done ↦ let (i, lt, found) = marked v done in (i, k, v, lt, found, at)
+    | inr blank ↦ absurd (omega (undone_some marks v blank, enough))
+    ]
+search l (suc fuel) k marks small marked enough long =
+  let (v, at) = has_some l k (omega only (long)) in elim (done_or marks v (small k v at)) [
+      inl done ↦ let (i, lt, found) = marked v done in (i, k, v, lt, found, at)
+    | inr blank ↦ let less = undone_set marks v blank in
+        search l fuel (k + 1) (set marks v true) (λ i x found. omega (small i x found, length-set marks v true))
+          (λ x done. elim (same_or_not x v) [
+              inl is ↦ (k, omega, at ∙ ap Some (sym is))
+            | inr other ↦ let (i, lt, found) = marked x (sym (at_set_other marks v x true other) ∙ done) in (i, omega only (lt), found)
+            ])
+          (omega only (less, enough)) (omega only (less, long))
+    ]
+
+pub pigeons : (l : List ℕ) (n : ℕ) → ((i v : ℕ) → get_elem? l i ≡ Some v → v < n) → n < length l
+    → (i j v : ℕ) × (i < j) × (get_elem? l i ≡ Some v) × (get_elem? l j ≡ Some v)
+pigeons l n small long = search l n 0 (replicate n false) (λ i v at. omega (small i v at, length-replicate n false))
+  (λ v done. absurd (none_done n v done)) (omega (undone_all n)) (omega (undone_all n, long))
