@@ -1,13 +1,14 @@
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_front
+from Rattle.core.specs.Lemmas.Traits.Cmp use flipped
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering
-from Rattle.std.specs.Collections.BTree use Ascends, Each, lookup
+from Rattle.std.specs.Collections.BTree use Ascends, Each, lookup, pick
 from Rattle.rattle_ds.specs.FlatMap use Located, Reached
 from Rattle.rattle_ds.specs.TreeList use Tree, Valid, Whole, items, nil
-from Rattle.rattle_ds.specs.TreeMap use Holds
+from Rattle.rattle_ds.specs.TreeMap use Below, Holds
 from Rattle.rattle_ds.crate.proofs.FlatMapLaws use absent, all_less, all_more, lookup_at
 from Rattle.rattle_ds.crate.proofs.LazySegmentTreeLaws use at_past
-from Rattle.rattle_ds.crate.proofs.TreeListLaws use map_size, read_back, sided
+from Rattle.rattle_ds.crate.proofs.TreeListLaws use map_size, none_held, none_there, read_back, sided
 from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from native.List use get_elem?, length-append
 from std.List use map
@@ -189,3 +190,84 @@ mod _ {K V : Type 0} (q : K → Ordering) (l : List (K × V)) where
     let eq : q has.0.0 ≡ Equal = (let e = is.1.2 in grind_qf only (same, e)) in
     (has.0, has.1, has.2, lookup_at q l n has.0 is.0.before has.3 eq)
   got h node (Err n) ok_ is has = absurd (grind_qf only (ok_))
+
+-- ---- The value of a key, without its place
+
+mod _ {K V : Type 0} {cmp : K → K → Ordering} (order : IsTotalOrder cmp) (key : K) where
+  one_of : {P : K × V → Type 0} (a b : List (K × V)) (e : K × V) → Each P (a ++ (e ∷ b)) → P e
+  one_of [] b e all = all.0
+  one_of (x ∷ a) b e all = one_of a b e all.1
+
+  look_left : (a b : List (K × V)) (e : K × V) → cmp key e.0 ≡ Less → lookup (cmp key) (a ++ (e ∷ b)) ≡ lookup (cmp key) a
+  look_left [] b e less = grind_qf only (less)
+  look_left (x ∷ a) b e less = let rest = look_left a b e less in grind_qf only (rest)
+
+  -- What is before something that isn't greater than the key doesn't matter.
+  look_past : (a b : List (K × V)) (e : K × V) → Ascends cmp (a ++ (e ∷ b)) → ((x : K) → cmp x e.0 ≡ Less → cmp key x ≡ Greater)
+      → lookup (cmp key) (a ++ (e ∷ b)) ≡ lookup (cmp key) (e ∷ b)
+  look_past [] b e up over = refl
+  look_past (x ∷ a) b e up over =
+    let rest = look_past a b e up.1 over in let more = over x.0 (one_of a b e up.0) in
+      ap (λ o. pick o None (Some x.1) (lookup (cmp key) (a ++ (e ∷ b)))) more ∙ rest
+
+  look_right : (a b : List (K × V)) (e : K × V) → Ascends cmp (a ++ (e ∷ b)) → cmp key e.0 ≡ Greater → lookup (cmp key) (a ++ (e ∷ b)) ≡ lookup (cmp key) b
+  look_right a b e up more =
+    look_past a b e up (λ x less. flipped order (order.trans x e.0 key less (flipped order more))) ∙ grind_qf only (more)
+
+  look_here : (a b : List (K × V)) (e : K × V) → Ascends cmp (a ++ (e ∷ b)) → cmp key e.0 ≡ Equal → lookup (cmp key) (a ++ (e ∷ b)) ≡ Some e.1
+  look_here a b e up same =
+    look_past a b e up (λ x less. order.congr key e.0 x same ∙ flipped order less) ∙ grind_qf only (same)
+
+  mod _ {h : ℕ → Option ((K × V) × (ℕ × (ℕ × ℕ)))} {whole : List (K × V)} {at left : ℕ} {e : K × V} {low high size : ℕ}
+      (b : Below cmp key h whole at left) (some : at ≢ nil) (is : h at ≡ Some (e, (low, (high, size)))) where
+    abbrev plain : List (ℕ × (K × V)) → List (K × V)
+    plain = map (λ (e : ℕ × (K × V)). e.1)
+
+    record Split : Type 0 where
+      pub a : List (ℕ × (K × V))
+      pub c : List (ℕ × (K × V))
+      pub on_low : Tree h low a
+      pub on_high : Tree h high c
+      pub parts : plain b.l ≡ plain a ++ (e ∷ plain c)
+      pub all : length b.l ≡ length a + length c + 1
+
+    split : Split
+    split =
+      let s = sided b.tree some (low, high)
+          (λ n is'. let e = same_some (sym is ∙ is') in (ap (λ (n : (K × V) × (ℕ × (ℕ × ℕ))). n.1.0) e, ap (λ (n : (K × V) × (ℕ × (ℕ × ℕ))). n.1.1.0) e)) in
+      let item : s.x ≡ e = ap (λ (n : (K × V) × (ℕ × (ℕ × ℕ))). n.0) (same_some (sym s.item.at ∙ is)) in
+      record { a = s.a; c = s.b; on_low = s.on_left; on_high = s.on_right;
+        parts = ap plain s.is ∙ map_parts s.a s.b (at, s.x) ∙ ap (λ x. plain s.a ++ (x ∷ plain s.b)) item; all = s.size; }
+
+    pub go_left : cmp key e.0 ≡ Less → Below cmp key h whole low (left - 1)
+    go_left less = let s = split in let n = s.all in let m = b.small in record {
+      l = s.a; tree = s.on_low; small = omega (n, m);
+      up = up_left (plain s.a) (e ∷ plain s.c) (subst (Ascends cmp) s.parts b.up);
+      same = sym (ap (lookup (cmp key)) s.parts ∙ look_left (plain s.a) (plain s.c) e less) ∙ b.same; }
+
+    pub go_right : cmp key e.0 ≡ Greater → Below cmp key h whole high (left - 1)
+    go_right more = let s = split in let n = s.all in let m = b.small in let up = subst (Ascends cmp) s.parts b.up in record {
+      l = s.c; tree = s.on_high; small = omega (n, m);
+      up = up_right (plain s.a) (plain s.c) e up;
+      same = sym (ap (lookup (cmp key)) s.parts ∙ look_right (plain s.a) (plain s.c) e up more) ∙ b.same; }
+
+    pub got_it : cmp key e.0 ≡ Equal → Some e.1 ≡ lookup (cmp key) whole
+    got_it same = let s = split in let up = subst (Ascends cmp) s.parts b.up in
+      sym (ap (lookup (cmp key)) s.parts ∙ look_here (plain s.a) (plain s.c) e up same) ∙ b.same
+
+  pub seek_from : {h : ℕ → Option ((K × V) × (ℕ × (ℕ × ℕ)))} {root count : ℕ} → Whole h root count → Ascends cmp (items h count root)
+      → Below cmp key h (items h count root) root count
+  seek_from {h} {root} {count} w up = let is = read_items w.tree count (sym w.size) in record {
+    l = w.l; tree = w.tree; small = omega (w.size); up = subst (Ascends cmp) is up; same = ap (lookup (cmp key)) (sym is); }
+
+  -- Nothing is left to look at.
+  pub seek_over : {h : ℕ → Option ((K × V) × (ℕ × (ℕ × ℕ)))} {whole : List (K × V)} {at left : ℕ} (b : Below cmp key h whole at left)
+      → (at ≡ nil) ⊎ ((left ≡ 0) ⊎ (h at ≡ None)) → None ≡ lookup (cmp key) whole
+  seek_over {h} {whole} {at} {left} b why = none_in b.l b.same (elim why [
+        inl end ↦ ap length (none_there b.tree end)
+      | inr rest ↦ elim rest [ inl out ↦ (let m = b.small in omega (m, out)) | inr gone ↦ ap length (none_held b.tree gone) ]
+      ])
+    where
+      none_in : (l : List (ℕ × (K × V))) → lookup (cmp key) (map (λ (e : ℕ × (K × V)). e.1) l) ≡ lookup (cmp key) whole → length l ≡ 0 → None ≡ lookup (cmp key) whole
+      none_in [] same none = same
+      none_in (x ∷ l) same none = absurd (omega none)

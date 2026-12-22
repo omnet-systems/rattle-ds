@@ -29,7 +29,7 @@ ghost { from Rattle.rattle_ds.specs.FlatMap use Located, Reached };
 ghost { from Rattle.rattle_ds.specs.Reads use Reads };
 ghost { from Rattle.rattle_ds.specs.Slab use held };
 ghost { from Rattle.rattle_ds.specs.TreeList use Whole, items };
-ghost { from Rattle.rattle_ds.specs.TreeMap use Holds };
+ghost { from Rattle.rattle_ds.specs.TreeMap use Below, Holds };
 
 /// Stands for no node.
 const NONE: usize = usize::MAX;
@@ -73,14 +73,7 @@ impl<K: Ord, V> TreeMap<K, V> {
     pub fn get(&self, key: &K) -> Option<&V>
         ensures { seen result ≡ lookup (K-Ord.cmp key.now) self.now }
     {
-        let (place, node) = descend(&self.entries.nodes, self.entries.root, self.entries.len(), key);
-        if place.is_err() {
-            return None;
-        }
-        match self.entries.nodes.get(node) {
-            Some(node) => return Some(&node.item.1),
-            None => return None,
-        }
+        seek(&self.entries.nodes, self.entries.root, self.entries.len(), key)
     }
 
     /// The value for `key`, to change in place.
@@ -100,10 +93,7 @@ impl<K: Ord, V> TreeMap<K, V> {
     pub fn contains_key(&self, key: &K) -> bool
         ensures { result ≡ has (K-Ord.cmp key.now) self.now }
     {
-        match search(&self.entries, key) {
-            Ok(_) => return true,
-            Err(_) => return false,
-        }
+        self.get(key).is_some()
     }
 
     /// Gives `key` this value, and returns the one that it had. A key that is there already stays, and
@@ -210,4 +200,27 @@ fn descend<K: Ord, V>(nodes: &Slab<Node<(K, V)>>, root: usize, count: usize, key
         }
         None => return (Err(0), NONE),
     }
+}
+
+/// The value of `key` in the tree at `root`, which has `count` nodes. It looks at one node after the other and at
+/// nothing beside them, so it is faster than `descend`, but it doesn't know the rank.
+fn seek<'a, K: Ord, V>(nodes: &'a Slab<Node<(K, V)>>, root: usize, count: usize, key: &K) -> Option<&'a V>
+    requires tree { Whole (held nodes.now) root count }
+    requires ascends { Ascends K-Ord.cmp (items (held nodes.now) count root) }
+    ensures { seen result ≡ lookup (K-Ord.cmp key.now) (items (held nodes.now) count root) }
+{
+    let mut at = root;
+    let mut left = count;
+    while at != NONE && left > 0 {
+        match nodes.get(at) {
+            Some(node) => match key.cmp(&node.item.0) {
+                Ordering::Less => at = node.left,
+                Ordering::Equal => return Some(&node.item.1),
+                Ordering::Greater => at = node.right,
+            },
+            None => return None,
+        }
+        left -= 1;
+    }
+    None
 }
