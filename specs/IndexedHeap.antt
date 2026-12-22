@@ -1,0 +1,73 @@
+-- A heap of items that have priorities, which knows where each item is.
+from RattleGenerated.Prelude use List, length, Option, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌∷◌, [], eqb, cond
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Traits.Cmp use IsAtMost, Ordering
+from Rattle.rattle_ds.specs.Heap use IsHeap, Skips, parent
+from native.List use get_elem?, set
+
+-- `f 0`, `f 1` and so on, `n` of them.
+abbrev pub tabulate : {A : Type 0} → (n : ℕ) → (ℕ → A) → List A
+tabulate zero f = []
+tabulate (suc n) f = f 0 ∷ tabulate n (λ i. f (suc i))
+
+mod _ {P : Type 0} where
+  -- The priority in an entry, if it is of `item`.
+  abbrev pub owned : Option (P × ℕ) → (item : ℕ) → Option P
+  owned None _ = None
+  owned (Some entry) item = cond (eqb entry.1 item) (Some entry.0) None
+
+  abbrev pub entry_at : List (P × ℕ) → Option ℕ → Option (P × ℕ)
+  entry_at heap None = None
+  entry_at heap (Some k) = get_elem? heap k
+
+  -- The priority of `item`, if it is in the heap. What `place` says of an item that isn't doesn't matter.
+  abbrev pub look : (heap : List (P × ℕ)) (place : List ℕ) (item : ℕ) → Option P
+  look heap place item = owned (entry_at heap (get_elem? place item)) item
+
+  -- For each item its priority, or nothing.
+  abbrev pub priorities : (heap : List (P × ℕ)) (place : List ℕ) → List (Option P)
+  priorities heap place = tabulate (length place) (look heap place)
+
+  -- Whether `priority` is what `item` has.
+  abbrev pub Has : List (Option P) → (item : ℕ) → (priority : P) → Type 0
+  Has all item priority = get_elem? all item ≡ Some (Some priority)
+
+  abbrev pub Finds : List (Option P) → (item : ℕ) → Option P → Type 0
+  Finds all item (Some priority) = Has all item priority
+  Finds all item None = (priority : P) → get_elem? all item ≢ Some (Some priority)
+
+  abbrev pub Placed : (heap : List (P × ℕ)) (place : List ℕ) → Type 0
+  Placed heap place = (k : ℕ) (entry : P × ℕ) → get_elem? heap k ≡ Some entry → get_elem? place entry.1 ≡ Some k
+
+  -- The second heap has the same items with the same priorities as the first.
+  pub record Same (heap : List (P × ℕ)) (place : List ℕ) (heap' : List (P × ℕ)) (place' : List ℕ) : Type 0 where
+    pub placed : Placed heap' place'
+    pub size : length heap' ≡ length heap
+    pub places : length place' ≡ length place
+    pub looks : (item : ℕ) → look heap' place' item ≡ look heap place item
+
+  mod _ (cmp : P → P → Ordering) where
+    abbrev pub by_priority : P × ℕ → P × ℕ → Ordering
+    by_priority x y = cmp x.0 y.0
+
+    -- No item has a lesser priority than `priority`.
+    abbrev pub IsLeastOf : List (Option P) → P → Type 0
+    IsLeastOf all priority = (item : ℕ) (other : P) → Has all item other → IsAtMost cmp priority other
+
+    -- Only the entry at `k` may be out of order.
+    abbrev pub Around : List (P × ℕ) → (k : ℕ) → Type 0
+    Around heap k =
+      ((j : ℕ) (x y : P × ℕ) → 0 < j → j ≢ k → parent j ≢ k → get_elem? heap j ≡ Some x → get_elem? heap (parent j) ≡ Some y
+        → IsAtMost by_priority y x) × Skips by_priority (get_elem? heap) k
+
+    abbrev pub Settles : (heap : List (P × ℕ)) (place : List ℕ) (heap' : List (P × ℕ)) (place' : List ℕ) → Type 0
+    Settles heap place heap' place' = Same heap place heap' place' × IsHeap by_priority heap'
+
+    abbrev pub LeastAt : List (Option P) → Option (ℕ × P) → Type 0
+    LeastAt all (Some least) = Has all least.0 least.1 × IsLeastOf all least.1
+    LeastAt all None = (item : ℕ) (priority : P) → get_elem? all item ≢ Some (Some priority)
+
+    -- What taking the least one out gives and leaves.
+    abbrev pub TakesLeast : (old : List (Option P)) → Option (ℕ × P) → (new : List (Option P)) → Type 0
+    TakesLeast old (Some least) new = (Has old least.0 least.1 × IsLeastOf old least.1) × (new ≡ set old least.0 None)
+    TakesLeast old None new = ((item : ℕ) (priority : P) → get_elem? old item ≢ Some (Some priority)) × (new ≡ old)

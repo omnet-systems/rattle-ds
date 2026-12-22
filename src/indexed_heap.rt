@@ -1,0 +1,337 @@
+//! A priority queue of numbered items whose priorities can change.
+//!
+//! The items are `0..size`. Each one has a priority or none, and the heap gives the item whose priority is
+//! least. It knows where each item is, so it can change or remove any one of them: this is the queue for
+//! Dijkstra's and Prim's algorithms, schedulers and timers. `set`, `lower`, `remove` and `pop` take
+//! O(log n) comparisons, and `get` and `peek` none.
+//!
+//! ```
+//! let mut queue = IndexedHeap::new(4);
+//! queue.set(2, 50u64);
+//! queue.set(0, 30);
+//! queue.lower(2, 10);            // true: 10 is less than 50
+//! queue.pop();                   // Some((2, 10))
+//! queue.pop();                   // Some((0, 30))
+//! queue.pop();                   // None
+//! ```
+
+use core::cmp::{Ord, Ordering};
+use core::marker::{Copy, Model};
+use core::option::Option::{self, None, Some};
+use std::vec::{self, Vec};
+
+ghost { from Rattle.rattle_ds.specs.Heap use IsHeap, MayRise, MaySink, parent };
+ghost { from Rattle.rattle_ds.specs.IndexedHeap use Around, Finds, LeastAt, Placed, Settles, TakesLeast, by_priority, priorities };
+ghost { from native.List use get_elem? as item_at, replicate, set };
+
+/// Contracts see it as a list that has, for each item, `Some` priority or `None`.
+#[keyed_by(Ord)]
+#[derive(Drop)]
+pub struct IndexedHeap<P: Ord + Copy> {
+    heap: Vec<(P, usize)>,
+    place: Vec<usize>,
+    ghost placed: { Placed heap place },
+    ghost order: { IsHeap (by_priority P-Ord.cmp) heap },
+}
+
+impl<P: Ord + Copy> Model for IndexedHeap<P> {
+    ghost Value = { List (Option P) };
+    ghost IndexedHeap = { λ heap place. priorities heap place };
+}
+
+impl<P: Ord + Copy> IndexedHeap<P> {
+    /// A heap for the items `0..size`, none of which has a priority yet.
+    pub fn new(size: usize) -> IndexedHeap<P>
+        ensures { result ≡ replicate size None }
+    {
+        IndexedHeap { heap: Vec::new(), place: vec::from_elem(0, size) }
+    }
+
+    /// How many items it is for, with or without a priority.
+    pub fn size(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.place.len()
+    }
+
+    /// Whether no item has a priority.
+    pub fn is_empty(&self) -> bool
+        ensures yes { result ≡ true → (item : ℕ) (priority : P) → item_at self.now item ≢ Some (Some priority) }
+        ensures no { result ≡ false → (item : ℕ) × (priority : P) × (item_at self.now item ≡ Some (Some priority)) }
+    {
+        self.heap.len() == 0
+    }
+
+    /// The priority of `item`. There is none if it isn't in the heap, or isn't below `size`.
+    pub fn get(&self, item: usize) -> Option<P>
+        ensures { Finds self.now item result }
+    {
+        match find(self.heap.as_slice(), self.place.as_slice(), item) {
+            Some(k) => return Some(self.heap[k].0),
+            None => return None,
+        }
+    }
+
+    /// The least priority and an item that has it, which stays. There is none only if the heap is empty.
+    pub fn peek(&self) -> Option<(usize, P)>
+        ensures { LeastAt P-Ord.cmp self.now result }
+    {
+        if self.heap.len() == 0 {
+            return None;
+        }
+        let first = self.heap[0];
+        Some((first.1, first.0))
+    }
+
+    /// Gives `item` this priority, whether or not it had one. It gives `false`, and changes nothing, if
+    /// `item` isn't below `size`.
+    pub fn set(&mut self, item: usize, priority: P) -> bool
+        ensures inside { result ≡ ltb item (length self.old) }
+        ensures changes { self.new ≡ set self.old item (Some priority) }
+    {
+        if item >= self.place.len() {
+            return false;
+        }
+        let at = find(self.heap.as_slice(), self.place.as_slice(), item);
+        put(&mut self.heap, self.place.as_mut_slice(), at, item, priority);
+        true
+    }
+
+    /// Gives `item` this priority if that is less than the one it has, or if it has none, and says whether
+    /// it did. This is the step that Dijkstra's algorithm takes for each edge.
+    pub fn lower(&mut self, item: usize, priority: P) -> bool
+        ensures yes {
+            result ≡ true → (item < length self.old) × (self.new ≡ set self.old item (Some priority))
+                × ((now : P) → item_at self.old item ≡ Some (Some now) → P-Ord.cmp priority now ≡ specs.Less)
+        }
+        ensures no {
+            result ≡ false → (self.new ≡ self.old)
+                × ((length self.old ≤ item) ⊎ ((now : P) × (item_at self.old item ≡ Some (Some now)) × specs.IsAtMost P-Ord.cmp now priority))
+        }
+    {
+        if item >= self.place.len() {
+            return false;
+        }
+        let at = find(self.heap.as_slice(), self.place.as_slice(), item);
+        match at {
+            Some(k) => {
+                if !before(&(priority, item), &self.heap[k]) {
+                    return false;
+                }
+                put(&mut self.heap, self.place.as_mut_slice(), at, item, priority);
+                return true;
+            }
+            None => {
+                put(&mut self.heap, self.place.as_mut_slice(), at, item, priority);
+                return true;
+            }
+        }
+    }
+
+    /// Takes `item` out, and gives the priority it had, if any.
+    pub fn remove(&mut self, item: usize) -> Option<P>
+        ensures had { Finds self.old item result }
+        ensures gone { self.new ≡ set self.old item None }
+    {
+        match find(self.heap.as_slice(), self.place.as_slice(), item) {
+            Some(k) => {
+                let old = self.heap[k].0;
+                take_out(&mut self.heap, self.place.as_mut_slice(), k);
+                return Some(old);
+            }
+            None => return None,
+        }
+    }
+
+    /// Takes out an item whose priority is least, and gives both. There is none only if the heap is empty.
+    pub fn pop(&mut self) -> Option<(usize, P)>
+        ensures { TakesLeast P-Ord.cmp self.old result self.new }
+    {
+        if self.heap.len() == 0 {
+            return None;
+        }
+        let first = self.heap[0];
+        take_out(&mut self.heap, self.place.as_mut_slice(), 0);
+        Some((first.1, first.0))
+    }
+
+    /// Takes every item out.
+    pub fn clear(&mut self)
+        ensures { self.new ≡ replicate (length self.old) None }
+    {
+        self.heap.clear();
+    }
+}
+
+/// Where the entry of `item` is.
+#[inline]
+fn find<P: Ord + Copy>(heap: &[(P, usize)], place: &[usize], item: usize) -> Option<usize>
+    requires { Placed heap.now place.now }
+    ensures some { (k : ℕ) → result ≡ Some k → (p : P) × (item_at heap.now k ≡ Some (p, item)) }
+    ensures none { result ≡ None → (k : ℕ) (p : P) → item_at heap.now k ≢ Some (p, item) }
+    ensures inside { (k : ℕ) → result ≡ Some k → k < length heap.now }
+{
+    if item >= place.len() {
+        return None;
+    }
+    let k = place[item];
+    if k >= heap.len() {
+        return None;
+    }
+    if heap[k].1 != item {
+        return None;
+    }
+    Some(k)
+}
+
+/// Gives `item` a priority. `at` is where its entry is.
+fn put<P: Ord + Copy>(heap: &mut Vec<(P, usize)>, place: &mut [usize], at: Option<usize>, item: usize, priority: P)
+    requires item { item < length place.old }
+    requires placed { Placed heap.old place.old }
+    requires order { IsHeap (by_priority P-Ord.cmp) heap.old }
+    requires some { (k : ℕ) → at ≡ Some k → (p : P) × (item_at heap.old k ≡ Some (p, item)) }
+    requires none { at ≡ None → (k : ℕ) (p : P) → item_at heap.old k ≢ Some (p, item) }
+    ensures placed { Placed heap.new place.new }
+    ensures order { IsHeap (by_priority P-Ord.cmp) heap.new }
+    ensures changes { priorities heap.new place.new ≡ set (priorities heap.old place.old) item (Some priority) }
+{
+    match at {
+        Some(k) => {
+            settle(heap.as_mut_slice(), place, k, (priority, item));
+            return;
+        }
+        None => {
+            let k = heap.len();
+            heap.push((priority, item));
+            settle(heap.as_mut_slice(), place, k, (priority, item));
+            return;
+        }
+    }
+}
+
+/// Takes the entry at `k` out.
+fn take_out<P: Ord + Copy>(heap: &mut Vec<(P, usize)>, place: &mut [usize], k: usize)
+    requires inside { k < length heap.old }
+    requires placed { Placed heap.old place.old }
+    requires order { IsHeap (by_priority P-Ord.cmp) heap.old }
+    ensures placed { Placed heap.new place.new }
+    ensures order { IsHeap (by_priority P-Ord.cmp) heap.new }
+    ensures changes {
+        (entry : P × ℕ) → item_at heap.old k ≡ Some entry
+        → priorities heap.new place.new ≡ set (priorities heap.old place.old) entry.1 None
+    }
+{
+    match heap.pop() {
+        None => return,
+        Some(last) => {
+            if k >= heap.len() {
+                return;
+            }
+            settle(heap.as_mut_slice(), place, k, last);
+            return;
+        }
+    }
+}
+
+/// Puts `entry` at `k`, or wherever it has to go from there.
+fn settle<P: Ord + Copy>(heap: &mut [(P, usize)], place: &mut [usize], k: usize, entry: (P, usize))
+    requires inside { k < length heap.old }
+    requires item { entry.1 < length place.old }
+    requires placed { Placed (set heap.old k entry) (set place.old entry.1 k) }
+    requires around { Around P-Ord.cmp (set heap.old k entry) k }
+    ensures { Settles P-Ord.cmp (set heap.old k entry) (set place.old entry.1 k) heap.new place.new }
+{
+    if k == 0 {
+        sink(heap, place, k, entry);
+        return;
+    }
+    if before(&entry, &heap[(k - 1) / 2]) {
+        rise(heap, place, k, entry);
+        return;
+    }
+    sink(heap, place, k, entry);
+}
+
+/// Whether the priority of `a` is less than that of `b`.
+#[inline(always)]
+fn before<P: Ord + Copy>(a: &(P, usize), b: &(P, usize)) -> bool
+    ensures yes { result ≡ true → by_priority P-Ord.cmp a.now b.now ≡ specs.Less }
+    ensures no { result ≡ false → specs.IsAtMost (by_priority P-Ord.cmp) b.now a.now }
+{
+    match a.0.cmp(&b.0) {
+        Ordering::Less => true,
+        _ => false,
+    }
+}
+
+/// Puts `entry` at `from` or above it.
+fn rise<P: Ord + Copy>(heap: &mut [(P, usize)], place: &mut [usize], from: usize, entry: (P, usize))
+    requires inside { from < length heap.old }
+    requires item { entry.1 < length place.old }
+    requires placed { Placed (set heap.old from entry) (set place.old entry.1 from) }
+    requires rises { MayRise (by_priority P-Ord.cmp) (item_at (set heap.old from entry)) from }
+    ensures { Settles P-Ord.cmp (set heap.old from entry) (set place.old entry.1 from) heap.new place.new }
+{
+    let mut k = from;
+    while k > 0 {
+        let up = (k - 1) / 2;
+        let above = heap[up];
+        if !before(&entry, &above) {
+            heap[k] = entry;
+            place[entry.1] = k;
+            return;
+        }
+        heap[k] = above;
+        place[above.1] = k;
+        k = up;
+    }
+    heap[k] = entry;
+    place[entry.1] = k;
+}
+
+/// The child of `k` that has the lesser priority.
+#[inline(always)]
+fn lesser_child<P: Ord + Copy>(heap: &[(P, usize)], k: usize) -> usize
+    requires { k < length heap.now / 2 }
+    ensures inside { result < length heap.now }
+    ensures under { (0 < result) × (parent result ≡ k) }
+    ensures least {
+        (j : ℕ) (x y : P × ℕ) → 0 < j → parent j ≡ k → item_at heap.now j ≡ Some x → item_at heap.now result ≡ Some y
+        → specs.IsAtMost (by_priority P-Ord.cmp) y x
+    }
+{
+    let left = 2 * k + 1;
+    let right = left + 1;
+    if right >= heap.len() {
+        return left;
+    }
+    if before(&heap[right], &heap[left]) {
+        return right;
+    }
+    left
+}
+
+/// Puts `entry` at `from` or below it.
+fn sink<P: Ord + Copy>(heap: &mut [(P, usize)], place: &mut [usize], from: usize, entry: (P, usize))
+    requires inside { from < length heap.old }
+    requires item { entry.1 < length place.old }
+    requires placed { Placed (set heap.old from entry) (set place.old entry.1 from) }
+    requires sinks { MaySink (by_priority P-Ord.cmp) 0 (item_at (set heap.old from entry)) from }
+    ensures { Settles P-Ord.cmp (set heap.old from entry) (set place.old entry.1 from) heap.new place.new }
+{
+    let mut k = from;
+    while k < heap.len() / 2 {
+        let child = lesser_child(heap, k);
+        let below = heap[child];
+        if !before(&below, &entry) {
+            heap[k] = entry;
+            place[entry.1] = k;
+            return;
+        }
+        heap[k] = below;
+        place[below.1] = k;
+        k = child;
+    }
+    heap[k] = entry;
+    place[entry.1] = k;
+}

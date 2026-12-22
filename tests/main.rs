@@ -7,6 +7,7 @@ mod fenwick;
 mod gcd;
 mod graph;
 mod heap;
+mod indexed_heap;
 mod kmp;
 mod max_subarray;
 mod min_queue;
@@ -30,6 +31,7 @@ fn main() {
     support::run("gcd", &only, gcd::test);
     support::run("graph", &only, graph::test);
     support::run("heap", &only, heap::test);
+    support::run("indexed_heap", &only, indexed_heap::test);
     support::run("kmp", &only, kmp::test);
     support::run("max_subarray", &only, max_subarray::test);
     support::run("min_queue", &only, min_queue::test);

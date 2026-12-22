@@ -1,0 +1,411 @@
+-- What moving entries of an indexed heap keeps.
+from RattleGenerated.Prelude use List, length, Option, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌-◌, ◌/◌, ◌+◌, ◌*◌, ◌⊎◌, inl, inr, [], ◌∷◌, ◌++◌, take, eqb, cond
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set, at_set_other, at_set_same, at_take, same_elements, has_some
+from Rattle.core.specs.Lemmas.Traits.Cmp use total_on, at_most_itself, at_most_trans
+from Rattle.core.specs.Traits.Cmp use IsAtMost, IsTotalOrder, Less, Ordering
+from Rattle.rattle_ds.crate.proofs.HeapLaws use at_most_by, at_most_of_less, first_is_least, same_item, which
+from Rattle.rattle_ds.specs.Heap use IsHeap, MayRise, MaySink, Skips, Swapped, parent
+from Rattle.rattle_ds.specs.IndexedHeap use Around, Has, IsLeastOf, Placed, Same, by_priority, entry_at, look, owned, priorities, tabulate
+from native.List use get_elem?, lengths, replicate, set
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} where
+  pub seen : (o : Option A) → (o ≡ None) ⊎ ((x : A) × (o ≡ Some x))
+  seen None = inl refl
+  seen (Some x) = inr (x, refl)
+
+  pub same_option : (a b : Option A) → ((x : A) → a ≡ Some x → b ≡ Some x) → ((x : A) → b ≡ Some x → a ≡ Some x) → a ≡ b
+  same_option a b to from = elim (seen a) [
+      inr some ↦ some.1 ∙ sym (to some.0 some.1)
+    | inl none ↦ elim (seen b) [
+        inr some ↦ from some.0 some.1 ∙ sym some.1
+      | inl none' ↦ none ∙ sym none'
+      ]
+    ]
+
+  pub outside : (list : List A) (i : ℕ) → length list ≤ i → get_elem? list i ≡ None
+  outside list i past = elim (seen (get_elem? list i)) [
+      inl none ↦ none
+    | inr some ↦ let b = at_bound list i some.1 in absurd (omega (b, past))
+    ]
+
+  pub appended : (list : List A) (v : A) (m : ℕ) → m ≢ length list → get_elem? (list ++ [ v ]) m ≡ get_elem? list m
+  appended list v m other =
+    let split : (m < length list) ⊎ (length list < m) = omega in elim split [
+      inl inside ↦ at_front list [ v ] m inside
+    | inr past ↦ outside (list ++ [ v ]) m (grind only (lengths, past)) ∙ sym (outside list m omega)
+    ]
+
+  pub length_tabulate : (n : ℕ) (f : ℕ → A) → length (tabulate n f) ≡ n
+  length_tabulate zero f = refl
+  length_tabulate (suc n) f = ap suc (length_tabulate n (λ i. f (suc i)))
+
+  pub at_tabulate : (n : ℕ) (f : ℕ → A) (i : ℕ) → i < n → get_elem? (tabulate n f) i ≡ Some (f i)
+  at_tabulate zero f i inside = absurd (omega only inside)
+  at_tabulate (suc n) f zero inside = refl
+  at_tabulate (suc n) f (suc i) inside = at_tabulate n (λ i. f (suc i)) i omega
+
+  pub tabulate_same : (n : ℕ) (f g : ℕ → A) → ((i : ℕ) → i < n → f i ≡ g i) → tabulate n f ≡ tabulate n g
+  tabulate_same zero f g same = refl
+  tabulate_same (suc n) f g same =
+    let first = same 0 omega in let rest = tabulate_same n (λ i. f (suc i)) (λ i. g (suc i)) (λ i inside. same (suc i) omega) in
+    λ k. first k ∷ rest k
+
+
+  pub tabulate_none : (n : ℕ) (f : ℕ → Option A) → ((i : ℕ) → f i ≡ None) → tabulate n f ≡ replicate n None
+  unfolding replicate
+  tabulate_none zero f none = refl
+  tabulate_none (suc n) f none =
+    let rest = tabulate_none n (λ i. f (suc i)) (λ i. none (suc i)) in λ k. none 0 k ∷ rest k
+
+  -- One place of a table changes.
+  pub tabulate_set : (n : ℕ) (f g : ℕ → A) (item : ℕ) (v : A) → (item < n → g item ≡ v) → ((i : ℕ) → i ≢ item → g i ≡ f i)
+      → tabulate n g ≡ set (tabulate n f) item v
+  tabulate_set n f g item v here others = same_elements (tabulate n g) (set (tabulate n f) item v) λ i.
+    let split : (i < n) ⊎ (n ≤ i) = omega in
+    let count = length_tabulate n f in
+    elim split [
+      inl inside ↦ at_tabulate n g i inside ∙ (elim (which i item) [
+          inl same ↦ let within : item < length (tabulate n f) = subst (λ m. item < m) (sym count) omega in
+            ap Some (ap g same ∙ here omega) ∙ sym (ap (get_elem? (set (tabulate n f) item v)) same ∙ at_set_same (tabulate n f) item v within)
+        | inr other ↦ ap Some (others i other) ∙ sym (at_set_other (tabulate n f) item i v other ∙ at_tabulate n f i inside)
+        ])
+    | inr past ↦ let c' = length_tabulate n g in
+        outside (tabulate n g) i (subst (λ m. m ≤ i) (sym c') past)
+        ∙ sym (outside (set (tabulate n f) item v) i (grind only (lengths, count, past)))
+    ]
+
+mod _ {P : Type 0} where
+  own : (entry : P × ℕ) → owned (Some entry) entry.1 ≡ Some entry.0
+  own entry = grind
+
+  owns : (entry : P × ℕ) (item : ℕ) (p : P) → owned (Some entry) item ≡ Some p → (entry.0 ≡ p) × (entry.1 ≡ item)
+  owns entry item p e = elim (which entry.1 item) [
+      inl same ↦ (grind, same)
+    | inr other ↦ absurd grind
+    ]
+
+  -- What an item has is in the heap.
+  pub look_finds : (heap : List (P × ℕ)) (place : List ℕ) (item : ℕ) (p : P) → look heap place item ≡ Some p
+      → (k : ℕ) × (get_elem? heap k ≡ Some (p, item))
+  look_finds heap place item p e = elim (seen (get_elem? place item)) [
+      inl none ↦ absurd (grind only (e, none))
+    | inr k ↦ elim (seen (get_elem? heap k.0)) [
+        inl none ↦ absurd (grind only (e, k.1, none))
+      | inr entry ↦
+          let o = owns entry.0 item p (sym (ap (λ o. owned (entry_at heap o) item) k.1 ∙ ap (λ o. owned o item) entry.1) ∙ e) in
+          (k.0, entry.1 ∙ (λ i. Some (o.0 i, o.1 i)))
+      ]
+    ]
+
+  pub look_at : (heap : List (P × ℕ)) (place : List ℕ) → Placed heap place → (k : ℕ) (entry : P × ℕ) → get_elem? heap k ≡ Some entry
+      → look heap place entry.1 ≡ Some entry.0
+  look_at heap place placed k entry at =
+    ap (λ o. owned (entry_at heap o) entry.1) (placed k entry at) ∙ ap (λ o. owned o entry.1) at ∙ own entry
+
+  -- A heap is known by its entries.
+  pub look_is : (heap : List (P × ℕ)) (place : List ℕ) → Placed heap place → (item : ℕ) (o : Option P)
+      → ((k : ℕ) (p : P) → get_elem? heap k ≡ Some (p, item) → o ≡ Some p)
+      → ((p : P) → o ≡ Some p → (k : ℕ) × (get_elem? heap k ≡ Some (p, item)))
+      → look heap place item ≡ o
+  look_is heap place placed item o to from = same_option (look heap place item) o
+    (λ p e. let f = look_finds heap place item p e in to f.0 p f.1)
+    (λ p e. let f = from p e in look_at heap place placed f.0 (p, item) f.1)
+
+  -- An entry `x` moves from `c` to `k`, and `e` from `k` to `c`.
+  pub step : (heap : List (P × ℕ)) (place : List ℕ) (k c : ℕ) (e x : P × ℕ) → k ≢ c → k < length heap → e.1 < length place
+      → get_elem? heap c ≡ Some x → Placed (set heap k e) (set place e.1 k)
+      → Same (set heap k e) (set place e.1 k) (set (set heap k x) c e) (set (set place x.1 k) e.1 c)
+        × Swapped (get_elem? (set heap k e)) (get_elem? (set (set heap k x) c e)) k c e x
+  step heap place k c e x apart in_k in_e at_c placed = (record {
+      placed = placed';
+      size = grind only lengths;
+      places = grind only lengths;
+      looks = looks;
+    }, swap)
+    where
+      h : List (P × ℕ)
+      h = set heap k e
+      h' : List (P × ℕ)
+      h' = set (set heap k x) c e
+      pl : List ℕ
+      pl = set place e.1 k
+      pl' : List ℕ
+      pl' = set (set place x.1 k) e.1 c
+      in_c : c < length heap
+      in_c = at_bound heap c at_c
+      swap : Swapped (get_elem? h) (get_elem? h') k c e x
+      swap = record {
+        was_i = at_set_same heap k e in_k;
+        was_j = at_set_other heap k c e (λ q. apart (sym q)) ∙ at_c;
+        is_i = at_set_other (set heap k x) c k e apart ∙ at_set_same heap k x in_k;
+        is_j = at_set_same (set heap k x) c e (grind only (lengths, in_c));
+        rest = λ m not_k not_c. at_set_other (set heap k x) c m e not_c ∙ at_set_other heap k m x not_k ∙ sym (at_set_other heap k m e not_k);
+      }
+      old_e : get_elem? pl e.1 ≡ Some k
+      old_e = placed k e swap.was_i
+      old_x : get_elem? pl x.1 ≡ Some c
+      old_x = placed c x swap.was_j
+      distinct : x.1 ≢ e.1
+      distinct q = apart (same_item old_e (ap (get_elem? pl) (sym q) ∙ old_x))
+      in_x : x.1 < length place
+      in_x = let b = at_bound pl x.1 old_x in grind only (lengths, b)
+      new_e : get_elem? pl' e.1 ≡ Some c
+      new_e = at_set_same (set place x.1 k) e.1 c (grind only (lengths, in_e))
+      new_x : get_elem? pl' x.1 ≡ Some k
+      new_x = at_set_other (set place x.1 k) e.1 x.1 c distinct ∙ at_set_same place x.1 k in_x
+      placed' : Placed h' pl'
+      placed' m q at = elim (which m k) [
+          inl mk ↦ let is : q ≡ x = same_item at (ap (get_elem? h') mk ∙ swap.is_i) in
+            ap (λ z. get_elem? pl' z.1) is ∙ new_x ∙ ap Some (sym mk)
+        | inr not_k ↦ elim (which m c) [
+            inl mc ↦ let is : q ≡ e = same_item at (ap (get_elem? h') mc ∙ swap.is_j) in
+              ap (λ z. get_elem? pl' z.1) is ∙ new_e ∙ ap Some (sym mc)
+          | inr not_c ↦ let old = placed m q (sym (swap.rest m not_k not_c) ∙ at) in
+              let not_e : q.1 ≢ e.1 = λ s. not_k (same_item old (ap (get_elem? pl) s ∙ old_e)) in
+              let not_x : q.1 ≢ x.1 = λ s. not_c (same_item old (ap (get_elem? pl) s ∙ old_x)) in
+              at_set_other (set place x.1 k) e.1 q.1 c not_e ∙ at_set_other place x.1 q.1 k not_x
+              ∙ sym (at_set_other place e.1 q.1 k not_e) ∙ old
+          ]
+        ]
+      looks : (item : ℕ) → look h' pl' item ≡ look h pl item
+      looks item = look_is h' pl' placed' item (look h pl item)
+        (λ m p at. elim (which m k) [
+            inl mk ↦ look_at h pl placed c (p, item) (swap.was_j ∙ sym (sym at ∙ ap (get_elem? h') mk ∙ swap.is_i))
+          | inr not_k ↦ elim (which m c) [
+              inl mc ↦ look_at h pl placed k (p, item) (swap.was_i ∙ sym (sym at ∙ ap (get_elem? h') mc ∙ swap.is_j))
+            | inr not_c ↦ look_at h pl placed m (p, item) (sym (swap.rest m not_k not_c) ∙ at)
+            ]
+          ])
+        (λ p e'. let f = look_finds h pl item p e' in elim (which f.0 k) [
+            inl mk ↦ (c, swap.is_j ∙ sym swap.was_i ∙ sym (ap (get_elem? h) mk) ∙ f.1)
+          | inr not_k ↦ elim (which f.0 c) [
+              inl mc ↦ (k, swap.is_i ∙ sym swap.was_j ∙ sym (ap (get_elem? h) mc) ∙ f.1)
+            | inr not_c ↦ (f.0, swap.rest f.0 not_k not_c ∙ f.1)
+            ]
+          ])
+
+  pub same_then : {a c e : List (P × ℕ)} {b d f : List ℕ} → Same a b c d → Same c d e f → Same a b e f
+  same_then one two = record {
+    placed = two.placed;
+    size = two.size ∙ one.size;
+    places = two.places ∙ one.places;
+    looks = λ item. two.looks item ∙ one.looks item;
+  }
+
+  pub same_itself : (a : List (P × ℕ)) (b : List ℕ) → Placed a b → Same a b a b
+  same_itself a b placed = record { placed = placed; size = refl; places = refl; looks = λ _. refl; }
+
+  -- The entry at `k` gives way to `e`, which is of the same item, or of one that isn't in the heap.
+  pub replaced : (heap : List (P × ℕ)) (place : List ℕ) (k : ℕ) (e : P × ℕ) → k < length heap → e.1 < length place
+      → ((m : ℕ) (q : P × ℕ) → m ≢ k → get_elem? heap m ≡ Some q → (q.1 ≢ e.1) × (get_elem? place q.1 ≡ Some m))
+      → Placed (set heap k e) (set place e.1 k)
+  replaced heap place k e in_k in_e others m q at = elim (which m k) [
+      inl mk ↦ let is : q ≡ e = same_item at (ap (get_elem? (set heap k e)) mk ∙ at_set_same heap k e in_k) in
+        ap (λ z. get_elem? (set place e.1 k) z.1) is ∙ at_set_same place e.1 k in_e ∙ ap Some (sym mk)
+    | inr not_k ↦ let o = others m q not_k (sym (at_set_other heap k m e not_k) ∙ at) in
+        at_set_other place e.1 q.1 k o.0 ∙ o.1
+    ]
+
+  -- What `replaced` gives, item by item.
+  pub looks_put : (heap h : List (P × ℕ)) (place : List ℕ) (k : ℕ) (e : P × ℕ) → k < length h → e.1 < length place
+      → Placed heap place
+      → ((m : ℕ) → m ≢ k → get_elem? h m ≡ get_elem? heap m)
+      → ((q : P × ℕ) → get_elem? heap k ≡ Some q → q.1 ≡ e.1)
+      → ((m : ℕ) (q : P × ℕ) → m ≢ k → get_elem? heap m ≡ Some q → q.1 ≢ e.1)
+      → Placed (set h k e) (set place e.1 k)
+        × (look (set h k e) (set place e.1 k) e.1 ≡ Some e.0)
+        × ((i : ℕ) → i ≢ e.1 → look (set h k e) (set place e.1 k) i ≡ look heap place i)
+  looks_put heap h place k e in_k in_e placed frame mine others = (placed', first, rest)
+    where
+      placed' : Placed (set h k e) (set place e.1 k)
+      placed' = replaced h place k e in_k in_e (λ m q not_k at.
+        let old = sym (frame m not_k) ∙ at in (others m q not_k old, placed m q old))
+      first : look (set h k e) (set place e.1 k) e.1 ≡ Some e.0
+      first = look_at (set h k e) (set place e.1 k) placed' k e (at_set_same h k e in_k)
+      rest : (i : ℕ) → i ≢ e.1 → look (set h k e) (set place e.1 k) i ≡ look heap place i
+      rest i not_e = look_is (set h k e) (set place e.1 k) placed' i (look heap place i)
+        (λ m p at. elim (which m k) [
+            inl mk ↦ let is = same_item (sym (ap (get_elem? (set h k e)) mk) ∙ at) (at_set_same h k e in_k) in
+              absurd (not_e (ap (λ z. z.1) is))
+          | inr not_k ↦ look_at heap place placed m (p, i) (sym (at_set_other h k m e not_k ∙ frame m not_k) ∙ at)
+          ])
+        (λ p has. let f = look_finds heap place i p has in elim (which f.0 k) [
+            inl mk ↦ absurd (not_e (mine (p, i) (sym (ap (get_elem? heap) mk) ∙ f.1)))
+          | inr not_k ↦ (f.0, at_set_other h k f.0 e not_k ∙ frame f.0 not_k ∙ f.1)
+          ])
+
+  -- The last entry fills the place of `x`.
+  pub looks_filled : (heap : List (P × ℕ)) (place : List ℕ) (k : ℕ) (x e : P × ℕ) (n : ℕ) → length heap ≡ suc n → k < n
+      → Placed heap place → get_elem? heap k ≡ Some x → get_elem? heap n ≡ Some e
+      → Placed (set (take n heap) k e) (set place e.1 k)
+        × (look (set (take n heap) k e) (set place e.1 k) x.1 ≡ None)
+        × ((i : ℕ) → i ≢ x.1 → look (set (take n heap) k e) (set place e.1 k) i ≡ look heap place i)
+  looks_filled heap place k x e n count inside placed at_x at_e = (placed', gone, rest)
+    where
+      h : List (P × ℕ)
+      h = take n heap
+      in_k : k < length h
+      in_k = grind only (lengths, count, inside)
+      in_e : e.1 < length place
+      in_e = at_bound place e.1 (placed n e at_e)
+      frame : (m : ℕ) (q : P × ℕ) → get_elem? h m ≡ Some q → (m < n) × (get_elem? heap m ≡ Some q)
+      frame m q at = let b = at_bound h m at in let c : m < n = grind only (lengths, b) in (c, sym (at_take heap n m c) ∙ at)
+      placed' : Placed (set h k e) (set place e.1 k)
+      placed' = replaced h place k e in_k in_e (λ m q not_k at.
+        let f = frame m q at in let p = placed m q f.1 in
+        ((λ same. let mn = same_item p (ap (get_elem? place) same ∙ placed n e at_e) in absurd (omega (mn, f.0))), p))
+      gone : look (set h k e) (set place e.1 k) x.1 ≡ None
+      gone = look_is (set h k e) (set place e.1 k) placed' x.1 None
+        (λ m p at. elim (which m k) [
+            inl mk ↦ let is = same_item (sym (ap (get_elem? (set h k e)) mk) ∙ at) (at_set_same h k e in_k) in
+              let kn = same_item (placed k x at_x) (ap (get_elem? place) (ap (λ z. z.1) is) ∙ placed n e at_e) in absurd (omega (kn, inside))
+          | inr not_k ↦ let f = frame m (p, x.1) (sym (at_set_other h k m e not_k) ∙ at) in
+              absurd (not_k (same_item (placed m (p, x.1) f.1) (placed k x at_x)))
+          ])
+        (λ p has. absurd (grind only has))
+      rest : (i : ℕ) → i ≢ x.1 → look (set h k e) (set place e.1 k) i ≡ look heap place i
+      rest i not_x = look_is (set h k e) (set place e.1 k) placed' i (look heap place i)
+        (λ m p at. elim (which m k) [
+            inl mk ↦ let is = same_item (sym (ap (get_elem? (set h k e)) mk) ∙ at) (at_set_same h k e in_k) in
+              look_at heap place placed n (p, i) (at_e ∙ ap Some (sym is))
+          | inr not_k ↦ look_at heap place placed m (p, i) (frame m (p, i) (sym (at_set_other h k m e not_k) ∙ at)).1
+          ])
+        (λ p has. let f = look_finds heap place i p has in elim (which f.0 k) [
+            inl mk ↦ absurd (not_x (ap (λ z. z.1) (same_item (sym (ap (get_elem? heap) mk) ∙ f.1) at_x)))
+          | inr not_k ↦ elim (which f.0 n) [
+              inl mn ↦ (k, at_set_same h k e in_k ∙ sym at_e ∙ sym (ap (get_elem? heap) mn) ∙ f.1)
+            | inr not_n ↦ let b = at_bound heap f.0 f.1 in let c : f.0 < n = omega in
+                (f.0, at_set_other h k f.0 e not_k ∙ at_take heap n f.0 c ∙ f.1)
+            ]
+          ])
+
+  -- The last entry goes, and nothing moves.
+  pub looks_dropped : (heap : List (P × ℕ)) (place : List ℕ) (e : P × ℕ) (n : ℕ) → length heap ≡ suc n
+      → Placed heap place → get_elem? heap n ≡ Some e
+      → Placed (take n heap) place
+        × (look (take n heap) place e.1 ≡ None)
+        × ((i : ℕ) → i ≢ e.1 → look (take n heap) place i ≡ look heap place i)
+  looks_dropped heap place e n count placed at_e = (placed', gone, rest)
+    where
+      h : List (P × ℕ)
+      h = take n heap
+      frame : (m : ℕ) (q : P × ℕ) → get_elem? h m ≡ Some q → (m < n) × (get_elem? heap m ≡ Some q)
+      frame m q at = let b = at_bound h m at in let c : m < n = grind only (lengths, b) in (c, sym (at_take heap n m c) ∙ at)
+      placed' : Placed h place
+      placed' m q at = placed m q (frame m q at).1
+      gone : look h place e.1 ≡ None
+      gone = look_is h place placed' e.1 None
+        (λ m p at. let f = frame m (p, e.1) at in
+          let mn = same_item (placed m (p, e.1) f.1) (placed n e at_e) in absurd (omega (mn, f.0)))
+        (λ p has. absurd (grind only has))
+      rest : (i : ℕ) → i ≢ e.1 → look h place i ≡ look heap place i
+      rest i not_e = look_is h place placed' i (look heap place i)
+        (λ m p at. look_at heap place placed m (p, i) (frame m (p, i) at).1)
+        (λ p has. let f = look_finds heap place i p has in elim (which f.0 n) [
+            inl mn ↦ absurd (not_e (ap (λ z. z.1) (same_item (sym (ap (get_elem? heap) mn) ∙ f.1) at_e)))
+          | inr not_n ↦ let b = at_bound heap f.0 f.1 in let c : f.0 < n = omega in (f.0, at_take heap n f.0 c ∙ f.1)
+          ])
+
+  -- The list that contracts see, when one item changes.
+  pub changed : (heap h : List (P × ℕ)) (place pl : List ℕ) (item : ℕ) (v : Option P) → length pl ≡ length place
+      → look h pl item ≡ v → ((i : ℕ) → i ≢ item → look h pl i ≡ look heap place i)
+      → priorities h pl ≡ set (priorities heap place) item v
+  changed heap h place pl item v count here others =
+    ap (λ n. tabulate n (look h pl)) count
+    ∙ tabulate_set (length place) (look heap place) (look h pl) item v (λ _. here) others
+
+  pub length_priorities : (heap : List (P × ℕ)) (place : List ℕ) → length (priorities heap place) ≡ length place
+  length_priorities heap place = length_tabulate (length place) (look heap place)
+
+  -- An item has a priority exactly if there is an entry that says so.
+  pub has_entry : (heap : List (P × ℕ)) (place : List ℕ) → Placed heap place → (k : ℕ) (e : P × ℕ) → get_elem? heap k ≡ Some e
+      → Has (priorities heap place) e.1 e.0
+  has_entry heap place placed k e at =
+    at_tabulate (length place) (look heap place) e.1 (at_bound place e.1 (placed k e at)) ∙ ap Some (look_at heap place placed k e at)
+
+  pub entry_of : (heap : List (P × ℕ)) (place : List ℕ) (item : ℕ) (p : P) → Has (priorities heap place) item p
+      → (k : ℕ) × (get_elem? heap k ≡ Some (p, item))
+  entry_of heap place item p has =
+    let b = at_bound (priorities heap place) item has in
+    let c : item < length place = subst (λ n. item < n) (length_priorities heap place) b in
+    look_finds heap place item p (same_item (at_tabulate (length place) (look heap place) item c) has)
+
+  pub none_yet : (place : List ℕ) → priorities {P = P} [] place ≡ replicate (length place) None
+  none_yet place = tabulate_none (length place) (look [] place) λ i. elim (seen (get_elem? place i)) [
+      inl none ↦ ap (λ o. owned (entry_at [] o) i) none
+    | inr k ↦ ap (λ o. owned (entry_at [] o) i) k.1 ∙ ap (λ o. owned o i) (outside [] k.0 omega)
+    ]
+
+  pub found : (heap : List (P × ℕ)) (place : List ℕ) → Placed heap place → (k item : ℕ) (p : P) (e : P × ℕ)
+      → get_elem? heap k ≡ Some (p, item) → get_elem? heap k ≡ Some e → Has (priorities heap place) item e.0
+  found heap place placed k item p e at at_e =
+    has_entry heap place placed k (p, item) at ∙ (λ i. Some (Some ((same_item at at_e) i).0))
+
+  pub absent : (heap : List (P × ℕ)) (place : List ℕ) (item : ℕ) → ((k : ℕ) (p : P) → get_elem? heap k ≢ Some (p, item))
+      → (p : P) → get_elem? (priorities heap place) item ≢ Some (Some p)
+  absent heap place item none p has = let e = entry_of heap place item p has in none e.0 p e.1
+
+  -- Taking nothing out changes nothing.
+  pub still_none : (heap : List (P × ℕ)) (place : List ℕ) (item : ℕ) → ((k : ℕ) (p : P) → get_elem? heap k ≢ Some (p, item))
+      → priorities heap place ≡ set (priorities heap place) item None
+  still_none heap place item none = changed heap heap place place item None refl
+    (elim (seen (look heap place item)) [
+        inl is ↦ is
+      | inr some ↦ let e = look_finds heap place item some.0 some.1 in absurd (none e.0 some.0 e.1)
+      ])
+    (λ _ _. refl)
+
+  mod _ {cmp : P → P → Ordering} (order : IsTotalOrder cmp) where
+    pub entries : IsTotalOrder (by_priority cmp)
+    entries = total_on (λ e. e.0) order
+
+    pub is_less : (x y : P × ℕ) → by_priority cmp x y ≡ Less → IsAtMost (by_priority cmp) x y
+    is_less x y less = at_most_of_less entries {x = x} {y = y} less
+
+    -- Whatever is put at `k`, only it can be out of order.
+    pub around_set : (heap h : List (P × ℕ)) (k : ℕ) (e : P × ℕ) → IsHeap (by_priority cmp) heap
+        → ((m : ℕ) (q : P × ℕ) → m ≢ k → get_elem? h m ≡ Some q → get_elem? heap m ≡ Some q)
+        → Around cmp (set h k e) k
+    around_set heap h k e ordered frame =
+      ( (λ j x y pos not_k under at_x at_y. ordered j x y pos (old j x not_k at_x) (old (parent j) y under at_y))
+      , (λ j x y pos under some at_x at_y.
+          let fx = old j x (λ q. omega (q, under, some, pos)) at_x in
+          let fy = old (parent k) y (λ q. omega (q, some)) at_y in
+          let b = at_bound heap j fx in
+          let q = has_some heap k omega in
+          at_most_trans entries y q.0 x (ordered k q.0 y some q.1 fy) (ordered j x q.0 pos fx (ap (get_elem? heap) under ∙ q.1))))
+      where
+        old : (m : ℕ) (q : P × ℕ) → m ≢ k → get_elem? (set h k e) m ≡ Some q → get_elem? heap m ≡ Some q
+        old m q not_k at = frame m q not_k (sym (at_set_other h k m e not_k) ∙ at)
+
+    -- Less than its parent, it is less than its children, too.
+    pub around_rises : (heap : List (P × ℕ)) (k : ℕ) (e y : P × ℕ) → 0 < k → Around cmp heap k
+        → get_elem? heap k ≡ Some e → get_elem? heap (parent k) ≡ Some y → IsAtMost (by_priority cmp) e y
+        → MayRise (by_priority cmp) (get_elem? heap) k
+    around_rises heap k e y some around at_e at_y le =
+      ( (λ j x z pos not_k at_x at_z. elim (which (parent j) k) [
+            inl under ↦ at_most_trans entries z y x
+              (at_most_by entries (same_item at_z (ap (get_elem? heap) under ∙ at_e)) (λ _. y) le)
+              (around.1 j x y pos under some at_x at_y)
+          | inr not_under ↦ around.0 j x z pos not_k not_under at_x at_z
+          ])
+      , around.1)
+
+    pub around_sinks : (heap : List (P × ℕ)) (k : ℕ) → Around cmp heap k
+        → ((x y : P × ℕ) → 0 < k → get_elem? heap k ≡ Some x → get_elem? heap (parent k) ≡ Some y → IsAtMost (by_priority cmp) y x)
+        → MaySink (by_priority cmp) 0 (get_elem? heap) k
+    around_sinks heap k around above =
+      ( (λ j x y pos _ not_under at_x at_y. elim (which j k) [
+            inl jk ↦ above x y (subst (λ n. 0 < n) jk pos) (sym (ap (get_elem? heap) jk) ∙ at_x) (sym (ap (λ n. get_elem? heap (parent n)) jk) ∙ at_y)
+          | inr not_k ↦ around.0 j x y pos not_k not_under at_x at_y
+          ])
+      , (λ j x y pos under some _ at_x at_y. around.1 j x y pos under some at_x at_y))
+
+    pub least_first : (heap : List (P × ℕ)) (place : List ℕ) (e : P × ℕ) → IsHeap (by_priority cmp) heap → get_elem? heap 0 ≡ Some e
+        → IsLeastOf cmp (priorities heap place) e.0
+    least_first heap place e ordered top item other has =
+      let f = entry_of heap place item other has in
+      first_is_least entries {f = get_elem? heap} e ordered top
+        (λ j y at_y. let b = at_bound heap j at_y in has_some heap (parent j) omega) f.0 f.0 (other, item) omega f.1

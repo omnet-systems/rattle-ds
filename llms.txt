@@ -490,6 +490,78 @@ The elements from the least to the greatest, in O(n log n) comparisons.
     ensures contents { specs.Perm result self }
     ensures sorted { specs.IsSorted T-Ord.cmp result }
 
+## rattle_ds::indexed_heap
+
+A priority queue of numbered items whose priorities can change.
+
+The items are `0..size`. Each one has a priority or none, and the heap gives the item whose priority is
+least. It knows where each item is, so it can change or remove any one of them: this is the queue for
+Dijkstra's and Prim's algorithms, schedulers and timers. `set`, `lower`, `remove` and `pop` take
+O(log n) comparisons, and `get` and `peek` none.
+
+```
+let mut queue = IndexedHeap::new(4);
+queue.set(2, 50u64);
+queue.set(0, 30);
+queue.lower(2, 10);            // true: 10 is less than 50
+queue.pop();                   // Some((2, 10))
+queue.pop();                   // Some((0, 30))
+queue.pop();                   // None
+```
+
+pub struct IndexedHeap<P: Ord + Copy>
+Contracts see it as a list that has, for each item, `Some` priority or `None`.
+
+IndexedHeap: pub fn new(size: usize) -> IndexedHeap<P>
+A heap for the items `0..size`, none of which has a priority yet.
+    ensures { result ≡ replicate size None }
+
+IndexedHeap: pub fn size(&self) -> usize
+How many items it is for, with or without a priority.
+    ensures { result ≡ length self.now }
+
+IndexedHeap: pub fn is_empty(&self) -> bool
+Whether no item has a priority.
+    ensures yes { result ≡ true → (item : ℕ) (priority : P) → item_at self.now item ≢ Some (Some priority) }
+    ensures no { result ≡ false → (item : ℕ) × (priority : P) × (item_at self.now item ≡ Some (Some priority)) }
+
+IndexedHeap: pub fn get(&self, item: usize) -> Option<P>
+The priority of `item`. There is none if it isn't in the heap, or isn't below `size`.
+    ensures { Finds self.now item result }
+
+IndexedHeap: pub fn peek(&self) -> Option<(usize, P)>
+The least priority and an item that has it, which stays. There is none only if the heap is empty.
+    ensures { LeastAt P-Ord.cmp self.now result }
+
+IndexedHeap: pub fn set(&mut self, item: usize, priority: P) -> bool
+Gives `item` this priority, whether or not it had one. It gives `false`, and changes nothing, if `item` isn't below `size`.
+    ensures inside { result ≡ ltb item (length self.old) }
+    ensures changes { self.new ≡ set self.old item (Some priority) }
+
+IndexedHeap: pub fn lower(&mut self, item: usize, priority: P) -> bool
+Gives `item` this priority if that is less than the one it has, or if it has none, and says whether it did. This is the step that Dijkstra's algorithm takes for each edge.
+    ensures yes {
+        result ≡ true → (item < length self.old) × (self.new ≡ set self.old item (Some priority))
+        × ((now : P) → item_at self.old item ≡ Some (Some now) → P-Ord.cmp priority now ≡ specs.Less)
+    }
+    ensures no {
+        result ≡ false → (self.new ≡ self.old)
+        × ((length self.old ≤ item) ⊎ ((now : P) × (item_at self.old item ≡ Some (Some now)) × specs.IsAtMost P-Ord.cmp now priority))
+    }
+
+IndexedHeap: pub fn remove(&mut self, item: usize) -> Option<P>
+Takes `item` out, and gives the priority it had, if any.
+    ensures had { Finds self.old item result }
+    ensures gone { self.new ≡ set self.old item None }
+
+IndexedHeap: pub fn pop(&mut self) -> Option<(usize, P)>
+Takes out an item whose priority is least, and gives both. There is none only if the heap is empty.
+    ensures { TakesLeast P-Ord.cmp self.old result self.new }
+
+IndexedHeap: pub fn clear(&mut self)
+Takes every item out.
+    ensures { self.new ≡ replicate (length self.old) None }
+
 # Answer questions about ranges
 
 ## rattle_ds::prefix_sum

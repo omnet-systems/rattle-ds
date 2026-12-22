@@ -1,0 +1,525 @@
+from RattleGenerated.Prelude use ThisTarget
+mod IndexedHeap ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use List, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, Some, None, take, [], ◌∷◌, ◌++◌, ◌/◌, ◌-◌, ◌+◌, ◌*◌, eqb, ltb, true, false
+from Prim.Native.Nat use suc
+from Rattle.rattle_ds.specs.Heap use IsHeap, MayRise, MaySink, Swapped, parent
+from Rattle.rattle_ds.specs.IndexedHeap use Around, Has, IsLeastOf, Placed, Same, Settles, by_priority, look, priorities
+from Rattle.rattle_ds.crate.proofs.HeapLaws use at_most_by, at_most_of_less, front_heap, rise, risen, same_item, sink, sunk, which
+from Rattle.rattle_ds.crate.proofs.IndexedHeapLaws use
+    appended,
+    absent, around_rises, around_set, around_sinks, changed, entries, entry_of, found, has_entry, is_less, least_first, length_priorities, looks_dropped, looks_filled, looks_put, none_yet, same_itself, same_then, step, still_none
+from Rattle.core.specs.Traits.Cmp use IsAtMost, Less, Greater
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_itself, at_most_trans
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_front, at_end, at_set_other, at_set_same, at_take, has_some
+from native.List use get_elem?, lengths, replicate, set, set_of_length-le, set-set
+from std.Path use ap, sym, ◌∙◌, subst, refl
+
+pub indexed_heap-impl-IndexedHeap-P-new-returns {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-new-returns-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-new-returns g known =
+  let empty : known.new.result ≡ [] = grind in
+  let size : length known.from_elem.result ≡ known.args.size = grind lengths in
+  ap (λ h. priorities h known.from_elem.result) empty ∙ none_yet known.from_elem.result ∙ ap (λ n. replicate n None) size
+
+pub indexed_heap-impl-IndexedHeap-P-size-returns {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-size-returns-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-size-returns g known =
+  known.len.ensures.value ∙ sym (ap length known.fields_of-self.is ∙ length_priorities known.fields_of-self.heap known.fields_of-self.place)
+
+pub indexed_heap-impl-IndexedHeap-P-is_empty-returns-clause-yes {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-is_empty-returns-clause-yes-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-is_empty-returns-clause-yes g known =
+  λ is item p has.
+    let none : length known.fields_of-self.heap ≡ 0 = grind in
+    let e = entry_of known.fields_of-self.heap known.fields_of-self.place item p (ap (λ l. get_elem? l item) (sym known.fields_of-self.is) ∙ has) in
+    let b = at_bound known.fields_of-self.heap e.0 e.1 in absurd (omega (b, none))
+
+pub indexed_heap-impl-IndexedHeap-P-is_empty-returns-clause-no {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-is_empty-returns-clause-no-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-is_empty-returns-clause-no g known =
+  λ is.
+    let some : length known.fields_of-self.heap ≢ 0 = grind in
+    let e = has_some known.fields_of-self.heap 0 omega in
+    (e.0.1, e.0.0, ap (λ l. get_elem? l e.0.1) known.fields_of-self.is ∙ has_entry known.fields_of-self.heap known.fields_of-self.place known.invariant_of-self.placed 0 e.0 e.1)
+
+pub indexed_heap-impl-IndexedHeap-P-get-returns-in-Some {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-get-returns-in-Some-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-get-returns-in-Some g known =
+  let at = known.find.ensures.some known.in-Some.field-0 grind in
+  let k = known.in-Some.field-0 in
+  ap (λ l. get_elem? l known.args.item) known.fields_of-self.is
+    ∙ found known.fields_of-self.heap known.fields_of-self.place known.invariant_of-self.placed k known.args.item at.0 known.element-value.value (subst (λ h. get_elem? h k ≡ Some (at.0, known.args.item)) grind at.1) grind
+
+pub indexed_heap-impl-IndexedHeap-P-get-returns-in-None {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-get-returns-in-None-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-get-returns-in-None g known =
+  let none : (k : ℕ) (p : g.P.Value) → get_elem? known.fields_of-self.heap k ≢ Some (p, known.args.item) =
+    subst (λ h. (k : ℕ) (p : g.P.Value) → get_elem? h k ≢ Some (p, known.args.item)) grind (known.find.ensures.none grind) in
+  λ p has. absent known.fields_of-self.heap known.fields_of-self.place known.args.item none p (sym (ap (λ l. get_elem? l known.args.item) known.fields_of-self.is) ∙ has)
+
+pub indexed_heap-impl-IndexedHeap-P-peek-returns-then-len-eq0 {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-peek-returns-then-len-eq0-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-peek-returns-then-len-eq0 g known =
+  λ item p has.
+    let none : length known.fields_of-self.heap ≡ 0 = grind in
+    let e = entry_of known.fields_of-self.heap known.fields_of-self.place item p (ap (λ l. get_elem? l item) (sym known.fields_of-self.is) ∙ has) in
+    let b = at_bound known.fields_of-self.heap e.0 e.1 in absurd (omega (b, none))
+
+pub indexed_heap-impl-IndexedHeap-P-peek-returns {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-peek-returns-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-peek-returns g known =
+  let e = known.element-value.value in
+  let at : get_elem? known.fields_of-self.heap 0 ≡ Some e = grind in
+  subst (λ l. Has l e.1 e.0 × IsLeastOf g.P-Ord.cmp l e.0) (sym known.fields_of-self.is)
+    (has_entry known.fields_of-self.heap known.fields_of-self.place known.invariant_of-self.placed 0 e at, least_first g.P-Ord.total known.fields_of-self.heap known.fields_of-self.place e known.invariant_of-self.order at)
+
+pub indexed_heap-impl-IndexedHeap-P-set-returns-then-item-len-clause-inside {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-set-returns-then-item-len-clause-inside-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-set-returns-then-item-len-clause-inside g known =
+  let count : length known.args.self.old ≡ length known.fields_of-self.place = ap length known.fields_of-self.is ∙ length_priorities known.fields_of-self.heap known.fields_of-self.place in grind
+
+pub indexed_heap-impl-IndexedHeap-P-set-returns-then-item-len-clause-changes {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-set-returns-then-item-len-clause-changes-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-set-returns-then-item-len-clause-changes g known =
+  let count : length known.args.self.old ≡ length known.fields_of-self.place = ap length known.fields_of-self.is ∙ length_priorities known.fields_of-self.heap known.fields_of-self.place in
+  known.end-self ∙ sym (set_of_length-le known.args.self.old known.args.item (Some known.args.priority) grind)
+
+pub indexed_heap-impl-IndexedHeap-P-set-returns-clause-inside {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-set-returns-clause-inside-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-set-returns-clause-inside g known =
+  let count : length known.args.self.old ≡ length known.fields_of-self.place = ap length known.fields_of-self.is ∙ length_priorities known.fields_of-self.heap known.fields_of-self.place in grind
+
+pub indexed_heap-impl-IndexedHeap-P-lower-returns-then-item-len-clause-no {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-lower-returns-then-item-len-clause-no-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-lower-returns-then-item-len-clause-no g known =
+  let count : length known.args.self.old ≡ length known.fields_of-self.place = ap length known.fields_of-self.is ∙ length_priorities known.fields_of-self.heap known.fields_of-self.place in λ _. (known.end-self, inl grind)
+
+pub indexed_heap-impl-IndexedHeap-P-lower-returns-then-not-before-clause-no {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-lower-returns-then-not-before-clause-no-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-lower-returns-then-not-before-clause-no g known =
+  let k = known.in-Some.field-0 in
+  let at = known.find-at.ensures.some k grind in
+  λ _. (known.end-self, inr (known.element-value.value.0,
+    ap (λ l. get_elem? l known.args.item) known.fields_of-self.is
+      ∙ found known.fields_of-self.heap known.fields_of-self.place known.invariant_of-self.placed k known.args.item at.0 known.element-value.value (subst (λ h. get_elem? h k ≡ Some (at.0, known.args.item)) grind at.1) grind,
+    known.before-2.ensures.no known.if-not-before.is))
+
+pub indexed_heap-impl-IndexedHeap-P-lower-returns-in-Some-clause-yes {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-lower-returns-in-Some-clause-yes-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-lower-returns-in-Some-clause-yes g known =
+  let k = known.in-Some.field-0 in let v = known.element-value.value in
+  let count : length known.args.self.old ≡ length known.fields_of-self.place = ap length known.fields_of-self.is ∙ length_priorities known.fields_of-self.heap known.fields_of-self.place in
+  let at = known.find-at.ensures.some k grind in
+  let has = ap (λ l. get_elem? l known.args.item) known.fields_of-self.is
+      ∙ found known.fields_of-self.heap known.fields_of-self.place known.invariant_of-self.placed k known.args.item at.0 v (subst (λ h. get_elem? h k ≡ Some (at.0, known.args.item)) grind at.1) grind in
+  λ _. (grind, grind, λ now is.
+    let same : v.0 ≡ now = grind only (is, has) in ap (g.P-Ord.cmp known.args.priority) (sym same) ∙ known.before-2.ensures.yes known.if-not-before.is)
+
+pub indexed_heap-impl-IndexedHeap-P-lower-returns-in-None-clause-yes {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-lower-returns-in-None-clause-yes-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-lower-returns-in-None-clause-yes g known =
+  let count : length known.args.self.old ≡ length known.fields_of-self.place = ap length known.fields_of-self.is ∙ length_priorities known.fields_of-self.heap known.fields_of-self.place in
+  let none : (k : ℕ) (p : g.P.Value) → get_elem? known.fields_of-self.heap k ≢ Some (p, known.args.item) =
+    subst (λ h. (k : ℕ) (p : g.P.Value) → get_elem? h k ≢ Some (p, known.args.item)) grind (known.find-at.ensures.none grind) in
+  λ _. (grind, grind, λ now is.
+    absurd (absent known.fields_of-self.heap known.fields_of-self.place known.args.item none now (sym (ap (λ l. get_elem? l known.args.item) known.fields_of-self.is) ∙ is)))
+
+pub indexed_heap-impl-IndexedHeap-P-remove-returns-in-Some-clause-had {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-remove-returns-in-Some-clause-had-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-remove-returns-in-Some-clause-had g known =
+  let k = known.in-Some.field-0 in
+  let at = known.find.ensures.some k grind in
+  ap (λ l. get_elem? l known.args.item) known.fields_of-self.is
+    ∙ found known.fields_of-self.heap known.fields_of-self.place known.invariant_of-self.placed k known.args.item at.0 known.element-value.value (subst (λ h. get_elem? h k ≡ Some (at.0, known.args.item)) grind at.1) grind
+
+pub indexed_heap-impl-IndexedHeap-P-remove-returns-in-Some-clause-gone {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-remove-returns-in-Some-clause-gone-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-remove-returns-in-Some-clause-gone g known =
+  let k = known.in-Some.field-0 in
+  let at = known.find.ensures.some k grind in
+  let out = known.take_out.ensures.changes (at.0, known.args.item) grind in grind
+
+pub indexed_heap-impl-IndexedHeap-P-remove-returns-in-None-clause-had {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-remove-returns-in-None-clause-had-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-remove-returns-in-None-clause-had g known =
+  let none : (k : ℕ) (p : g.P.Value) → get_elem? known.fields_of-self.heap k ≢ Some (p, known.args.item) =
+    subst (λ h. (k : ℕ) (p : g.P.Value) → get_elem? h k ≢ Some (p, known.args.item)) grind (known.find.ensures.none grind) in
+  λ p has. absent known.fields_of-self.heap known.fields_of-self.place known.args.item none p (sym (ap (λ l. get_elem? l known.args.item) known.fields_of-self.is) ∙ has)
+
+pub indexed_heap-impl-IndexedHeap-P-remove-returns-in-None-clause-gone {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-remove-returns-in-None-clause-gone-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-remove-returns-in-None-clause-gone g known =
+  let none : (k : ℕ) (p : g.P.Value) → get_elem? known.fields_of-self.heap k ≢ Some (p, known.args.item) =
+    subst (λ h. (k : ℕ) (p : g.P.Value) → get_elem? h k ≢ Some (p, known.args.item)) grind (known.find.ensures.none grind) in
+  known.end-self ∙ subst (λ l. l ≡ set l known.args.item None) (sym known.fields_of-self.is) (still_none known.fields_of-self.heap known.fields_of-self.place known.args.item none)
+
+pub indexed_heap-impl-IndexedHeap-P-pop-returns-then-len-eq0 {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-pop-returns-then-len-eq0-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-pop-returns-then-len-eq0 g known =
+  ( (λ item p has.
+      let none : length known.fields_of-self.heap ≡ 0 = grind in
+      let e = entry_of known.fields_of-self.heap known.fields_of-self.place item p (ap (λ l. get_elem? l item) (sym known.fields_of-self.is) ∙ has) in
+      let b = at_bound known.fields_of-self.heap e.0 e.1 in absurd (omega (b, none)))
+  , known.end-self)
+
+pub indexed_heap-impl-IndexedHeap-P-pop-returns {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-pop-returns-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-pop-returns g known =
+  let e = known.element-value.value in
+  let at : get_elem? known.fields_of-self.heap 0 ≡ Some e = grind in
+  let out = known.take_out.ensures.changes e grind in
+  ( subst (λ l. Has l e.1 e.0 × IsLeastOf g.P-Ord.cmp l e.0) (sym known.fields_of-self.is)
+      (has_entry known.fields_of-self.heap known.fields_of-self.place known.invariant_of-self.placed 0 e at, least_first g.P-Ord.total known.fields_of-self.heap known.fields_of-self.place e known.invariant_of-self.order at)
+  , grind)
+
+pub indexed_heap-impl-IndexedHeap-P-clear-returns {𝓁} : needs.indexed_heap-impl-IndexedHeap-P-clear-returns-goal {𝓁}
+indexed_heap-impl-IndexedHeap-P-clear-returns g known =
+  let count : length known.args.self.old ≡ length known.fields_of-self.place = ap length known.fields_of-self.is ∙ length_priorities known.fields_of-self.heap known.fields_of-self.place in
+  let empty : known.borrow-clear.new ≡ [] = grind in
+  known.end-self ∙ ap (λ h. priorities h known.fields_of-self.place) empty ∙ none_yet known.fields_of-self.place ∙ ap (λ n. replicate n None) (sym count)
+
+pub indexed_heap-find-returns-then-item-len-clause-none {𝓁} : needs.indexed_heap-find-returns-then-item-len-clause-none-goal {𝓁}
+indexed_heap-find-returns-then-item-len-clause-none g known =
+  λ _ k p at. let b = at_bound known.args.place.now known.args.item (known.requires k (p, known.args.item) at) in
+    absurd (omega (b, known.if-item-len.is, known.len.ensures.value))
+
+pub indexed_heap-find-returns-then-k-len-clause-none {𝓁} : needs.indexed_heap-find-returns-then-k-len-clause-none-goal {𝓁}
+indexed_heap-find-returns-then-k-len-clause-none g known =
+  λ _ k p at. let same = same_item (known.requires k (p, known.args.item) at) known.element-place.is in
+    let b = at_bound known.args.heap.now k at in absurd (omega (b, same, known.if-k-len.is, known.len-2.ensures.value))
+
+pub indexed_heap-find-returns-then-heap-item-clause-none {𝓁} : needs.indexed_heap-find-returns-then-heap-item-clause-none-goal {𝓁}
+indexed_heap-find-returns-then-heap-item-clause-none g known =
+  λ _ k p at. let same = same_item (known.requires k (p, known.args.item) at) known.element-place.is in
+    let e = same_item (sym (ap (get_elem? known.args.heap.now) same) ∙ at) known.element-heap.is in
+    absurd (grind only (known.if-heap-item.is, ap (λ z. z.1) e))
+
+pub indexed_heap-find-returns-clause-some {𝓁} : needs.indexed_heap-find-returns-clause-some-goal {𝓁}
+indexed_heap-find-returns-clause-some g known =
+  λ k is.
+    let same : known.element-place.value ≡ k = grind in
+    let e = known.element-heap.value in
+    let item : e.1 ≡ known.args.item = grind in
+    (e.0, sym (ap (get_elem? known.args.heap.now) same) ∙ known.element-heap.is ∙ (λ i. Some (e.0, item i)))
+
+pub indexed_heap-put-settle-requires-clause-inside {𝓁} : needs.indexed_heap-put-settle-requires-clause-inside-goal {𝓁}
+indexed_heap-put-settle-requires-clause-inside g known =
+  let h = known.args.heap.old in let pl = known.args.place.old in let item = known.args.item in let e : g.P.Value × ℕ = (known.args.priority, item) in
+  let at = known.requires.some known.in-Some.field-0 grind in let b = at_bound h known.in-Some.field-0 at.1 in grind
+
+pub indexed_heap-put-settle-requires-clause-placed {𝓁} : needs.indexed_heap-put-settle-requires-clause-placed-goal {𝓁}
+indexed_heap-put-settle-requires-clause-placed g known =
+  let h = known.args.heap.old in let pl = known.args.place.old in let item = known.args.item in let e : g.P.Value × ℕ = (known.args.priority, item) in
+  let k = known.in-Some.field-0 in
+  let same : known.as_mut_slice.result.old ≡ h = grind in
+  let at = known.requires.some k grind in let in_k = at_bound h k at.1 in
+  let put = looks_put h h pl k e in_k known.requires.item known.requires.placed (λ _ _. refl)
+    (λ q is. ap (λ z. z.1) (same_item is at.1))
+    (λ m q not_k is own. not_k (same_item (known.requires.placed m q is) (ap (get_elem? pl) own ∙ known.requires.placed k (at.0, item) at.1))) in
+  subst (λ h. Placed (set h k e) (set pl item k)) (sym same) put.0
+
+pub indexed_heap-put-settle-requires-clause-around {𝓁} : needs.indexed_heap-put-settle-requires-clause-around-goal {𝓁}
+indexed_heap-put-settle-requires-clause-around g known =
+  let h = known.args.heap.old in let pl = known.args.place.old in let item = known.args.item in let e : g.P.Value × ℕ = (known.args.priority, item) in
+  let k = known.in-Some.field-0 in
+  let same : known.as_mut_slice.result.old ≡ h = grind in
+  let at = known.requires.some k grind in let in_k = at_bound h k at.1 in
+  let put = looks_put h h pl k e in_k known.requires.item known.requires.placed (λ _ _. refl)
+    (λ q is. ap (λ z. z.1) (same_item is at.1))
+    (λ m q not_k is own. not_k (same_item (known.requires.placed m q is) (ap (get_elem? pl) own ∙ known.requires.placed k (at.0, item) at.1))) in
+  subst (λ h. Around g.P-Ord.cmp (set h k e) k) (sym same) (around_set g.P-Ord.total h h k e known.requires.order (λ _ _ _ is. is))
+
+pub indexed_heap-put-returns-in-Some-clause-changes {𝓁} : needs.indexed_heap-put-returns-in-Some-clause-changes-goal {𝓁}
+indexed_heap-put-returns-in-Some-clause-changes g known =
+  let h = known.args.heap.old in let pl = known.args.place.old in let item = known.args.item in let e : g.P.Value × ℕ = (known.args.priority, item) in
+  let k = known.in-Some.field-0 in
+  let same : known.as_mut_slice.result.old ≡ h = grind in
+  let at = known.requires.some k grind in let in_k = at_bound h k at.1 in
+  let put = looks_put h h pl k e in_k known.requires.item known.requires.placed (λ _ _. refl)
+    (λ q is. ap (λ z. z.1) (same_item is at.1))
+    (λ m q not_k is own. not_k (same_item (known.requires.placed m q is) (ap (get_elem? pl) own ∙ known.requires.placed k (at.0, item) at.1))) in
+  let end : known.borrow.new ≡ known.args.heap.new = grind in
+  let end' : known.borrow-settle.new ≡ known.args.place.new = grind in
+  let settled : Same (set h k e) (set pl item k) known.args.heap.new known.args.place.new =
+    subst (λ h'. Same (set h' k e) (set pl item k) known.args.heap.new known.args.place.new) same
+      (subst (λ h'. Same (set known.as_mut_slice.result.old k e) (set pl item k) h' known.args.place.new) end
+        (subst (λ p'. Same (set known.as_mut_slice.result.old k e) (set pl item k) known.borrow.new p') end' known.settle.ensures.value.0)) in
+  changed h known.args.heap.new pl known.args.place.new item (Some known.args.priority) (grind only (lengths, settled.places))
+    (settled.looks item ∙ put.1) (λ i other. settled.looks i ∙ put.2 i other)
+
+pub indexed_heap-put-settle-in-None-requires-clause-placed {𝓁} : needs.indexed_heap-put-settle-in-None-requires-clause-placed-goal {𝓁}
+indexed_heap-put-settle-in-None-requires-clause-placed g known =
+  let h = known.args.heap.old in let pl = known.args.place.old in let item = known.args.item in let e : g.P.Value × ℕ = (known.args.priority, item) in
+  let k = known.len-k.result in let h' = h ++ [ e ] in
+  let count : k ≡ length h = known.len-k.ensures.value in
+  let same : known.as_mut_slice-in-None.result.old ≡ h' = grind in
+  let none = known.requires.none grind in
+  let frame : (m : ℕ) → m ≢ k → get_elem? h' m ≡ get_elem? h m = λ m not_k. appended h e m (λ q. not_k (q ∙ sym count)) in
+  let put = looks_put h h' pl k e (grind only (lengths, count)) known.requires.item known.requires.placed frame
+    (λ q is. let b = at_bound h k is in absurd (omega (b, count)))
+    (λ m q _ is own. none m q.0 (is ∙ (λ i. Some (q.0, own i)))) in
+  subst (λ h. Placed (set h k e) (set pl item k)) (sym same) put.0
+
+pub indexed_heap-put-settle-in-None-requires-clause-around {𝓁} : needs.indexed_heap-put-settle-in-None-requires-clause-around-goal {𝓁}
+indexed_heap-put-settle-in-None-requires-clause-around g known =
+  let h = known.args.heap.old in let pl = known.args.place.old in let item = known.args.item in let e : g.P.Value × ℕ = (known.args.priority, item) in
+  let k = known.len-k.result in let h' = h ++ [ e ] in
+  let count : k ≡ length h = known.len-k.ensures.value in
+  let same : known.as_mut_slice-in-None.result.old ≡ h' = grind in
+  let none = known.requires.none grind in
+  let frame : (m : ℕ) → m ≢ k → get_elem? h' m ≡ get_elem? h m = λ m not_k. appended h e m (λ q. not_k (q ∙ sym count)) in
+  let put = looks_put h h' pl k e (grind only (lengths, count)) known.requires.item known.requires.placed frame
+    (λ q is. let b = at_bound h k is in absurd (omega (b, count)))
+    (λ m q _ is own. none m q.0 (is ∙ (λ i. Some (q.0, own i)))) in
+  subst (λ h. Around g.P-Ord.cmp (set h k e) k) (sym same)
+    (around_set g.P-Ord.total h h' k e known.requires.order (λ m q not_k is. sym (frame m not_k) ∙ is))
+
+pub indexed_heap-put-returns-in-None-clause-changes {𝓁} : needs.indexed_heap-put-returns-in-None-clause-changes-goal {𝓁}
+indexed_heap-put-returns-in-None-clause-changes g known =
+  let h = known.args.heap.old in let pl = known.args.place.old in let item = known.args.item in let e : g.P.Value × ℕ = (known.args.priority, item) in
+  let k = known.len-k.result in let h' = h ++ [ e ] in
+  let count : k ≡ length h = known.len-k.ensures.value in
+  let same : known.as_mut_slice-in-None.result.old ≡ h' = grind in
+  let none = known.requires.none grind in
+  let frame : (m : ℕ) → m ≢ k → get_elem? h' m ≡ get_elem? h m = λ m not_k. appended h e m (λ q. not_k (q ∙ sym count)) in
+  let put = looks_put h h' pl k e (grind only (lengths, count)) known.requires.item known.requires.placed frame
+    (λ q is. let b = at_bound h k is in absurd (omega (b, count)))
+    (λ m q _ is own. none m q.0 (is ∙ (λ i. Some (q.0, own i)))) in
+  let end : known.borrow.new ≡ known.args.heap.new = grind in
+  let end' : known.borrow-settle-in-None.new ≡ known.args.place.new = grind in
+  let settled : Same (set h' k e) (set pl item k) known.args.heap.new known.args.place.new =
+    subst (λ h. Same (set h k e) (set pl item k) known.args.heap.new known.args.place.new) same
+      (subst (λ h. Same (set known.as_mut_slice-in-None.result.old k e) (set pl item k) h known.args.place.new) end
+        (subst (λ p'. Same (set known.as_mut_slice-in-None.result.old k e) (set pl item k) known.borrow.new p') end' known.settle-in-None.ensures.value.0)) in
+  changed h known.args.heap.new pl known.args.place.new item (Some known.args.priority) (grind only (lengths, settled.places))
+    (settled.looks item ∙ put.1) (λ i other. settled.looks i ∙ put.2 i other)
+
+pub indexed_heap-take_out-returns-then-k-len-clause-placed {𝓁} : needs.indexed_heap-take_out-returns-then-k-len-clause-placed-goal {𝓁}
+indexed_heap-take_out-returns-then-k-len-clause-placed g known =
+  let h = known.args.heap.old in let pl = known.args.place.old in let k = known.args.k in let e = known.in-Some.field-0 in
+  let n = length h - 1 in
+  let some = known.requires.inside in
+  let count : length h ≡ suc n = omega in
+  let at_e : get_elem? h n ≡ Some e = grind in
+  let drop = looks_dropped h pl e n count known.requires.placed at_e in
+  let end : take n h ≡ known.args.heap.new = grind in
+  let end' : pl ≡ known.args.place.new = grind in
+  subst (λ h. Placed h known.args.place.new) end (subst (Placed (take n h)) end' drop.0)
+
+pub indexed_heap-take_out-returns-then-k-len-clause-order {𝓁} : needs.indexed_heap-take_out-returns-then-k-len-clause-order-goal {𝓁}
+indexed_heap-take_out-returns-then-k-len-clause-order g known =
+  let h = known.args.heap.old in let pl = known.args.place.old in let k = known.args.k in let e = known.in-Some.field-0 in
+  let n = length h - 1 in
+  let some = known.requires.inside in
+  let count : length h ≡ suc n = omega in
+  let at_e : get_elem? h n ≡ Some e = grind in
+  let drop = looks_dropped h pl e n count known.requires.placed at_e in
+  let end : take n h ≡ known.args.heap.new = grind in
+  let end' : pl ≡ known.args.place.new = grind in
+  subst (IsHeap (by_priority g.P-Ord.cmp)) end (front_heap (entries g.P-Ord.total) h n known.requires.order)
+
+pub indexed_heap-take_out-returns-then-k-len-clause-changes {𝓁} : needs.indexed_heap-take_out-returns-then-k-len-clause-changes-goal {𝓁}
+indexed_heap-take_out-returns-then-k-len-clause-changes g known =
+  let h = known.args.heap.old in let pl = known.args.place.old in let k = known.args.k in let e = known.in-Some.field-0 in
+  let n = length h - 1 in
+  let some = known.requires.inside in
+  let count : length h ≡ suc n = omega in
+  let at_e : get_elem? h n ≡ Some e = grind in
+  let drop = looks_dropped h pl e n count known.requires.placed at_e in
+  let end : take n h ≡ known.args.heap.new = grind in
+  let end' : pl ≡ known.args.place.new = grind in
+  λ x at_x.
+    let last : k ≡ n = grind lengths in
+    let is : e ≡ x = same_item at_e (sym (ap (get_elem? h) last) ∙ at_x) in
+    subst (λ h'. priorities h' known.args.place.new ≡ set (priorities h pl) x.1 None) end
+      (subst (λ p'. priorities (take n h) p' ≡ set (priorities h pl) x.1 None) end'
+        (subst (λ x. priorities (take n h) pl ≡ set (priorities h pl) x.1 None) is
+          (changed h (take n h) pl pl e.1 None refl drop.1 drop.2)))
+
+pub indexed_heap-take_out-settle-requires-clause-item {𝓁} : needs.indexed_heap-take_out-settle-requires-clause-item-goal {𝓁}
+indexed_heap-take_out-settle-requires-clause-item g known =
+  let h = known.args.heap.old in let pl = known.args.place.old in let k = known.args.k in let e = known.in-Some.field-0 in
+  let n = length h - 1 in
+  let some = known.requires.inside in
+  let count : length h ≡ suc n = omega in
+  let at_e : get_elem? h n ≡ Some e = grind in
+  at_bound pl e.1 (known.requires.placed n e at_e)
+
+pub indexed_heap-take_out-settle-requires-clause-placed {𝓁} : needs.indexed_heap-take_out-settle-requires-clause-placed-goal {𝓁}
+indexed_heap-take_out-settle-requires-clause-placed g known =
+  let h = known.args.heap.old in let pl = known.args.place.old in let k = known.args.k in let e = known.in-Some.field-0 in
+  let n = length h - 1 in
+  let some = known.requires.inside in
+  let count : length h ≡ suc n = omega in
+  let at_e : get_elem? h n ≡ Some e = grind in
+  let same : take n h ≡ known.as_mut_slice.result.old = grind in
+  let inside : k < n = grind lengths in
+  let x = has_some h k some in
+  let fill = looks_filled h pl k x.0 e n count inside known.requires.placed x.1 at_e in
+  subst (λ h. Placed (set h k e) (set pl e.1 k)) same fill.0
+
+pub indexed_heap-take_out-settle-requires-clause-around {𝓁} : needs.indexed_heap-take_out-settle-requires-clause-around-goal {𝓁}
+indexed_heap-take_out-settle-requires-clause-around g known =
+  let h = known.args.heap.old in let pl = known.args.place.old in let k = known.args.k in let e = known.in-Some.field-0 in
+  let n = length h - 1 in
+  let some = known.requires.inside in
+  let count : length h ≡ suc n = omega in
+  let at_e : get_elem? h n ≡ Some e = grind in
+  let same : take n h ≡ known.as_mut_slice.result.old = grind in
+  let inside : k < n = grind lengths in
+  let x = has_some h k some in
+  let fill = looks_filled h pl k x.0 e n count inside known.requires.placed x.1 at_e in
+  subst (λ h. Around g.P-Ord.cmp (set h k e) k) same
+    (around_set g.P-Ord.total (take n h) (take n h) k e (front_heap (entries g.P-Ord.total) h n known.requires.order) (λ _ _ _ is. is))
+
+pub indexed_heap-take_out-returns-in-Some-clause-changes {𝓁} : needs.indexed_heap-take_out-returns-in-Some-clause-changes-goal {𝓁}
+indexed_heap-take_out-returns-in-Some-clause-changes g known =
+  let h = known.args.heap.old in let pl = known.args.place.old in let k = known.args.k in let e = known.in-Some.field-0 in
+  let n = length h - 1 in
+  let some = known.requires.inside in
+  let count : length h ≡ suc n = omega in
+  let at_e : get_elem? h n ≡ Some e = grind in
+  let same : take n h ≡ known.as_mut_slice.result.old = grind in
+  let inside : k < n = grind lengths in
+  let x = has_some h k some in
+  let fill = looks_filled h pl k x.0 e n count inside known.requires.placed x.1 at_e in
+  let end : known.borrow.new ≡ known.args.heap.new = grind in
+  let end' : known.borrow-settle.new ≡ known.args.place.new = grind in
+  let settled : Same (set (take n h) k e) (set pl e.1 k) known.args.heap.new known.args.place.new =
+    subst (λ h'. Same (set h' k e) (set pl e.1 k) known.args.heap.new known.args.place.new) (sym same)
+      (subst (λ h'. Same (set known.as_mut_slice.result.old k e) (set pl e.1 k) h' known.args.place.new) end
+        (subst (λ p'. Same (set known.as_mut_slice.result.old k e) (set pl e.1 k) known.borrow.new p') end' known.settle.ensures.value.0)) in
+  λ y at_y.
+    subst (λ y. priorities known.args.heap.new known.args.place.new ≡ set (priorities h pl) y.1 None) (same_item x.1 at_y)
+      (changed h known.args.heap.new pl known.args.place.new x.0.1 None (grind only (lengths, settled.places))
+        (settled.looks x.0.1 ∙ fill.1) (λ i other. settled.looks i ∙ fill.2 i other))
+
+pub indexed_heap-settle-rise-requires-clause-rises {𝓁} : needs.indexed_heap-settle-rise-requires-clause-rises-goal {𝓁}
+indexed_heap-settle-rise-requires-clause-rises g known =
+  let h = known.args.heap.old in let k = known.args.k in let e = known.args.entry in
+  let some : 0 < k = omega known.if-k-eq0.is in
+  around_rises g.P-Ord.total (set h k e) k e known.element-heap.value some known.requires.around
+    (at_set_same h k e known.requires.inside)
+    (at_set_other h k (parent k) e (λ q. omega (q, some)) ∙ known.element-heap.is)
+    (is_less g.P-Ord.total e known.element-heap.value (known.before-2.ensures.yes known.if-before.is))
+
+pub indexed_heap-settle-sink-2-requires-clause-sinks {𝓁} : needs.indexed_heap-settle-sink-2-requires-clause-sinks-goal {𝓁}
+indexed_heap-settle-sink-2-requires-clause-sinks g known =
+  let h = known.args.heap.old in let k = known.args.k in let e = known.args.entry in
+  around_sinks g.P-Ord.total (set h k e) k known.requires.around (λ x y some at_x at_y.
+    at_most_by (entries g.P-Ord.total)
+      (same_item at_y (at_set_other h k (parent k) e (λ q. omega (q, some)) ∙ known.element-heap.is))
+      (same_item at_x (at_set_same h k e known.requires.inside)) (known.before-2.ensures.no known.if-before.is))
+
+pub indexed_heap-rise-returns-then-not-before {𝓁} : needs.indexed_heap-rise-returns-then-not-before-goal {𝓁}
+indexed_heap-rise-returns-then-not-before g known =
+  let h = known.loop-k.heap in let pl = known.loop-k.place in let k = known.loop-k.k in let e = known.args.entry in
+  let old = known.loop-k.invariant in
+  subst (λ h'. Settles g.P-Ord.cmp (set known.args.heap.old known.args.from e) (set known.args.place.old e.1 known.args.from) h' known.args.place.new)
+    (sym known.end-heap)
+    (subst (λ p'. Settles g.P-Ord.cmp (set known.args.heap.old known.args.from e) (set known.args.place.old e.1 known.args.from) (set h k e) p')
+      (sym known.end-place)
+      (old.1, risen (entries g.P-Ord.total) k old.2 (λ x y some at_x at_y.
+        at_most_by (entries g.P-Ord.total)
+          (same_item at_y (at_set_other h k (parent k) e (λ q. omega (q, some)) ∙ ap (get_elem? h) (sym known.up.is) ∙ known.element-heap.is))
+          (same_item at_x (at_set_same h k e old.0)) (known.before-2.ensures.no known.if-not-before.is))))
+
+pub indexed_heap-rise-returns {𝓁} : needs.indexed_heap-rise-returns-goal {𝓁}
+indexed_heap-rise-returns g known =
+  let h = known.loop-k.heap in let pl = known.loop-k.place in let k = known.loop-k.k in let e = known.args.entry in
+  let old = known.loop-k.invariant in
+  subst (λ h'. Settles g.P-Ord.cmp (set known.args.heap.old known.args.from e) (set known.args.place.old e.1 known.args.from) h' known.args.place.new)
+    (sym known.end-heap)
+    (subst (λ p'. Settles g.P-Ord.cmp (set known.args.heap.old known.args.from e) (set known.args.place.old e.1 known.args.from) (set h k e) p')
+      (sym known.end-place)
+      (old.1, risen (entries g.P-Ord.total) k old.2 (λ x y some _ _. absurd (omega (some, known.loop-k-test.is)))))
+
+pub indexed_heap-rise-in_bounds-place-2 {𝓁} : needs.indexed_heap-rise-in_bounds-place-2-goal {𝓁}
+indexed_heap-rise-in_bounds-place-2 g known =
+  let h = known.loop-k.heap in let pl = known.loop-k.place in let k = known.loop-k.k in let e = known.args.entry in
+  let old = known.loop-k.invariant in
+  let some = known.loop-k-test.is in let up = known.up.is in
+  let at = old.1.placed known.up.result known.element-heap.value (at_set_other h k known.up.result e (λ q. omega (q, some, up)) ∙ known.element-heap.is) in
+  let b = at_bound (set pl e.1 k) known.element-heap.value.1 at in grind only (lengths, b)
+
+pub indexed_heap-rise-loop-k-preserved {𝓁} : needs.indexed_heap-rise-loop-k-preserved-goal {𝓁}
+indexed_heap-rise-loop-k-preserved g known =
+  let h = known.loop-k.heap in let pl = known.loop-k.place in let k = known.loop-k.k in let e = known.args.entry in
+  let old = known.loop-k.invariant in
+  let some = known.loop-k-test.is in let up = known.up.is in let c = known.up.result in let x = known.element-heap.value in
+  let apart : k ≢ c = λ q. omega (q, some, up) in
+  let in_e : e.1 < length pl = grind only (known.requires.item, known.loop-k.place-keeps_length) in
+  let s = step h pl k c e x apart old.0 in_e known.element-heap.is old.1.placed in
+  let in_c = at_bound h c known.element-heap.is in
+  let sw = subst (λ c. Swapped (get_elem? (set h k e)) (get_elem? (set (set h k x) known.up.result e)) k c e x) up s.1 in
+  ( grind only (lengths, in_c)
+  , same_then old.1 s.0
+  , subst (MayRise (by_priority g.P-Ord.cmp) (get_elem? (set (set h k x) c e))) (sym up)
+      (rise (entries g.P-Ord.total) k e x some sw (is_less g.P-Ord.total e x (known.before-2.ensures.yes known.if-not-before.is)) old.2))
+
+pub indexed_heap-sink-returns {𝓁} : needs.indexed_heap-sink-returns-goal {𝓁}
+indexed_heap-sink-returns g known =
+  let h = known.loop-k.heap in let pl = known.loop-k.place in let k = known.loop-k.k in let e = known.args.entry in
+  let old = known.loop-k.invariant in
+  subst (λ h'. Settles g.P-Ord.cmp (set known.args.heap.old known.args.from e) (set known.args.place.old e.1 known.args.from) h' known.args.place.new)
+    (sym known.end-heap)
+    (subst (λ p'. Settles g.P-Ord.cmp (set known.args.heap.old known.args.from e) (set known.args.place.old e.1 known.args.from) (set h k e) p')
+      (sym known.end-place)
+      (old.1, λ j x y pos at_x at_y. sunk (entries g.P-Ord.total) 0 k old.2 (λ j x y pos under at_x _.
+        let b = at_bound (set h k e) j at_x in let b' : j < length h = grind only (lengths, b) in
+        absurd (omega (b', known.loop-k-test.is, known.len.ensures.value, under))) j x y pos omega at_x at_y))
+
+pub indexed_heap-sink-returns-then-not-before {𝓁} : needs.indexed_heap-sink-returns-then-not-before-goal {𝓁}
+indexed_heap-sink-returns-then-not-before g known =
+  let h = known.loop-k.heap in let pl = known.loop-k.place in let k = known.loop-k.k in let e = known.args.entry in
+  let old = known.loop-k.invariant in
+  let child = known.lesser_child-child.ensures in
+  subst (λ h'. Settles g.P-Ord.cmp (set known.args.heap.old known.args.from e) (set known.args.place.old e.1 known.args.from) h' known.args.place.new)
+    (sym known.end-heap)
+    (subst (λ p'. Settles g.P-Ord.cmp (set known.args.heap.old known.args.from e) (set known.args.place.old e.1 known.args.from) (set h k e) p')
+      (sym known.end-place)
+      (old.1, λ j x y pos at_x at_y. sunk (entries g.P-Ord.total) 0 k old.2 (λ j x y pos under at_x at_y.
+        at_most_trans (entries g.P-Ord.total) y known.element-heap.value x
+          (at_most_by (entries g.P-Ord.total) (same_item at_y (at_set_same h k e old.0)) (λ _. known.element-heap.value) (known.before-2.ensures.no known.if-not-before.is))
+          (child.least j x known.element-heap.value pos under
+            (sym (at_set_other h k j e (λ q. omega (q, under, pos))) ∙ at_x) known.element-heap.is)) j x y pos omega at_x at_y))
+
+pub indexed_heap-sink-in_bounds-place-2 {𝓁} : needs.indexed_heap-sink-in_bounds-place-2-goal {𝓁}
+indexed_heap-sink-in_bounds-place-2 g known =
+  let h = known.loop-k.heap in let pl = known.loop-k.place in let k = known.loop-k.k in let e = known.args.entry in
+  let old = known.loop-k.invariant in
+  let u = known.lesser_child-child.ensures.under in
+  let at = old.1.placed known.lesser_child-child.result known.element-heap.value
+    (at_set_other h k known.lesser_child-child.result e (λ q. omega (q, u.0, u.1)) ∙ known.element-heap.is) in
+  let b = at_bound (set pl e.1 k) known.element-heap.value.1 at in grind only (lengths, b)
+
+pub indexed_heap-sink-loop-k-preserved {𝓁} : needs.indexed_heap-sink-loop-k-preserved-goal {𝓁}
+indexed_heap-sink-loop-k-preserved g known =
+  let h = known.loop-k.heap in let pl = known.loop-k.place in let k = known.loop-k.k in let e = known.args.entry in
+  let old = known.loop-k.invariant in
+  let child = known.lesser_child-child.ensures in let c = known.lesser_child-child.result in let x = known.element-heap.value in
+  let u = child.under in
+  let apart : k ≢ c = λ q. omega (q, u.0, u.1) in
+  let in_e : e.1 < length pl = grind only (known.requires.item, known.loop-k.place-keeps_length) in
+  let s = step h pl k c e x apart old.0 in_e known.element-heap.is old.1.placed in
+  let in_c = at_bound h c known.element-heap.is in
+  ( grind only (lengths, in_c)
+  , same_then old.1 s.0
+  , sink (entries g.P-Ord.total) 0 k c e x omega u.0 u.1 s.1
+      (is_less g.P-Ord.total x e (known.before-2.ensures.yes known.if-not-before.is))
+      (λ j y pos under at. child.least j y x pos under (sym (at_set_other h k j e (λ q. omega (q, under, pos))) ∙ at) known.element-heap.is) old.2)
+
+pub indexed_heap-lesser_child-returns-then-right-len-clause-least {𝓁} : needs.indexed_heap-lesser_child-returns-then-right-len-clause-least-goal {𝓁}
+indexed_heap-lesser_child-returns-then-right-len-clause-least g known =
+  λ j x y pos under at_x at_y.
+    let b = at_bound known.args.heap.now j at_x in
+    let same : j ≡ known.left.result = omega (known.left.is, known.right.is, known.if-right-len.is, known.len.ensures.value, b, pos, under) in
+    at_most_by (entries g.P-Ord.total) (same_item at_y (sym (ap (get_elem? known.args.heap.now) same) ∙ at_x)) (λ _. x) (at_most_itself (entries g.P-Ord.total) x)
+
+pub indexed_heap-lesser_child-returns-then-before-clause-least {𝓁} : needs.indexed_heap-lesser_child-returns-then-before-clause-least-goal {𝓁}
+indexed_heap-lesser_child-returns-then-before-clause-least g known =
+  λ j x y pos under at_x at_y.
+    let l = known.args.heap.now in
+    let cases : (j ≡ known.left.result) ⊎ (j ≡ known.right.result) = omega (known.left.is, known.right.is, pos, under) in
+    elim cases [
+      inl first ↦ let at_j = sym (ap (get_elem? l) first) ∙ at_x in at_most_by (entries g.P-Ord.total) (same_item at_y known.element-heap.is) (same_item at_j known.element-heap-2.is)
+          (is_less g.P-Ord.total known.element-heap.value known.element-heap-2.value (known.before-2.ensures.yes known.if-before.is))
+    | inr second ↦ let at_j = sym (ap (get_elem? l) second) ∙ at_x in at_most_by (entries g.P-Ord.total) (same_item at_y at_j) (λ _. x) (at_most_itself (entries g.P-Ord.total) x)
+    ]
+
+pub indexed_heap-lesser_child-returns-clause-least {𝓁} : needs.indexed_heap-lesser_child-returns-clause-least-goal {𝓁}
+indexed_heap-lesser_child-returns-clause-least g known =
+  λ j x y pos under at_x at_y.
+    let l = known.args.heap.now in
+    let cases : (j ≡ known.left.result) ⊎ (j ≡ known.right.result) = omega (known.left.is, known.right.is, pos, under) in
+    elim cases [
+      inl first ↦ let at_j = sym (ap (get_elem? l) first) ∙ at_x in at_most_by (entries g.P-Ord.total) (same_item at_y at_j) (λ _. x) (at_most_itself (entries g.P-Ord.total) x)
+    | inr second ↦ let at_j = sym (ap (get_elem? l) second) ∙ at_x in at_most_by (entries g.P-Ord.total) (same_item at_y known.element-heap-2.is) (same_item at_j known.element-heap.is)
+          (known.before-2.ensures.no known.if-before.is)
+    ]
+
+pub indexed_heap-settle-sink-requires-clause-sinks {𝓁} : needs.indexed_heap-settle-sink-requires-clause-sinks-goal {𝓁}
+indexed_heap-settle-sink-requires-clause-sinks g known =
+  let h = known.args.heap.old in let k = known.args.k in let e = known.args.entry in
+  around_sinks g.P-Ord.total (set h k e) k known.requires.around (λ x y some _ _. absurd (omega (some, known.if-k-eq0.is)))
