@@ -22,6 +22,19 @@ fn main() {
 }
 ```
 
+There are more than 90 modules so far:
+
+| | |
+|---|---|
+| **Hold things** | ring buffer, bit set, sorted map and set, LRU cache, slab, two-way map, versions that stay usable |
+| **Put in order** | quick, merge, heap and radix sort, binary search, priority queues, the k least |
+| **Ask about ranges** | prefix sums, Fenwick tree, segment trees, sparse table, interval set |
+| **Trees and text** | ranked tree map, trie, KMP, Aho-Corasick, suffix array, edit distance |
+| **Graphs** | BFS, Dijkstra, Bellman-Ford, spanning tree, strong components, max flow, matching |
+| **Encode** | hex, base64, URLs, varints, CRC-32, Huffman |
+| **Run a service** | rate limiter, timers, consistent hashing |
+| **Choose and count** | knapsack, scheduling, coin change, primes, modular powers |
+
 **[See everything that is in it →](CATALOG.md)** What is planned is in the [roadmap](ROADMAP.md).
 
 ## Try it
@@ -67,7 +80,8 @@ The first clause says what it returns. The second says that the shortcuts it lea
 
 ## What is and isn't proved
 
-- **Proved:** each contract, for the code as Rattle's compiler sees it. `scripts/prove` then gives a verdict for a whole program, which covers the executable. There are no axioms and no skipped proofs. Run it yourself: it takes seconds.
+- **Proved:** each contract, for the code as Rattle's compiler sees it. `scripts/prove` then gives a verdict for a whole program, which covers the executable. There are no axioms and no skipped proofs. Run it yourself: the first time takes a minute or two, and later runs only redo what changed.
+- **Contracts can say too little.** A proof shows that code meets its contract, not that the contract says all that the comment does. So we had a reviewer look for just that. It found 17 gaps, one of them hiding a real bug, and we closed them. If you find another, please open an issue.
 - **Tested too:** each structure is compared with a plain model on random inputs, to check that the contracts describe what really runs.
 - **Speed is measured, not proved.** The costs in the comments, such as "about log n steps", are ordinary claims.
 - **Memory can still run out.** A program that exhausts the heap or the stack stops.
