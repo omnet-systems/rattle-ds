@@ -404,6 +404,58 @@ PrefixSum: pub fn get(&self, index: usize) -> Option<u64>
 The item at `index`, or `None` past the end.
     ensures { result ≡ get_elem? self.now index }
 
+## rattle_ds::difference
+
+A list to whose ranges you add numbers, before you read it.
+
+Adding to a range takes constant time however long the range is, and `finish` gives the list in time
+in proportion to its length. Use it when all the changes come first: bookings per day, booked seats per
+stop, how many intervals cover each point. If you have to read between changes, use
+`lazy_segment_tree`.
+
+```text
+let mut booked = Difference::zeros(5);
+booked.add(0, 3, 10); // true
+booked.add(2, 5, 7);  // true
+booked.finish()       // [10, 10, 17, 7, 7]
+```
+
+Numbers are exact modulo 2^64. So adding `0u64.wrapping_sub(3)` subtracts 3.
+
+pub struct Difference
+Contracts see it as the list that `finish` gives.
+
+Difference: pub fn new(items: &[u64]) -> Difference
+Starts from these items.
+    ensures { result ≡ items.now }
+
+Difference: pub fn zeros(len: usize) -> Difference
+Starts from `len` zeros.
+    ensures { result ≡ replicate len 0 }
+
+Difference: pub fn len(&self) -> usize
+How many items there are.
+    ensures { result ≡ length self.now }
+
+Difference: pub fn is_empty(&self) -> bool
+Whether there are no items.
+    ensures { result ≡ eqb (length self.now) 0 }
+
+Difference: pub fn add(&mut self, from: usize, to: usize, by: u64) -> bool
+Adds `by` to each item at `from` and after it but before `to`, modulo 2^64. If `from` is past `to`, or `to` past the end, it is false and nothing changes.
+    ensures value { result ≡ (leb from to && leb to (length self.old)) }
+    ensures inside {
+        (i : ℕ) → from ≤ i → i < to → to ≤ length self.old → get_or self.new i 0 ≡ plus (get_or self.old i 0) by
+    }
+    ensures outside {
+        (i : ℕ) → (i < from) ⊎ ((to ≤ i) ⊎ (length self.old < to)) → get_or self.new i 0 ≡ get_or self.old i 0
+    }
+    ensures length { length self.new ≡ length self.old }
+
+Difference: pub fn finish(self) -> Vec<u64>
+The items after all the changes.
+    ensures { result ≡ self }
+
 ## rattle_ds::fenwick
 
 Sums of any range of a list whose items change.

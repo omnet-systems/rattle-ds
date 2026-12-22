@@ -1,0 +1,140 @@
+//! A list to whose ranges you add numbers, before you read it.
+//!
+//! Adding to a range takes constant time however long the range is, and `finish` gives the list in time
+//! in proportion to its length. Use it when all the changes come first: bookings per day, booked seats per
+//! stop, how many intervals cover each point. If you have to read between changes, use
+//! `lazy_segment_tree`.
+//!
+//! ```text
+//! let mut booked = Difference::zeros(5);
+//! booked.add(0, 3, 10); // true
+//! booked.add(2, 5, 7);  // true
+//! booked.finish()       // [10, 10, 17, 7, 7]
+//! ```
+//!
+//! Numbers are exact modulo 2^64. So adding `0u64.wrapping_sub(3)` subtracts 3.
+
+use core::marker::Model;
+use std::vec::Vec;
+
+ghost { from native.List use get_or, replicate, take };
+ghost { from Rattle.rattle_ds.specs.Sums use sum, plus };
+ghost { from Rattle.rattle_ds.specs.Difference use levels };
+
+/// Contracts see it as the list that `finish` gives.
+#[derive(Drop)]
+pub struct Difference {
+    // How much more each item is than the one before it.
+    steps: Vec<u64>,
+}
+
+impl Model for Difference {
+    ghost Value = { List ℕ };
+    ghost Difference = { λ steps. levels 0 steps };
+}
+
+impl Difference {
+    /// Starts from these items.
+    pub fn new(items: &[u64]) -> Difference
+        ensures { result ≡ items.now }
+    {
+        let mut steps = Vec::with_capacity(items.len());
+        let mut before: u64 = 0;
+        let mut i = 0;
+        while i < items.len() {
+            steps.push(items[i].wrapping_sub(before));
+            before = items[i];
+            i += 1;
+        }
+        Difference { steps }
+    }
+
+    /// Starts from `len` zeros.
+    pub fn zeros(len: usize) -> Difference
+        ensures { result ≡ replicate len 0 }
+    {
+        let mut steps = Vec::with_capacity(len);
+        let mut i = 0;
+        while i < len {
+            steps.push(0);
+            i += 1;
+        }
+        Difference { steps }
+    }
+
+    /// How many items there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.steps.len()
+    }
+
+    /// Whether there are no items.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.steps.len() == 0
+    }
+
+    /// Adds `by` to each item at `from` and after it but before `to`, modulo 2^64. If `from` is past `to`,
+    /// or `to` past the end, it is false and nothing changes.
+    pub fn add(&mut self, from: usize, to: usize, by: u64) -> bool
+        ensures value { result ≡ (leb from to && leb to (length self.old)) }
+        ensures inside {
+            (i : ℕ) → from ≤ i → i < to → to ≤ length self.old → get_or self.new i 0 ≡ plus (get_or self.old i 0) by
+        }
+        ensures outside {
+            (i : ℕ) → (i < from) ⊎ ((to ≤ i) ⊎ (length self.old < to)) → get_or self.new i 0 ≡ get_or self.old i 0
+        }
+        ensures length { length self.new ≡ length self.old }
+    {
+        if from > to || to > self.steps.len() {
+            return false;
+        }
+        shift(self.steps.as_mut_slice(), from, to, by);
+        true
+    }
+
+    /// The items after all the changes.
+    pub fn finish(self) -> Vec<u64>
+        ensures { result ≡ self }
+    {
+        let mut steps = self.steps;
+        accumulate(steps.as_mut_slice());
+        steps
+    }
+}
+
+/// Makes the step at `from` more by `by`, and the one at `to` less.
+#[inline]
+fn shift(steps: &mut [u64], from: usize, to: usize, by: u64)
+    requires order { from ≤ to }
+    requires fits { to ≤ length steps.old }
+    ensures before { (k : ℕ) → k ≤ from → sum (take k steps.new) % 2 ^ 64 ≡ sum (take k steps.old) % 2 ^ 64 }
+    ensures inside {
+        (k : ℕ) → from < k → k ≤ to → sum (take k steps.new) % 2 ^ 64 ≡ (sum (take k steps.old) + by) % 2 ^ 64
+    }
+    ensures after {
+        (k : ℕ) → to < k → k ≤ length steps.old → sum (take k steps.new) % 2 ^ 64 ≡ sum (take k steps.old) % 2 ^ 64
+    }
+{
+    if from < to {
+        steps[from] = steps[from].wrapping_add(by);
+        if to < steps.len() {
+            steps[to] = steps[to].wrapping_sub(by);
+        }
+    }
+}
+
+/// Replaces each item by the sum of the items up to it.
+fn accumulate(steps: &mut [u64])
+    ensures { steps.new ≡ levels 0 steps.old }
+{
+    let mut level: u64 = 0;
+    let mut i = 0;
+    while i < steps.len() {
+        level = level.wrapping_add(steps[i]);
+        steps[i] = level;
+        i += 1;
+    }
+}

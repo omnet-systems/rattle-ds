@@ -1,6 +1,6 @@
 # Catalog
 
-14 modules with 78 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+15 modules with 84 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -22,6 +22,7 @@
 | Module | What it does | Functions |
 |---|---|---|
 | [`prefix_sum`](src/prefix_sum.rt) | Sums of any range of a list that doesn't change. | `new`, `len`, `is_empty`, `sum`, `get` |
+| [`difference`](src/difference.rt) | A list to whose ranges you add numbers, before you read it. | `new`, `zeros`, `len`, `is_empty`, `add`, `finish` |
 | [`fenwick`](src/fenwick.rt) | Sums of any range of a list whose items change. | `new`, `len`, `is_empty`, `add`, `set`, `get`, `sum` |
 
 ## Graphs

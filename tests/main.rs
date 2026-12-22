@@ -1,6 +1,7 @@
 // Written by scripts/index.
 mod support;
 mod bit_set;
+mod difference;
 mod fenwick;
 mod gcd;
 mod graph;
@@ -18,6 +19,7 @@ mod union_find;
 fn main() {
     let only = std::env::args().nth(1);
     support::run("bit_set", &only, bit_set::test);
+    support::run("difference", &only, difference::test);
     support::run("fenwick", &only, fenwick::test);
     support::run("gcd", &only, gcd::test);
     support::run("graph", &only, graph::test);

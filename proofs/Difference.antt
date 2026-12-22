@@ -1,0 +1,200 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Difference ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, ◌+◌, ◌-◌, ◌%◌, ◌^◌, refl
+from Rattle.rattle_ds.specs.Sums use plus, sum
+from Rattle.rattle_ds.specs.Difference use levels
+from Rattle.rattle_ds.crate.proofs.SumsLaws use read, same_sum, sum-append, sum_added, sum_before, sum_next, sum_set
+from Rattle.rattle_ds.crate.proofs.DifferenceLaws use flat, length-levels, level, one_more, zeros_more
+from native.List use ext_get_or, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length-set, replicate, set, take, take-suc, take_of_length-le
+from std.Path use ap, sym, ◌∙◌
+
+-- ---- The loops
+
+pub difference-accumulate-loop-i-preserved {𝓁} : needs.difference-accumulate-loop-i-preserved-goal {𝓁}
+difference-accumulate-loop-i-preserved known =
+  let start = known.args.steps.old in let steps = known.loop-i.steps in let i = known.loop-i.i in
+  let v = known.wrapping_add-level.result in let old = known.loop-i.invariant in
+  let e : known.i.result ≡ suc i = omega only (known.i.is) in
+  let inside : i < length start = omega only (known.loop-i-test.is, known.len.ensures.value, old.1) in
+  let x = read steps i known.element-steps.is in
+  let total : v ≡ sum (take (suc i) start) % 2 ^ 64 =
+    omega only (known.wrapping_add-level.ensures.value, x, old.2, old.4 i omega, sum_next start i inside) in
+  let other = λ (k : ℕ) (ne : i ≢ k). get_or-set-ne steps i k v 0 ne in
+  (omega only (e, inside),
+   length-set steps i v ∙ old.1,
+   total ∙ sym (ap (λ i. sum (take i start) % 2 ^ 64) e),
+   (λ k less. elim (let c : (k < i) ⊎ (k ≡ i) = omega only (less, e) in c) [
+       inl lo ↦ other k (λ e. omega only (e, lo)) ∙ old.3 k lo
+     | inr s ↦ ap (λ k. get_or (set steps i v) k 0) s ∙ get_or-set_same steps i v 0 (omega only (inside, old.1))
+         ∙ (let f : v ≡ get_or (levels 0 start) i 0 = omega only (total, level 0 start i inside) in f)
+         ∙ sym (ap (λ k. get_or (levels 0 start) k 0) s)
+     ]),
+   (λ k more. other k (λ s. omega only (s, more, e)) ∙ old.4 k (omega only (more, e))))
+
+pub difference-accumulate-returns {𝓁} : needs.difference-accumulate-returns-goal {𝓁}
+difference-accumulate-returns known =
+  let start = known.args.steps.old in let steps = known.loop-i.steps in let old = known.loop-i.invariant in
+  known.end-steps ∙ ext_get_or 0 steps (levels 0 start) (old.1 ∙ sym (length-levels 0 start))
+    (λ k inside. old.3 k (omega only (inside, known.loop-i-test.is, known.len.ensures.value)))
+
+pub difference-impl-Difference-new-loop-i-preserved {𝓁} : needs.difference-impl-Difference-new-loop-i-preserved-goal {𝓁}
+difference-impl-Difference-new-loop-i-preserved known =
+  let items = known.args.items.now in let steps = known.loop-i.steps in let i = known.loop-i.i in
+  let s = known.wrapping_sub.result in let old = known.loop-i.invariant in
+  let e : known.i.result ≡ suc i = omega only (known.i.is) in
+  let inside : i < length items = omega only (known.loop-i-test.is, known.len-2.ensures.value) in
+  let x = read items i known.element-items.is in
+  let small = known.ranges-items.value in
+  let push = known.push.ensures.value in
+  let item : (0 + sum steps + s) % 2 ^ 64 ≡ known.element-items.value =
+    omega only (known.wrapping_sub.ensures.value, old.1, small) in
+  (omega only (e, inside),
+   (let f : known.element-items.value ≡ sum (steps ++ [ s ]) % 2 ^ 64 = omega (sum-append steps [ s ], item) in f)
+     ∙ sym (ap (λ l. sum l % 2 ^ 64) push),
+   ap (levels 0) push ∙ one_more 0 steps s ∙ ap (λ l. l ++ [ (0 + sum steps + s) % 2 ^ 64 ]) old.2
+     ∙ ap (λ v. take i items ++ [ v ]) (item ∙ x) ∙ sym (take-suc items i 0 inside) ∙ sym (ap (λ i. take i items) e))
+
+pub difference-impl-Difference-new-returns {𝓁} : needs.difference-impl-Difference-new-returns-goal {𝓁}
+difference-impl-Difference-new-returns known =
+  known.loop-i.invariant.2 ∙ take_of_length-le known.args.items.now {i = known.loop-i.i} (omega only (known.loop-i-test.is, known.len-2.ensures.value))
+
+pub difference-impl-Difference-zeros-loop-i-preserved {𝓁} : needs.difference-impl-Difference-zeros-loop-i-preserved-goal {𝓁}
+difference-impl-Difference-zeros-loop-i-preserved known =
+  let i = known.loop-i.i in let e : known.i.result ≡ suc i = omega only (known.i.is) in
+  (omega only (e, known.loop-i-test.is),
+   known.push.ensures.value ∙ ap (λ l. l ++ [ 0 ]) known.loop-i.invariant.1 ∙ zeros_more i ∙ sym (ap (λ i. replicate i 0) e))
+
+pub difference-impl-Difference-zeros-returns {𝓁} : needs.difference-impl-Difference-zeros-returns-goal {𝓁}
+difference-impl-Difference-zeros-returns known =
+  let e : known.loop-i.i ≡ known.args.len = omega only (known.loop-i-test.is, known.loop-i.invariant.0) in
+  ap (levels 0) (known.loop-i.invariant.1 ∙ ap (λ i. replicate i 0) e) ∙ flat known.args.len
+
+-- ---- Adding to a range
+
+-- The list after each of the two changes.
+pub difference-shift-returns-clause-before {𝓁} : needs.difference-shift-returns-clause-before-goal {𝓁}
+difference-shift-returns-clause-before known k le =
+  let old = known.args.steps.old in let from = known.args.from in let to = known.args.to in
+  elim known.if-from-to.branch [
+    inl way ↦
+      let v = way.wrapping_add-steps.result in
+      let a = sum_before old from v k le in
+      elim way.if-to-len.branch [
+        inl in_it ↦ same_sum k (known.end-steps ∙ way.steps-is ∙ in_it.steps-is)
+          ∙ ap (λ n. n % 2 ^ 64) (sum_before (set old from v) to in_it.wrapping_sub-steps.result k (omega only (le, way.if-from-to.is)) ∙ a)
+      | inr past ↦ same_sum k (known.end-steps ∙ way.steps-is ∙ past.steps-is) ∙ ap (λ n. n % 2 ^ 64) a
+      ]
+  | inr way ↦ same_sum k (known.end-steps ∙ way.steps-is)
+  ]
+
+pub difference-shift-returns-clause-inside {𝓁} : needs.difference-shift-returns-clause-inside-goal {𝓁}
+difference-shift-returns-clause-inside known k more le =
+  let old = known.args.steps.old in let from = known.args.from in let to = known.args.to in let by = known.args.by in
+  elim known.if-from-to.branch [
+    inl way ↦
+      let v = way.wrapping_add-steps.result in
+      let room : from < length old = omega only (way.if-from-to.is, known.requires.fits) in
+      let a = sum_added old from v by k room (omega only (way.wrapping_add-steps.ensures.value, read old from way.element-steps.is)) more in
+      elim way.if-to-len.branch [
+        inl in_it ↦ same_sum k (known.end-steps ∙ way.steps-is ∙ in_it.steps-is)
+          ∙ ap (λ n. n % 2 ^ 64) (sum_before (set old from v) to in_it.wrapping_sub-steps.result k le) ∙ a
+      | inr past ↦ same_sum k (known.end-steps ∙ way.steps-is ∙ past.steps-is) ∙ a
+      ]
+  | inr way ↦ absurd (omega only (way.if-from-to.is, more, le))
+  ]
+
+pub difference-shift-returns-clause-after {𝓁} : needs.difference-shift-returns-clause-after-goal {𝓁}
+difference-shift-returns-clause-after known k more le =
+  let old = known.args.steps.old in let from = known.args.from in let to = known.args.to in let by = known.args.by in
+  elim known.if-from-to.branch [
+    inl way ↦
+      let v = way.wrapping_add-steps.result in let mid = set old from v in
+      let room : from < length old = omega only (way.if-from-to.is, known.requires.fits) in
+      let size : length mid ≡ length old = length-set old from v in
+      let a = sum_added old from v by k room (omega only (way.wrapping_add-steps.ensures.value, read old from way.element-steps.is))
+          (omega only (way.if-from-to.is, more)) in
+      elim way.if-to-len.branch [
+        inl in_it ↦
+          let w = in_it.wrapping_sub-steps.result in
+          let y = read mid to in_it.element-steps-2.is in
+          let b = sum_set mid to w k (omega only (in_it.if-to-len.is, way.len.ensures.value)) more in
+          same_sum k (known.end-steps ∙ way.steps-is ∙ in_it.steps-is)
+            ∙ (let e : sum (take k (set mid to w)) % 2 ^ 64 ≡ sum (take k old) % 2 ^ 64 =
+                omega only (a, b, y, in_it.wrapping_sub-steps.ensures.value, known.ranges.by, in_it.ranges-steps-2.value) in e)
+      | inr past ↦ absurd (omega only (past.if-to-len.is, way.len.ensures.value, size, more, le))
+      ]
+  | inr way ↦ same_sum k (known.end-steps ∙ way.steps-is)
+  ]
+
+pub difference-impl-Difference-len-returns {𝓁} : needs.difference-impl-Difference-len-returns-goal {𝓁}
+difference-impl-Difference-len-returns known =
+  known.len.ensures.value ∙ sym (ap length known.fields_of-self.is ∙ length-levels 0 known.fields_of-self.steps)
+
+-- When nothing changes, `from` is past `to` or `to` past the end.
+pub difference-impl-Difference-add-returns-then-to-len {𝓁} : needs.difference-impl-Difference-add-returns-then-to-len-goal {𝓁}
+difference-impl-Difference-add-returns-then-to-len known =
+  let n = ap length known.fields_of-self.is ∙ length-levels 0 known.fields_of-self.steps in
+  elim known.after-if-from-to-2.branch [
+    inl way ↦ let a = way.if-from-to.is in grind only (a)
+  | inr way ↦ let a : length known.args.self.old < known.args.to = omega only (way.if-to-len.is, way.len.ensures.value, n) in grind only (a)
+  ]
+
+pub difference-impl-Difference-add-returns-then-to-len-clause-inside {𝓁} : needs.difference-impl-Difference-add-returns-then-to-len-clause-inside-goal {𝓁}
+difference-impl-Difference-add-returns-then-to-len-clause-inside known i more less le =
+  let n = ap length known.fields_of-self.is ∙ length-levels 0 known.fields_of-self.steps in
+  elim known.after-if-from-to-2.branch [
+    inl way ↦ absurd (omega only (way.if-from-to.is, more, less))
+  | inr way ↦ absurd (omega only (way.if-to-len.is, way.len.ensures.value, n, le))
+  ]
+
+pub difference-impl-Difference-add-returns {𝓁} : needs.difference-impl-Difference-add-returns-goal {𝓁}
+difference-impl-Difference-add-returns known =
+  let n = ap length known.fields_of-self.is ∙ length-levels 0 known.fields_of-self.steps in
+  let a = known.if-from-to.is in
+  let b : known.args.to ≤ length known.args.self.old = omega only (known.if-to-len.is, known.len.ensures.value, n) in
+  grind only (a, b)
+
+pub difference-impl-Difference-add-returns-clause-length {𝓁} : needs.difference-impl-Difference-add-returns-clause-length-goal {𝓁}
+difference-impl-Difference-add-returns-clause-length known =
+  let old = known.fields_of-self.steps in let new = known.borrow-as_mut_slice.new in
+  ap length known.end-self ∙ length-levels 0 new
+    ∙ ap length (known.as_mut_slice.ensures.after ∙ known.end-value) ∙ known.borrow.length ∙ ap length known.as_mut_slice.ensures.before
+    ∙ sym (ap length known.fields_of-self.is ∙ length-levels 0 old)
+
+pub difference-impl-Difference-add-returns-clause-inside {𝓁} : needs.difference-impl-Difference-add-returns-clause-inside-goal {𝓁}
+difference-impl-Difference-add-returns-clause-inside known i more less le =
+  let old = known.fields_of-self.steps in let new = known.borrow-as_mut_slice.new in
+  let n = ap length known.fields_of-self.is ∙ length-levels 0 old in
+  let after = known.as_mut_slice.ensures.after ∙ known.end-value in let before = known.as_mut_slice.ensures.before in
+  let size : length new ≡ length old = ap length after ∙ known.borrow.length ∙ ap length before in
+  let a = level 0 new i (omega only (size, n, less, le)) in
+  let b = level 0 old i (omega only (n, less, le)) in
+  let c = known.shift.ensures.inside (suc i) (omega only (more)) (omega only (less)) in
+  let x = ap (λ l. get_or l i 0) known.end-self in let y = ap (λ l. get_or l i 0) known.fields_of-self.is in
+  omega only (a, b, c, x, y, same_sum (suc i) after, same_sum (suc i) before)
+
+pub difference-impl-Difference-add-returns-clause-outside {𝓁} : needs.difference-impl-Difference-add-returns-clause-outside-goal {𝓁}
+difference-impl-Difference-add-returns-clause-outside known i out =
+  let old = known.fields_of-self.steps in let new = known.borrow-as_mut_slice.new in
+  let n = ap length known.fields_of-self.is ∙ length-levels 0 old in
+  let after = known.as_mut_slice.ensures.after ∙ known.end-value in let before = known.as_mut_slice.ensures.before in
+  let size : length new ≡ length old = ap length after ∙ known.borrow.length ∙ ap length before in
+  let x = ap (λ l. get_or l i 0) known.end-self in let y = ap (λ l. get_or l i 0) known.fields_of-self.is in
+  elim (let c : (i < length old) ⊎ (length old ≤ i) = omega in c) [
+    inl small ↦
+      let a = level 0 new i (omega only (size, small)) in
+      let b = level 0 old i small in
+      let c : sum (take (suc i) known.borrow.new) % 2 ^ 64 ≡ sum (take (suc i) known.as_mut_slice.result.old) % 2 ^ 64 = elim out [
+          inl lo ↦ known.shift.ensures.before (suc i) lo
+        | inr rest ↦ elim rest [
+            inl hi ↦ known.shift.ensures.after (suc i) (omega only (hi)) (omega only (small, ap length before))
+          | inr far ↦ absurd (omega only (far, n, known.if-to-len.is, known.len.ensures.value))
+          ]
+        ] in
+      omega only (a, b, c, x, y, same_sum (suc i) after, same_sum (suc i) before)
+  | inr past ↦ x ∙ get_or-eq_default (levels 0 new) 0 (omega only (length-levels 0 new, size, past))
+      ∙ sym (y ∙ get_or-eq_default (levels 0 old) 0 (omega only (length-levels 0 old, past)))
+  ]
