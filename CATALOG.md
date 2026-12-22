@@ -51,6 +51,12 @@
 | [`sparse_table`](src/sparse_table.rt) | The least or the greatest of any range of a list that doesn't change, in constant time. | `new`, `len`, `is_empty`, `get`, `query` |
 | [`interval_set`](src/interval_set.rt) | A set of numbers kept as ranges: bookings, free memory, or lines that were covered. | `new`, `ranges`, `is_empty`, `contains`, `find`, `first_free`, `covers`, `overlaps`, `insert`, `remove` |
 
+## Trees
+
+| Module | What it does | Functions |
+|---|---|---|
+| [`tree_list`](src/tree_list.rt) | A list in which items can be put in and taken out anywhere, all fast: for a text being edited, a playlist, or a queue in which some may jump ahead. | `new`, `len`, `is_empty`, `get`, `get_mut`, `insert`, `push`, `remove`, `clear` |
+
 ## Graphs
 
 | Module | What it does | Functions |
@@ -80,6 +86,12 @@
 | [`edit_distance`](src/edit_distance.rt) | The edit distance of two lists: the fewest single items to change, remove or insert to get from one to the other. | `edit_distance` |
 | [`lcs`](src/lcs.rt) | A longest common subsequence of two lists: the most items that both have in the same order, though not always next to each other. | `lcs_length`, `lcs` |
 
+## Encode and compress
+
+| Module | What it does | Functions |
+|---|---|---|
+| [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter` and `count_min`. | `hash_number`, `hash_bytes`, `place` |
+
 ## Numbers
 
 | Module | What it does | Functions |
@@ -106,6 +118,4 @@
 |---|---|---|
 | [`act`](src/act.rt) | Changes that apply to a whole range at once, for `lazy_segment_tree`. |  |
 | [`combine`](src/combine.rt) | Ways to combine two values into one, for the structures that answer questions about ranges. | `one` |
-| [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter` and `count_min`. | `hash_number`, `hash_bytes`, `place` |
 | [`linked_order`](src/linked_order.rt) | An order of numbers below a size, where one can be taken out of the middle or moved to the front in constant time: what an `lru_cache` keeps its slots in, or the turns of the tasks of a scheduler. | `new`, `len`, `is_empty`, `size`, `contains`, `front`, `back`, `after`, `push_front`, `remove`, `move_to_front` |
-| [`tree_list`](src/tree_list.rt) | A list in which items can be put in and taken out anywhere, all fast: for a text being edited, a playlist, or a queue in which some may jump ahead. | `new`, `len`, `is_empty`, `get`, `get_mut`, `insert`, `push`, `remove`, `clear` |

@@ -63,6 +63,16 @@ Rattle's standard library already has a proved hash map, B-tree map, double-ende
 | `union_find`, `spanning_tree` | Joining things cheaply |
 | `max_flow`, `matching`, `ancestors` | Flows, pairs, trees |
 
+## Encode and compress
+
+| Module | What it is |
+|---|---|
+| `hex`, `base64`, `percent` | Bytes as text, and in web addresses |
+| `varint` | Small numbers in few bytes |
+| `crc32` | A checksum |
+| `run_length`, `huffman`, `lz77` | Making data shorter, and getting it back |
+| `json` | Reading and writing JSON |
+
 ## Numbers and choices
 
 | Module | What it is |

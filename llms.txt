@@ -1867,6 +1867,71 @@ IntervalSet: pub fn remove(&mut self, from: u64, to: u64)
 Takes away every number at `from` and after it but before `to`.
     ensures { (x : ℕ) → has self.new x ≡ (not (within from to x) && has self.old x) }
 
+# Trees
+
+## rattle_ds::tree_list
+
+A list in which items can be put in and taken out anywhere, all fast: for a text being edited, a
+playlist, or a queue in which some may jump ahead.
+
+`get`, `insert` and `remove` each take O(log n) steps at any index. A `Vec` finds items faster, but it
+moves all the later ones to make room. If the changes are all near one place, use `gap_buffer`.
+
+```
+let mut songs = TreeList::new();
+songs.push("intro");            // true
+songs.push("finale");           // true
+songs.insert(1, "bridge");      // true
+songs.get(1);                   // Some(&"bridge")
+songs.remove(0);                // Some("intro")
+songs.insert(7, "encore");      // false, since there is no such place
+```
+
+It is a balanced tree whose nodes share one block of memory. The balance is proved too: neither side of
+a node has more than three times what the other has, but for a few.
+
+pub struct TreeList<T>
+Contracts see it as the plain list of its items.
+
+TreeList: pub fn new() -> TreeList<T>
+A list of nothing.
+    ensures { result ≡ [] }
+
+TreeList: pub fn len(&self) -> usize
+How many items there are.
+    ensures { result ≡ length self.now }
+
+TreeList: pub fn is_empty(&self) -> bool
+Whether there are none.
+    ensures { result ≡ eqb (length self.now) 0 }
+
+TreeList: pub fn get(&self, index: usize) -> Option<&T>
+The item at `index`.
+    ensures { Reads self.now index result }
+
+TreeList: pub fn get_mut(&mut self, index: usize) -> Option<&mut T>
+The item at `index`, to change in place.
+    ensures { LendsAt self.old self.new index result }
+
+TreeList: pub fn insert(&mut self, index: usize, item: T) -> bool where T: Drop,
+Puts `item` in before the one at `index`, or at the end if `index` is the length. Past that it is false, and nothing changes.
+    ensures done { result ≡ leb index (length self.old) }
+    ensures inside { index ≤ length self.old → self.new ≡ take index self.old ++ (item ∷ drop index self.old) }
+    ensures outside { length self.old < index → self.new ≡ self.old }
+
+TreeList: pub fn push(&mut self, item: T) where T: Drop,
+Puts `item` in at the end.
+    ensures { self.new ≡ self.old ++ [ item ] }
+
+TreeList: pub fn remove(&mut self, index: usize) -> Option<T>
+Takes out the item at `index`, if there is one.
+    ensures item { result ≡ get_elem? self.old index }
+    ensures rest { self.new ≡ take index self.old ++ drop (index + 1) self.old }
+
+TreeList: pub fn clear(&mut self) where T: Drop,
+Takes everything out.
+    ensures { self.new ≡ [] }
+
 # Graphs
 
 ## rattle_ds::graph
@@ -2398,6 +2463,35 @@ A longest common subsequence, as the index of each of its items in the one list 
     ensures common { IsCommon T-PartialEq.eq one.now other.now 0 0 result }
     ensures most { (pairs : List (ℕ × ℕ)) → IsCommon T-PartialEq.eq one.now other.now 0 0 pairs → length pairs ≤ length result }
 
+# Encode and compress
+
+## rattle_ds::hashing
+
+Hashes that are the same on every machine and in every run, for the structures here that take a hash:
+`bloom_filter` and `count_min`. They spread well, but an attacker can find keys that collide.
+
+```
+let user = hash_bytes(b"ada");             // for text and other bytes
+let order = hash_number(1042);             // for a number
+place(user, 0, 1000);                      // a number below 1000
+place(user, 1, 1000);                      // and another one, for a second table
+```
+
+The contracts say exactly which function each one is, so equal keys always give equal hashes.
+
+pub fn hash_number(number: u64) -> u64
+Mixes the bits of a number, so that near numbers land far apart. Different numbers may collide only once they are cut down to a place.
+    ensures { result ≡ scrambled number }
+
+pub fn hash_bytes(bytes: &[u8]) -> u64
+A hash of bytes, in time proportional to how many there are.
+    ensures { result ≡ scrambled (absorbed 14695981039346656037 bytes.now) }
+
+pub fn place(hash: u64, table: usize, size: usize) -> usize
+The place of a hash in table number `table`, where each table has `size` places. Different tables give places that hardly depend on each other. It is 0 if `size` is.
+    ensures is { result ≡ place_of hash table size }
+    ensures inside { 0 < size → result < size }
+
 # Numbers
 
 ## rattle_ds::gcd
@@ -2705,33 +2799,6 @@ The total of a single item.
     ensures sum { result.sum ≡ value }
     ensures count { result.count ≡ 1 }
 
-## rattle_ds::hashing
-
-Hashes that are the same on every machine and in every run, for the structures here that take a hash:
-`bloom_filter` and `count_min`. They spread well, but an attacker can find keys that collide.
-
-```
-let user = hash_bytes(b"ada");             // for text and other bytes
-let order = hash_number(1042);             // for a number
-place(user, 0, 1000);                      // a number below 1000
-place(user, 1, 1000);                      // and another one, for a second table
-```
-
-The contracts say exactly which function each one is, so equal keys always give equal hashes.
-
-pub fn hash_number(number: u64) -> u64
-Mixes the bits of a number, so that near numbers land far apart. Different numbers may collide only once they are cut down to a place.
-    ensures { result ≡ scrambled number }
-
-pub fn hash_bytes(bytes: &[u8]) -> u64
-A hash of bytes, in time proportional to how many there are.
-    ensures { result ≡ scrambled (absorbed 14695981039346656037 bytes.now) }
-
-pub fn place(hash: u64, table: usize, size: usize) -> usize
-The place of a hash in table number `table`, where each table has `size` places. Different tables give places that hardly depend on each other. It is 0 if `size` is.
-    ensures is { result ≡ place_of hash table size }
-    ensures inside { 0 < size → result < size }
-
 ## rattle_ds::linked_order
 
 An order of numbers below a size, where one can be taken out of the middle or moved to the front in
@@ -2806,66 +2873,3 @@ Moves `i` before all the others. It is false, and nothing changes, if it isn't i
     ensures there { result ≡ holds i self.old.items }
     ensures items { self.new.items ≡ cond result (i ∷ without i self.old.items) self.old.items }
     ensures size { self.new.size ≡ self.old.size }
-
-## rattle_ds::tree_list
-
-A list in which items can be put in and taken out anywhere, all fast: for a text being edited, a
-playlist, or a queue in which some may jump ahead.
-
-`get`, `insert` and `remove` each take O(log n) steps at any index. A `Vec` finds items faster, but it
-moves all the later ones to make room. If the changes are all near one place, use `gap_buffer`.
-
-```
-let mut songs = TreeList::new();
-songs.push("intro");            // true
-songs.push("finale");           // true
-songs.insert(1, "bridge");      // true
-songs.get(1);                   // Some(&"bridge")
-songs.remove(0);                // Some("intro")
-songs.insert(7, "encore");      // false, since there is no such place
-```
-
-It is a balanced tree whose nodes share one block of memory. The balance is proved too: neither side of
-a node has more than three times what the other has, but for a few.
-
-pub struct TreeList<T>
-Contracts see it as the plain list of its items.
-
-TreeList: pub fn new() -> TreeList<T>
-A list of nothing.
-    ensures { result ≡ [] }
-
-TreeList: pub fn len(&self) -> usize
-How many items there are.
-    ensures { result ≡ length self.now }
-
-TreeList: pub fn is_empty(&self) -> bool
-Whether there are none.
-    ensures { result ≡ eqb (length self.now) 0 }
-
-TreeList: pub fn get(&self, index: usize) -> Option<&T>
-The item at `index`.
-    ensures { Reads self.now index result }
-
-TreeList: pub fn get_mut(&mut self, index: usize) -> Option<&mut T>
-The item at `index`, to change in place.
-    ensures { LendsAt self.old self.new index result }
-
-TreeList: pub fn insert(&mut self, index: usize, item: T) -> bool where T: Drop,
-Puts `item` in before the one at `index`, or at the end if `index` is the length. Past that it is false, and nothing changes.
-    ensures done { result ≡ leb index (length self.old) }
-    ensures inside { index ≤ length self.old → self.new ≡ take index self.old ++ (item ∷ drop index self.old) }
-    ensures outside { length self.old < index → self.new ≡ self.old }
-
-TreeList: pub fn push(&mut self, item: T) where T: Drop,
-Puts `item` in at the end.
-    ensures { self.new ≡ self.old ++ [ item ] }
-
-TreeList: pub fn remove(&mut self, index: usize) -> Option<T>
-Takes out the item at `index`, if there is one.
-    ensures item { result ≡ get_elem? self.old index }
-    ensures rest { self.new ≡ take index self.old ++ drop (index + 1) self.old }
-
-TreeList: pub fn clear(&mut self) where T: Drop,
-Takes everything out.
-    ensures { self.new ≡ [] }
