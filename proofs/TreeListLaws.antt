@@ -2,6 +2,7 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, None, Option, Some, Bool, true, false, cond, eqb, length, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr, refl
 from Rattle.rattle_ds.specs.TreeList use Away, Balances, Between, Distinct, Done, Item, Joined, Near, Taken, Tree, empty, items, nil, node, reads
 from Rattle.rattle_ds.crate.proofs.LazySegmentTreeLaws use at_past, regrouped
+from Rattle.rattle_ds.crate.proofs.SequenceLaws use at_after, at_middle, last_out, nothing_in, out_left, out_middle, out_right, put_left, put_right, put_size, size_of, whole_at
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_front
 from native.List use drop, drop_of_length-le, get_elem?, length-append, set, take, take-append-drop
 from std.List use map
@@ -133,9 +134,6 @@ mod _ {A : Type 0} where
 
   -- ---- Turning
 
-  pub size_of : (a b : List (ℕ × A)) (e : ℕ × A) → length (a ++ (e ∷ b)) ≡ length a + length b + 1
-  size_of a b e = let n = length-append a (e ∷ b) in omega only (n)
-
   pub single_left : {h h1 h2 : Memory} {limit p q pl pr qr : ℕ} {xp xq : A} {u v w : List (ℕ × A)}
       → Joined h h1 p pl pr limit → Joined h1 h2 q p qr limit → Item h p xp → Item h q xq → p ≢ nil → q ≢ nil
       → Tree h pl u → Tree h pr v → Tree h qr w → Distinct ((u ++ ((p, xp) ∷ v)) ++ ((q, xq) ∷ w)) → length ((u ++ ((p, xp) ∷ v)) ++ ((q, xq) ∷ w)) < limit
@@ -219,57 +217,7 @@ mod _ {A : Type 0} where
     balance.done x a b (record { item = item; some = some; on_left = kept_tree ta (same_off a c off kept); on_right = tb; distinct = all;
       fits = let n = size_of a b (i, x) in omega only (n, fits); }) near
 
-  -- ---- Where things are in the list
-
-  pub put_left : (a b : List (ℕ × A)) (e n : ℕ × A) (i : ℕ) → i ≤ length a
-      → take i (a ++ (e ∷ b)) ++ (n ∷ drop i (a ++ (e ∷ b))) ≡ (take i a ++ (n ∷ drop i a)) ++ (e ∷ b)
-  put_left a b e n zero le = refl
-  put_left [] b e n (suc i) le = absurd omega
-  put_left (q ∷ a) b e n (suc i) le = ap (λ t. q ∷ t) (put_left a b e n i omega)
-
-  pub put_right : (a b : List (ℕ × A)) (e n : ℕ × A) (i : ℕ) → length a < i
-      → take i (a ++ (e ∷ b)) ++ (n ∷ drop i (a ++ (e ∷ b))) ≡ a ++ (e ∷ (take (i - length a - 1) b ++ (n ∷ drop (i - length a - 1) b)))
-  put_right a b e n zero less = absurd omega
-  put_right [] b e n (suc i) less = ap (λ k. e ∷ (take k b ++ (n ∷ drop k b))) (let q : i ≡ suc i - 0 - 1 = omega in q)
-  put_right (q ∷ a) b e n (suc i) less = ap (λ t. q ∷ t) (put_right a b e n i omega
-    ∙ ap (λ k. a ++ (e ∷ (take k b ++ (n ∷ drop k b)))) (let q : i - length a - 1 ≡ suc i - suc (length a) - 1 = omega in q))
-
-  pub out_left : (a b : List (ℕ × A)) (e : ℕ × A) (i : ℕ) → i < length a
-      → take i (a ++ (e ∷ b)) ++ drop (i + 1) (a ++ (e ∷ b)) ≡ (take i a ++ drop (i + 1) a) ++ (e ∷ b)
-  out_left [] b e i less = absurd omega
-  out_left (q ∷ a) b e zero less = refl
-  out_left (q ∷ a) b e (suc i) less = ap (λ k. q ∷ (take i (a ++ (e ∷ b)) ++ drop k (q ∷ (a ++ (e ∷ b))))) (let s : suc i + 1 ≡ suc (i + 1) = omega in s)
-    ∙ ap (λ t. q ∷ t) (out_left a b e i omega)
-    ∙ ap (λ k. q ∷ ((take i a ++ drop k (q ∷ a)) ++ (e ∷ b))) (let s : suc (i + 1) ≡ suc i + 1 = omega in s)
-
-  pub out_right : (a b : List (ℕ × A)) (e : ℕ × A) (i : ℕ) → length a < i
-      → take i (a ++ (e ∷ b)) ++ drop (i + 1) (a ++ (e ∷ b)) ≡ a ++ (e ∷ (take (i - length a - 1) b ++ drop (i - length a - 1 + 1) b))
-  out_right a b e zero less = absurd omega
-  out_right [] b e (suc i) less = ap (λ k. e ∷ (take i b ++ drop k (e ∷ b))) (let s : suc i + 1 ≡ suc (i + 1) = omega in s)
-    ∙ ap (λ k. e ∷ (take k b ++ drop (k + 1) b)) (let q : i ≡ suc i - 0 - 1 = omega in q)
-  out_right (q ∷ a) b e (suc i) less = ap (λ k. q ∷ (take i (a ++ (e ∷ b)) ++ drop k (q ∷ (a ++ (e ∷ b))))) (let s : suc i + 1 ≡ suc (i + 1) = omega in s)
-    ∙ ap (λ t. q ∷ t) (out_right a b e i omega
-      ∙ ap (λ k. a ++ (e ∷ (take k b ++ drop (k + 1) b))) (let q : i - length a - 1 ≡ suc i - suc (length a) - 1 = omega in q))
-
-  pub out_middle : (a b : List (ℕ × A)) (e : ℕ × A) (i : ℕ) → i ≡ length a → take i (a ++ (e ∷ b)) ++ drop (i + 1) (a ++ (e ∷ b)) ≡ a ++ b
-  out_middle [] b e zero is = refl
-  out_middle [] b e (suc i) is = absurd omega
-  out_middle (q ∷ a) b e zero is = absurd omega
-  out_middle (q ∷ a) b e (suc i) is = ap (λ k. q ∷ (take i (a ++ (e ∷ b)) ++ drop k (q ∷ (a ++ (e ∷ b))))) (let s : suc i + 1 ≡ suc (i + 1) = omega in s)
-    ∙ ap (λ t. q ∷ t) (out_middle a b e i omega)
-
-  pub whole_at : (l : List (ℕ × A)) (i : ℕ) (e : ℕ × A) → get_elem? l i ≡ Some e → l ≡ take i l ++ (e ∷ drop (i + 1) l)
-  whole_at [] i e at = absurd (grind_qf only (at))
-  whole_at (q ∷ l) zero e at = ap (λ q. q ∷ l) (first_same q e at)
-    where
-      or_first : Option (ℕ × A) → ℕ × A → ℕ × A
-      or_first None d = d
-      or_first (Some x) d = x
-      first_same : (q e : ℕ × A) → Some q ≡ Some e → q ≡ e
-      first_same q e at = ap (λ o. or_first o q) at
-  whole_at (q ∷ l) (suc i) e at = ap (λ t. q ∷ t) (whole_at l i e at)
-    ∙ ap (λ k. q ∷ (take i l ++ (e ∷ drop k (q ∷ l)))) (let s : suc (i + 1) ≡ suc i + 1 = omega in s)
-
+  
   -- Without one of its nodes, a list has the others still.
   pub gone : (l : List (ℕ × A)) (i : ℕ) (e : ℕ × A) → get_elem? l i ≡ Some e → Distinct l
       → Distinct (take i l ++ drop (i + 1) l) × Away e.0 (take i l ++ drop (i + 1) l)
@@ -394,32 +342,6 @@ mod _ {A : Type 0} where
   pub no_nil : {h : Memory} {i : ℕ} {l : List (ℕ × A)} → Tree h i l → Away nil l
   no_nil empty = tt
   no_nil (node i x left right a b some at on_left on_right near) = away_both nil a ((i, x) ∷ b) (no_nil on_left) (flip some, no_nil on_right)
-
-  pub nothing_in : (i : ℕ) (e : ℕ × A) → [ e ] ≡ take i [] ++ (e ∷ drop i [])
-  nothing_in zero e = refl
-  nothing_in (suc i) e = refl
-
-  pub put_size : (l : List (ℕ × A)) (i : ℕ) (e : ℕ × A) → length (take i l ++ (e ∷ drop i l)) ≡ length l + 1
-  put_size l i e = let a = size_of (take i l) (drop i l) e in let b = length-append (take i l) (drop i l) in let c = ap length (take-append-drop i l) in
-    omega only (a, b, c)
-
-  pub last_out : (a b : List (ℕ × A)) (n : ℕ) (e : ℕ × A) → n ≡ length a → 0 < n → get_elem? a (n - 1) ≡ Some e
-      → a ++ b ≡ (take (n - 1) a ++ drop (n - 1 + 1) a) ++ (e ∷ b)
-  last_out a b n e is some at =
-    let none : drop (n - 1 + 1) a ≡ [] = drop_of_length-le a (omega only (is, some)) in
-    let front : (take (n - 1) a ++ drop (n - 1 + 1) a) ≡ take (n - 1) a = ap (λ t. take (n - 1) a ++ t) none ∙ no_more (take (n - 1) a) in
-    ap (λ t. t ++ b) (whole_at a (n - 1) e at ∙ ap (λ t. take (n - 1) a ++ (e ∷ t)) none)
-      ∙ regrouped (take (n - 1) a) [ e ] b ∙ ap (λ t. t ++ (e ∷ b)) (sym front)
-    where
-      no_more : (l : List (ℕ × A)) → l ++ [] ≡ l
-      no_more [] = refl
-      no_more (x ∷ l) = ap (λ t. x ∷ t) (no_more l)
-
-  pub at_middle : (a b : List (ℕ × A)) (e : ℕ × A) (i : ℕ) → i ≡ length a → get_elem? (a ++ (e ∷ b)) i ≡ Some e
-  at_middle a b e i is = ap (get_elem? (a ++ (e ∷ b))) (let s : i ≡ length a + 0 = omega only (is) in s) ∙ at_past a (e ∷ b) 0
-
-  pub at_after : (a b : List (ℕ × A)) (e : ℕ × A) (i : ℕ) → length a < i → get_elem? (a ++ (e ∷ b)) i ≡ get_elem? b (i - length a - 1)
-  at_after a b e i less = ap (get_elem? (a ++ (e ∷ b))) (let s : i ≡ length a + suc (i - length a - 1) = omega only (less) in s) ∙ at_past a (e ∷ b) (suc (i - length a - 1))
 
   -- ---- The items
 

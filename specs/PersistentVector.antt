@@ -1,0 +1,59 @@
+-- Lists that are kept as trees which share nodes. A node has the number of its item, its left side, its right side and its size.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, None, Option, Some, cond, eqb, length, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌
+from Rattle.rattle_ds.specs.TreeList use Near, nil
+from native.List use get_elem?
+from std.List use map
+
+-- That the nodes from a root down are balanced, have right sizes, and have the numbers of the list in their
+-- order, which are all less than `count`.
+pub data Grows (nodes : List (ℕ × (ℕ × (ℕ × ℕ)))) (count : ℕ) : ℕ → List ℕ → Type 0 where
+  empty : Grows nodes count nil []
+  node : (i x left right : ℕ) (a b : List ℕ) → i ≢ nil → x < count
+      → get_elem? nodes i ≡ Some (x, (left, (right, length a + length b + 1)))
+      → Grows nodes count left a → Grows nodes count right b → Near (length a) (length b) 2 → Grows nodes count i (a ++ (x ∷ b))
+
+pub record Rooted (nodes : List (ℕ × (ℕ × (ℕ × ℕ)))) (root size : ℕ) : Type 0 where
+  pub count : ℕ
+  pub l : List ℕ
+  pub tree : Grows nodes count root l
+  pub is : length l ≡ size
+
+-- That what is in one list is at the same place of the other.
+abbrev pub Within : {A : Type 0} → List A → List A → Type 0
+Within {A} old new = (i : ℕ) (e : A) → get_elem? old i ≡ Some e → get_elem? new i ≡ Some e
+
+-- That there is now a tree of these two sides with `item` between them.
+pub record Made (old new : List (ℕ × (ℕ × (ℕ × ℕ)))) (item left right root slack limit : ℕ) : Type 0 where
+  pub within : Within old new
+  pub tree : (count : ℕ) (a b : List ℕ) → item < count → Grows old count left a → Grows old count right b
+      → length a + length b + 1 < limit → Near (length a) (length b) slack → Grows new count root (a ++ (item ∷ b))
+
+-- The numbers from `root` down, in order. `fuel` is at least how many there are.
+abbrev pub reads : (nodes : List (ℕ × (ℕ × (ℕ × ℕ)))) (fuel root : ℕ) → List ℕ
+reads nodes zero root = []
+reads nodes (suc fuel) root = cond (eqb root nil) [] (elim (get_elem? nodes root) [
+    None ↦ []
+  | Some n ↦ reads nodes fuel n.1.0 ++ (n.0 ∷ reads nodes fuel n.1.1.0) ])
+
+-- That each version has a tree of its length, which is less than how many versions there are, and that the first is empty.
+pub record Roots (nodes : List (ℕ × (ℕ × (ℕ × ℕ)))) (count : ℕ) (roots : List (ℕ × ℕ)) : Type 0 where
+  pub first : get_elem? roots 0 ≡ Some (nil, 0)
+  pub each : (i : ℕ) (r : ℕ × ℕ) → get_elem? roots i ≡ Some r
+      → Grows nodes count r.0 (reads nodes r.1 r.0) × (length (reads nodes r.1 r.0) ≡ r.1) × (r.1 < length roots)
+
+mod _ {T : Type 0} where
+  -- The items with these numbers.
+  abbrev pub pick : List T → List ℕ → List T
+  pick items [] = []
+  pick items (k ∷ rest) = elim (get_elem? items k) [ None ↦ pick items rest | Some x ↦ x ∷ pick items rest ]
+
+  abbrev pub versions : List T → List (ℕ × (ℕ × (ℕ × ℕ))) → List (ℕ × ℕ) → List (List T)
+  versions items nodes roots = map (λ (r : ℕ × ℕ). pick items (reads nodes r.1 r.0)) roots
+
+  -- That there is one more version, which is `version` with this change, if there is such a version and it is one of
+  -- those that `Allowed` describes. Otherwise nothing changes.
+  pub record Adds (old new : List (List T)) (version : ℕ) (Allowed : List T → Type 0) (change : List T → List T) (result : Option ℕ) : Type 0 where
+    pub made : (list : List T) → get_elem? old version ≡ Some list → Allowed list
+        → (result ≡ Some (length old)) × (new ≡ old ++ [ change list ])
+    pub refused : ((list : List T) → get_elem? old version ≡ Some list → Allowed list → ⊥) → (result ≡ None) × (new ≡ old)

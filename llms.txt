@@ -1032,6 +1032,80 @@ PersistentStack: pub fn clear(&mut self) where T: Drop,
 Forgets every version but the empty one.
     ensures { self.new ≡ [ [] ] }
 
+## rattle_ds::persistent_vector
+
+Lists that never change: a change anywhere gives a new version, and every older one is still there. Use
+it for undo and redo, for snapshots that take no time, or to try something and go back.
+
+A version is a number, and version 0 is the empty list. `get`, `set`, `push`, `insert` and `remove` each
+take O(log n) steps, at any index. A new version shares nearly all of its memory with the one that it was
+made from: it takes O(log n) more, whatever the length. Memory is given back only by `clear`.
+
+```
+let mut texts = PersistentVector::new();
+let a = texts.push(0, "one").unwrap();         // one
+let b = texts.push(a, "two").unwrap();         // one two
+let c = texts.set(b, 0, "un").unwrap();        // un two
+let d = texts.insert(b, 1, "and").unwrap();    // one and two
+texts.get(b, 0);                               // Some(&"one"), as it was
+texts.get(c, 0);                               // Some(&"un")
+texts.len(d);                                  // Some(3)
+texts.remove(d, 0);                            // a version with: and two
+```
+
+If only the last item ever changes, `persistent_stack` is smaller and faster.
+
+pub struct PersistentVector<T>
+`roots` has the topmost node and the length of each version.
+
+PersistentVector: pub fn new() -> PersistentVector<T>
+Only the empty list, which is version 0. A contract sees the list of all versions.
+    ensures { result ≡ [ [] ] }
+
+PersistentVector: pub fn newest(&self) -> usize
+The version that was made last. All the numbers up to it are versions.
+    ensures { result + 1 ≡ length self.now }
+
+PersistentVector: pub fn len(&self, version: usize) -> Option<usize>
+How many items `version` has, or `None` if there is no such version.
+    ensures {
+        result ≡ elim (item_at self.now version) [ None ↦ None | Some list ↦ Some (length list) ]
+    }
+
+PersistentVector: pub fn get(&self, version: usize, index: usize) -> Option<&T>
+The item at `index` of `version`, or `None` if there is no such item or version.
+    ensures {
+        seen result ≡ elim (item_at self.now version) [ None ↦ None | Some list ↦ item_at list index ]
+    }
+
+PersistentVector: pub fn set(&mut self, version: usize, index: usize, value: T) -> Option<usize> where T: Drop,
+Makes a version that is `version` with `value` at `index`, and returns its number. It is `None`, and nothing changes, if there is no such version, or if it has no item there.
+    ensures {
+        Adds self.old self.new version (λ list. index < length list) (λ list. set list index value) result
+    }
+
+PersistentVector: pub fn push(&mut self, version: usize, value: T) -> Option<usize> where T: Drop,
+Makes a version that is `version` with `value` at its end, and returns its number. It is `None`, and nothing changes, if there is no such version.
+    ensures { Adds self.old self.new version (λ _. ⊤) (λ list. list ++ [ value ]) result }
+
+PersistentVector: pub fn insert(&mut self, version: usize, index: usize, value: T) -> Option<usize> where T: Drop,
+Makes a version that is `version` with `value` put in before `index`, or at the end if `index` is the length, and returns its number. It is `None`, and nothing changes, if there is no such version, or if `index` is greater than its length.
+    ensures {
+        Adds self.old self.new version (λ list. index ≤ length list)
+        (λ list. take index list ++ (value ∷ drop index list)) result
+    }
+
+PersistentVector: pub fn remove(&mut self, version: usize, index: usize) -> Option<usize>
+Makes a version that is `version` without its item at `index`, and returns its number. It is `None`, and nothing changes, if there is no such version, or if it has no item there.
+    ensures {
+        Adds self.old self.new version (λ list. index < length list)
+        (λ list. take index list ++ drop (index + 1) list) result
+    }
+
+PersistentVector: pub fn clear(&mut self) where T: Drop,
+Takes out every version but 0, and gives back their memory.
+    ensures { self.new ≡ [ [] ] }
+
 ## rattle_ds::bloom_filter
 
 A set in very little memory that may be wrong in one direction: `contains` is always true for what was

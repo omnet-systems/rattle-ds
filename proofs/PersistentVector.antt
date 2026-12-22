@@ -1,0 +1,646 @@
+from RattleGenerated.Prelude use ThisTarget
+mod PersistentVector ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some
+from Rattle.rattle_ds.crate.proofs.LazySegmentTreeLaws use regrouped
+from Rattle.rattle_ds.crate.proofs.PersistentVectorLaws use Split, Under, adds_none, adds_one, adds_so, first_only, grows_on, nothing_there, out_size, pick_at, pick_both, pick_drop, pick_on, pick_one, pick_set, pick_size, pick_take, roots_more, same_list, set_left, set_middle, set_right, something_there, split, under_all, under_more, version_at, version_none, versions_more, versions_size, within_more, within_trans
+from Rattle.rattle_ds.crate.proofs.ReadsLaws use reads as as_read
+from Rattle.rattle_ds.crate.proofs.SequenceLaws use at_after, at_middle, last_out, nothing_in, out_left, out_middle, out_right, put_left, put_right, put_size, size_of, whole_at
+from Rattle.rattle_ds.specs.PersistentVector use Adds, Grows, Made, Roots, Within, empty, node, pick, reads, versions
+from Rattle.rattle_ds.specs.Reads use Reads
+from Rattle.rattle_ds.specs.TreeList use Near, nil
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, length, refl, usize_bits, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌^◌
+from native.List use drop, drop-length, get_elem?, get_elem?-eq-none, length-append, length-set, set, take, take-length
+from native.Nat use mod-eq_of_lt
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev Nodes : Type 0
+Nodes = List (ℕ × (ℕ × (ℕ × ℕ)))
+
+or_node : Option (ℕ × (ℕ × (ℕ × ℕ))) → ℕ × (ℕ × (ℕ × ℕ)) → ℕ × (ℕ × (ℕ × ℕ))
+or_node None d = d
+or_node (Some n) d = n
+
+some_node : {x y : ℕ × (ℕ × (ℕ × ℕ))} → Some x ≡ Some y → x ≡ y
+unfolding or_node
+some_node {x = x} e = ap (λ o. or_node o x) e
+
+none_some : {A : Type 0} {x : A} → None ≡ Some x → ⊥
+none_some e = grind_qf only (e)
+
+sum_is : (m a b x y s t : ℕ) → x ≡ a → y ≡ b → s ≡ (x + y) % m → t ≡ (s + 1) % m → a + b + 1 < m → t ≡ a + b + 1
+sum_is m a b x y s t x_is y_is s_is t_is fits =
+  let s_whole : s ≡ a + b = s_is ∙ mod-eq_of_lt (omega only (x_is, y_is, fits)) ∙ (let e : x + y ≡ a + b = omega only (x_is, y_is) in e) in
+  t_is ∙ mod-eq_of_lt (omega only (s_whole, fits)) ∙ (let e : s + 1 ≡ a + b + 1 = omega only (s_whole) in e)
+
+-- What is told of a slice, told of the list that it shows.
+counted : {s nodes : Nodes} {at result : ℕ} → s ≡ nodes → ((count : ℕ) (l : List ℕ) → Grows s count at l → result ≡ length l)
+    → (count : ℕ) (l : List ℕ) → Grows nodes count at l → result ≡ length l
+counted {at = at} is f count l tree = f count l (subst (λ n. Grows n count at l) (sym is) tree)
+
+looked : {s nodes : Nodes} {at item left right size : ℕ} {result : ℕ × (ℕ × (ℕ × ℕ))} → s ≡ nodes → result ≡ (item, (left, (right, size)))
+    → ((n : ℕ × (ℕ × (ℕ × ℕ))) → get_elem? s at ≡ Some n → result ≡ n) → (n : ℕ × (ℕ × (ℕ × ℕ))) → get_elem? nodes at ≡ Some n → (item, (left, (right, size))) ≡ n
+looked {at = at} is fields f n there = sym fields ∙ f n (ap (λ l. get_elem? l at) is ∙ there)
+
+size_there : (nodes : Nodes) (count at : ℕ) (l : List ℕ) → Grows nodes count at l → at ≢ nil → (value : ℕ)
+    → ((n : ℕ × (ℕ × (ℕ × ℕ))) → get_elem? nodes at ≡ Some n → value ≡ n.1.1.1) → value ≡ length l
+size_there nodes count at l empty some value is = absurd (some refl)
+size_there nodes count at l (node i x left right a b not_nil small there on_left on_right near) some value is =
+  is (x, (left, (right, length a + length b + 1))) there ∙ sym (size_of a b x)
+
+-- ---- Making nodes
+
+pub persistent_vector-look-returns {𝓁} : needs.persistent_vector-look-returns-goal {𝓁}
+persistent_vector-look-returns known n at =
+  let r = as_read known.args.nodes.now known.args.at known.get.result known.get.ensures.value in
+  elim known.match-get.branch [
+      inl way ↦ way.value-is ∙ some_node (sym (subst (Reads known.args.nodes.now known.args.at) way.in-Some.is r) ∙ at)
+    | inr way ↦ absurd (none_some (sym (subst (Reads known.args.nodes.now known.args.at) way.in-None.is r) ∙ at)) ]
+
+pub persistent_vector-size-returns {𝓁} : needs.persistent_vector-size-returns-goal {𝓁}
+persistent_vector-size-returns known count l tree =
+  let r = as_read known.args.nodes.now known.args.at known.get.result known.get.ensures.value in
+  size_there known.args.nodes.now count known.args.at l tree known.if-at-eq18446744073709551615.is known.match-get.value
+    (λ n at. elim known.match-get.branch [
+        inl way ↦ way.value-is ∙ ap (λ (n : ℕ × (ℕ × (ℕ × ℕ))). n.1.1.1) (sym way.fields_of-node.is ∙ some_node (sym (subst (Reads known.args.nodes.now known.args.at) way.in-Some.is r) ∙ at))
+      | inr way ↦ absurd (none_some (sym (subst (Reads known.args.nodes.now known.args.at) way.in-None.is r) ∙ at)) ])
+
+pub persistent_vector-join-returns {𝓁} : needs.persistent_vector-join-returns-goal {𝓁}
+persistent_vector-join-returns known =
+  let old = known.args.nodes.old in let new = known.args.nodes.new in let item = known.args.item in let left = known.args.left in let right = known.args.right in
+  let size = known.wrapping_add-size.result in let made : ℕ × (ℕ × (ℕ × ℕ)) = (item, (left, (right, size))) in
+  let s = known.as_slice-old.ensures.value in let fresh = known.len-fresh.result in
+  let fresh_is : fresh ≡ length old = known.len-fresh.ensures.value ∙ ap length s in
+  let is : new ≡ old ++ [ made ] = known.end-nodes ∙ known.push.ensures.value in
+  let within = subst (Within old) (sym is) (within_more old [ made ]) in
+  let n = known.len-_count.ensures.value in let m = ap length known.push.ensures.value ∙ length-append old [ made ] in
+  let range = known.len-_count.range in let wide = known.wide_words.address_space in
+  record {
+    within = within;
+    tree = λ count a b small on_left on_right fits near.
+      (let size_is = sum_is (2 ^ usize_bits) (length a) (length b) known.size.result known.size-2.result known.wrapping_add.result size
+          (counted s known.size.ensures.value count a on_left) (counted s known.size-2.ensures.value count b on_right)
+          known.wrapping_add.ensures.value known.wrapping_add-size.ensures.value fits in
+      node fresh item left right a b (omega only (fresh_is, n, m, range, wide)) small
+        (ap (λ l. get_elem? l fresh) is ∙ ap (get_elem? (old ++ [ made ])) fresh_is ∙ at_end old made ∙ ap (λ s. Some (item, (left, (right, s)))) size_is)
+        (grows_on within omega on_left) (grows_on within omega on_right) near);
+  }
+
+pub persistent_vector-balanced-returns-then-middle-size {𝓁} : needs.persistent_vector-balanced-returns-then-middle-size-goal {𝓁}
+persistent_vector-balanced-returns-then-middle-size known =
+  let nodes = known.args.nodes.old in let left = known.args.left in let right = known.args.right in let x = known.args.item in
+  let shown = known.as_slice-old.ensures.value in let f = known.fields_of-top in
+  let j1 = known.join-low.ensures.value in
+  let j2 = known.join.ensures.value in
+  record { within = within_trans j1.within j2.within; tree = λ count a b small on_left on_right fits near.
+    let n_a = counted shown known.size-before.ensures.value count a on_left in let n_b = counted shown known.size-after.ensures.value count b on_right in
+    let near0 = near.0 in let near1 = near.1 in let heavy = known.if-after-before.is in
+    let some : right ≢ nil = something_there on_right (omega only (heavy, n_a, n_b)) in
+    let s = split on_right some f.item f.left f.right f.size (looked shown f.is known.look-top.ensures.value) in
+    let c = s.a in let d = s.b in
+    let n_c = counted shown known.size-middle.ensures.value count c s.on_left in let n_d = counted shown known.size.ensures.value count d s.on_right in
+    let test = known.if-middle-size.is in
+    let n = s.size in let sn0 = s.near.0 in let sn1 = s.near.1 in
+    let low = j1.tree count a c small on_left s.on_left (omega only (n, fits)) (omega only (n_a, n_b, n_c, n_d, n, test, heavy, near0, near1, sn0, sn1), omega only (n_a, n_b, n_c, n_d, n, test, heavy, near0, near1, sn0, sn1)) in
+    let p = size_of a c x in
+    subst (Grows known.args.nodes.new count known.join.result) (regrouped a (x ∷ c) (f.item ∷ d) ∙ ap (λ b. a ++ (x ∷ b)) (sym s.is))
+      (j2.tree count (a ++ (x ∷ c)) d s.small low (grows_on j1.within omega s.on_right) (omega only (p, n, fits)) (omega only (p, n_a, n_b, n_c, n_d, n, test, heavy, near0, near1, sn0, sn1), omega only (p, n_a, n_b, n_c, n_d, n, test, heavy, near0, near1, sn0, sn1))); }
+
+pub persistent_vector-balanced-returns-then-after-before {𝓁} : needs.persistent_vector-balanced-returns-then-after-before-goal {𝓁}
+persistent_vector-balanced-returns-then-after-before known =
+  let nodes = known.args.nodes.old in let left = known.args.left in let right = known.args.right in let x = known.args.item in
+  let shown = known.as_slice-old.ensures.value in let f = known.fields_of-top in
+  let j1 = known.join-low-then-after-before.ensures.value in
+  let j2 = known.join-high.ensures.value in
+  let j3 = known.join-then-after-before.ensures.value in
+  record { within = within_trans j1.within (within_trans j2.within j3.within); tree = λ count a b small on_left on_right fits near.
+    let n_a = counted shown known.size-before.ensures.value count a on_left in let n_b = counted shown known.size-after.ensures.value count b on_right in
+    let near0 = near.0 in let near1 = near.1 in let heavy = known.if-after-before.is in
+    let some : right ≢ nil = something_there on_right (omega only (heavy, n_a, n_b)) in
+    let s = split on_right some f.item f.left f.right f.size (looked shown f.is known.look-top.ensures.value) in
+    let c = s.a in let d = s.b in
+    let n_c = counted shown known.size-middle.ensures.value count c s.on_left in let n_d = counted shown known.size.ensures.value count d s.on_right in
+    let test = known.if-middle-size.is in
+    let n = s.size in let sn0 = s.near.0 in let sn1 = s.near.1 in
+    let i = known.fields_of-inner in
+    let some_in : f.left ≢ nil = something_there s.on_left (omega only (test, n_c)) in
+    let t = split s.on_left some_in i.item i.left i.right i.size (looked shown i.is known.look-inner.ensures.value) in
+    let e = t.a in let g = t.b in let m = t.size in let tn0 = t.near.0 in let tn1 = t.near.1 in
+    let low = j1.tree count a e small on_left t.on_left (omega only (n, m, fits)) (omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1), omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1)) in
+    let high = j2.tree count g d s.small (grows_on j1.within omega t.on_right) (grows_on j1.within omega s.on_right) (omega only (n, m, fits)) (omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1), omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1)) in
+    let p = size_of a e x in let q = size_of g d f.item in
+    subst (Grows known.args.nodes.new count known.join-then-after-before.result)
+      (regrouped a (x ∷ e) (i.item ∷ (g ++ (f.item ∷ d))) ∙ ap (λ b. a ++ (x ∷ b)) (sym (s.is ∙ ap (λ c. c ++ (f.item ∷ d)) t.is ∙ regrouped e (i.item ∷ g) (f.item ∷ d))))
+      (j3.tree count (a ++ (x ∷ e)) (g ++ (f.item ∷ d)) t.small (grows_on j2.within omega low) high (omega only (p, q, n, m, fits)) (omega only (p, q, n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1), omega only (p, q, n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1))); }
+
+pub persistent_vector-balanced-returns-then-middle-size-2 {𝓁} : needs.persistent_vector-balanced-returns-then-middle-size-2-goal {𝓁}
+persistent_vector-balanced-returns-then-middle-size-2 known =
+  let nodes = known.args.nodes.old in let left = known.args.left in let right = known.args.right in let x = known.args.item in
+  let shown = known.as_slice-old.ensures.value in let f = known.fields_of-top in
+  let j1 = known.join-high-then-middle-size.ensures.value in
+  let j2 = known.join-then-middle-size.ensures.value in
+  record { within = within_trans j1.within j2.within; tree = λ count a b small on_left on_right fits near.
+    let n_a = counted shown known.size-before.ensures.value count a on_left in let n_b = counted shown known.size-after.ensures.value count b on_right in
+    let near0 = near.0 in let near1 = near.1 in let heavy = known.if-before-after.is in
+    let some : left ≢ nil = something_there on_left (omega only (heavy, n_a, n_b)) in
+    let s = split on_left some f.item f.left f.right f.size (looked shown f.is known.look-top-then-before-after.ensures.value) in
+    let d = s.a in let c = s.b in
+    let n_c = counted shown known.size-middle-then-before-after.ensures.value count c s.on_right in let n_d = counted shown known.size-then-before-after.ensures.value count d s.on_left in
+    let test = known.if-middle-size-then-before-after.is in
+    let n = s.size in let sn0 = s.near.0 in let sn1 = s.near.1 in
+    let high = j1.tree count c b small s.on_right on_right (omega only (n, fits)) (omega only (n_a, n_b, n_c, n_d, n, test, heavy, near0, near1, sn0, sn1), omega only (n_a, n_b, n_c, n_d, n, test, heavy, near0, near1, sn0, sn1)) in
+    let p = size_of c b x in
+    subst (Grows known.args.nodes.new count known.join-then-middle-size.result) (sym (ap (λ a. a ++ (x ∷ b)) s.is ∙ regrouped d (f.item ∷ c) (x ∷ b)))
+      (j2.tree count d (c ++ (x ∷ b)) s.small (grows_on j1.within omega s.on_left) high (omega only (p, n, fits)) (omega only (p, n_a, n_b, n_c, n_d, n, test, heavy, near0, near1, sn0, sn1), omega only (p, n_a, n_b, n_c, n_d, n, test, heavy, near0, near1, sn0, sn1))); }
+
+pub persistent_vector-balanced-returns-then-before-after {𝓁} : needs.persistent_vector-balanced-returns-then-before-after-goal {𝓁}
+persistent_vector-balanced-returns-then-before-after known =
+  let nodes = known.args.nodes.old in let left = known.args.left in let right = known.args.right in let x = known.args.item in
+  let shown = known.as_slice-old.ensures.value in let f = known.fields_of-top in
+  let j1 = known.join-low-then-before-after.ensures.value in
+  let j2 = known.join-high-then-before-after.ensures.value in
+  let j3 = known.join-then-before-after.ensures.value in
+  record { within = within_trans j1.within (within_trans j2.within j3.within); tree = λ count a b small on_left on_right fits near.
+    let n_a = counted shown known.size-before.ensures.value count a on_left in let n_b = counted shown known.size-after.ensures.value count b on_right in
+    let near0 = near.0 in let near1 = near.1 in let heavy = known.if-before-after.is in
+    let some : left ≢ nil = something_there on_left (omega only (heavy, n_a, n_b)) in
+    let s = split on_left some f.item f.left f.right f.size (looked shown f.is known.look-top-then-before-after.ensures.value) in
+    let d = s.a in let c = s.b in
+    let n_c = counted shown known.size-middle-then-before-after.ensures.value count c s.on_right in let n_d = counted shown known.size-then-before-after.ensures.value count d s.on_left in
+    let test = known.if-middle-size-then-before-after.is in
+    let n = s.size in let sn0 = s.near.0 in let sn1 = s.near.1 in
+    let i = known.fields_of-inner in
+    let some_in : f.right ≢ nil = something_there s.on_right (omega only (test, n_c)) in
+    let t = split s.on_right some_in i.item i.left i.right i.size (looked shown i.is known.look-inner-then-before-after.ensures.value) in
+    let e = t.a in let g = t.b in let m = t.size in let tn0 = t.near.0 in let tn1 = t.near.1 in
+    let low = j1.tree count d e s.small s.on_left t.on_left (omega only (n, m, fits)) (omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1), omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1)) in
+    let high = j2.tree count g b small (grows_on j1.within omega t.on_right) (grows_on j1.within omega on_right) (omega only (n, m, fits)) (omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1), omega only (n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1)) in
+    let p = size_of d e f.item in let q = size_of g b x in
+    subst (Grows known.args.nodes.new count known.join-then-before-after.result)
+      (sym (ap (λ a. a ++ (x ∷ b)) (s.is ∙ ap (λ c. d ++ (f.item ∷ c)) t.is ∙ sym (regrouped d (f.item ∷ e) (i.item ∷ g))) ∙ regrouped (d ++ (f.item ∷ e)) (i.item ∷ g) (x ∷ b)))
+      (j3.tree count (d ++ (f.item ∷ e)) (g ++ (x ∷ b)) t.small (grows_on j2.within omega low) high (omega only (p, q, n, m, fits)) (omega only (p, q, n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1), omega only (p, q, n_a, n_b, n_c, n_d, n, m, test, heavy, near0, near1, sn0, sn1, tn0, tn1))); }
+
+pub persistent_vector-balanced-returns {𝓁} : needs.persistent_vector-balanced-returns-goal {𝓁}
+persistent_vector-balanced-returns known =
+  let shown = known.as_slice-old.ensures.value in let j = known.join-2.ensures.value in
+  record { within = j.within; tree = λ count a b small on_left on_right fits near.
+    let n_a = counted shown known.size-before.ensures.value count a on_left in let n_b = counted shown known.size-after.ensures.value count b on_right in
+    let light = known.if-after-before.is in let light2 = known.if-before-after.is in
+    j.tree count a b small on_left on_right fits (omega only (n_a, n_b, light, light2), omega only (n_a, n_b, light, light2)); }
+
+-- ---- Going down
+
+no_length : {A : Type 0} (l : List A) → length l ≡ 0 → l ≡ []
+no_length [] none = refl
+no_length (x ∷ l) none = absurd (omega only (none))
+
+item_small : {count : ℕ} (l : List ℕ) (i x : ℕ) → Under count l → get_elem? l i ≡ Some x → x < count
+item_small [] i x small at = absurd (grind_qf only (at))
+item_small {count = count} (y ∷ l) zero x small at = let e : y ≡ x = grind_qf only (at) in subst (λ x. x < count) e small.0
+item_small (y ∷ l) (suc i) x small at = item_small l i x small.1 at
+
+pub persistent_vector-find-returns-then-index-before {𝓁} : needs.persistent_vector-find-returns-then-index-before-goal {𝓁}
+persistent_vector-find-returns-then-index-before known top l tree inside =
+  let nodes = known.args.nodes.now in let shown : nodes ≡ nodes = refl in
+  let f = known.fields_of-node in let i = known.args.index in
+  let s = split tree known.if-root-eq18446744073709551615.is f.item f.left f.right f.size (looked shown f.is known.look-node.ensures.value) in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = counted shown known.size-before.ensures.value top a s.on_left in
+  let less : i < length a = let t = known.if-index-before.is in omega only (t, n_a) in
+  ap (λ l. get_elem? l i) s.is ∙ at_front a (f.item ∷ b) i less ∙ known.find.ensures.value top a s.on_left less
+
+pub persistent_vector-find-returns-then-index-before-2 {𝓁} : needs.persistent_vector-find-returns-then-index-before-2-goal {𝓁}
+persistent_vector-find-returns-then-index-before-2 known top l tree inside =
+  let nodes = known.args.nodes.now in let shown : nodes ≡ nodes = refl in
+  let f = known.fields_of-node in let i = known.args.index in
+  let s = split tree known.if-root-eq18446744073709551615.is f.item f.left f.right f.size (looked shown f.is known.look-node.ensures.value) in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = counted shown known.size-before.ensures.value top a s.on_left in
+  let more : length a < i = let t = known.if-index-before-2.is in omega only (t, n_a) in
+  let j = i - length a - 1 in let same : i - known.size-before.result - 1 ≡ j = ap (λ n. i - n - 1) n_a in
+  ap (λ l. get_elem? l i) s.is ∙ at_after a b f.item i more ∙ ap (get_elem? b) (sym same)
+    ∙ known.find-then-index-before.ensures.value top b s.on_right (omega only (same, n, inside, more))
+
+pub persistent_vector-find-returns {𝓁} : needs.persistent_vector-find-returns-goal {𝓁}
+persistent_vector-find-returns known top l tree inside =
+  let nodes = known.args.nodes.now in let shown : nodes ≡ nodes = refl in
+  let f = known.fields_of-node in let i = known.args.index in
+  let s = split tree known.if-root-eq18446744073709551615.is f.item f.left f.right f.size (looked shown f.is known.look-node.ensures.value) in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = counted shown known.size-before.ensures.value top a s.on_left in
+  let here : i ≡ length a = let t = known.if-index-before.is in let u = known.if-index-before-2.is in omega only (t, u, n_a) in
+  ap (λ l. get_elem? l i) s.is ∙ at_middle a b f.item i here
+
+pub persistent_vector-put_over-returns-then-index-before-clause-tree {𝓁} : needs.persistent_vector-put_over-returns-then-index-before-clause-tree-goal {𝓁}
+persistent_vector-put_over-returns-then-index-before-clause-tree known top l tree small fits inside =
+  let nodes = known.args.nodes.old in let shown : known.as_slice-old.result.now ≡ nodes = known.as_slice-old.ensures.value in
+  let f = known.fields_of-node in let i = known.args.index in
+  let s = split tree known.if-root-eq18446744073709551615.is f.item f.left f.right f.size (looked shown f.is known.look-node.ensures.value) in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = counted shown known.size-before.ensures.value top a s.on_left in
+  let less : i < length a = let t = known.if-index-before.is in omega only (t, n_a) in let y = known.args.item in
+  let left = known.put_over-left.ensures.tree top a s.on_left small (omega only (n, fits)) less in let m = length-set a i y in
+  subst (Grows known.args.nodes.new top known.join.result) (sym (ap (λ l. set l i y) s.is ∙ set_left a b f.item y i less))
+    (known.join.ensures.value.tree top (set a i y) b s.small left (grows_on known.put_over-left.ensures.within omega s.on_right) (omega only (m, n, fits))
+      (omega only (m, near0, near1), omega only (m, near0, near1)))
+
+pub persistent_vector-put_over-returns-then-index-before-2-clause-tree {𝓁} : needs.persistent_vector-put_over-returns-then-index-before-2-clause-tree-goal {𝓁}
+persistent_vector-put_over-returns-then-index-before-2-clause-tree known top l tree small fits inside =
+  let nodes = known.args.nodes.old in let shown : known.as_slice-old.result.now ≡ nodes = known.as_slice-old.ensures.value in
+  let f = known.fields_of-node in let i = known.args.index in
+  let s = split tree known.if-root-eq18446744073709551615.is f.item f.left f.right f.size (looked shown f.is known.look-node.ensures.value) in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = counted shown known.size-before.ensures.value top a s.on_left in
+  let more : length a < i = let t = known.if-index-before-2.is in omega only (t, n_a) in
+  let j = i - length a - 1 in let same : i - known.size-before.result - 1 ≡ j = ap (λ n. i - n - 1) n_a in
+  let y = known.args.item in
+  let right = subst (λ j. Grows known.borrow-put_over-then-index-before.new top known.put_over-right.result (set b j y)) same
+    (known.put_over-right.ensures.tree top b s.on_right small (omega only (n, fits)) (omega only (same, n, inside, more))) in let m = length-set b j y in
+  subst (Grows known.args.nodes.new top known.join-then-index-before.result) (sym (ap (λ l. set l i y) s.is ∙ set_right a b f.item y i more))
+    (known.join-then-index-before.ensures.value.tree top a (set b j y) s.small (grows_on known.put_over-right.ensures.within omega s.on_left) right (omega only (m, n, fits))
+      (omega only (m, near0, near1), omega only (m, near0, near1)))
+
+pub persistent_vector-put_over-returns-clause-tree {𝓁} : needs.persistent_vector-put_over-returns-clause-tree-goal {𝓁}
+persistent_vector-put_over-returns-clause-tree known top l tree small fits inside =
+  let nodes = known.args.nodes.old in let shown : known.as_slice-old.result.now ≡ nodes = known.as_slice-old.ensures.value in
+  let f = known.fields_of-node in let i = known.args.index in
+  let s = split tree known.if-root-eq18446744073709551615.is f.item f.left f.right f.size (looked shown f.is known.look-node.ensures.value) in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = counted shown known.size-before.ensures.value top a s.on_left in
+  let here : i ≡ length a = let t = known.if-index-before.is in let u = known.if-index-before-2.is in omega only (t, u, n_a) in
+  let y = known.args.item in
+  subst (Grows known.args.nodes.new top known.join-2.result) (sym (ap (λ l. set l i y) s.is ∙ set_middle a b f.item y i here))
+    (known.join-2.ensures.value.tree top a b small s.on_left s.on_right (omega only (n, fits)) s.near)
+
+pub persistent_vector-put_in-returns-then-index-before-clause-tree {𝓁} : needs.persistent_vector-put_in-returns-then-index-before-clause-tree-goal {𝓁}
+persistent_vector-put_in-returns-then-index-before-clause-tree known top l tree small fits inside =
+  let nodes = known.args.nodes.old in let shown : known.as_slice-old.result.now ≡ nodes = known.as_slice-old.ensures.value in
+  let f = known.fields_of-node in let i = known.args.index in
+  let s = split tree known.if-root-eq18446744073709551615.is f.item f.left f.right f.size (looked shown f.is known.look-node.ensures.value) in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = counted shown known.size-before.ensures.value top a s.on_left in
+  let less : i ≤ length a = let t = known.if-index-before.is in omega only (t, n_a) in let y = known.args.item in
+  let left = known.put_in-left.ensures.tree top a s.on_left small (omega only (n, fits)) less in let m = put_size a i y in
+  subst (Grows known.args.nodes.new top known.balanced.result) (sym (ap (λ l. take i l ++ (y ∷ drop i l)) s.is ∙ put_left a b f.item y i less))
+    (known.balanced.ensures.value.tree top (take i a ++ (y ∷ drop i a)) b s.small left (grows_on known.put_in-left.ensures.within omega s.on_right) (omega only (m, n, fits)) (omega only (near0, near1, m), omega only (near0, near1, m)))
+
+pub persistent_vector-put_in-returns-clause-tree {𝓁} : needs.persistent_vector-put_in-returns-clause-tree-goal {𝓁}
+persistent_vector-put_in-returns-clause-tree known top l tree small fits inside =
+  let nodes = known.args.nodes.old in let shown : known.as_slice-old.result.now ≡ nodes = known.as_slice-old.ensures.value in
+  let f = known.fields_of-node in let i = known.args.index in
+  let s = split tree known.if-root-eq18446744073709551615.is f.item f.left f.right f.size (looked shown f.is known.look-node.ensures.value) in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = counted shown known.size-before.ensures.value top a s.on_left in
+  let more : length a < i = let t = known.if-index-before.is in omega only (t, n_a) in
+  let j = i - length a - 1 in let same : i - known.size-before.result - 1 ≡ j = ap (λ n. i - n - 1) n_a in
+  let y = known.args.item in
+  let right = subst (λ j. Grows known.borrow-put_in-2.new top known.put_in-right.result (take j b ++ (y ∷ drop j b))) same
+    (known.put_in-right.ensures.tree top b s.on_right small (omega only (n, fits)) (omega only (same, n, inside, more))) in let m = put_size b j y in
+  subst (Grows known.args.nodes.new top known.balanced-2.result) (sym (ap (λ l. take i l ++ (y ∷ drop i l)) s.is ∙ put_right a b f.item y i more))
+    (known.balanced-2.ensures.value.tree top a (take j b ++ (y ∷ drop j b)) s.small (grows_on known.put_in-right.ensures.within omega s.on_left) right (omega only (m, n, fits)) (omega only (near0, near1, m), omega only (near0, near1, m)))
+
+pub persistent_vector-take_out-returns-then-index-before-clause-tree {𝓁} : needs.persistent_vector-take_out-returns-then-index-before-clause-tree-goal {𝓁}
+persistent_vector-take_out-returns-then-index-before-clause-tree known top l tree fits inside =
+  let nodes = known.args.nodes.old in let shown : known.as_slice-old.result.now ≡ nodes = known.as_slice-old.ensures.value in
+  let f = known.fields_of-node in let i = known.args.index in
+  let s = split tree known.if-root-eq18446744073709551615.is f.item f.left f.right f.size (looked shown f.is known.look-node.ensures.value) in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = counted shown known.size-before.ensures.value top a s.on_left in
+  let less : i < length a = let t = known.if-index-before.is in omega only (t, n_a) in
+  let below = known.take_out-left.ensures.tree top a s.on_left (omega only (n, fits)) less in let m = out_size a i known.take_out-left.result.1 below.1 in
+  (subst (Grows known.args.nodes.new top known.balanced.result) (sym (ap (λ l. take i l ++ drop (i + 1) l) s.is ∙ out_left a b f.item i less))
+    (known.balanced.ensures.value.tree top (take i a ++ drop (i + 1) a) b s.small below.0 (grows_on known.take_out-left.ensures.within omega s.on_right) (omega only (m, n, fits)) (omega only (near0, near1, m), omega only (near0, near1, m))),
+   ap (λ l. get_elem? l i) s.is ∙ at_front a (f.item ∷ b) i less ∙ below.1)
+
+pub persistent_vector-take_out-returns-then-index-before-2-clause-tree {𝓁} : needs.persistent_vector-take_out-returns-then-index-before-2-clause-tree-goal {𝓁}
+persistent_vector-take_out-returns-then-index-before-2-clause-tree known top l tree fits inside =
+  let nodes = known.args.nodes.old in let shown : known.as_slice-old.result.now ≡ nodes = known.as_slice-old.ensures.value in
+  let f = known.fields_of-node in let i = known.args.index in
+  let s = split tree known.if-root-eq18446744073709551615.is f.item f.left f.right f.size (looked shown f.is known.look-node.ensures.value) in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = counted shown known.size-before.ensures.value top a s.on_left in
+  let more : length a < i = let t = known.if-index-before-2.is in omega only (t, n_a) in
+  let j = i - length a - 1 in let same : i - known.size-before.result - 1 ≡ j = ap (λ n. i - n - 1) n_a in
+  let below = subst (λ j. Grows known.borrow-take_out-then-index-before.new top known.take_out-right.result.0 (take j b ++ drop (j + 1) b) × (get_elem? b j ≡ Some known.take_out-right.result.1)) same
+    (known.take_out-right.ensures.tree top b s.on_right (omega only (n, fits)) (omega only (same, n, inside, more))) in let m = out_size b j known.take_out-right.result.1 below.1 in
+  (subst (Grows known.args.nodes.new top known.balanced-then-index-before.result) (sym (ap (λ l. take i l ++ drop (i + 1) l) s.is ∙ out_right a b f.item i more))
+    (known.balanced-then-index-before.ensures.value.tree top a (take j b ++ drop (j + 1) b) s.small (grows_on known.take_out-right.ensures.within omega s.on_left) below.0 (omega only (m, n, fits)) (omega only (near0, near1, m), omega only (near0, near1, m))),
+   ap (λ l. get_elem? l i) s.is ∙ at_after a b f.item i more ∙ below.1)
+
+pub persistent_vector-take_out-returns-then-before-after-clause-tree {𝓁} : needs.persistent_vector-take_out-returns-then-before-after-clause-tree-goal {𝓁}
+persistent_vector-take_out-returns-then-before-after-clause-tree known top l tree fits inside =
+  let nodes = known.args.nodes.old in let shown : known.as_slice-old.result.now ≡ nodes = known.as_slice-old.ensures.value in
+  let f = known.fields_of-node in let i = known.args.index in
+  let s = split tree known.if-root-eq18446744073709551615.is f.item f.left f.right f.size (looked shown f.is known.look-node.ensures.value) in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = counted shown known.size-before.ensures.value top a s.on_left in
+  let here : i ≡ length a = let t = known.if-index-before.is in let u = known.if-index-before-2.is in omega only (t, u, n_a) in
+  let n_b = counted shown known.size-after.ensures.value top b s.on_right in
+  let both : take i l ++ drop (i + 1) l ≡ a ++ b = ap (λ l. take i l ++ drop (i + 1) l) s.is ∙ out_middle a b f.item i here in
+  let at : get_elem? l i ≡ Some f.item = ap (λ l. get_elem? l i) s.is ∙ at_middle a b f.item i here in
+  let test = known.if-before-after.is in let last = known.size-before.result - 1 in
+  let r = known.take_out-left-then-before-after.result in
+  let below = known.take_out-left-then-before-after.ensures.tree top a s.on_left (omega only (n, fits)) (omega only (n_a, test)) in let m = out_size a last r.1 below.1 in
+  (subst (Grows known.args.nodes.new top known.balanced-then-before-after.result) (sym (both ∙ last_out a b known.size-before.result r.1 n_a (omega only (test)) below.1))
+    (known.balanced-then-before-after.ensures.value.tree top (take last a ++ drop (last + 1) a) b (item_small a last r.1 (under_all s.on_left) below.1) below.0
+      (grows_on known.take_out-left-then-before-after.ensures.within omega s.on_right) (omega only (m, n, fits)) (omega only (near0, near1, m, n_a, n_b, test), omega only (near0, near1, m, n_a, n_b, test))), at)
+
+pub persistent_vector-take_out-returns-then-after-gt0-clause-tree {𝓁} : needs.persistent_vector-take_out-returns-then-after-gt0-clause-tree-goal {𝓁}
+persistent_vector-take_out-returns-then-after-gt0-clause-tree known top l tree fits inside =
+  let nodes = known.args.nodes.old in let shown : known.as_slice-old.result.now ≡ nodes = known.as_slice-old.ensures.value in
+  let f = known.fields_of-node in let i = known.args.index in
+  let s = split tree known.if-root-eq18446744073709551615.is f.item f.left f.right f.size (looked shown f.is known.look-node.ensures.value) in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = counted shown known.size-before.ensures.value top a s.on_left in
+  let here : i ≡ length a = let t = known.if-index-before.is in let u = known.if-index-before-2.is in omega only (t, u, n_a) in
+  let n_b = counted shown known.size-after.ensures.value top b s.on_right in
+  let both : take i l ++ drop (i + 1) l ≡ a ++ b = ap (λ l. take i l ++ drop (i + 1) l) s.is ∙ out_middle a b f.item i here in
+  let at : get_elem? l i ≡ Some f.item = ap (λ l. get_elem? l i) s.is ∙ at_middle a b f.item i here in
+  let test = known.if-after-gt0.is in let r = known.take_out-right-then-after-gt0.result in
+  let below = known.take_out-right-then-after-gt0.ensures.tree top b s.on_right (omega only (n, fits)) (omega only (n_b, test)) in let m = out_size b 0 r.1 below.1 in
+  (subst (Grows known.args.nodes.new top known.balanced-then-after-gt0.result) (sym (both ∙ ap (λ b. a ++ b) (whole_at b 0 r.1 below.1)))
+    (known.balanced-then-after-gt0.ensures.value.tree top a (take 0 b ++ drop (0 + 1) b) (item_small b 0 r.1 (under_all s.on_right) below.1)
+      (grows_on known.take_out-right-then-after-gt0.ensures.within omega s.on_left) below.0 (omega only (m, n, fits)) (omega only (near0, near1, m), omega only (near0, near1, m))), at)
+
+pub persistent_vector-take_out-returns-clause-tree {𝓁} : needs.persistent_vector-take_out-returns-clause-tree-goal {𝓁}
+persistent_vector-take_out-returns-clause-tree known top l tree fits inside =
+  let nodes = known.args.nodes.old in let shown : known.as_slice-old.result.now ≡ nodes = known.as_slice-old.ensures.value in
+  let f = known.fields_of-node in let i = known.args.index in
+  let s = split tree known.if-root-eq18446744073709551615.is f.item f.left f.right f.size (looked shown f.is known.look-node.ensures.value) in
+  let a = s.a in let b = s.b in let n = s.size in let near0 = s.near.0 in let near1 = s.near.1 in
+  let n_a = counted shown known.size-before.ensures.value top a s.on_left in
+  let here : i ≡ length a = let t = known.if-index-before.is in let u = known.if-index-before-2.is in omega only (t, u, n_a) in
+  let n_b = counted shown known.size-after.ensures.value top b s.on_right in
+  let both : take i l ++ drop (i + 1) l ≡ a ++ b = ap (λ l. take i l ++ drop (i + 1) l) s.is ∙ out_middle a b f.item i here in
+  let at : get_elem? l i ≡ Some f.item = ap (λ l. get_elem? l i) s.is ∙ at_middle a b f.item i here in
+  let t1 = known.if-before-after.is in let t2 = known.if-after-gt0.is in
+  let none_a = no_length a (omega only (t1, t2, n_a)) in let none_b = no_length b (omega only (t2, n_b)) in
+  (subst (Grows known.args.nodes.new top nil) (sym (both ∙ ap (λ a. a ++ b) none_a ∙ none_b)) empty, at)
+
+-- ---- The versions
+
+under_take : (count : ℕ) (l : List ℕ) (i : ℕ) → Under count l → Under count (take i l)
+under_take count l zero small = tt
+under_take count [] (suc i) small = tt
+under_take count (k ∷ l) (suc i) small = (small.0, under_take count l i small.1)
+
+pub persistent_vector-impl-PersistentVector-T-new-invariant_of-result {𝓁} : needs.persistent_vector-impl-PersistentVector-T-new-invariant_of-result-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-new-invariant_of-result g known =
+  record { valid = first_only known.borrow-push.new (known.push.ensures.value ∙ ap (λ l. l ++ [ (nil, 0) ]) known.new-roots.ensures.value) }
+
+pub persistent_vector-impl-PersistentVector-T-clear-invariant_of-self {𝓁} : needs.persistent_vector-impl-PersistentVector-T-clear-invariant_of-self-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-clear-invariant_of-self g known =
+  record { valid = first_only known.borrow-push.new (known.push.ensures.value ∙ ap (λ l. l ++ [ (nil, 0) ]) known.clear-3.ensures.empties) }
+
+pub persistent_vector-impl-PersistentVector-T-len-returns-then-version-len {𝓁} : needs.persistent_vector-impl-PersistentVector-T-len-returns-then-version-len-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-len-returns-then-version-len g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.now ≡ old = f.is in
+  let none : get_elem? old v ≡ None = version_none f.items f.nodes f.roots v (let t = known.if-version-len.is in let n = known.len.ensures.value ∙ ap length show in omega only (t, n)) in
+  sym (ap (λ (o : Option (List g.T.Value)). elim o [ None ↦ None | Some list ↦ Some (length list) ]) (ap (λ l. get_elem? l v) is ∙ none))
+
+pub persistent_vector-impl-PersistentVector-T-len-returns {𝓁} : needs.persistent_vector-impl-PersistentVector-T-len-returns-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-len-returns g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.now ≡ old = f.is in
+  let r = known.element-roots.value in let at : get_elem? f.roots v ≡ Some r = ap (λ l. get_elem? l v) (sym show) ∙ known.element-roots.is in
+  let each = known.invariant_of-self.valid.each v r at in let l = reads f.nodes r.1 r.0 in let size = each.1 in
+  let there : get_elem? old v ≡ Some (pick f.items l) = version_at f.items f.nodes f.roots v r at in
+  let under = under_all each.0 in let long = pick_size f.items l under in
+  sym (ap (λ (o : Option (List g.T.Value)). elim o [ None ↦ None | Some list ↦ Some (length list) ]) (ap (λ l. get_elem? l v) is ∙ there) ∙ ap Some (long ∙ size))
+
+pub persistent_vector-impl-PersistentVector-T-get-returns-then-version-len {𝓁} : needs.persistent_vector-impl-PersistentVector-T-get-returns-then-version-len-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-get-returns-then-version-len g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.now ≡ old = f.is in
+  let none : get_elem? old v ≡ None = version_none f.items f.nodes f.roots v (let t = known.if-version-len.is in let n = known.len.ensures.value ∙ ap length show in omega only (t, n)) in
+  sym (ap (λ (o : Option (List g.T.Value)). elim o [ None ↦ None | Some list ↦ get_elem? list known.args.index ]) (ap (λ l. get_elem? l v) is ∙ none))
+
+pub persistent_vector-impl-PersistentVector-T-get-returns-then-index-len {𝓁} : needs.persistent_vector-impl-PersistentVector-T-get-returns-then-index-len-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-get-returns-then-index-len g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.now ≡ old = f.is in
+  let r = known.element-roots.value in let at : get_elem? f.roots v ≡ Some r = ap (λ l. get_elem? l v) (sym show) ∙ known.element-roots.is in
+  let each = known.invariant_of-self.valid.each v r at in let l = reads f.nodes r.1 r.0 in let size = each.1 in
+  let there : get_elem? old v ≡ Some (pick f.items l) = version_at f.items f.nodes f.roots v r at in
+  let under = under_all each.0 in let long = pick_size f.items l under in
+  sym (ap (λ (o : Option (List g.T.Value)). elim o [ None ↦ None | Some list ↦ get_elem? list known.args.index ]) (ap (λ l. get_elem? l v) is ∙ there)
+    ∙ get_elem?-eq-none (pick f.items l) (let t = known.if-index-len.is in omega only (t, long, size)))
+
+pub persistent_vector-impl-PersistentVector-T-get-in_bounds-value {𝓁} : needs.persistent_vector-impl-PersistentVector-T-get-in_bounds-value-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-get-in_bounds-value g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.now ≡ old = f.is in
+  let r = known.element-roots.value in let at : get_elem? f.roots v ≡ Some r = ap (λ l. get_elem? l v) (sym show) ∙ known.element-roots.is in
+  let each = known.invariant_of-self.valid.each v r at in let l = reads f.nodes r.1 r.0 in let size = each.1 in
+  let there : get_elem? old v ≡ Some (pick f.items l) = version_at f.items f.nodes f.roots v r at in
+  let under = under_all each.0 in let long = pick_size f.items l under in
+  let i = known.args.index in let k = known.find-item.result in let show2 = known.as_slice.ensures.value in
+  let place : get_elem? l i ≡ Some k = known.find-item.ensures.value (length f.items) l (subst (λ n. Grows n (length f.items) r.0 l) (sym show2) each.0)
+    (let t = known.if-index-len.is in omega only (t, size)) in
+  let small = item_small l i k under place in let n = ap length known.as_slice-2.ensures.value in omega only (small, n)
+
+pub persistent_vector-impl-PersistentVector-T-get-returns {𝓁} : needs.persistent_vector-impl-PersistentVector-T-get-returns-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-get-returns g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.now ≡ old = f.is in
+  let r = known.element-roots.value in let at : get_elem? f.roots v ≡ Some r = ap (λ l. get_elem? l v) (sym show) ∙ known.element-roots.is in
+  let each = known.invariant_of-self.valid.each v r at in let l = reads f.nodes r.1 r.0 in let size = each.1 in
+  let there : get_elem? old v ≡ Some (pick f.items l) = version_at f.items f.nodes f.roots v r at in
+  let under = under_all each.0 in let long = pick_size f.items l under in
+  let i = known.args.index in let k = known.find-item.result in let show2 = known.as_slice.ensures.value in
+  let place : get_elem? l i ≡ Some k = known.find-item.ensures.value (length f.items) l (subst (λ n. Grows n (length f.items) r.0 l) (sym show2) each.0)
+    (let t = known.if-index-len.is in omega only (t, size)) in
+  sym (ap (λ (o : Option (List g.T.Value)). elim o [ None ↦ None | Some list ↦ get_elem? list known.args.index ]) (ap (λ l. get_elem? l v) is ∙ there)
+    ∙ pick_at f.items l i k known.element-value.value under place (ap (λ l. get_elem? l k) (sym known.as_slice-2.ensures.value) ∙ known.element-value.is))
+
+pub persistent_vector-impl-PersistentVector-T-set-returns-then-version-fresh {𝓁} : needs.persistent_vector-impl-PersistentVector-T-set-returns-then-version-fresh-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-set-returns-then-version-fresh g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.old ≡ old = f.is in
+  let none : get_elem? old v ≡ None = version_none f.items f.nodes f.roots v (let t = known.if-version-fresh.is in let n = known.len-fresh.ensures.value ∙ ap length show in omega only (t, n)) in
+  adds_none (λ list at _. none_some (sym (ap (λ l. get_elem? l v) is ∙ none) ∙ at)) known.end-self
+
+pub persistent_vector-impl-PersistentVector-T-set-returns-then-index-len {𝓁} : needs.persistent_vector-impl-PersistentVector-T-set-returns-then-index-len-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-set-returns-then-index-len g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.old ≡ old = f.is in
+  let r = known.element-roots.value in let at : get_elem? f.roots v ≡ Some r = ap (λ l. get_elem? l v) (sym show) ∙ known.element-roots.is in
+  let each = known.invariant_of-self.valid.each v r at in let l = reads f.nodes r.1 r.0 in let size = each.1 in
+  let there : get_elem? old v ≡ Some (pick f.items l) = version_at f.items f.nodes f.roots v r at in
+  let under = under_all each.0 in let long = pick_size f.items l under in
+  adds_none (λ list at ok. let e = ap length (same_list (sym (ap (λ l. get_elem? l v) is ∙ there) ∙ at)) in let t = known.if-index-len.is in omega only (e, t, ok, long, size)) known.end-self
+
+pub persistent_vector-impl-PersistentVector-T-insert-returns-then-version-fresh {𝓁} : needs.persistent_vector-impl-PersistentVector-T-insert-returns-then-version-fresh-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-insert-returns-then-version-fresh g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.old ≡ old = f.is in
+  let none : get_elem? old v ≡ None = version_none f.items f.nodes f.roots v (let t = known.if-version-fresh.is in let n = known.len-fresh.ensures.value ∙ ap length show in omega only (t, n)) in
+  adds_none (λ list at _. none_some (sym (ap (λ l. get_elem? l v) is ∙ none) ∙ at)) known.end-self
+
+pub persistent_vector-impl-PersistentVector-T-insert-returns-then-index-len {𝓁} : needs.persistent_vector-impl-PersistentVector-T-insert-returns-then-index-len-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-insert-returns-then-index-len g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.old ≡ old = f.is in
+  let r = known.element-roots.value in let at : get_elem? f.roots v ≡ Some r = ap (λ l. get_elem? l v) (sym show) ∙ known.element-roots.is in
+  let each = known.invariant_of-self.valid.each v r at in let l = reads f.nodes r.1 r.0 in let size = each.1 in
+  let there : get_elem? old v ≡ Some (pick f.items l) = version_at f.items f.nodes f.roots v r at in
+  let under = under_all each.0 in let long = pick_size f.items l under in
+  adds_none (λ list at ok. let e = ap length (same_list (sym (ap (λ l. get_elem? l v) is ∙ there) ∙ at)) in let t = known.if-index-len.is in omega only (e, t, ok, long, size)) known.end-self
+
+pub persistent_vector-impl-PersistentVector-T-remove-returns-then-version-fresh {𝓁} : needs.persistent_vector-impl-PersistentVector-T-remove-returns-then-version-fresh-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-remove-returns-then-version-fresh g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.old ≡ old = f.is in
+  let none : get_elem? old v ≡ None = version_none f.items f.nodes f.roots v (let t = known.if-version-fresh.is in let n = known.len-fresh.ensures.value ∙ ap length show in omega only (t, n)) in
+  adds_none (λ list at _. none_some (sym (ap (λ l. get_elem? l v) is ∙ none) ∙ at)) known.end-self
+
+pub persistent_vector-impl-PersistentVector-T-remove-returns-then-index-len {𝓁} : needs.persistent_vector-impl-PersistentVector-T-remove-returns-then-index-len-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-remove-returns-then-index-len g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.old ≡ old = f.is in
+  let r = known.element-roots.value in let at : get_elem? f.roots v ≡ Some r = ap (λ l. get_elem? l v) (sym show) ∙ known.element-roots.is in
+  let each = known.invariant_of-self.valid.each v r at in let l = reads f.nodes r.1 r.0 in let size = each.1 in
+  let there : get_elem? old v ≡ Some (pick f.items l) = version_at f.items f.nodes f.roots v r at in
+  let under = under_all each.0 in let long = pick_size f.items l under in
+  adds_none (λ list at ok. let e = ap length (same_list (sym (ap (λ l. get_elem? l v) is ∙ there) ∙ at)) in let t = known.if-index-len.is in omega only (e, t, ok, long, size)) known.end-self
+
+pub persistent_vector-impl-PersistentVector-T-set-invariant_of-self {𝓁} : needs.persistent_vector-impl-PersistentVector-T-set-invariant_of-self-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-set-invariant_of-self g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.old ≡ old = f.is in
+  let r = known.element-roots.value in let at : get_elem? f.roots v ≡ Some r = ap (λ l. get_elem? l v) (sym show) ∙ known.element-roots.is in
+  let each = known.invariant_of-self.valid.each v r at in let l = reads f.nodes r.1 r.0 in let size = each.1 in
+  let there : get_elem? old v ≡ Some (pick f.items l) = version_at f.items f.nodes f.roots v r at in
+  let under = under_all each.0 in let long = pick_size f.items l under in
+  let i = known.args.index in let x = known.args.value in let k = known.len.result in let items = known.borrow-push.new in
+  let items_is = known.push.ensures.value in let k_is = known.len.ensures.value in let n = ap length items_is ∙ length-append f.items [ x ] in
+  let more : Within f.items items = subst (Within f.items) (sym items_is) (within_more f.items [ x ]) in
+  let few = each.2 in let count = known.len-fresh.ensures.value ∙ ap length show in let range = known.len-fresh.range in
+  let made = known.put_over-root in let list = set l i k in
+  let tree = made.ensures.tree (length items) l (grows_on (λ _ _ at. at) (omega only (n)) each.0) (omega only (n, k_is)) (omega (few, size, count, range)) (let t = known.if-index-len.is in omega only (t, size)) in
+  let long_new : length list ≡ r.1 = length-set l i k ∙ size in
+  let near_new : r.1 < length f.roots + 1 = omega only (few) in
+  record { valid = subst (Roots known.borrow-put_over.new (length items)) (sym known.push-2.ensures.value)
+    (roots_more known.invariant_of-self.valid made.ensures.within (omega only (n)) made.result (r.1) list tree long_new near_new) }
+
+pub persistent_vector-impl-PersistentVector-T-set-returns {𝓁} : needs.persistent_vector-impl-PersistentVector-T-set-returns-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-set-returns g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.old ≡ old = f.is in
+  let r = known.element-roots.value in let at : get_elem? f.roots v ≡ Some r = ap (λ l. get_elem? l v) (sym show) ∙ known.element-roots.is in
+  let each = known.invariant_of-self.valid.each v r at in let l = reads f.nodes r.1 r.0 in let size = each.1 in
+  let there : get_elem? old v ≡ Some (pick f.items l) = version_at f.items f.nodes f.roots v r at in
+  let under = under_all each.0 in let long = pick_size f.items l under in
+  let i = known.args.index in let x = known.args.value in let k = known.len.result in let items = known.borrow-push.new in
+  let items_is = known.push.ensures.value in let k_is = known.len.ensures.value in let n = ap length items_is ∙ length-append f.items [ x ] in
+  let more : Within f.items items = subst (Within f.items) (sym items_is) (within_more f.items [ x ]) in
+  let few = each.2 in let count = known.len-fresh.ensures.value ∙ ap length show in let range = known.len-fresh.range in
+  let made = known.put_over-root in let list = set l i k in
+  let tree = made.ensures.tree (length items) l (grows_on (λ _ _ at. at) (omega only (n)) each.0) (omega only (n, k_is)) (omega (few, size, count, range)) (let t = known.if-index-len.is in omega only (t, size)) in
+  let long_new : length list ≡ r.1 = length-set l i k ∙ size in
+  let near_new : r.1 < length f.roots + 1 = omega only (few) in
+  let new_at : get_elem? items k ≡ Some x = ap (λ l. get_elem? l k) items_is ∙ ap (get_elem? (f.items ++ [ x ])) k_is ∙ at_end f.items x in
+  let under_new = under_more (length f.items) (length items) l (omega only (n)) under in
+  let same = pick_on f.items items more l under in
+  let new : known.args.self.new ≡ old ++ [ pick items list ] = known.end-self ∙ ap (versions items known.borrow-put_over.new) known.push-2.ensures.value
+    ∙ versions_more known.invariant_of-self.valid made.ensures.within (omega only (n)) made.result (r.1) list tree long_new near_new f.items items refl more in
+  let picked = pick_set items l i k x under_new new_at ∙ ap (λ l. set l i x) same in
+  subst (λ old'. Adds old' known.args.self.new v (λ list. i < length list) (λ list. set list i x) (Some known.len-fresh.result)) (sym is)
+    (adds_one (pick f.items l) there (let t = known.if-index-len.is in omega only (t, long, size)) (ap Some (count ∙ sym (versions_size f.items f.nodes f.roots)))
+      (new ∙ ap (λ l. old ++ [ l ]) picked))
+
+pub persistent_vector-impl-PersistentVector-T-insert-invariant_of-self {𝓁} : needs.persistent_vector-impl-PersistentVector-T-insert-invariant_of-self-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-insert-invariant_of-self g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.old ≡ old = f.is in
+  let r = known.element-roots.value in let at : get_elem? f.roots v ≡ Some r = ap (λ l. get_elem? l v) (sym show) ∙ known.element-roots.is in
+  let each = known.invariant_of-self.valid.each v r at in let l = reads f.nodes r.1 r.0 in let size = each.1 in
+  let there : get_elem? old v ≡ Some (pick f.items l) = version_at f.items f.nodes f.roots v r at in
+  let under = under_all each.0 in let long = pick_size f.items l under in
+  let i = known.args.index in let x = known.args.value in let k = known.len.result in let items = known.borrow-push.new in
+  let items_is = known.push.ensures.value in let k_is = known.len.ensures.value in let n = ap length items_is ∙ length-append f.items [ x ] in
+  let more : Within f.items items = subst (Within f.items) (sym items_is) (within_more f.items [ x ]) in
+  let few = each.2 in let count = known.len-fresh.ensures.value ∙ ap length show in let range = known.len-fresh.range in
+  let made = known.put_in-root in let list = take i l ++ (k ∷ drop i l) in
+  let tree = made.ensures.tree (length items) l (grows_on (λ _ _ at. at) (omega only (n)) each.0) (omega only (n, k_is)) (omega (few, size, count, range)) (let t = known.if-index-len.is in omega only (t, size)) in
+  let long_new : length list ≡ r.1 + 1 = put_size l i k ∙ ap (λ n. n + 1) size in
+  let near_new : r.1 + 1 < length f.roots + 1 = omega only (few) in
+  record { valid = subst (Roots known.borrow-put_in.new (length items)) (sym known.push-2.ensures.value)
+    (roots_more known.invariant_of-self.valid made.ensures.within (omega only (n)) made.result (r.1 + 1) list tree long_new near_new) }
+
+pub persistent_vector-impl-PersistentVector-T-insert-returns {𝓁} : needs.persistent_vector-impl-PersistentVector-T-insert-returns-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-insert-returns g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.old ≡ old = f.is in
+  let r = known.element-roots.value in let at : get_elem? f.roots v ≡ Some r = ap (λ l. get_elem? l v) (sym show) ∙ known.element-roots.is in
+  let each = known.invariant_of-self.valid.each v r at in let l = reads f.nodes r.1 r.0 in let size = each.1 in
+  let there : get_elem? old v ≡ Some (pick f.items l) = version_at f.items f.nodes f.roots v r at in
+  let under = under_all each.0 in let long = pick_size f.items l under in
+  let i = known.args.index in let x = known.args.value in let k = known.len.result in let items = known.borrow-push.new in
+  let items_is = known.push.ensures.value in let k_is = known.len.ensures.value in let n = ap length items_is ∙ length-append f.items [ x ] in
+  let more : Within f.items items = subst (Within f.items) (sym items_is) (within_more f.items [ x ]) in
+  let few = each.2 in let count = known.len-fresh.ensures.value ∙ ap length show in let range = known.len-fresh.range in
+  let made = known.put_in-root in let list = take i l ++ (k ∷ drop i l) in
+  let tree = made.ensures.tree (length items) l (grows_on (λ _ _ at. at) (omega only (n)) each.0) (omega only (n, k_is)) (omega (few, size, count, range)) (let t = known.if-index-len.is in omega only (t, size)) in
+  let long_new : length list ≡ r.1 + 1 = put_size l i k ∙ ap (λ n. n + 1) size in
+  let near_new : r.1 + 1 < length f.roots + 1 = omega only (few) in
+  let new_at : get_elem? items k ≡ Some x = ap (λ l. get_elem? l k) items_is ∙ ap (get_elem? (f.items ++ [ x ])) k_is ∙ at_end f.items x in
+  let under_new = under_more (length f.items) (length items) l (omega only (n)) under in
+  let same = pick_on f.items items more l under in
+  let new : known.args.self.new ≡ old ++ [ pick items list ] = known.end-self ∙ ap (versions items known.borrow-put_in.new) known.push-2.ensures.value
+    ∙ versions_more known.invariant_of-self.valid made.ensures.within (omega only (n)) made.result (r.1 + 1) list tree long_new near_new f.items items refl more in
+  let picked = pick_both items (take i l) (k ∷ drop i l) (under_take (length items) l i under_new) ∙ ap (λ r. r ++ pick items (k ∷ drop i l)) (pick_take items l i under_new)
+    ∙ ap (λ r. take i (pick items l) ++ r) (pick_one items k x (drop i l) new_at ∙ ap (λ l. x ∷ l) (pick_drop items l i under_new)) ∙ ap (λ l. take i l ++ (x ∷ drop i l)) same in
+  subst (λ old'. Adds old' known.args.self.new v (λ list. i ≤ length list) (λ list. take i list ++ (x ∷ drop i list)) (Some known.len-fresh.result)) (sym is)
+    (adds_one (pick f.items l) there (let t = known.if-index-len.is in omega only (t, long, size)) (ap Some (count ∙ sym (versions_size f.items f.nodes f.roots)))
+      (new ∙ ap (λ l. old ++ [ l ]) picked))
+
+pub persistent_vector-impl-PersistentVector-T-remove-invariant_of-self {𝓁} : needs.persistent_vector-impl-PersistentVector-T-remove-invariant_of-self-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-remove-invariant_of-self g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.old ≡ old = f.is in
+  let r = known.element-roots.value in let at : get_elem? f.roots v ≡ Some r = ap (λ l. get_elem? l v) (sym show) ∙ known.element-roots.is in
+  let each = known.invariant_of-self.valid.each v r at in let l = reads f.nodes r.1 r.0 in let size = each.1 in
+  let there : get_elem? old v ≡ Some (pick f.items l) = version_at f.items f.nodes f.roots v r at in
+  let under = under_all each.0 in let long = pick_size f.items l under in
+  let i = known.args.index in let made = known.take_out-root in let list = take i l ++ drop (i + 1) l in
+  let few = each.2 in let count = known.len-fresh.ensures.value ∙ ap length show in let range = known.len-fresh.range in
+  let inside : i < length l = let t = known.if-index-len.is in omega only (t, size) in
+  let both = made.ensures.tree (length f.items) l each.0 (omega (few, size, count, range)) inside in
+  let long_new : length list ≡ r.1 - 1 = let m = out_size l i made.result.1 both.1 in omega only (m, size) in
+  let near_new : r.1 - 1 < length f.roots + 1 = omega only (few) in
+  record { valid = subst (Roots known.borrow-take_out.new (length f.items)) (sym known.push.ensures.value)
+    (roots_more known.invariant_of-self.valid made.ensures.within omega made.result.0 (r.1 - 1) list both.0 long_new near_new) }
+
+pub persistent_vector-impl-PersistentVector-T-remove-returns {𝓁} : needs.persistent_vector-impl-PersistentVector-T-remove-returns-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-remove-returns g known =
+  let f = known.fields_of-self in let v = known.args.version in let show = known.as_slice-roots.ensures.value in let old = versions f.items f.nodes f.roots in
+  let is : known.args.self.old ≡ old = f.is in
+  let r = known.element-roots.value in let at : get_elem? f.roots v ≡ Some r = ap (λ l. get_elem? l v) (sym show) ∙ known.element-roots.is in
+  let each = known.invariant_of-self.valid.each v r at in let l = reads f.nodes r.1 r.0 in let size = each.1 in
+  let there : get_elem? old v ≡ Some (pick f.items l) = version_at f.items f.nodes f.roots v r at in
+  let under = under_all each.0 in let long = pick_size f.items l under in
+  let i = known.args.index in let made = known.take_out-root in let list = take i l ++ drop (i + 1) l in
+  let few = each.2 in let count = known.len-fresh.ensures.value ∙ ap length show in let range = known.len-fresh.range in
+  let inside : i < length l = let t = known.if-index-len.is in omega only (t, size) in
+  let both = made.ensures.tree (length f.items) l each.0 (omega (few, size, count, range)) inside in
+  let long_new : length list ≡ r.1 - 1 = let m = out_size l i made.result.1 both.1 in omega only (m, size) in
+  let near_new : r.1 - 1 < length f.roots + 1 = omega only (few) in
+  let new : known.args.self.new ≡ old ++ [ pick f.items list ] = known.end-self ∙ ap (versions f.items known.borrow-take_out.new) known.push.ensures.value
+    ∙ versions_more known.invariant_of-self.valid made.ensures.within omega made.result.0 (r.1 - 1) list both.0 long_new near_new f.items f.items refl (λ _ _ at. at) in
+  let picked = pick_both f.items (take i l) (drop (i + 1) l) (under_take (length f.items) l i under) ∙ ap (λ r. r ++ pick f.items (drop (i + 1) l)) (pick_take f.items l i under)
+    ∙ ap (λ r. take i (pick f.items l) ++ r) (pick_drop f.items l (i + 1) under) in
+  subst (λ old'. Adds old' known.args.self.new v (λ list. i < length list) (λ list. take i list ++ drop (i + 1) list) (Some known.len-fresh.result)) (sym is)
+    (adds_one (pick f.items l) there (omega only (inside, long)) (ap Some (count ∙ sym (versions_size f.items f.nodes f.roots)))
+      (new ∙ ap (λ l. old ++ [ l ]) picked))
+
+pub persistent_vector-impl-PersistentVector-T-push-returns-in-Some {𝓁} : needs.persistent_vector-impl-PersistentVector-T-push-returns-in-Some-goal {𝓁}
+persistent_vector-impl-PersistentVector-T-push-returns-in-Some g known =
+  let x = known.args.value in
+  adds_so known.insert.ensures.value (λ list at.
+    let e : Some known.in-Some.field-0 ≡ Some (length list) = sym known.in-Some.is ∙ known.len.ensures.value ∙ ap (λ (o : Option (List g.T.Value)). elim o [ None ↦ None | Some list ↦ Some (length list) ]) at in
+    let n : known.in-Some.field-0 ≡ length list = grind_qf only (e) in
+    ((λ _. omega only (n)), (λ _. tt), ap (λ i. take i list ++ (x ∷ drop i list)) n ∙ ap (λ l. l ++ (x ∷ drop (length list) list)) (take-length list) ∙ ap (λ l. list ++ (x ∷ l)) (drop-length list)))

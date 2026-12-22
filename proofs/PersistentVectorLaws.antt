@@ -1,0 +1,255 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, None, Option, Some, cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed
+from Rattle.rattle_ds.crate.proofs.SequenceLaws use whole_at
+from Rattle.rattle_ds.crate.proofs.TreeListLaws use is_it
+from Rattle.rattle_ds.specs.TreeList use Near, nil
+from Rattle.rattle_ds.specs.PersistentVector use Adds, Grows, Made, Rooted, Roots, Within, empty, node, pick, reads, versions
+from native.List use drop, get_elem?, get_elem?-eq-none, length-append, set, take
+from std.List use map
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev Nodes : Type 0
+Nodes = List (ℕ × (ℕ × (ℕ × ℕ)))
+
+-- ---- Trees whose nodes never change
+
+pub within_trans : {A : Type 0} {a b c : List A} → Within a b → Within b c → Within a c
+within_trans f g i e at = g i e (f i e at)
+
+pub within_more : {A : Type 0} (l r : List A) → Within l (l ++ r)
+within_more l r i e at = at_front l r i (at_bound l i at) ∙ at
+
+pub grows_on : {old new : Nodes} {count count' i : ℕ} {l : List ℕ} → Within old new → count ≤ count' → Grows old count i l → Grows new count' i l
+grows_on f le empty = empty
+grows_on f le (node i x left right a b some small at on_left on_right near) =
+  node i x left right a b some (omega only (small, le)) (f i (x, (left, (right, length a + length b + 1))) at) (grows_on f le on_left) (grows_on f le on_right) near
+
+pub nothing_there : {nodes : Nodes} {count i : ℕ} {l : List ℕ} → Grows nodes count i l → i ≡ nil → l ≡ []
+nothing_there empty is = refl
+nothing_there (node i x left right a b some small at on_left on_right near) is = absurd (some is)
+
+pub something_there : {nodes : Nodes} {count i : ℕ} {l : List ℕ} → Grows nodes count i l → 0 < length l → i ≢ nil
+something_there empty some = absurd (omega only (some))
+something_there (node i x left right a b not_nil small at on_left on_right near) some = not_nil
+
+pub record Split (nodes : Nodes) (count item left right : ℕ) (l : List ℕ) : Type 0 where
+  pub a : List ℕ
+  pub b : List ℕ
+  pub small : item < count
+  pub on_left : Grows nodes count left a
+  pub on_right : Grows nodes count right b
+  pub near : Near (length a) (length b) 2
+  pub is : l ≡ a ++ (item ∷ b)
+  pub size : length l ≡ length a + length b + 1
+
+pub split : {nodes : Nodes} {count i : ℕ} {l : List ℕ} → Grows nodes count i l → i ≢ nil → (item left right size : ℕ)
+    → ((n : ℕ × (ℕ × (ℕ × ℕ))) → get_elem? nodes i ≡ Some n → (item, (left, (right, size))) ≡ n) → Split nodes count item left right l
+split empty some item left right size look = absurd (some refl)
+split {nodes = nodes} {count = count} (node i x left' right' a b not_nil small at on_left on_right near) some item left right size look =
+  let e = look (x, (left', (right', length a + length b + 1))) at in
+  let x_is : item ≡ x = ap (λ (n : ℕ × (ℕ × (ℕ × ℕ))). n.0) e in
+  let m = length-append a (x ∷ b) in
+  record {
+    a = a; b = b;
+    small = subst (λ x. x < count) (sym x_is) small;
+    on_left = subst (λ k. Grows nodes count k a) (sym (ap (λ (n : ℕ × (ℕ × (ℕ × ℕ))). n.1.0) e)) on_left;
+    on_right = subst (λ k. Grows nodes count k b) (sym (ap (λ (n : ℕ × (ℕ × (ℕ × ℕ))). n.1.1.0) e)) on_right;
+    near = near;
+    is = ap (λ x. a ++ (x ∷ b)) (sym x_is);
+    size = omega only (m);
+  }
+
+pub read_all : {nodes : Nodes} {count i : ℕ} {l : List ℕ} → Grows nodes count i l → (fuel : ℕ) → length l ≤ fuel → reads nodes fuel i ≡ l
+read_all empty zero le = refl
+read_all {nodes = nodes} empty (suc fuel) le = elim (is_it {A = ℕ} nil nil) [ inl z ↦ grind_qf only (z) | inr z ↦ absurd (z.0 refl) ]
+read_all (node i x left right a b some small at on_left on_right near) zero le = absurd (let m = length-append a (x ∷ b) in omega only (m, le))
+read_all {nodes = nodes} (node i x left right a b some small at on_left on_right near) (suc fuel) le =
+  let m = length-append a (x ∷ b) in
+  let one = read_all on_left fuel (omega only (m, le)) in let two = read_all on_right fuel (omega only (m, le)) in
+  elim (is_it {A = ℕ} i nil) [
+      inl z ↦ absurd (some z.0)
+    | inr z ↦ ap (λ c. cond c [] (elim (get_elem? nodes i) [ None ↦ [] | Some n ↦ reads nodes fuel n.1.0 ++ (n.0 ∷ reads nodes fuel n.1.1.0) ])) z.1
+        ∙ ap (λ (o : Option (ℕ × (ℕ × (ℕ × ℕ)))). elim o [ None ↦ [] | Some n ↦ reads nodes fuel n.1.0 ++ (n.0 ∷ reads nodes fuel n.1.1.0) ]) at
+        ∙ ap (λ a. a ++ (x ∷ reads nodes fuel right)) one ∙ ap (λ b. a ++ (x ∷ b)) two ]
+
+-- ---- An item in place of another
+
+mod _ {A : Type 0} where
+  pub set_left : (a b : List A) (x y : A) (i : ℕ) → i < length a → set (a ++ (x ∷ b)) i y ≡ set a i y ++ (x ∷ b)
+  set_left [] b x y i less = absurd (omega only (less))
+  set_left (q ∷ a) b x y zero less = refl
+  set_left (q ∷ a) b x y (suc i) less = ap (λ l. q ∷ l) (set_left a b x y i (omega only (less)))
+
+  pub set_middle : (a b : List A) (x y : A) (i : ℕ) → i ≡ length a → set (a ++ (x ∷ b)) i y ≡ a ++ (y ∷ b)
+  set_middle [] b x y zero is = refl
+  set_middle [] b x y (suc i) is = absurd (omega only (is))
+  set_middle (q ∷ a) b x y zero is = absurd (omega only (is))
+  set_middle (q ∷ a) b x y (suc i) is = ap (λ l. q ∷ l) (set_middle a b x y i (omega only (is)))
+
+  pub set_right : (a b : List A) (x y : A) (i : ℕ) → length a < i → set (a ++ (x ∷ b)) i y ≡ a ++ (x ∷ set b (i - length a - 1) y)
+  set_right [] b x y zero less = absurd (omega only (less))
+  set_right [] b x y (suc i) less = ap (λ k. x ∷ set b k y) (let e : i ≡ suc i - 0 - 1 = omega in e)
+  set_right (q ∷ a) b x y zero less = absurd (omega only (less))
+  set_right (q ∷ a) b x y (suc i) less = ap (λ l. q ∷ l) (set_right a b x y i (omega only (less))
+    ∙ ap (λ k. a ++ (x ∷ set b k y)) (let e : i - length a - 1 ≡ suc i - suc (length a) - 1 = omega in e))
+
+  pub out_size : (l : List A) (i : ℕ) (x : A) → get_elem? l i ≡ Some x → length (take i l ++ drop (i + 1) l) + 1 ≡ length l
+  out_size l i x at = let whole = ap length (whole_at l i x at) in let m = length-append (take i l) (x ∷ drop (i + 1) l) in
+    let n = length-append (take i l) (drop (i + 1) l) in omega only (whole, m, n)
+
+-- ---- The items with some numbers
+
+abbrev pub Under : ℕ → List ℕ → Type 0
+Under count [] = Unit
+Under count (k ∷ l) = (k < count) × Under count l
+
+pub under_both : (count : ℕ) (a b : List ℕ) → Under count a → Under count b → Under count (a ++ b)
+under_both count [] b x y = y
+under_both count (k ∷ a) b x y = (x.0, under_both count a b x.1 y)
+
+pub under_all : {nodes : Nodes} {count i : ℕ} {l : List ℕ} → Grows nodes count i l → Under count l
+under_all empty = tt
+under_all {count = count} (node i x left right a b some small at on_left on_right near) = under_both count a (x ∷ b) (under_all on_left) (small, under_all on_right)
+
+mod _ {T : Type 0} (items : List T) where
+  pub pick_one : (k : ℕ) (x : T) (l : List ℕ) → get_elem? items k ≡ Some x → pick items (k ∷ l) ≡ x ∷ pick items l
+  pick_one k x l at = ap (λ (o : Option T). elim o [ None ↦ pick items l | Some x ↦ x ∷ pick items l ]) at
+
+  pub pick_both : (a b : List ℕ) → Under (length items) a → pick items (a ++ b) ≡ pick items a ++ pick items b
+  pick_both [] b small = refl
+  pick_both (k ∷ a) b small = let x = has_some items k small.0 in
+    pick_one k x.0 (a ++ b) x.1 ∙ ap (λ l. x.0 ∷ l) (pick_both a b small.1) ∙ ap (λ l. l ++ pick items b) (sym (pick_one k x.0 a x.1))
+
+  pub pick_size : (l : List ℕ) → Under (length items) l → length (pick items l) ≡ length l
+  pick_size [] small = refl
+  pick_size (k ∷ l) small = let x = has_some items k small.0 in ap length (pick_one k x.0 l x.1) ∙ ap suc (pick_size l small.1)
+
+  pub pick_take : (l : List ℕ) (i : ℕ) → Under (length items) l → pick items (take i l) ≡ take i (pick items l)
+  pick_take l zero small = refl
+  pick_take [] (suc i) small = refl
+  pick_take (k ∷ l) (suc i) small = let x = has_some items k small.0 in
+    pick_one k x.0 (take i l) x.1 ∙ ap (λ l. x.0 ∷ l) (pick_take l i small.1) ∙ ap (take (suc i)) (sym (pick_one k x.0 l x.1))
+
+  pub pick_drop : (l : List ℕ) (i : ℕ) → Under (length items) l → pick items (drop i l) ≡ drop i (pick items l)
+  pick_drop l zero small = refl
+  pick_drop [] (suc i) small = refl
+  pick_drop (k ∷ l) (suc i) small = let x = has_some items k small.0 in
+    pick_drop l i small.1 ∙ ap (drop (suc i)) (sym (pick_one k x.0 l x.1))
+
+  pub pick_at : (l : List ℕ) (i k : ℕ) (x : T) → Under (length items) l → get_elem? l i ≡ Some k → get_elem? items k ≡ Some x → get_elem? (pick items l) i ≡ Some x
+  pick_at [] i k x small at there = absurd (grind_qf only (at))
+  pick_at (q ∷ l) zero k x small at there = let e : q ≡ k = grind_qf only (at) in
+    ap (λ l. get_elem? l 0) (pick_one q x l (ap (get_elem? items) e ∙ there))
+  pick_at (q ∷ l) (suc i) k x small at there = let y = has_some items q small.0 in
+    ap (λ l. get_elem? l (suc i)) (pick_one q y.0 l y.1) ∙ pick_at l i k x small.1 at there
+
+  pub pick_set : (l : List ℕ) (i k : ℕ) (x : T) → Under (length items) l → get_elem? items k ≡ Some x → pick items (set l i k) ≡ set (pick items l) i x
+  pick_set [] i k x small there = refl
+  pick_set (q ∷ l) zero k x small there = let y = has_some items q small.0 in
+    pick_one k x l there ∙ ap (λ l. set l 0 x) (sym (pick_one q y.0 l y.1))
+  pick_set (q ∷ l) (suc i) k x small there = let y = has_some items q small.0 in
+    pick_one q y.0 (set l i k) y.1 ∙ ap (λ l. y.0 ∷ l) (pick_set l i k x small.1 there) ∙ ap (λ l. set l (suc i) x) (sym (pick_one q y.0 l y.1))
+
+pub pick_on : {T : Type 0} (items items' : List T) → Within items items' → (l : List ℕ) → Under (length items) l → pick items' l ≡ pick items l
+pick_on items items' f [] small = refl
+pick_on items items' f (k ∷ l) small = let x = has_some items k small.0 in
+  pick_one items' k x.0 l (f k x.0 x.1) ∙ ap (λ l. x.0 ∷ l) (pick_on items items' f l small.1) ∙ sym (pick_one items k x.0 l x.1)
+
+pub under_more : (n m : ℕ) (l : List ℕ) → n ≤ m → Under n l → Under m l
+under_more n m [] le small = tt
+under_more n m (k ∷ l) le small = (let s = small.0 in omega only (s, le), under_more n m l le small.1)
+
+-- ---- The versions
+
+mod _ {A B : Type 0} where
+  map_one : (f : A → B) (l : List A) (x : A) → map f (l ++ [ x ]) ≡ map f l ++ [ f x ]
+  map_one f [] x = refl
+  map_one f (y ∷ l) x = ap (λ l. f y ∷ l) (map_one f l x)
+
+  map_same : (f g : A → B) (l : List A) → ((i : ℕ) (x : A) → get_elem? l i ≡ Some x → f x ≡ g x) → map f l ≡ map g l
+  map_same f g [] same = refl
+  map_same f g (x ∷ l) same = ap (λ y. y ∷ map f l) (same 0 x refl) ∙ ap (λ l. g x ∷ l) (map_same f g l (λ i. same (suc i)))
+
+  map_size : (f : A → B) (l : List A) → length (map f l) ≡ length l
+  map_size f [] = refl
+  map_size f (x ∷ l) = ap suc (map_size f l)
+
+  map_at : (f : A → B) (l : List A) (i : ℕ) (x : A) → get_elem? l i ≡ Some x → get_elem? (map f l) i ≡ Some (f x)
+  map_at f [] i x at = absurd (grind_qf only (at))
+  map_at f (y ∷ l) zero x at = let e : y ≡ x = grind_qf only (at) in ap (λ y. Some (f y)) e
+  map_at f (y ∷ l) (suc i) x at = map_at f l i x at
+
+pub first_only : {nodes : Nodes} {count : ℕ} (roots : List (ℕ × ℕ)) → roots ≡ [ (nil, 0) ] → Roots nodes count roots
+first_only {nodes} {count} roots is = subst (Roots nodes count) (sym is) (record {
+  first = refl;
+  each = λ i r at. elim (at_pushed [] (nil, 0) i r at) [
+      inl z ↦ absurd (let e = z.0 in omega only (e))
+    | inr z ↦ subst (λ (r : ℕ × ℕ). Grows nodes count r.0 (reads nodes r.1 r.0) × (length (reads nodes r.1 r.0) ≡ r.1) × (r.1 < 1)) (sym z.1) (empty, refl, omega) ];
+})
+
+mod _ {nodes nodes' : Nodes} {count count' : ℕ} {roots : List (ℕ × ℕ)} (v : Roots nodes count roots) (f : Within nodes nodes') (le : count ≤ count')
+    (root len : ℕ) (l : List ℕ) (tree : Grows nodes' count' root l) (size : length l ≡ len) (few : len < length roots + 1) where
+  same_read : (i : ℕ) (r : ℕ × ℕ) → get_elem? roots i ≡ Some r → reads nodes' r.1 r.0 ≡ reads nodes r.1 r.0
+  same_read i r at = let e = v.each i r at in let n = e.1 in read_all (grows_on f le e.0) r.1 (omega only (n))
+
+  new_read : reads nodes' len root ≡ l
+  new_read = read_all tree len (omega only (size))
+
+  pub roots_more : Roots nodes' count' (roots ++ [ (root, len) ])
+  roots_more = let m = length-append roots [ (root, len) ] in record {
+    first = at_front roots [ (root, len) ] 0 (at_bound roots 0 v.first) ∙ v.first;
+    each = λ i r at. elim (at_pushed roots (root, len) i r at) [
+        inl z ↦ (let e = v.each i r z.1 in let s = same_read i r z.1 in let n = e.2 in
+          (subst (Grows nodes' count' r.0) (sym s) (grows_on f le e.0), ap length s ∙ e.1, omega only (n, m)))
+      | inr z ↦ subst (λ (r : ℕ × ℕ). Grows nodes' count' r.0 (reads nodes' r.1 r.0) × (length (reads nodes' r.1 r.0) ≡ r.1) × (r.1 < length (roots ++ [ (root, len) ])))
+          (sym z.1) (subst (Grows nodes' count' root) (sym new_read) tree, ap length new_read ∙ size, omega only (few, m)) ];
+  }
+
+  pub versions_more : {T : Type 0} (items items' : List T) → count ≡ length items → Within items items'
+      → versions items' nodes' (roots ++ [ (root, len) ]) ≡ versions items nodes roots ++ [ pick items' l ]
+  versions_more items items' is g =
+    map_one (λ (r : ℕ × ℕ). pick items' (reads nodes' r.1 r.0)) roots (root, len)
+      ∙ ap (λ l. l ++ [ pick items' (reads nodes' len root) ]) (map_same (λ (r : ℕ × ℕ). pick items' (reads nodes' r.1 r.0)) (λ (r : ℕ × ℕ). pick items (reads nodes r.1 r.0)) roots
+          (λ i r at. ap (pick items') (same_read i r at)
+            ∙ pick_on items items' g (reads nodes r.1 r.0) (subst (λ n. Under n (reads nodes r.1 r.0)) is (under_all (v.each i r at).0))))
+      ∙ ap (λ l. versions items nodes roots ++ [ pick items' l ]) new_read
+
+mod _ {T : Type 0} (items : List T) (nodes : Nodes) (roots : List (ℕ × ℕ)) where
+  pub version_at : (i : ℕ) (r : ℕ × ℕ) → get_elem? roots i ≡ Some r → get_elem? (versions items nodes roots) i ≡ Some (pick items (reads nodes r.1 r.0))
+  version_at = map_at (λ (r : ℕ × ℕ). pick items (reads nodes r.1 r.0)) roots
+
+  pub version_none : (i : ℕ) → length roots ≤ i → get_elem? (versions items nodes roots) i ≡ None
+  version_none i le = get_elem?-eq-none (versions items nodes roots) (let m = map_size (λ (r : ℕ × ℕ). pick items (reads nodes r.1 r.0)) roots in omega only (m, le))
+
+  pub versions_size : length (versions items nodes roots) ≡ length roots
+  versions_size = map_size (λ (r : ℕ × ℕ). pick items (reads nodes r.1 r.0)) roots
+
+mod _ {T : Type 0} where
+  or_list : Option (List T) → List T → List T
+  or_list None d = d
+  or_list (Some l) d = l
+
+  pub same_list : {x y : List T} → Some x ≡ Some y → x ≡ y
+  unfolding or_list
+  same_list {x = x} e = ap (λ o. or_list o x) e
+
+  pub adds_one : {old new : List (List T)} {version : ℕ} {Allowed : List T → Type 0} {change : List T → List T} {result : Option ℕ} (list : List T)
+      → get_elem? old version ≡ Some list → Allowed list → result ≡ Some (length old) → new ≡ old ++ [ change list ]
+      → Adds old new version Allowed change result
+  adds_one {old = old} {change = change} list at ok result_is new_is = record {
+    made = λ other there _. (result_is, new_is ∙ ap (λ l. old ++ [ change l ]) (same_list (sym at ∙ there)));
+    refused = λ no_. absurd (no_ list at ok); }
+
+  pub adds_none : {old new : List (List T)} {version : ℕ} {Allowed : List T → Type 0} {change : List T → List T}
+      → ((list : List T) → get_elem? old version ≡ Some list → Allowed list → ⊥) → new ≡ old → Adds old new version Allowed change None
+  adds_none no_ same = record { made = λ list at ok. absurd (no_ list at ok); refused = λ _. (refl, same); }
+
+  pub adds_so : {old new : List (List T)} {version : ℕ} {Allowed Allowed' : List T → Type 0} {change change' : List T → List T} {result : Option ℕ}
+      → Adds old new version Allowed change result
+      → ((list : List T) → get_elem? old version ≡ Some list → (Allowed' list → Allowed list) × (Allowed list → Allowed' list) × (change list ≡ change' list))
+      → Adds old new version Allowed' change' result
+  adds_so {old = old} a same = record {
+    made = λ list at ok. (let s = same list at in let m = a.made list at (s.0 ok) in (m.0, m.1 ∙ ap (λ l. old ++ [ l ]) s.2));
+    refused = λ no_. a.refused (λ list at ok. no_ list at ((same list at).1 ok)); }

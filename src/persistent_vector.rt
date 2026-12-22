@@ -1,0 +1,386 @@
+//! Lists that never change: a change anywhere gives a new version, and every older one is still there. Use
+//! it for undo and redo, for snapshots that take no time, or to try something and go back.
+//!
+//! A version is a number, and version 0 is the empty list. `get`, `set`, `push`, `insert` and `remove` each
+//! take O(log n) steps, at any index. A new version shares nearly all of its memory with the one that it was
+//! made from: it takes O(log n) more, whatever the length. Memory is given back only by `clear`.
+//!
+//! ```
+//! let mut texts = PersistentVector::new();
+//! let a = texts.push(0, "one").unwrap();         // one
+//! let b = texts.push(a, "two").unwrap();         // one two
+//! let c = texts.set(b, 0, "un").unwrap();        // un two
+//! let d = texts.insert(b, 1, "and").unwrap();    // one and two
+//! texts.get(b, 0);                               // Some(&"one"), as it was
+//! texts.get(c, 0);                               // Some(&"un")
+//! texts.len(d);                                  // Some(3)
+//! texts.remove(d, 0);                            // a version with: and two
+//! ```
+//!
+//! If only the last item ever changes, `persistent_stack` is smaller and faster.
+
+use core::marker::Model;
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+
+ghost { from Rattle.std.specs.Collections.BTree use seen };
+ghost { from Rattle.rattle_ds.specs.PersistentVector use Adds, Grows, Made, Rooted, Roots, Within, versions };
+ghost { from native.List use drop, get_elem? as item_at, set, take };
+
+/// Stands for no node.
+const NONE: usize = usize::MAX;
+
+/// A place in a list. `item` says where the item is, and `size` counts this node and all those below it.
+/// Once made, it never changes.
+#[derive(Clone, Copy)]
+struct Node {
+    item: usize,
+    left: usize,
+    right: usize,
+    size: usize,
+}
+
+impl Model for Node {
+    ghost Value = { ℕ × (ℕ × (ℕ × ℕ)) };
+    ghost Node = { λ item left right size. (item, (left, (right, size))) };
+}
+
+/// `roots` has the topmost node and the length of each version.
+#[derive(Drop)]
+pub struct PersistentVector<T> {
+    items: Vec<T>,
+    nodes: Vec<Node>,
+    roots: Vec<(usize, usize)>,
+    ghost valid: { Roots nodes (length items) roots },
+}
+
+impl<T> Model for PersistentVector<T> {
+    ghost Value = { List (List T) };
+    ghost PersistentVector = { λ items nodes roots. versions items nodes roots };
+}
+
+impl<T> PersistentVector<T> {
+    /// Only the empty list, which is version 0. A contract sees the list of all versions.
+    pub fn new() -> PersistentVector<T>
+        ensures { result ≡ [ [] ] }
+    {
+        let mut roots = Vec::new();
+        roots.push((NONE, 0));
+        PersistentVector { items: Vec::new(), nodes: Vec::new(), roots }
+    }
+
+    /// The version that was made last. All the numbers up to it are versions.
+    pub fn newest(&self) -> usize
+        ensures { result + 1 ≡ length self.now }
+    {
+        self.roots.len() - 1
+    }
+
+    /// How many items `version` has, or `None` if there is no such version.
+    pub fn len(&self, version: usize) -> Option<usize>
+        ensures {
+            result ≡ elim (item_at self.now version) [ None ↦ None | Some list ↦ Some (length list) ]
+        }
+    {
+        let roots = self.roots.as_slice();
+        if version >= roots.len() {
+            return None;
+        }
+        Some(roots[version].1)
+    }
+
+    /// The item at `index` of `version`, or `None` if there is no such item or version.
+    pub fn get(&self, version: usize, index: usize) -> Option<&T>
+        ensures {
+            seen result ≡ elim (item_at self.now version) [ None ↦ None | Some list ↦ item_at list index ]
+        }
+    {
+        let roots = self.roots.as_slice();
+        if version >= roots.len() {
+            return None;
+        }
+        let (root, len) = roots[version];
+        if index >= len {
+            return None;
+        }
+        let item = find(self.nodes.as_slice(), root, len, index);
+        Some(&self.items.as_slice()[item])
+    }
+
+    /// Makes a version that is `version` with `value` at `index`, and returns its number. It is `None`, and
+    /// nothing changes, if there is no such version, or if it has no item there.
+    pub fn set(&mut self, version: usize, index: usize, value: T) -> Option<usize>
+    where
+        T: Drop,
+        ensures {
+            Adds self.old self.new version (λ list. index < length list) (λ list. set list index value) result
+        }
+    {
+        let roots = self.roots.as_slice();
+        let fresh = roots.len();
+        if version >= fresh {
+            return None;
+        }
+        let (root, len) = roots[version];
+        if index >= len {
+            return None;
+        }
+        let root = put_over(&mut self.nodes, root, len, index, self.items.len());
+        self.items.push(value);
+        self.roots.push((root, len));
+        Some(fresh)
+    }
+
+    /// Makes a version that is `version` with `value` at its end, and returns its number. It is `None`, and
+    /// nothing changes, if there is no such version.
+    pub fn push(&mut self, version: usize, value: T) -> Option<usize>
+    where
+        T: Drop,
+        ensures { Adds self.old self.new version (λ _. ⊤) (λ list. list ++ [ value ]) result }
+    {
+        match self.len(version) {
+            Some(len) => return self.insert(version, len, value),
+            None => return None,
+        }
+    }
+
+    /// Makes a version that is `version` with `value` put in before `index`, or at the end if `index` is
+    /// the length, and returns its number. It is `None`, and nothing changes, if there is no such version,
+    /// or if `index` is greater than its length.
+    pub fn insert(&mut self, version: usize, index: usize, value: T) -> Option<usize>
+    where
+        T: Drop,
+        ensures {
+            Adds self.old self.new version (λ list. index ≤ length list)
+                (λ list. take index list ++ (value ∷ drop index list)) result
+        }
+    {
+        let roots = self.roots.as_slice();
+        let fresh = roots.len();
+        if version >= fresh {
+            return None;
+        }
+        let (root, len) = roots[version];
+        if index > len {
+            return None;
+        }
+        let root = put_in(&mut self.nodes, root, len, index, self.items.len());
+        self.items.push(value);
+        self.roots.push((root, len + 1));
+        Some(fresh)
+    }
+
+    /// Makes a version that is `version` without its item at `index`, and returns its number. It is `None`,
+    /// and nothing changes, if there is no such version, or if it has no item there.
+    pub fn remove(&mut self, version: usize, index: usize) -> Option<usize>
+        ensures {
+            Adds self.old self.new version (λ list. index < length list)
+                (λ list. take index list ++ drop (index + 1) list) result
+        }
+    {
+        let roots = self.roots.as_slice();
+        let fresh = roots.len();
+        if version >= fresh {
+            return None;
+        }
+        let (root, len) = roots[version];
+        if index >= len {
+            return None;
+        }
+        let (root, _) = take_out(&mut self.nodes, root, len, index);
+        self.roots.push((root, len - 1));
+        Some(fresh)
+    }
+
+    /// Takes out every version but 0, and gives back their memory.
+    pub fn clear(&mut self)
+    where
+        T: Drop,
+        ensures { self.new ≡ [ [] ] }
+    {
+        self.items.clear();
+        self.nodes.clear();
+        self.roots.clear();
+        self.roots.push((NONE, 0));
+    }
+}
+
+/// How many nodes there are from `at` down.
+#[inline]
+fn size(nodes: &[Node], at: usize) -> usize
+    ensures { (count : ℕ) (l : List ℕ) → Grows nodes.now count at l → result ≡ length l }
+{
+    if at == NONE {
+        return 0;
+    }
+    match nodes.get(at) {
+        Some(node) => node.size,
+        None => 0,
+    }
+}
+
+/// The node `at`, or one of nothing if there is none.
+#[inline]
+fn look(nodes: &[Node], at: usize) -> Node
+    ensures { (n : ℕ × (ℕ × (ℕ × ℕ))) → item_at nodes.now at ≡ Some n → result ≡ n }
+{
+    match nodes.get(at) {
+        Some(node) => *node,
+        None => Node { item: 0, left: NONE, right: NONE, size: 0 },
+    }
+}
+
+/// Makes a node with these two sides, which are balanced.
+fn join(nodes: &mut Vec<Node>, item: usize, left: usize, right: usize) -> usize
+    ensures { Made nodes.old nodes.new item left right result 2 (2 ^ usize_bits) }
+{
+    let old = nodes.as_slice();
+    let size = size(old, left).wrapping_add(size(old, right)).wrapping_add(1);
+    let fresh = old.len();
+    nodes.push(Node { item, left, right, size });
+    // This shows that `fresh` isn't the greatest number, which stands for no node.
+    let _count = nodes.len();
+    fresh
+}
+
+/// Makes a node with these two sides, or some that are turned if one of the sides has too many.
+fn balanced(nodes: &mut Vec<Node>, item: usize, left: usize, right: usize) -> usize
+    ensures { Made nodes.old nodes.new item left right result 5 (2 ^ usize_bits) }
+{
+    let old = nodes.as_slice();
+    let before = size(old, left);
+    let after = size(old, right);
+    if after / 3 > before {
+        let top = look(old, right);
+        let middle = size(old, top.left);
+        if middle - middle / 2 <= size(old, top.right) {
+            let low = join(nodes, item, left, top.left);
+            return join(nodes, top.item, low, top.right);
+        }
+        let inner = look(old, top.left);
+        let low = join(nodes, item, left, inner.left);
+        let high = join(nodes, top.item, inner.right, top.right);
+        return join(nodes, inner.item, low, high);
+    }
+    if before / 3 > after {
+        let top = look(old, left);
+        let middle = size(old, top.right);
+        if middle - middle / 2 <= size(old, top.left) {
+            let high = join(nodes, item, top.right, right);
+            return join(nodes, top.item, top.left, high);
+        }
+        let inner = look(old, top.right);
+        let low = join(nodes, top.item, top.left, inner.left);
+        let high = join(nodes, item, inner.right, right);
+        return join(nodes, inner.item, low, high);
+    }
+    join(nodes, item, left, right)
+}
+
+/// The item at `index` of the tree at `root`, which has `count` nodes.
+fn find(nodes: &[Node], root: usize, count: usize, index: usize) -> usize
+    requires { Rooted nodes.now root count }
+    ensures {
+        (top : ℕ) (l : List ℕ) → Grows nodes.now top root l → index < length l → item_at l index ≡ Some result
+    }
+{
+    if root == NONE {
+        return 0;
+    }
+    let node = look(nodes, root);
+    let before = size(nodes, node.left);
+    if index < before {
+        return find(nodes, node.left, before, index);
+    }
+    if index > before {
+        return find(nodes, node.right, size(nodes, node.right), index - before - 1);
+    }
+    node.item
+}
+
+/// The tree at `root`, which has `count` nodes, with `item` in place of the one at `index`.
+fn put_over(nodes: &mut Vec<Node>, root: usize, count: usize, index: usize, item: usize) -> usize
+    requires { Rooted nodes.old root count }
+    ensures within { Within nodes.old nodes.new }
+    ensures tree {
+        (top : ℕ) (l : List ℕ) → Grows nodes.old top root l → item < top → length l < 2 ^ usize_bits
+        → index < length l → Grows nodes.new top result (set l index item)
+    }
+{
+    if root == NONE {
+        return NONE;
+    }
+    let old = nodes.as_slice();
+    let node = look(old, root);
+    let before = size(old, node.left);
+    if index < before {
+        let left = put_over(nodes, node.left, before, index, item);
+        return join(nodes, node.item, left, node.right);
+    }
+    if index > before {
+        let after = size(old, node.right);
+        let right = put_over(nodes, node.right, after, index - before - 1, item);
+        return join(nodes, node.item, node.left, right);
+    }
+    join(nodes, item, node.left, node.right)
+}
+
+/// The tree at `root`, which has `count` nodes, with `item` put in at `index`.
+fn put_in(nodes: &mut Vec<Node>, root: usize, count: usize, index: usize, item: usize) -> usize
+    requires { Rooted nodes.old root count }
+    ensures within { Within nodes.old nodes.new }
+    ensures tree {
+        (top : ℕ) (l : List ℕ) → Grows nodes.old top root l → item < top → length l + 1 < 2 ^ usize_bits
+        → index ≤ length l → Grows nodes.new top result (take index l ++ (item ∷ drop index l))
+    }
+{
+    if root == NONE {
+        return join(nodes, item, NONE, NONE);
+    }
+    let old = nodes.as_slice();
+    let node = look(old, root);
+    let before = size(old, node.left);
+    if index <= before {
+        let left = put_in(nodes, node.left, before, index, item);
+        return balanced(nodes, node.item, left, node.right);
+    }
+    let after = size(old, node.right);
+    let right = put_in(nodes, node.right, after, index - before - 1, item);
+    balanced(nodes, node.item, node.left, right)
+}
+
+/// The tree at `root`, which has `count` nodes, without the item at `index`, and that item.
+fn take_out(nodes: &mut Vec<Node>, root: usize, count: usize, index: usize) -> (usize, usize)
+    requires { Rooted nodes.old root count }
+    ensures within { Within nodes.old nodes.new }
+    ensures tree {
+        (top : ℕ) (l : List ℕ) → Grows nodes.old top root l → length l < 2 ^ usize_bits → index < length l
+        → Grows nodes.new top result.0 (take index l ++ drop (index + 1) l) × (item_at l index ≡ Some result.1)
+    }
+{
+    if root == NONE {
+        return (NONE, 0);
+    }
+    let old = nodes.as_slice();
+    let node = look(old, root);
+    let before = size(old, node.left);
+    let after = size(old, node.right);
+    if index < before {
+        let (left, item) = take_out(nodes, node.left, before, index);
+        return (balanced(nodes, node.item, left, node.right), item);
+    }
+    if index > before {
+        let (right, item) = take_out(nodes, node.right, after, index - before - 1);
+        return (balanced(nodes, node.item, node.left, right), item);
+    }
+    // The root itself is to go, so its neighbor on the greater side takes its place.
+    if before > after {
+        let (left, item) = take_out(nodes, node.left, before, before - 1);
+        return (balanced(nodes, item, left, node.right), node.item);
+    }
+    if after > 0 {
+        let (right, item) = take_out(nodes, node.right, after, 0);
+        return (balanced(nodes, item, node.left, right), node.item);
+    }
+    (NONE, node.item)
+}

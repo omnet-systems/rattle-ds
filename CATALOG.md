@@ -1,6 +1,6 @@
 # Catalog
 
-78 modules with 369 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+79 modules with 378 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -20,6 +20,7 @@
 | [`min_queue`](src/min_queue.rt) | A queue that always knows its least item, such as for the least of the last hundred readings. | `new`, `len`, `is_empty`, `push`, `pop`, `oldest`, `newest`, `min` |
 | [`grid`](src/grid.rt) | A table of rows and columns in one block of memory: for boards, images, matrices and the tables of dynamic programming. | `new`, `from_vec`, `height`, `width`, `get`, `get_mut`, `set`, `row`, `as_slice` |
 | [`persistent_stack`](src/persistent_stack.rt) | Stacks that never change: a push or a pop gives a new version, and every older one is still there. | `new`, `newest`, `push`, `top`, `pop`, `len`, `clear` |
+| [`persistent_vector`](src/persistent_vector.rt) | Lists that never change: a change anywhere gives a new version, and every older one is still there. | `new`, `newest`, `len`, `get`, `set`, `push`, `insert`, `remove`, `clear` |
 | [`bloom_filter`](src/bloom_filter.rt) | A set in very little memory that may be wrong in one direction: `contains` is always true for what was put in, and sometimes true for something that wasn't. | `new`, `insert`, `contains`, `merge`, `clear` |
 | [`count_min`](src/count_min.rt) | How often each thing came by, in a fixed and small amount of memory, however many different things there are: the busiest addresses, the commonest words, or a limit on each user's requests. | `new`, `add`, `estimate` |
 | [`hyper_log_log`](src/hyper_log_log.rt) | Counts different items in a stream, in a few kilobytes however long the stream is: the visitors of a site, or the values of a column. | `new`, `bits`, `add`, `merge`, `estimate` |

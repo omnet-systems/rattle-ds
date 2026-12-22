@@ -53,6 +53,7 @@ mod palindrome;
 mod percent;
 mod permutation;
 mod persistent_stack;
+mod persistent_vector;
 mod prefix_sum;
 mod primality;
 mod quick_sort;
@@ -132,6 +133,7 @@ fn main() {
     support::run("percent", &only, percent::test);
     support::run("permutation", &only, permutation::test);
     support::run("persistent_stack", &only, persistent_stack::test);
+    support::run("persistent_vector", &only, persistent_vector::test);
     support::run("prefix_sum", &only, prefix_sum::test);
     support::run("primality", &only, primality::test);
     support::run("quick_sort", &only, quick_sort::test);
