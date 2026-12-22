@@ -1,0 +1,124 @@
+-- What sorting steps keep.
+from RattleGenerated.Prelude use List, length, Option, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌-◌, ◌+◌, ◌⊎◌, inl, inr, cond, eqb
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_itself, at_most_trans
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Sequences.Sort use IsStable
+from Rattle.core.specs.Traits.Cmp use Equal, IsAtMost, IsSorted, IsTotalOrder, Less, Ordering
+from Rattle.rattle_ds.crate.proofs.HeapLaws use at_most_by, at_most_of_less, same_item, which
+from Rattle.rattle_ds.specs.Heap use Swapped
+from Rattle.rattle_ds.specs.Sort use IsSortedBut, IsSortedTo
+from RattleOwnership.References use MutValue
+from native.List use get_elem?
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} where
+  pub stable_itself : (list : List A) → IsStable cmp record { old = list; new = list; }
+  stable_itself list = ((λ i. i), (λ _ _ at. at), (λ _ _ _ _ less _ _ _. less))
+
+  pub stable_then : (one two three : List A) → IsStable cmp record { old = one; new = two; } → IsStable cmp record { old = two; new = three; }
+      → IsStable cmp record { old = one; new = three; }
+  stable_then one two three first second =
+    ( (λ i. first.0 (second.0 i))
+    , (λ i x at. first.1 (second.0 i) x (second.1 i x at))
+    , (λ i j x y less at_x at_y same.
+        first.2 (second.0 i) (second.0 j) x y (second.2 i j x y less at_x at_y same) (second.1 i x at_x) (second.1 j y at_y) same))
+
+  -- Neighbours that aren't equal change places.
+  pub stable_swap : (old new : List A) (k b : ℕ) (x y : A) → k ≡ b + 1 → Swapped (get_elem? old) (get_elem? new) k b x y → cmp x y ≡ Less
+      → IsStable cmp record { old = old; new = new; }
+  stable_swap old new k b x y next s less = (source, from, keeps)
+    where
+      source : ℕ → ℕ
+      source i = cond (eqb i k) b (cond (eqb i b) k i)
+      at_k : (i : ℕ) → i ≡ k → source i ≡ b
+      at_k i e = grind
+      at_b : (i : ℕ) → i ≡ b → source i ≡ k
+      at_b i e = let other : i ≢ k = λ q. omega in grind
+      at_rest : (i : ℕ) → i ≢ k → i ≢ b → source i ≡ i
+      at_rest i p q = grind
+      from : (i : ℕ) (z : A) → get_elem? new i ≡ Some z → get_elem? old (source i) ≡ Some z
+      from i z at = elim (which i k) [
+          inl ik ↦ ap (get_elem? old) (at_k i ik) ∙ s.was_j ∙ sym s.is_i ∙ sym (ap (get_elem? new) ik) ∙ at
+        | inr not_k ↦ elim (which i b) [
+            inl ib ↦ ap (get_elem? old) (at_b i ib) ∙ s.was_i ∙ sym s.is_j ∙ sym (ap (get_elem? new) ib) ∙ at
+          | inr not_b ↦ ap (get_elem? old) (at_rest i not_k not_b) ∙ sym (s.rest i not_k not_b) ∙ at
+          ]
+        ]
+      keeps : (i j : ℕ) (z w : A) → i < j → get_elem? new i ≡ Some z → get_elem? new j ≡ Some w → cmp z w ≡ Equal → source i < source j
+      keeps i j z w below at_z at_w equal =
+        let si : ((i ≡ k) × (source i ≡ b)) ⊎ (((i ≡ b) × (source i ≡ k)) ⊎ ((i ≢ k) × (i ≢ b) × (source i ≡ i))) = cases i in
+        let sj = cases j in
+        elim si [
+          inl a ↦ elim sj [
+              inl c ↦ absurd (omega (a.0, c.0, below))
+            | inr rest ↦ elim rest [
+                inl c ↦ absurd (omega (a.0, c.0, below, next))
+              | inr c ↦ omega (a.0, a.1, c.2, below, next)
+              ]
+            ]
+        | inr rest ↦ elim rest [
+            inl a ↦ elim sj [
+                inl c ↦
+                  let zx = same_item at_z (ap (get_elem? new) a.0 ∙ s.is_j) in
+                  let wy = same_item at_w (ap (get_elem? new) c.0 ∙ s.is_i) in
+                  absurd (grind only (equal, less, zx, wy))
+              | inr rest ↦ elim rest [
+                  inl c ↦ absurd (omega (a.0, c.0, below))
+                | inr c ↦ let not_k = c.0 in omega (a.0, a.1, c.0, c.2, below, next)
+                ]
+              ]
+          | inr a ↦ elim sj [
+                inl c ↦ omega (a.1, a.2, c.0, c.1, below, next)
+              | inr rest ↦ elim rest [
+                  inl c ↦ omega (a.2, c.0, c.1, below, next)
+                | inr c ↦ omega (a.2, c.2, below)
+                ]
+              ]
+          ]
+        ]
+        where
+          cases : (i : ℕ) → ((i ≡ k) × (source i ≡ b)) ⊎ (((i ≡ b) × (source i ≡ k)) ⊎ ((i ≢ k) × (i ≢ b) × (source i ≡ i)))
+          cases i = elim (which i k) [
+              inl ik ↦ inl (ik, at_k i ik)
+            | inr not_k ↦ elim (which i b) [
+                inl ib ↦ inr (inl (ib, at_b i ib))
+              | inr not_b ↦ inr (inr (not_k, not_b, at_rest i not_k not_b))
+              ]
+            ]
+
+  mod _ (order : IsTotalOrder cmp) where
+    -- An element that is less than the one before it changes places with it.
+    pub insert_step : (old new : List A) (n k b : ℕ) (x y : A) → k ≡ b + 1 → k < n → Swapped (get_elem? old) (get_elem? new) k b x y → cmp x y ≡ Less
+        → IsSortedBut cmp n k old → IsSortedBut cmp n b new
+    insert_step old new n k b x y next inside s less sorted i j z w below in_j not_b at_z at_w = elim (which j k) [
+        inl jk ↦ let w_is = same_item at_w (ap (get_elem? new) jk ∙ s.is_i) in elim (which i b) [
+            inl ib ↦ at_most_by order (same_item at_z (ap (get_elem? new) ib ∙ s.is_j)) w_is (at_most_of_less order less)
+          | inr not_ib ↦ let not_ik : i ≢ k = λ e. omega in
+              at_most_by order (λ _. z) w_is
+                (sorted i b z y omega omega (λ e. omega) (sym (s.rest i not_ik not_ib) ∙ at_z) s.was_j)
+          ]
+      | inr not_k ↦ let old_w = sym (s.rest j not_k not_b) ∙ at_w in elim (which i k) [
+            inl ik ↦ at_most_by order (same_item at_z (ap (get_elem? new) ik ∙ s.is_i)) (λ _. w)
+              (sorted b j y w omega in_j not_k s.was_j old_w)
+          | inr not_ik ↦ elim (which i b) [
+              inl ib ↦ at_most_by order (same_item at_z (ap (get_elem? new) ib ∙ s.is_j)) (λ _. w)
+                (sorted k j x w omega in_j not_k s.was_i old_w)
+            | inr not_ib ↦ sorted i j z w below in_j not_k (sym (s.rest i not_ik not_ib) ∙ at_z) old_w
+            ]
+          ]
+      ]
+
+    pub inserted : (list : List A) (n k b : ℕ) (x y : A) → k ≡ b + 1 → get_elem? list k ≡ Some x → get_elem? list b ≡ Some y → IsAtMost cmp y x
+        → IsSortedBut cmp n k list → IsSortedTo cmp n list
+    inserted list n k b x y next at_k at_b le sorted i j z w below in_j at_z at_w = elim (which j k) [
+        inl jk ↦ let w_is = same_item at_w (ap (get_elem? list) jk ∙ at_k) in elim (which i b) [
+            inl ib ↦ at_most_by order (same_item at_z (ap (get_elem? list) ib ∙ at_b)) w_is le
+          | inr not_b ↦ at_most_by order (λ _. z) w_is
+              (at_most_trans order z y x (sorted i b z y omega omega (λ e. omega) at_z at_b) le)
+          ]
+      | inr not_k ↦ sorted i j z w below in_j not_k at_z at_w
+      ]
+
+  pub all_sorted : (n : ℕ) (list : List A) → length list ≤ n → IsSortedTo cmp n list → IsSorted cmp list
+  all_sorted n list enough sorted i j x y below at_x at_y =
+    let b = at_bound list j at_y in sorted i j x y below omega at_x at_y

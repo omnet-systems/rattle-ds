@@ -1,0 +1,110 @@
+-- One round of heap sort: the least of the heap goes to its end, and the heap gets shorter.
+from RattleGenerated.Prelude use List, length, Option, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌-◌, ◌+◌, ◌⊎◌, inl, inr, take, drop, ◌++◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_itself, at_most_trans
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_reverse, at_take, has_some
+from Rattle.core.specs.Traits.Cmp use IsAtMost, IsSorted, IsTotalOrder, Ordering, Greater, Perm
+from Rattle.rattle_ds.crate.proofs.HeapLaws use at_most_by, first_least, has_at, loose_first, same_item, somewhere, which
+from Rattle.rattle_ds.crate.proofs.IndexedHeapLaws use outside
+from Rattle.rattle_ds.specs.Heap use IsHeap, MaySink, Swapped, parent
+from Rattle.rattle_ds.specs.Sort use IsHeapTo, IsRestSorted
+from native.List use get_elem?, length-reverse, length-take_of_le, lengths, Perm-length-eq, take-append-drop
+from std.HLevel use ⊥_prop
+from std.List use reverse
+use std.List.Perm
+from std.Logic use ∥∥₁_elim
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} where
+  -- The rest stays when the first `n` are replaced.
+  pub rest_stays : (front list : List A) (n j : ℕ) → length front ≡ n → n ≤ length list → n ≤ j
+      → get_elem? (front ++ drop n list) j ≡ get_elem? list j
+  rest_stays front list n j count inside past =
+    let k = j - n in
+    let one = at_back front (drop n list) j k omega in
+    let count' = length-take_of_le n list inside in
+    let two = at_back (take n list) (drop n list) j k omega in
+    one ∙ sym two ∙ ap (λ l. get_elem? l j) (take-append-drop n list)
+
+  pub in_take : (list : List A) (n i : ℕ) {x : A} → get_elem? (take n list) i ≡ Some x → (i < n) × (get_elem? list i ≡ Some x)
+  in_take list n i at =
+    let b = at_bound (take n list) i at in let inside : i < n = grind only (lengths, b) in
+    (inside, sym (at_take list n i inside) ∙ at)
+
+  -- What one list has somewhere, the other has too. This serves to refute.
+  pub elsewhere : (new old : List A) (i : ℕ) (x : A) {Q : A → Type 0} → Perm new old → get_elem? new i ≡ Some x
+      → ((k : ℕ) → get_elem? old k ≡ Some x → Q x → ⊥) → Q x → ⊥
+  elsewhere new old i x moved at none = λ q. ∥∥₁_elim (somewhere old ((Perm.mem_iff moved).0 (has_at new i at))) ⊥_prop
+    (λ k. none k.0 k.1 q)
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
+  heap_taken : (list : List A) (n m : ℕ) → m ≤ n → IsHeapTo cmp n list → IsHeap cmp (take m list)
+  heap_taken list n m short heap j x y pos at_x at_y =
+    let a = in_take list m j at_x in let b = in_take list m (parent j) at_y in
+    heap j x y pos omega a.1 b.1
+
+  pub to_heap : (list : List A) (n : ℕ) → IsHeap cmp list → IsHeapTo cmp n list
+  to_heap list n heap j x y pos _ at_x at_y = heap j x y pos at_x at_y
+
+  pub sinks_again : (old new : List A) (n e : ℕ) {x y : A} → n ≡ e + 1 → Swapped (get_elem? old) (get_elem? new) 0 e x y
+      → IsHeapTo cmp n old → MaySink cmp 0 (get_elem? (take e new)) 0
+  sinks_again old new n e next s heap = loose_first order (take e old) (take e new) same (heap_taken old n e omega heap)
+    where
+      same : (k : ℕ) → k ≢ 0 → get_elem? (take e new) k ≡ get_elem? (take e old) k
+      same k apart = let split : (k < e) ⊎ (e ≤ k) = omega in elim split [
+          inl inside ↦ at_take new e k inside ∙ s.rest k apart (λ q. omega (q, inside)) ∙ sym (at_take old e k inside)
+        | inr past ↦ outside (take e new) k (grind only (lengths, past)) ∙ sym (outside (take e old) k (grind only (lengths, past)))
+        ]
+
+  -- `front` is the shorter heap, in order again.
+  pub round : (old new front : List A) (n e : ℕ) {x y : A} → n ≡ e + 1 → 0 < e → n ≤ length old → length new ≡ length old
+      → Swapped (get_elem? old) (get_elem? new) 0 e x y → Perm new old → Perm front (take e new) → IsHeap cmp front
+      → IsHeapTo cmp n old → IsRestSorted cmp n old
+      → Perm (front ++ drop e new) old × IsHeapTo cmp e (front ++ drop e new) × IsRestSorted cmp e (front ++ drop e new)
+  round old new front n e {x} {y} next some inside same_length s moved moved_front ordered heap rest = (all, heap', rest')
+    where
+      count : length front ≡ e
+      count = Perm-length-eq moved_front ∙ length-take_of_le e new omega
+      all : Perm (front ++ drop e new) old
+      all = Perm.trans (subst (Perm (front ++ drop e new)) (take-append-drop e new) (Perm.append moved_front (Perm.refl (drop e new)))) moved
+      heap' : IsHeapTo cmp e (front ++ drop e new)
+      heap' j z w pos below at_z at_w = ordered j z w pos
+        (sym (at_front front (drop e new) j (omega (count, below))) ∙ at_z) (sym (at_front front (drop e new) (parent j) (omega (count, below))) ∙ at_w)
+      least : (i : ℕ) (z : A) → i < n → get_elem? old i ≡ Some z → IsAtMost cmp x z
+      least i z below at_z = first_least order (take n old) x (heap_taken old n n omega heap) (at_take old n 0 omega ∙ s.was_i) z
+        (has_at (take n old) i (at_take old n i below ∙ at_z))
+      -- What is in front was among the first `n`.
+      among : (i : ℕ) (z : A) {Q : A → Type 0} → i < e → get_elem? (front ++ drop e new) i ≡ Some z
+          → ((k : ℕ) → k < n → get_elem? old k ≡ Some z → Q z → ⊥) → Q z → ⊥
+      among i z {Q} below at_z none = elsewhere front (take e new) i z {Q = Q} moved_front (sym (at_front front (drop e new) i (omega (count, below))) ∙ at_z)
+        λ k at. let a = in_take new e k at in elim (which k 0) [
+            inl zero ↦ none e omega (s.was_j ∙ sym s.is_i ∙ sym (ap (get_elem? new) zero) ∙ a.1)
+          | inr not_first ↦ none k omega (sym (s.rest k not_first (λ q. omega (q, a.0))) ∙ a.1)
+          ]
+      rest' : IsRestSorted cmp e (front ++ drop e new)
+      rest' i j z w below past at_z at_w greater =
+        let w_new = sym (rest_stays front new e j count omega past) ∙ at_w in
+        elim (which j e) [
+          inl je ↦ let w_is : w ≡ x = same_item w_new (ap (get_elem? new) je ∙ s.is_j) in
+            among i z {Q = λ z. cmp w z ≡ Greater} omega at_z
+              (λ k in_k at. at_most_by order w_is (λ _. z) (least k z in_k at)) greater
+        | inr not_e ↦
+            let w_old = sym (s.rest j (λ q. omega (q, below)) not_e) ∙ w_new in
+            let split : (i < e) ⊎ (e ≤ i) = omega in elim split [
+              inl front_i ↦ among i z {Q = λ z. cmp w z ≡ Greater} front_i at_z
+                (λ k in_k at. rest k j z w omega omega at w_old) greater
+            | inr past_i ↦
+                let z_new = sym (rest_stays front new e i count omega past_i) ∙ at_z in
+                elim (which i e) [
+                  inl ie ↦ let z_is : z ≡ x = same_item z_new (ap (get_elem? new) ie ∙ s.is_j) in
+                    at_most_by order (λ _. w) z_is (rest 0 j x w omega omega s.was_i w_old) greater
+                | inr not_ie ↦ rest i j z w below omega (sym (s.rest i (λ q. omega (q, past_i, some)) not_ie) ∙ z_new) w_old greater
+                ]
+            ]
+        ]
+
+  -- Turned around, a list that goes down goes up.
+  pub turned : (list : List A) (n : ℕ) → n ≤ 1 → IsRestSorted cmp n list → IsSorted cmp (reverse list)
+  turned list n few rest i j x y below at_x at_y =
+    let b = at_bound (reverse list) j at_y in let count = length-reverse list in
+    let i' = length list - 1 - i in let j' = length list - 1 - j in
+    rest j' i' y x omega omega (sym (at_reverse list j j' omega) ∙ at_y) (sym (at_reverse list i i' omega) ∙ at_x)

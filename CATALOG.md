@@ -1,6 +1,6 @@
 # Catalog
 
-27 modules with 153 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+29 modules with 155 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -19,6 +19,8 @@
 | Module | What it does | Functions |
 |---|---|---|
 | [`search`](src/search.rt) | Binary search over sorted slices, for any type with an order. | `lower_bound`, `upper_bound`, `equal_range`, `find`, `exponential_search` |
+| [`insertion_sort`](src/insertion_sort.rt) | A simple stable sort for short or nearly sorted slices. | `insertion_sort` |
+| [`heap_sort`](src/heap_sort.rt) | A sort that needs no memory and never takes more than O(n log n) steps. | `heap_sort` |
 | [`heap`](src/heap.rt) | A priority queue whose least element comes out first. | `new`, `from_vec`, `len`, `is_empty`, `peek`, `push`, `pop`, `push_pop`, `replace_least`, `clear`, `into_vec`, `into_sorted_vec` |
 | [`indexed_heap`](src/indexed_heap.rt) | A priority queue of numbered items whose priorities can change. | `new`, `size`, `is_empty`, `get`, `peek`, `set`, `lower`, `remove`, `pop`, `clear` |
 
