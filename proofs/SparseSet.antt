@@ -1,0 +1,101 @@
+from RattleGenerated.Prelude use ThisTarget
+mod SparseSet ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.rattle_ds.crate.proofs.SparseSetLaws use among_less, not_far, not_other, not_past, points_less, points_push, points_small, present
+from Rattle.rattle_ds.specs.SparseSet use Finds, Points, among
+from RattleGenerated.Prelude use List, [], ◌∷◌, None, Option, Some, eqb, false, inl, inr, length, not, refl, take, true, ℕ, ◌&&◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌
+from native.List use get_elem?, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- What a find that is `Some` or not says.
+some_is : (items : List ℕ) (x : ℕ) (r : Option ℕ) → Finds items x r → elim r [ Some _ ↦ true | None ↦ false ] ≡ among items x
+some_is items x None is = sym is
+some_is items x (Some place) is = sym (present items place x is)
+
+pub sparse_set-find-returns-then-x-len {𝓁} : needs.sparse_set-find-returns-then-x-len-goal {𝓁}
+sparse_set-find-returns-then-x-len known =
+  not_past known.args.items.now known.args.places.now known.args.x known.requires.points
+    (let a = known.if-x-len.is in let b = known.len.ensures.value in omega)
+
+pub sparse_set-find-returns-then-place-len {𝓁} : needs.sparse_set-find-returns-then-place-len-goal {𝓁}
+sparse_set-find-returns-then-place-len known =
+  not_far known.args.items.now known.args.places.now known.args.x known.element-places.value known.requires.points known.element-places.is
+    (let a = known.if-place-len.is in let b = known.len-2.ensures.value in omega)
+
+pub sparse_set-find-returns-then-items-x {𝓁} : needs.sparse_set-find-returns-then-items-x-goal {𝓁}
+sparse_set-find-returns-then-items-x known =
+  not_other known.args.items.now known.args.places.now known.args.x known.element-places.value known.element-items.value
+    known.requires.points known.element-places.is known.element-items.is known.if-items-x.is
+
+pub sparse_set-impl-SparseSet-as_slice-returns-clause-small {𝓁} : needs.sparse_set-impl-SparseSet-as_slice-returns-clause-small-goal {𝓁}
+sparse_set-impl-SparseSet-as_slice-returns-clause-small known =
+  subst (λ self. (x : ℕ) → among self.items x ≡ true → x < self.limit) (sym known.fields_of-self.is)
+    (points_small known.fields_of-self.items known.fields_of-self.places known.invariant_of-self.points)
+
+pub sparse_set-impl-SparseSet-contains-returns {𝓁} : needs.sparse_set-impl-SparseSet-contains-returns-goal {𝓁}
+sparse_set-impl-SparseSet-contains-returns known =
+  known.is_some.ensures.value ∙ some_is known.as_slice.result.now known.args.x known.find.result known.find.ensures.value
+    ∙ ap (λ items. among items known.args.x) (known.as_slice.ensures.value ∙ ap (λ self. self.items) (sym known.fields_of-self.is))
+
+-- What the failed find says of the list that was there.
+pub sparse_set-impl-SparseSet-insert-returns-then-is_some {𝓁} : needs.sparse_set-impl-SparseSet-insert-returns-then-is_some-goal {𝓁}
+sparse_set-impl-SparseSet-insert-returns-then-is_some known =
+  let has = sym (some_is known.as_slice.result.now known.args.x known.find.result known.find.ensures.value) ∙ sym known.is_some.ensures.value ∙ known.if-is_some.is in
+  let there = ap (λ items. among items known.args.x) (ap (λ self. self.items) known.fields_of-self.is ∙ sym known.as_slice.ensures.value) ∙ has in
+  grind_qf only (there)
+
+pub sparse_set-impl-SparseSet-insert-invariant_of-self {𝓁} : needs.sparse_set-impl-SparseSet-insert-invariant_of-self-goal {𝓁}
+sparse_set-impl-SparseSet-insert-invariant_of-self known =
+  let items = known.fields_of-self.items in let table = known.fields_of-self.places in let x = known.args.x in
+  let new : among items x ≡ false = ap (λ items. among items x) (sym known.as_slice.ensures.value)
+    ∙ sym (some_is known.as_slice.result.now x known.find.result known.find.ensures.value) ∙ sym known.is_some.ensures.value ∙ known.if-is_some.is in
+  let small : x < length table = (let a = known.if-x-len.is in let b = known.len.ensures.value in omega) in
+  let whole = points_push items table x known.invariant_of-self.points new small in
+  let place = known.as_mut_slice-places.ensures.after ∙ known.end-places
+    ∙ ap (λ table. set table x known.len-place.result) known.as_mut_slice-places.ensures.before ∙ ap (set table x) known.len-place.ensures.value in
+  record { points = subst (λ now. Points now known.borrow-as_mut_slice.new) (sym known.push.ensures.value)
+    (subst (Points (items ++ [ x ])) (sym place) whole) }
+
+pub sparse_set-impl-SparseSet-remove-invariant_of-self {𝓁} : needs.sparse_set-impl-SparseSet-remove-invariant_of-self-goal {𝓁}
+sparse_set-impl-SparseSet-remove-invariant_of-self known =
+  let old = known.as_mut_slice.result.old in
+  let items : known.borrow-pop.new ≡ take (length old - 1) known.borrow-2.new = known.pop.ensures.rest
+    ∙ (let is : known.borrow-as_mut_slice.new ≡ known.borrow-2.new = known.as_mut_slice.ensures.after ∙ known.end-value-2 in
+       ap (λ it. take (length it - 1) it) is ∙ ap (λ n. take (n - 1) known.borrow-2.new) known.borrow-2.length) in
+  let table : known.borrow-as_mut_slice-2.new ≡ known.borrow.new = known.as_mut_slice-2.ensures.after ∙ known.end-value in
+  record { points = subst (λ now. Points now known.borrow-as_mut_slice-2.new) (sym items)
+    (subst (Points (take (length old - 1) known.borrow-2.new)) (sym table) known.unlink.ensures.points) }
+
+pub sparse_set-impl-SparseSet-remove-unlink-requires-clause-inside {𝓁} : needs.sparse_set-impl-SparseSet-remove-unlink-requires-clause-inside-goal {𝓁}
+sparse_set-impl-SparseSet-remove-unlink-requires-clause-inside known =
+  let found = subst (Finds known.as_slice.result.now known.args.x) known.in-Some.is known.find.ensures.value in
+  let bound = at_bound known.as_slice.result.now known.in-Some.field-0 found in
+  subst (λ items. known.in-Some.field-0 < length items) (known.as_slice.ensures.value ∙ sym known.as_mut_slice.ensures.before) bound
+
+pub sparse_set-impl-SparseSet-remove-returns {𝓁} : needs.sparse_set-impl-SparseSet-remove-returns-goal {𝓁}
+sparse_set-impl-SparseSet-remove-returns known =
+  let found = subst (Finds known.as_slice.result.now known.args.x) known.in-Some.is known.find.ensures.value in
+  sym (ap (λ items. among items known.args.x) (ap (λ self. self.items) known.fields_of-self.is ∙ sym known.as_slice.ensures.value)
+    ∙ present known.as_slice.result.now known.in-Some.field-0 known.args.x found)
+
+pub sparse_set-unlink-in_bounds-places {𝓁} : needs.sparse_set-unlink-in_bounds-places-goal {𝓁}
+sparse_set-unlink-in_bounds-places known =
+  at_bound known.args.places.old known.element-items.value (known.requires.points _ _ known.element-items.is)
+
+pub sparse_set-unlink-returns-clause-points {𝓁} : needs.sparse_set-unlink-returns-clause-points-goal {𝓁}
+sparse_set-unlink-returns-clause-points known =
+  let items = known.args.items.old in
+  let end = subst (λ n. get_elem? items (n - 1) ≡ Some known.element-items.value) known.len.ensures.value known.element-items.is in
+  let whole = points_less items known.args.places.old known.args.place known.element-items-2.value known.element-items.value
+      known.requires.points known.element-items-2.is end in
+  subst (λ now. Points (take (length items - 1) now) known.args.places.new) (sym known.end-items)
+    (subst (Points (take (length items - 1) (set items known.args.place known.element-items.value))) (sym known.end-places) whole)
+
+pub sparse_set-unlink-returns-clause-has {𝓁} : needs.sparse_set-unlink-returns-clause-has-goal {𝓁}
+sparse_set-unlink-returns-clause-has known = λ x there y.
+  let items = known.args.items.old in
+  let end = subst (λ n. get_elem? items (n - 1) ≡ Some known.element-items.value) known.len.ensures.value known.element-items.is in
+  ap (λ now. among (take (length items - 1) now) y) known.end-items
+    ∙ among_less items known.args.places.old known.args.place x known.element-items.value known.requires.points there end y

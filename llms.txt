@@ -165,6 +165,73 @@ Takes out the members that are in `other`.
     ensures has { (i : ℕ) → self.new.has i ≡ (self.old.has i && not (other.now.has i)) }
     ensures size { self.new.size ≡ self.old.size }
 
+## rattle_ds::sparse_set
+
+A set of numbers below a fixed limit that is fast to clear and to walk through.
+
+`insert`, `remove`, `contains` and `clear` each take constant time, however many members there are,
+and `as_slice` gives the members side by side. It takes one `usize` of memory for each number below
+the limit, and one more for each member. A `BitSet` is smaller, but slower to clear and to walk
+through when it has few members.
+
+```
+let mut active = SparseSet::new(1000);
+active.insert(42);             // true
+active.insert(7);              // true
+active.insert(42);             // false, since it was there
+active.as_slice();             // [42, 7]
+active.remove(42);             // true
+active.clear();
+```
+
+pub struct SparseSet
+Some of the numbers `0..limit`. `places[x]` is where `x` is in `items`, if it is a member.
+
+SparseSet: pub fn new(limit: usize) -> SparseSet
+No members, with room for the numbers `0..limit`.
+    ensures items { result.items ≡ [] }
+    ensures limit { result.limit ≡ limit }
+
+SparseSet: pub fn limit(&self) -> usize
+Every member is less than this. It never changes.
+    ensures { result ≡ self.now.limit }
+
+SparseSet: pub fn len(&self) -> usize
+How many members there are.
+    ensures { result ≡ length self.now.items }
+
+SparseSet: pub fn is_empty(&self) -> bool
+Whether there are none.
+    ensures { result ≡ eqb (length self.now.items) 0 }
+
+SparseSet: pub fn contains(&self, x: usize) -> bool
+Whether `x` is a member. A number that is too large never is.
+    ensures { result ≡ among self.now.items x }
+
+SparseSet: pub fn insert(&mut self, x: usize) -> bool
+Adds `x`. It is true if `x` is new, and false if it was there or is too large, when nothing changes.
+    ensures value { result ≡ (ltb x self.old.limit && not (among self.old.items x)) }
+    ensures items { self.new.items ≡ cond result (self.old.items ++ [ x ]) self.old.items }
+    ensures limit { self.new.limit ≡ self.old.limit }
+
+SparseSet: pub fn remove(&mut self, x: usize) -> bool
+Takes `x` out. It is true if `x` was there. The last member moves to where `x` was.
+    ensures value { result ≡ among self.old.items x }
+    ensures has { (y : ℕ) → among self.new.items y ≡ (not (eqb y x) && among self.old.items y) }
+    ensures len { length self.new.items + cond result 1 0 ≡ length self.old.items }
+    ensures limit { self.new.limit ≡ self.old.limit }
+
+SparseSet: pub fn clear(&mut self)
+Takes every member out.
+    ensures items { self.new.items ≡ [] }
+    ensures limit { self.new.limit ≡ self.old.limit }
+
+SparseSet: pub fn as_slice(&self) -> &[usize]
+The members, each of them once.
+    ensures items { result.now ≡ self.now.items }
+    ensures distinct { Distinct self.now.items }
+    ensures small { (x : ℕ) → among self.now.items x ≡ true → x < self.now.limit }
+
 ## rattle_ds::min_stack
 
 A stack that always knows its least item.

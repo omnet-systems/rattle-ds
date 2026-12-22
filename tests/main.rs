@@ -17,6 +17,7 @@ mod primality;
 mod ring_buffer;
 mod search;
 mod sieve;
+mod sparse_set;
 mod union_find;
 mod z_function;
 
@@ -39,6 +40,7 @@ fn main() {
     support::run("ring_buffer", &only, ring_buffer::test);
     support::run("search", &only, search::test);
     support::run("sieve", &only, sieve::test);
+    support::run("sparse_set", &only, sparse_set::test);
     support::run("union_find", &only, union_find::test);
     support::run("z_function", &only, z_function::test);
 }

@@ -1,6 +1,6 @@
 # Catalog
 
-19 modules with 100 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+20 modules with 109 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -8,6 +8,7 @@
 |---|---|---|
 | [`ring_buffer`](src/ring_buffer.rt) | A queue of fixed size. | `new`, `capacity`, `len`, `is_empty`, `is_full`, `push`, `pop`, `get`, `oldest`, `newest`, `as_slices`, `clear` |
 | [`bit_set`](src/bit_set.rt) | A set of numbers below a fixed size, with one bit for each. | `new`, `size`, `contains`, `insert`, `remove`, `clear`, `count`, `next`, `union_with`, `intersect_with`, `subtract` |
+| [`sparse_set`](src/sparse_set.rt) | A set of numbers below a fixed limit that is fast to clear and to walk through. | `new`, `limit`, `len`, `is_empty`, `contains`, `insert`, `remove`, `clear`, `as_slice` |
 | [`min_stack`](src/min_stack.rt) | A stack that always knows its least item. | `new`, `len`, `is_empty`, `push`, `pop`, `top`, `get`, `min` |
 | [`min_queue`](src/min_queue.rt) | A queue that always knows its least item, such as for the least of the last hundred readings. | `new`, `len`, `is_empty`, `push`, `pop`, `oldest`, `newest`, `min` |
 

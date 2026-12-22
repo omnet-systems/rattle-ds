@@ -1,0 +1,163 @@
+//! A set of numbers below a fixed limit that is fast to clear and to walk through.
+//!
+//! `insert`, `remove`, `contains` and `clear` each take constant time, however many members there are,
+//! and `as_slice` gives the members side by side. It takes one `usize` of memory for each number below
+//! the limit, and one more for each member. A `BitSet` is smaller, but slower to clear and to walk
+//! through when it has few members.
+//!
+//! ```
+//! let mut active = SparseSet::new(1000);
+//! active.insert(42);             // true
+//! active.insert(7);              // true
+//! active.insert(42);             // false, since it was there
+//! active.as_slice();             // [42, 7]
+//! active.remove(42);             // true
+//! active.clear();
+//! ```
+
+use core::marker::Model;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.SparseSet use Distinct, Finds, Members, Points, among };
+ghost { from native.List use get_elem? as item_at };
+
+/// Some of the numbers `0..limit`. `places[x]` is where `x` is in `items`, if it is a member.
+#[derive(Drop)]
+pub struct SparseSet {
+    items: Vec<usize>,
+    places: Vec<usize>,
+    ghost points: { Points items places },
+}
+
+impl Model for SparseSet {
+    ghost Value = { Members };
+    ghost SparseSet = { λ items places. record { items = items; limit = length places } };
+}
+
+impl SparseSet {
+    /// No members, with room for the numbers `0..limit`.
+    pub fn new(limit: usize) -> SparseSet
+        ensures items { result.items ≡ [] }
+        ensures limit { result.limit ≡ limit }
+    {
+        let mut places = Vec::with_capacity(limit);
+        for i in 0..limit {
+            places.push(0);
+        }
+        SparseSet { items: Vec::new(), places }
+    }
+
+    /// Every member is less than this. It never changes.
+    pub fn limit(&self) -> usize
+        ensures { result ≡ self.now.limit }
+    {
+        self.places.len()
+    }
+
+    /// How many members there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.items }
+    {
+        self.items.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.items) 0 }
+    {
+        self.items.len() == 0
+    }
+
+    /// Whether `x` is a member. A number that is too large never is.
+    pub fn contains(&self, x: usize) -> bool
+        ensures { result ≡ among self.now.items x }
+    {
+        find(self.items.as_slice(), self.places.as_slice(), x).is_some()
+    }
+
+    /// Adds `x`. It is true if `x` is new, and false if it was there or is too large, when nothing
+    /// changes.
+    pub fn insert(&mut self, x: usize) -> bool
+        ensures value { result ≡ (ltb x self.old.limit && not (among self.old.items x)) }
+        ensures items { self.new.items ≡ cond result (self.old.items ++ [ x ]) self.old.items }
+        ensures limit { self.new.limit ≡ self.old.limit }
+    {
+        if x >= self.places.len() {
+            return false;
+        }
+        if find(self.items.as_slice(), self.places.as_slice(), x).is_some() {
+            return false;
+        }
+        let place = self.items.len();
+        let places = self.places.as_mut_slice();
+        places[x] = place;
+        self.items.push(x);
+        true
+    }
+
+    /// Takes `x` out. It is true if `x` was there. The last member moves to where `x` was.
+    pub fn remove(&mut self, x: usize) -> bool
+        ensures value { result ≡ among self.old.items x }
+        ensures has { (y : ℕ) → among self.new.items y ≡ (not (eqb y x) && among self.old.items y) }
+        ensures len { length self.new.items + cond result 1 0 ≡ length self.old.items }
+        ensures limit { self.new.limit ≡ self.old.limit }
+    {
+        let place = match find(self.items.as_slice(), self.places.as_slice(), x) {
+            Some(place) => place,
+            None => return false,
+        };
+        unlink(self.items.as_mut_slice(), self.places.as_mut_slice(), place);
+        self.items.pop();
+        true
+    }
+
+    /// Takes every member out.
+    pub fn clear(&mut self)
+        ensures items { self.new.items ≡ [] }
+        ensures limit { self.new.limit ≡ self.old.limit }
+    {
+        self.items.clear();
+    }
+
+    /// The members, each of them once.
+    pub fn as_slice(&self) -> &[usize]
+        ensures items { result.now ≡ self.now.items }
+        ensures distinct { Distinct self.now.items }
+        ensures small { (x : ℕ) → among self.now.items x ≡ true → x < self.now.limit }
+    {
+        self.items.as_slice()
+    }
+}
+
+/// Where `x` is in `items`.
+fn find(items: &[usize], places: &[usize], x: usize) -> Option<usize>
+    requires points { Points items.now places.now }
+    ensures { Finds items.now x result }
+{
+    if x >= places.len() {
+        return None;
+    }
+    let place = places[x];
+    if place >= items.len() {
+        return None;
+    }
+    if items[place] != x {
+        return None;
+    }
+    Some(place)
+}
+
+/// Moves the last item to `place`, so that the last can go.
+fn unlink(items: &mut [usize], places: &mut [usize], place: usize)
+    requires points { Points items.old places.old }
+    requires inside { place < length items.old }
+    ensures points { Points (take (length items.old - 1) items.new) places.new }
+    ensures has {
+        (x : ℕ) → item_at items.old place ≡ Some x
+            → (y : ℕ) → among (take (length items.old - 1) items.new) y ≡ (not (eqb y x) && among items.old y)
+    }
+{
+    let last = items[items.len() - 1];
+    items[place] = last;
+    places[last] = place;
+}

@@ -1,0 +1,126 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, at_take
+from Rattle.rattle_ds.crate.proofs.MinStackLaws use at_new, at_pushed_or, at_same
+from Rattle.rattle_ds.specs.SparseSet use Distinct, Points, among
+from RattleGenerated.Prelude use Bool, List, None, Some, [], eqb, false, inl, inr, length, not, refl, take, true, ℕ, ◌&&◌, ◌++◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_elem?-eq-none, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub same_or : (x y : ℕ) → (x ≡ y) ⊎ (x ≢ y)
+same_or x y = grind
+
+pub either : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+either true = inl refl
+either false = inr refl
+
+pub present : (items : List ℕ) (i x : ℕ) → get_elem? items i ≡ Some x → among items x ≡ true
+present [] i x at = absurd (let b = at_bound [] i at in omega)
+present (y ∷ rest) zero x at = let is : y ≡ x = grind_qf only (at) in grind_qf only (is)
+present (y ∷ rest) (suc i) x at = let more = present rest i x at in grind_qf only (more)
+
+pub somewhere : (items : List ℕ) (x : ℕ) → among items x ≡ true → (i : ℕ) × (get_elem? items i ≡ Some x)
+somewhere [] x has = absurd (grind_qf only (has))
+somewhere (y ∷ rest) x has = elim (same_or x y) [
+    inl is ↦ (0, ap Some (sym is))
+  | inr isnt ↦ (let more = somewhere rest x (grind_qf only (has, isnt)) in (suc more.0, more.1))
+  ]
+
+pub absent : (items : List ℕ) (x : ℕ) → ((i : ℕ) → get_elem? items i ≢ Some x) → among items x ≡ false
+absent items x never = elim (either (among items x)) [
+    inl has ↦ (let at = somewhere items x has in absurd (never at.0 at.1))
+  | inr none ↦ none
+  ]
+
+pub points_distinct : (items places : List ℕ) → Points items places → Distinct items
+points_distinct items places points i j x a b = let p = points i x a in let q = points j x b in grind_qf only (p, q)
+
+pub points_small : (items places : List ℕ) → Points items places → (x : ℕ) → among items x ≡ true → x < length places
+points_small items places points x has =
+    let at = somewhere items x has in at_bound places x (points at.0 x at.1)
+
+-- ---- what a find that fails tells
+
+pub not_past : (items places : List ℕ) (x : ℕ) → Points items places → length places ≤ x → among items x ≡ false
+not_past items places x points large = absent items x λ i at. let b = at_bound places x (points i x at) in omega
+
+pub not_far : (items places : List ℕ) (x place : ℕ) → Points items places → get_elem? places x ≡ Some place → length items ≤ place
+    → among items x ≡ false
+not_far items places x place points says large = absent items x λ i at.
+    let b = at_bound items i at in let e : i ≡ place = at_same_some (points i x at) says in omega
+  where
+    at_same_some : {o : _} {a b : ℕ} → o ≡ Some a → o ≡ Some b → a ≡ b
+    at_same_some p q = grind_qf only (p, q)
+
+pub not_other : (items places : List ℕ) (x place y : ℕ) → Points items places → get_elem? places x ≡ Some place
+    → get_elem? items place ≡ Some y → y ≢ x → among items x ≡ false
+not_other items places x place y points says there other = absent items x λ i at.
+    let p = points i x at in let e : i ≡ place = grind_qf only (p, says) in
+    let same = subst (λ i. get_elem? items i ≡ Some x) e at in grind_qf only (same, there, other)
+
+-- ---- one more
+
+pub points_push : (items places : List ℕ) (x : ℕ) → Points items places → among items x ≡ false → x < length places
+    → Points (items ++ [ x ]) (set places x (length items))
+points_push items places x points new small i y at = elim (at_pushed_or items x i y at) [
+    inl old ↦ (let ne : y ≢ x = λ e. (let has = present items i y old.1 in grind_qf only (has, new, e)) in
+      at_set_other places x y (length items) ne ∙ points i y old.1)
+  | inr last ↦ subst (λ y. get_elem? (set places x (length items)) y ≡ Some i) (sym last.1)
+      (at_set_same places x (length items) small ∙ ap Some (sym last.0))
+  ]
+
+-- ---- one less
+
+mod _ (items places : List ℕ) (place x last : ℕ) (points : Points items places) (there : get_elem? items place ≡ Some x)
+    (end : get_elem? items (length items - 1) ≡ Some last) where
+  -- What is at each place now.
+  now_at : (i y : ℕ) → get_elem? (take (length items - 1) (set items place last)) i ≡ Some y
+      → (i < length items - 1) × (((i ≡ place) × (y ≡ last)) ⊎ ((i ≢ place) × (get_elem? items i ≡ Some y)))
+  now_at i y at =
+      let b = at_bound (take (length items - 1) (set items place last)) i at in
+      let less : i < length items - 1 = grind only (b, lengths) in
+      let in_set = sym (at_take (set items place last) (length items - 1) i less) ∙ at in
+      (less, elim (same_or i place) [
+        inl is ↦ inl (is, (let e = at_set_same items place last (at_bound items place there) in
+          let s = subst (λ i. get_elem? (set items place last) i ≡ Some y) is in_set in grind_qf only (e, s)))
+      | inr isnt ↦ inr (isnt, sym (at_set_other items place i last isnt) ∙ in_set)
+      ])
+
+  pub points_less : Points (take (length items - 1) (set items place last)) (set places last place)
+  points_less i y at = let now = now_at i y at in elim now.1 [
+      inl moved ↦ subst (λ y. get_elem? (set places last place) y ≡ Some i) (sym moved.1)
+        (at_set_same places last place (at_bound places last (points _ last end)) ∙ ap Some (sym moved.0))
+    | inr kept ↦
+        (let less = now.0 in
+         let ne : y ≢ last = λ e. (let p = points i y kept.1 in
+           let q = subst (λ y. get_elem? places y ≡ Some (length items - 1)) (sym e) (points _ last end) in
+           let same : i ≡ length items - 1 = grind_qf only (p, q) in omega) in
+         at_set_other places last y place ne ∙ points i y kept.1)
+    ]
+
+  moved_to : (i y : ℕ) → i ≢ place → i < length items - 1 → get_elem? items i ≡ Some y → among (take (length items - 1) (set items place last)) y ≡ true
+  moved_to i y isnt less at = present _ i y (at_take (set items place last) (length items - 1) i less ∙ at_set_other items place i last isnt ∙ at)
+
+  pub among_less : (y : ℕ) → among (take (length items - 1) (set items place last)) y ≡ (not (eqb y x) && among items y)
+  among_less y = let distinct = points_distinct items places points in elim (same_or y x) [
+      inl is ↦ (let never = absent (take (length items - 1) (set items place last)) y (λ i at. let now = now_at i y at in let less = now.0 in
+          elim now.1 [
+            inl moved ↦ (let e : length items - 1 ≡ place = distinct _ _ x (end ∙ ap Some (sym moved.1 ∙ is)) there in let p = moved.0 in omega)
+          | inr kept ↦ kept.0 (distinct i place x (kept.1 ∙ ap Some is) there)
+          ]) in grind_qf only (never, is))
+    | inr isnt ↦ elim (either (among items y)) [
+        inl has ↦ (let at = somewhere items y has in let b = at_bound items at.0 at.1 in
+          let ne : at.0 ≢ place = λ e. (let s = subst (λ i. get_elem? items i ≡ Some y) e at.1 in grind_qf only (s, there, isnt)) in
+          let yes : among (take (length items - 1) (set items place last)) y ≡ true = elim (same_or at.0 (length items - 1)) [
+              inl final ↦
+                (let is_last : y ≡ last = (let s = subst (λ i. get_elem? items i ≡ Some y) final at.1 in grind_qf only (s, end)) in
+                 let c = at_bound items place there in
+                 let less : place < length items - 1 = omega in
+                 present _ place y (at_take (set items place last) (length items - 1) place less ∙ at_set_same items place last c ∙ ap Some (sym is_last)))
+            | inr before ↦ moved_to at.0 y ne omega at.1
+            ] in grind_qf only (yes, has, isnt))
+      | inr non ↦ (let none = absent (take (length items - 1) (set items place last)) y (λ i at. let now = now_at i y at in elim now.1 [
+            inl moved ↦ (let has = present items _ y (end ∙ ap Some (sym moved.1)) in grind_qf only (has, non))
+          | inr kept ↦ (let has = present items i y kept.1 in grind_qf only (has, non))
+          ]) in grind_qf only (none, non))
+      ]
+    ]
