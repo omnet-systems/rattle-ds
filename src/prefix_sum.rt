@@ -1,0 +1,84 @@
+//! Sums of any range of a list that doesn't change.
+//!
+//! Building one takes one pass, and then each sum takes constant time. If the items change, use
+//! `fenwick`.
+//!
+//! ```text
+//! let sums = PrefixSum::new(&[3, 1, 4, 1, 5]);
+//! sums.sum(1, 4) // Some(6), which is 1 + 4 + 1
+//! ```
+//!
+//! Sums are exact modulo 2^64, so one that is less than 2^64 is the true sum.
+
+use core::marker::Model;
+use std::vec::Vec;
+
+ghost { from native.List use get_or, get_elem?, set, take };
+ghost { from Rattle.rattle_ds.specs.Sums use sum, part, items_of };
+ghost { from Rattle.rattle_ds.specs.PrefixSum use IsTotals, items };
+
+/// Contracts see it as the list of its items.
+#[derive(Drop)]
+pub struct PrefixSum {
+    totals: Vec<u64>,
+    ghost valid: { IsTotals totals },
+}
+
+impl Model for PrefixSum {
+    ghost Value = { List ℕ };
+    ghost PrefixSum = { λ totals. items totals };
+}
+
+impl PrefixSum {
+    /// Proved to hold just these items.
+    pub fn new(items: &[u64]) -> PrefixSum
+        ensures { result ≡ items.now }
+    {
+        let mut totals = Vec::with_capacity(items.len().wrapping_add(1));
+        let mut total: u64 = 0;
+        totals.push(0);
+        let mut i = 0;
+        while i < items.len() {
+            total = total.wrapping_add(items[i]);
+            totals.push(total);
+            i += 1;
+        }
+        PrefixSum { totals }
+    }
+
+    /// How many items there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.totals.len() - 1
+    }
+
+    /// Whether there are no items.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.totals.len() == 1
+    }
+
+    /// The sum of the items at `from` and after it but before `to`, modulo 2^64. It is `None` if `from` is
+    /// past `to`, or `to` past the end.
+    pub fn sum(&self, from: usize, to: usize) -> Option<u64>
+        ensures inside { from ≤ to → to ≤ length self.now → result ≡ Some (sum (part self.now from to) % 2 ^ 64) }
+        ensures outside { (to < from) ⊎ (length self.now < to) → result ≡ None }
+    {
+        if from > to || to >= self.totals.len() {
+            return None;
+        }
+        Some(self.totals[to].wrapping_sub(self.totals[from]))
+    }
+
+    /// The item at `index`, or `None` past the end.
+    pub fn get(&self, index: usize) -> Option<u64>
+        ensures { result ≡ get_elem? self.now index }
+    {
+        if index >= self.totals.len() - 1 {
+            return None;
+        }
+        Some(self.totals[index + 1].wrapping_sub(self.totals[index]))
+    }
+}

@@ -1,0 +1,93 @@
+from RattleGenerated.Prelude use ThisTarget
+mod PrefixSum ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use List, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, inl, inr, Some, None, ◌+◌, ◌-◌, ◌%◌, ◌^◌, ◌++◌, ◌∷◌, []
+from Rattle.rattle_ds.specs.Sums use items_of, minus, part, sum
+from Rattle.rattle_ds.specs.PrefixSum use items, IsTotals
+from Rattle.rattle_ds.crate.proofs.SumsLaws use all_small, decoded_whole, length-items_of, next_total, nth_item, read, sum_next, sum_part, sum_take
+from native.List use length-append, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, take
+from std.Path use ap, subst, sym, ◌∙◌
+
+count : (totals : List ℕ) → length (items totals) ≡ length totals - 1
+count totals = length-items_of (λ k. get_or totals k 0) (length totals - 1)
+
+pub prefix_sum-impl-PrefixSum-new-loop-i-preserved {𝓁} : needs.prefix_sum-impl-PrefixSum-new-loop-i-preserved-goal {𝓁}
+prefix_sum-impl-PrefixSum-new-loop-i-preserved known =
+  let old = known.loop-i.invariant in let items = known.args.items.now in let i = known.loop-i.i in
+  let e : known.i.result ≡ suc i = omega (known.i.is) in
+  let small : i < length items = omega (known.loop-i-test.is, known.len-2.ensures.value) in
+  let next = sum_next items i small in
+  let x = read items i known.element-items.is in
+  let total : known.wrapping_add-total.result ≡ sum (take (suc i) items) % 2 ^ 64 =
+    omega only (known.wrapping_add-total.ensures.value, old.2, next, x) in
+  let push = known.push-2.ensures.value in
+  (omega only (e, small),
+   ap length push ∙ (let l : length (known.loop-i.totals ++ [ known.wrapping_add-total.result ]) ≡ known.i.result + 1 = omega (length-append known.loop-i.totals [ known.wrapping_add-total.result ], e, old.1) in l),
+   total ∙ sym (ap (λ k. sum (take k items) % 2 ^ 64) e),
+   (λ k le. ap (λ l. get_or l k 0) push
+     ∙ next_total items known.loop-i.totals i known.wrapping_add-total.result small (omega only (old.1)) old.3 total k (omega only (le, e))))
+
+pub prefix_sum-impl-PrefixSum-new-returns {𝓁} : needs.prefix_sum-impl-PrefixSum-new-returns-goal {𝓁}
+prefix_sum-impl-PrefixSum-new-returns known =
+  let old = known.loop-i.invariant in let l = known.args.items.now in let totals = known.loop-i.totals in
+  let done : known.loop-i.i ≡ length l = omega (known.loop-i-test.is, known.len-2.ensures.value, old.0) in
+  let n : length totals - 1 ≡ length l = omega only (old.1, done) in
+  ap (items_of (λ k. get_or totals k 0)) n
+    ∙ decoded_whole (λ k. get_or totals k 0) l (all_small l known.ranges.items-items) (λ k le. old.3 k (omega only (le, done)))
+
+pub prefix_sum-impl-PrefixSum-len-returns {𝓁} : needs.prefix_sum-impl-PrefixSum-len-returns-goal {𝓁}
+prefix_sum-impl-PrefixSum-len-returns known =
+  ap (λ n. n - 1) known.len.ensures.value ∙ sym (ap length known.fields_of-self.is ∙ count known.fields_of-self.totals)
+
+pub prefix_sum-impl-PrefixSum-sum-returns-then-to-len-clause-inside {𝓁} : needs.prefix_sum-impl-PrefixSum-sum-returns-then-to-len-clause-inside-goal {𝓁}
+prefix_sum-impl-PrefixSum-sum-returns-then-to-len-clause-inside known order inside =
+  let n = ap length known.fields_of-self.is ∙ count known.fields_of-self.totals in
+  let some = known.invariant_of-self.valid.0 in
+  elim known.after-if-from-to-2.branch [
+    inl way ↦ absurd (omega only (way.if-from-to.is, order))
+  | inr way ↦ absurd (omega only (way.if-to-len.is, way.len.ensures.value, n, some, inside))
+  ]
+
+pub prefix_sum-impl-PrefixSum-sum-returns-clause-inside {𝓁} : needs.prefix_sum-impl-PrefixSum-sum-returns-clause-inside-goal {𝓁}
+prefix_sum-impl-PrefixSum-sum-returns-clause-inside known order inside =
+  let totals = known.fields_of-self.totals in let t : ℕ → ℕ = λ k. get_or totals k 0 in
+  let valid = known.invariant_of-self.valid in let is = known.fields_of-self.is in
+  let from = known.args.from in let to = known.args.to in let n = length totals - 1 in
+  let small : to ≤ n = omega only (known.if-to-len.is, known.len.ensures.value) in
+  let a = read totals to (ap (λ l. get_elem? l to) (sym known.deref.ensures.value) ∙ known.element-value.is) in
+  let b = read totals from (ap (λ l. get_elem? l from) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is) in
+  let hi = sum_take t valid.1 valid.2 n to small in
+  let lo = sum_take t valid.1 valid.2 n from (omega only (small, order)) in
+  let whole = sum_part (items totals) from to order in
+  ap Some ((let e : known.wrapping_sub.result ≡ sum (part (items totals) from to) % 2 ^ 64 =
+      omega only (known.wrapping_sub.ensures.value, a, b, hi, lo, whole, valid.2 to, valid.2 from) in e)
+    ∙ sym (ap (λ l. sum (part l from to) % 2 ^ 64) is))
+
+pub prefix_sum-impl-PrefixSum-sum-returns-clause-outside {𝓁} : needs.prefix_sum-impl-PrefixSum-sum-returns-clause-outside-goal {𝓁}
+prefix_sum-impl-PrefixSum-sum-returns-clause-outside known far =
+  let n = ap length known.fields_of-self.is ∙ count known.fields_of-self.totals in
+  absurd (elim far [
+    inl a ↦ omega only (a, known.if-from-to.is)
+  | inr b ↦ omega only (b, known.if-to-len.is, known.len.ensures.value, n)
+  ])
+
+pub prefix_sum-impl-PrefixSum-get-returns-then-index-len {𝓁} : needs.prefix_sum-impl-PrefixSum-get-returns-then-index-len-goal {𝓁}
+prefix_sum-impl-PrefixSum-get-returns-then-index-len known =
+  let n = ap length known.fields_of-self.is ∙ count known.fields_of-self.totals in
+  sym (get_elem?-eq-none known.args.self.now (omega only (n, known.if-index-len.is, known.len.ensures.value)))
+
+pub prefix_sum-impl-PrefixSum-get-returns {𝓁} : needs.prefix_sum-impl-PrefixSum-get-returns-goal {𝓁}
+prefix_sum-impl-PrefixSum-get-returns known =
+  let totals = known.fields_of-self.totals in let t : ℕ → ℕ = λ k. get_or totals k 0 in
+  let i = known.args.index in let self = known.args.self.now in
+  let valid = known.invariant_of-self.valid in let is = known.fields_of-self.is in
+  let n = ap length is ∙ count totals in
+  let small : i < length totals - 1 = omega only (known.if-index-len.is, known.len.ensures.value) in
+  let next : i + 1 ≡ suc i = omega in
+  let a = read totals (i + 1) (ap (λ l. get_elem? l (i + 1)) (sym known.deref.ensures.value) ∙ known.element-value.is) ∙ ap t next in
+  let b = read totals i (ap (λ l. get_elem? l i) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is) in
+  let item = ap (λ l. get_or l i 0) is ∙ nth_item t (length totals - 1) i small in
+  let e : known.wrapping_sub.result ≡ get_or self i 0 = omega only (known.wrapping_sub.ensures.value, a, b, item, valid.2 (suc i), valid.2 i) in
+  ap Some e ∙ sym (get_elem?-eq-get_or self 0 (omega only (small, n)))

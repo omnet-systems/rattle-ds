@@ -1,0 +1,85 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, ◌+◌, ◌-◌, ◌%◌, ◌^◌, refl, cond, ltb, Some, None
+from Rattle.rattle_ds.specs.Sums use sum, part, plus, minus, items_of
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or-eq_default, drop, get_or, set, take, lengths, elements, take-append_of_le, take-add, take_of_length-le, length-append, take-suc, set-eq-take-append-cons-drop, take-append-drop, ext_get_or, get_or-append, get_or-append_right, drop-eq-get_or-cons, take-set_of_le, get_or-take
+from std.Path use ap, sym, ◌∙◌
+
+pub sum-append : (a b : List ℕ) → sum (a ++ b) ≡ sum a + sum b
+sum-append [] b = omega
+sum-append (x ∷ a) b = omega (sum-append a b)
+
+pub length-items_of : (t : ℕ → ℕ) (n : ℕ) → length (items_of t n) ≡ n
+length-items_of t zero = refl
+length-items_of t (suc n) = grind (lengths, length-items_of t n)
+
+pub sum_next : (l : List ℕ) (k : ℕ) → k < length l → sum (take (suc k) l) ≡ sum (take k l) + get_or l k 0
+sum_next l k small = ap sum (take-suc l k 0 small) ∙ sum-append (take k l) _ ∙ omega
+
+-- The items that these sums describe do have these sums.
+pub sum_take : (t : ℕ → ℕ) → t 0 ≡ 0 → ((k : ℕ) → t k < 2 ^ 64) → (n k : ℕ) → k ≤ n
+    → sum (take k (items_of t n)) % 2 ^ 64 ≡ t k
+sum_take t start small zero k le = let e : k ≡ 0 = omega in ap (λ k. sum (take k []) % 2 ^ 64) e ∙ sym start ∙ sym (ap t e)
+sum_take t start small (suc n) k le =
+  let front = items_of t n in let last = minus (t (suc n)) (t n) in let len = length-items_of t n in
+  let cases : (k ≤ n) ⊎ (k ≡ suc n) = omega in elim cases [
+    inl a ↦ ap (λ l. sum l % 2 ^ 64) (take-append_of_le k front [ last ] (omega only (a, len))) ∙ sum_take t start small n k a
+  | inr b ↦
+      let whole = take_of_length-le (front ++ [ last ]) {i = k} (omega (length-append front [ last ], len, b)) in
+      let all = take_of_length-le front {i = n} (omega only (len)) in
+      let before = ap (λ l. sum l % 2 ^ 64) (sym all) ∙ sum_take t start small n n omega in
+      let added = sum-append front [ last ] in
+      ap (λ l. sum l % 2 ^ 64) whole ∙ (let f : sum (front ++ [ last ]) % 2 ^ 64 ≡ t (suc n) = omega (added, before, small n, small (suc n)) in f) ∙ sym (ap t b)
+  ]
+
+pub sum_part : (l : List ℕ) (from to : ℕ) → from ≤ to
+    → sum (part l from to) % 2 ^ 64 ≡ minus (sum (take to l) % 2 ^ 64) (sum (take from l) % 2 ^ 64)
+sum_part l from to le =
+  let cut : take to l ≡ take from l ++ part l from to = ap (λ n. take n l) (let e : to ≡ from + (to - from) = omega in e) ∙ take-add from (to - from) l in
+  omega (ap sum cut, sum-append (take from l) (part l from to))
+
+-- A list is known by its sums.
+pub decoded : (t : ℕ → ℕ) (l : List ℕ) → ((i : ℕ) → get_or l i 0 < 2 ^ 64) → (n : ℕ) → n ≤ length l
+    → ((k : ℕ) → k ≤ n → t k ≡ sum (take k l) % 2 ^ 64) → items_of t n ≡ take n l
+decoded t l small zero le same = refl
+decoded t l small (suc n) le same =
+  let before = decoded t l small n omega (λ k a. same k omega) in
+  let last : minus (t (suc n)) (t n) ≡ get_or l n 0 = omega (same (suc n) omega, same n omega, sum_next l n le, small n) in
+  ap (λ f. f ++ [ minus (t (suc n)) (t n) ]) before ∙ ap (λ x. take n l ++ [ x ]) last ∙ sym (take-suc l n 0 le)
+
+pub decoded_whole : (t : ℕ → ℕ) (l : List ℕ) → ((i : ℕ) → get_or l i 0 < 2 ^ 64)
+    → ((k : ℕ) → k ≤ length l → t k ≡ sum (take k l) % 2 ^ 64) → items_of t (length l) ≡ l
+decoded_whole t l small same = decoded t l small (length l) omega same ∙ take_of_length-le l {i = length l} omega
+
+pub nth_item : (t : ℕ → ℕ) (n i : ℕ) → i < n → get_or (items_of t n) i 0 ≡ minus (t (suc i)) (t i)
+nth_item t zero i small = absurd omega
+nth_item t (suc n) i small =
+  let front = items_of t n in let last = minus (t (suc n)) (t n) in let len = length-items_of t n in
+  let cases : (i < n) ⊎ (i ≡ n) = omega in elim cases [
+    inl a ↦ get_or-append front [ last ] 0 i (omega only (a, len)) ∙ nth_item t n i a
+  | inr b ↦ get_or-append_right front [ last ] 0 i (omega only (b, len))
+      ∙ ap (λ j. get_or [ last ] j 0) (let e : i - length front ≡ 0 = omega only (b, len) in e)
+      ∙ sym (ap (λ i. minus (t (suc i)) (t i)) b)
+  ]
+
+pub read : (l : List ℕ) (i : ℕ) {v : ℕ} → get_elem? l i ≡ Some v → v ≡ get_or l i 0
+read l i at = let e = get_elem?-eq-get_or l 0 (at_bound l i at) in grind_qf only (at, e)
+
+pub all_small : (l : List ℕ) → ((i x : ℕ) → get_elem? l i ≡ Some x → x < 2 ^ 64) → (i : ℕ) → get_or l i 0 < 2 ^ 64
+all_small l each i = let cases : (i < length l) ⊎ (length l ≤ i) = omega in elim cases [
+    inl a ↦ each i (get_or l i 0) (get_elem?-eq-get_or l 0 a)
+  | inr b ↦ omega only (get_or-eq_default l 0 b)
+  ]
+
+-- Adding the next total to those of the first `i` items.
+pub next_total : (items totals : List ℕ) (i v : ℕ) → i < length items → length totals ≡ suc i
+    → ((k : ℕ) → k ≤ i → get_or totals k 0 ≡ sum (take k items) % 2 ^ 64)
+    → v ≡ sum (take (suc i) items) % 2 ^ 64
+    → (k : ℕ) → k ≤ suc i → get_or (totals ++ [ v ]) k 0 ≡ sum (take k items) % 2 ^ 64
+next_total items totals i v small len before is k le =
+  let cases : (k ≤ i) ⊎ (k ≡ suc i) = omega in elim cases [
+    inl a ↦ get_or-append totals [ v ] 0 k (omega only (a, len)) ∙ before k a
+  | inr b ↦ get_or-append_right totals [ v ] 0 k (omega only (b, len))
+      ∙ ap (λ j. get_or [ v ] j 0) (let e : k - length totals ≡ 0 = omega only (b, len) in e)
+      ∙ is ∙ sym (ap (λ k. sum (take k items) % 2 ^ 64) b)
+  ]
