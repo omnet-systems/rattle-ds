@@ -21,7 +21,7 @@ use core::option::Option::{self, None, Some};
 use std::vec::Vec;
 
 ghost { from native.List use get_elem?, take, drop };
-ghost { from Rattle.rattle_ds.specs.IntervalSet use Apart, has, within };
+ghost { from Rattle.rattle_ds.specs.IntervalSet use Apart, FirstGap, has, within };
 
 /// Contracts see it as the list of its ranges, and `has` says whether a number is in one of them.
 #[derive(Drop)]
@@ -95,6 +95,29 @@ impl IntervalSet {
             }
         }
         from
+    }
+
+    /// The first place from `from` on where `length` numbers in a row aren't in the set: a free hour, or a hole that is
+    /// large enough. It is `None` only if there is no such place that ends before 2^64. It looks at each range after
+    /// `from` once, until it finds one.
+    pub fn first_gap(&self, from: u64, length: u64) -> Option<u64>
+        ensures { FirstGap self.now from length result }
+    {
+        if length == 0 {
+            return Some(from);
+        }
+        let ranges = self.ranges.as_slice();
+        let mut start = from;
+        let mut at = ending_after(ranges, from);
+        while at < ranges.len() {
+            let range = ranges[at];
+            if range.0 >= start && range.0 - start >= length {
+                return Some(start);
+            }
+            start = range.1;
+            at += 1;
+        }
+        if start <= u64::MAX - length { Some(start) } else { None }
     }
 
     /// Whether the set has every number at `from` and after it but before `to`.

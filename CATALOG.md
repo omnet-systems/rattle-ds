@@ -1,6 +1,6 @@
 # Catalog
 
-116 modules with 552 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+116 modules with 561 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -10,9 +10,9 @@
 | [`bit_set`](src/bit_set.rt) | A set of numbers below a fixed size, with one bit for each. | `new`, `size`, `contains`, `insert`, `remove`, `clear`, `count`, `next`, `union_with`, `intersect_with`, `subtract` |
 | [`slab`](src/slab.rt) | Storage that gives each value a small number as its key: for nodes that point to one another, open connections, or anything that needs a stable handle. | `new`, `len`, `is_empty`, `slots`, `get`, `get_mut`, `contains`, `insert`, `remove`, `clear` |
 | [`sparse_set`](src/sparse_set.rt) | A set of numbers below a fixed limit that is fast to clear and to walk through. | `new`, `limit`, `len`, `is_empty`, `contains`, `insert`, `remove`, `clear`, `as_slice` |
-| [`flat_map`](src/flat_map.rt) | A map kept as one sorted list of entries: the smallest and the fastest to read of the ordered maps. | `new`, `len`, `is_empty`, `get`, `get_mut`, `contains_key`, `insert`, `remove`, `rank`, `first`, `last`, `as_slice`, `clear` |
+| [`flat_map`](src/flat_map.rt) | A map kept as one sorted list of entries: the smallest and the fastest to read of the ordered maps. | `new`, `len`, `is_empty`, `get`, `get_mut`, `contains_key`, `insert`, `get_or_insert`, `remove`, `rank`, `first`, `last`, `range`, `as_slice`, `clear` |
 | [`flat_set`](src/flat_set.rt) | A set kept as one sorted list: the smallest and the fastest to read of the ordered sets. | `new`, `len`, `is_empty`, `contains`, `insert`, `remove`, `rank`, `get`, `first`, `last`, `clear` |
-| [`multiset`](src/multiset.rt) | A set that remembers how many times each thing was put in: word counts, votes, an inventory, or the sorted contents of a window that slides over a list. | `new`, `len`, `distinct`, `is_empty`, `count`, `contains`, `insert`, `remove`, `remove_all`, `as_slice`, `clear` |
+| [`multiset`](src/multiset.rt) | A set that remembers how many times each thing was put in: word counts, votes, an inventory, or the sorted contents of a window that slides over a list. | `new`, `len`, `distinct`, `is_empty`, `count`, `contains`, `insert`, `remove`, `remove_all`, `at`, `rank`, `as_slice`, `clear` |
 | [`bi_map`](src/bi_map.rt) | A map that can be asked in both directions: a user's name and their number, a word and its code, or a host and its address. | `new`, `len`, `is_empty`, `get_by_left`, `get_by_right`, `insert`, `remove_by_left`, `remove_by_right`, `by_left`, `by_right`, `clear` |
 | [`lru_cache`](src/lru_cache.rt) | A cache that keeps the entries that were used last, up to a number of them: for pages, for answers of a database or of another service, or for anything that is slow to make again. | `new`, `len`, `is_empty`, `capacity`, `contains_key`, `peek`, `get`, `get_mut`, `insert`, `remove`, `pop_oldest` |
 | [`linked_order`](src/linked_order.rt) | An order of numbers below a size, where one can be taken out of the middle or moved to the front in constant time: what an `lru_cache` keeps its slots in, or the turns of the tasks of a scheduler. | `new`, `len`, `is_empty`, `size`, `contains`, `front`, `back`, `after`, `push_front`, `remove`, `move_to_front` |
@@ -53,7 +53,7 @@
 | [`segment_tree`](src/segment_tree.rt) | Combines any range of a list whose items change: the least of them, their sum, or whatever you define. | `new`, `len`, `is_empty`, `get`, `set`, `query`, `query_all` |
 | [`lazy_segment_tree`](src/lazy_segment_tree.rt) | Changes whole ranges of a list, and combines any range of it: add to a range, then ask for its least. | `new`, `len`, `is_empty`, `get`, `set`, `apply`, `query`, `query_all` |
 | [`sparse_table`](src/sparse_table.rt) | The least or the greatest of any range of a list that doesn't change, in constant time. | `new`, `len`, `is_empty`, `get`, `query` |
-| [`interval_set`](src/interval_set.rt) | A set of numbers kept as ranges: bookings, free memory, or lines that were covered. | `new`, `ranges`, `is_empty`, `contains`, `find`, `first_free`, `covers`, `overlaps`, `insert`, `remove` |
+| [`interval_set`](src/interval_set.rt) | A set of numbers kept as ranges: bookings, free memory, or lines that were covered. | `new`, `ranges`, `is_empty`, `contains`, `find`, `first_free`, `first_gap`, `covers`, `overlaps`, `insert`, `remove` |
 | [`coverage`](src/coverage.rt) | How much of a line is covered by ranges that are switched on and off, where what lies under several counts once. | `new`, `len`, `get`, `switch`, `covered` |
 | [`combine`](src/combine.rt) | Ways to combine two values into one, for the structures that answer questions about ranges. | `one` |
 | [`act`](src/act.rt) | Changes that apply to a whole range at once, for `lazy_segment_tree`. |  |
@@ -62,8 +62,8 @@
 
 | Module | What it does | Functions |
 |---|---|---|
-| [`tree_map`](src/tree_map.rt) | A map in order of its keys, in which everything is fast, and that also counts: `rank` says how many keys are less than a given one, and `at` gives the entry with a given rank. | `new`, `len`, `is_empty`, `get`, `get_mut`, `contains_key`, `insert`, `remove`, `rank`, `at`, `clear` |
-| [`tree_list`](src/tree_list.rt) | A list in which items can be put in and taken out anywhere, all fast: for a text being edited, a playlist, or a queue in which some may jump ahead. | `new`, `len`, `is_empty`, `get`, `get_mut`, `insert`, `push`, `remove`, `clear` |
+| [`tree_map`](src/tree_map.rt) | A map in order of its keys, in which everything is fast, and that also counts: `rank` says how many keys are less than a given one, and `at` gives the entry with a given rank. | `new`, `len`, `is_empty`, `get`, `get_mut`, `contains_key`, `insert`, `get_or_insert`, `remove`, `rank`, `at`, `slice`, `range`, `clear` |
+| [`tree_list`](src/tree_list.rt) | A list in which items can be put in and taken out anywhere, all fast: for a text being edited, a playlist, or a queue in which some may jump ahead. | `new`, `len`, `is_empty`, `get`, `get_mut`, `insert`, `push`, `remove`, `slice`, `clear` |
 | [`trie`](src/trie.rt) | A map whose keys are strings of bytes, for finding the longest key that a text begins with: for the routes of a server, the words of a tokenizer, or the prefixes of phone numbers. | `new`, `get`, `get_mut`, `contains_key`, `insert`, `remove`, `longest_prefix` |
 | [`ancestry`](src/ancestry.rt) | A forest that grows, and answers which nodes are above which: ancestors, and the lowest common one. | `new`, `len`, `is_empty`, `add_root`, `add_child`, `parent`, `depth`, `ancestor`, `is_above`, `lowest_common` |
 

@@ -15,6 +15,12 @@ pub fn test() {
             plain = BTreeMap::new();
         } else if way < 500 {
             assert_eq!(map.insert(key, value), plain.insert(key, value));
+        } else if way < 600 {
+            let one = map.get_or_insert(key, value);
+            let other = plain.entry(key).or_insert(value);
+            assert_eq!(one, other);
+            *one /= 2;
+            *other /= 2;
         } else if way < 700 {
             if let Some(it) = map.get_mut(&key) {
                 *it = value;
@@ -39,6 +45,8 @@ pub fn test() {
                 rank += 1;
             }
         }
+        let (low, high) = (random.below(90) as u64, random.below(90) as u64);
+        assert_eq!(map.range(&low, &high), plain.iter().filter(|e| *e.0 >= low && *e.0 < high).map(|e| (*e.0, *e.1)).collect::<Vec<_>>());
         assert_eq!(map.first(), map.as_slice().first());
         assert_eq!(map.last(), map.as_slice().last());
     }

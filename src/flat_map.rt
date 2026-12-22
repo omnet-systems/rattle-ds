@@ -10,6 +10,7 @@
 //! ages.insert("Ada", 37);        // Some(36), the old value
 //! ages.get(&"Ada");              // Some(&37)
 //! ages.as_slice();               // [("Ada", 37)], in order of the keys
+//! ages.range(&"A", &"B");         // [("Ada", 37)], from "A" up but less than "B"
 //! ages.remove(&"Ada");           // Some(37)
 //! ```
 
@@ -19,7 +20,7 @@ use core::mem;
 use std::vec::Vec;
 
 ghost { from Rattle.std.specs.Collections.BTree use Alters, Ascends, BTreeMap, Lends, has, lookup, seen };
-ghost { from Rattle.rattle_ds.specs.FlatMap use Located, Reached };
+ghost { from Rattle.rattle_ds.specs.FlatMap use Located, Reached, between, value_or };
 ghost { from Rattle.rattle_ds.specs.Reads use Reads };
 
 /// Entries in order of their keys, where no two keys are equal.
@@ -113,6 +114,30 @@ impl<K: Ord, V> FlatMap<K, V> {
         }
     }
 
+    /// The value for `key`, to change in place. If it has none, `value` goes in first, so there is always one. To
+    /// count, for example: `*map.get_or_insert(word, 0) += 1`.
+    pub fn get_or_insert(&mut self, key: K, value: V) -> &mut V
+    where
+        K: Drop,
+        V: Drop,
+        ensures was { result.old ≡ value_or value (lookup (K-Ord.cmp key) self.old) }
+        ensures alters {
+            Alters K-Ord.cmp self.old self.new (K-Ord.cmp key) (Some (key, result.new)) (Some result.new)
+        }
+    {
+        match locate(self.entries.as_slice(), &key) {
+            Ok(at) => {
+                let entries = self.entries.as_mut_slice();
+                return &mut entries[at].1;
+            }
+            Err(at) => {
+                self.entries.insert(at, (key, value));
+                let entries = self.entries.as_mut_slice();
+                return &mut entries[at].1;
+            }
+        }
+    }
+
     /// Takes out the entry for `key`, and returns its value.
     pub fn remove(&mut self, key: &K) -> Option<V>
     where
@@ -150,6 +175,18 @@ impl<K: Ord, V> FlatMap<K, V> {
         ensures ascends { Ascends K-Ord.cmp self.now }
     {
         self.entries.as_slice().last()
+    }
+
+    /// The entries whose keys are at least `from` and less than `to`, in order. It takes O(log n) steps.
+    pub fn range(&self, from: &K, to: &K) -> &[(K, V)]
+        ensures { result.now ≡ between (K-Ord.cmp from.now) (K-Ord.cmp to.now) self.now }
+    {
+        let start = self.rank(from);
+        let end = self.rank(to);
+        if start >= end {
+            return &[];
+        }
+        &self.entries.as_slice()[start..end]
     }
 
     /// Every entry, in order of the keys.

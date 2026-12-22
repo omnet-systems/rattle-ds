@@ -10,7 +10,11 @@ pub fn test() {
             let mut naive = BTreeMap::new();
             for step in 0..600 {
                 let key = random.below(keys).to_string();
-                match random.below(8) {
+                match random.below(9) {
+                    8 => {
+                        *map.get_or_insert(key.clone(), step) += 7;
+                        *naive.entry(key).or_insert(step) += 7;
+                    }
                     0..=3 => assert_eq!(map.insert(key.clone(), step), naive.insert(key, step)),
                     4..=5 => assert_eq!(map.remove(&key), naive.remove(&key)),
                     6 => match (map.get_mut(&key), naive.get_mut(&key)) {
@@ -36,6 +40,12 @@ pub fn test() {
                         assert_eq!(map.get(key), Some(value));
                     }
                     assert_eq!(map.at(naive.len()), None);
+                    let (from, to) = (random.below(naive.len() + 3), random.below(naive.len() + 3));
+                    let some: Vec<(&String, &usize)> = naive.iter().take(to).skip(from).collect();
+                    assert_eq!(map.slice(from, to).iter().map(|e| (&e.0, &e.1)).collect::<Vec<_>>(), some);
+                    let (low, high) = (random.below(keys).to_string(), random.below(keys).to_string());
+                    let some: Vec<(&String, &usize)> = naive.iter().filter(|e| *e.0 >= low && *e.0 < high).collect();
+                    assert_eq!(map.range(&low, &high).iter().map(|e| (&e.0, &e.1)).collect::<Vec<_>>(), some);
                 }
             }
             map.clear();

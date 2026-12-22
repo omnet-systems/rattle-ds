@@ -1,7 +1,7 @@
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, Bool, true, false, cond, leb, ltb, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, inl, inr, ◌+◌, ◌-◌, refl, Some, None, Option, ◌&&◌, ◌||◌, not
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from Rattle.rattle_ds.specs.IntervalSet use Apart, has, nothing, range, within
+from Rattle.rattle_ds.specs.IntervalSet use Apart, Blocked, has, nothing, range, within
 from native.List use drop, get_elem?, length-append, length-take, set, take, take-append_of_le, take_of_length-le
 from Rattle.rattle_ds.crate.proofs.LazySegmentTreeLaws use length_drop
 from std.Path use ap, subst, sym, ◌∙◌
@@ -327,3 +327,22 @@ closed_up l low high order within_l =
   first_two (take low l) (take n (drop high l)) (drop (low + n) l) (low + n)
       (let a = length-take low l in let b = ap length whole in omega only (a, b, d, order, within_l))
     ∙ ap (λ t. take low l ++ t) whole
+
+-- ---- The first gap
+
+pub gap_here : {l : List (ℕ × ℕ)} → Apart 0 l → (from length start at : ℕ)
+    → ((i : ℕ) (r : ℕ × ℕ) → i < at → get_elem? l i ≡ Some r → r.1 ≤ start)
+    → ((r : ℕ × ℕ) → get_elem? l at ≡ Some r → start + length ≤ r.0) → (x : ℕ) → start ≤ x → x < start + length → has l x ≡ false
+gap_here apart from length start at before after x low high =
+  miss apart at x (λ i r less at_i. let k = before i r less at_i in omega only (k, low)) (λ r at_r. let k = after r at_r in omega only (k, high))
+
+-- Up to the end of a range that starts too soon, there is no gap either.
+pub past_range : (l : List (ℕ × ℕ)) (from length start at : ℕ) (r : ℕ × ℕ) → get_elem? l at ≡ Some r → r.0 < r.1 → 0 < length
+    → r.0 < start + length → ((earlier : ℕ) → from ≤ earlier → earlier < start → Blocked l earlier length)
+    → (earlier : ℕ) → from ≤ earlier → earlier < r.1 → Blocked l earlier length
+past_range l from length start at r there real some soon blocked earlier low high =
+  elim (let c : (earlier < start) ⊎ ((start ≤ earlier) × ((r.0 ≤ earlier) ⊎ (earlier < r.0))) = omega in c) [
+      inl old ↦ blocked earlier low old
+    | inr (past, inl inside_it) ↦ (earlier, omega, omega only (some), is_in l earlier at r there inside_it high)
+    | inr (past, inr below) ↦ (r.0, omega only (below), omega only (past, soon), is_in l r.0 at r there omega real)
+    ]

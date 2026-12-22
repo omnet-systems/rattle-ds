@@ -2,7 +2,8 @@
 //! are less than a given one, and `at` gives the entry with a given rank.
 //!
 //! `get`, `insert`, `remove`, `rank` and `at` each take O(log n) steps. With them you find a median or a
-//! percentile, count the keys in a range, or page through a leaderboard, all while it changes. If the map
+//! percentile, count the keys in a range, or page through a leaderboard, all while it changes. `slice` and
+//! `range` give many entries in order, for O(log n) steps and then a few for each. If the map
 //! seldom changes, `flat_map` is smaller and faster to read, with the same contracts.
 //!
 //! ```
@@ -13,6 +14,7 @@
 //! scores.rank(&90);               // 2, since two have less
 //! scores.at(1);                   // Some(&(82, "Cy")), the median
 //! scores.at(scores.rank(&71));    // Some(&(82, "Cy")), the first from 71 up
+//! scores.range(&80, &100);         // [&(82, "Cy"), &(95, "Bo")], from 80 up but less than 100
 //! scores.remove(&82);             // Some("Cy")
 //! ```
 
@@ -21,14 +23,15 @@ use core::marker::Model;
 use core::mem;
 use core::option::Option::{self, None, Some};
 use core::result::Result::{self, Err, Ok};
+use std::vec::Vec;
 use crate::slab::Slab;
 use crate::tree_list::{Node, TreeList, size};
 
 ghost { from Rattle.std.specs.Collections.BTree use Alters, Ascends, BTreeMap, Lends, has, lookup, seen };
-ghost { from Rattle.rattle_ds.specs.FlatMap use Located, Reached };
+ghost { from Rattle.rattle_ds.specs.FlatMap use Located, Reached, between, value_or };
 ghost { from Rattle.rattle_ds.specs.Reads use Reads };
 ghost { from Rattle.rattle_ds.specs.Slab use held };
-ghost { from Rattle.rattle_ds.specs.TreeList use Whole, items };
+ghost { from Rattle.rattle_ds.specs.TreeList use Whole, all_seen, items, part };
 ghost { from Rattle.rattle_ds.specs.TreeMap use Below, Holds };
 
 /// Stands for no node.
@@ -119,6 +122,26 @@ impl<K: Ord, V> TreeMap<K, V> {
         }
     }
 
+    /// The value for `key`, to change in place. If it has none, `value` goes in first, so there is always one. To
+    /// count, for example: `*map.get_or_insert(word, 0) += 1`.
+    pub fn get_or_insert(&mut self, key: K, value: V) -> &mut V
+    where
+        K: Drop,
+        V: Drop,
+        ensures was { result.old ≡ value_or value (lookup (K-Ord.cmp key) self.old) }
+        ensures alters {
+            Alters K-Ord.cmp self.old self.new (K-Ord.cmp key) (Some (key, result.new)) (Some result.new)
+        }
+    {
+        match search(&self.entries, &key) {
+            Ok(at) => return &mut self.entries.get_mut(at).unwrap().1,
+            Err(at) => {
+                self.entries.insert(at, (key, value));
+                return &mut self.entries.get_mut(at).unwrap().1;
+            }
+        }
+    }
+
     /// Takes out the entry for `key`, and returns its value.
     pub fn remove(&mut self, key: &K) -> Option<V>
     where
@@ -146,12 +169,28 @@ impl<K: Ord, V> TreeMap<K, V> {
     }
 
     /// The entry with this many keys below it. So `at(0)` has the least key, and `at(map.len() - 1)` the
-    /// greatest. To visit all in order, count up from 0.
+    /// greatest. To visit many in order, `slice` and `range` are faster.
     pub fn at(&self, rank: usize) -> Option<&(K, V)>
         ensures entry { Reads self.now rank result }
         ensures ascends { Ascends K-Ord.cmp self.now }
     {
         self.entries.get(rank)
+    }
+
+    /// The entries whose ranks are from `from` on but before `to`, in order; as many of them as there are. It takes
+    /// O(log n) steps and then a few for each entry, so `slice(0, map.len())` is the way to visit them all.
+    pub fn slice(&self, from: usize, to: usize) -> Vec<&(K, V)>
+        ensures { all_seen result ≡ part from to self.now }
+    {
+        self.entries.slice(from, to)
+    }
+
+    /// The entries whose keys are at least `from` and less than `to`, in order. It takes O(log n) steps and then a
+    /// few for each entry that it gives.
+    pub fn range(&self, from: &K, to: &K) -> Vec<&(K, V)>
+        ensures { all_seen result ≡ between (K-Ord.cmp from.now) (K-Ord.cmp to.now) self.now }
+    {
+        self.entries.slice(self.rank(from), self.rank(to))
     }
 
     /// Takes everything out.

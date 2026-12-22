@@ -3,14 +3,15 @@ mod TreeList ⦃this_target : ThisTarget⦄ where
 
 use Rattle.rattle_ds.crate.needs as needs
 from Prim.Native.Nat use suc, zero
+from RattleOwnership.References use RefValue
 from RattleGenerated.Prelude use List, length, Bool, true, false, cond, eqb, ltb, leb, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, Some, None, Option, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, usize_bits, ◌++◌, ◌∷◌, [], refl
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_front
 from Rattle.rattle_ds.specs.Slab use Lends, held
 from Rattle.std.specs.Collections.BTree use seen
-from Rattle.rattle_ds.specs.TreeList use Away, Between, Distinct, Done, Item, Joined, Near, Taken, Tree, Valid, Whole, empty, items, nil, node, reads
+from Rattle.rattle_ds.specs.TreeList use Away, Between, Distinct, Done, Item, Joined, Near, Taken, Tree, Valid, Whole, all_seen, empty, items, nil, node, part, reads
 from Rattle.rattle_ds.crate.proofs.LazySegmentTreeLaws use at_past, regrouped
 from Rattle.rattle_ds.crate.proofs.SequenceLaws use at_after, at_middle, last_out, nothing_in, out_left, out_middle, out_right, put_left, put_right, put_size, size_of, whole_at
-from Rattle.rattle_ds.crate.proofs.TreeListLaws use Around, Sided, Under, around, away_both, away_left, away_right, disjoint_front, distinct_set, double, few, fixed_left, fixed_right, flip, gone, is_it, item_kept, kept_tree, map_at, map_out, map_put, map_set, map_size, no_nil, none_there, read_back, same_but, sided, single_left, single_right, size_set, some_there, split, tree_away, tree_item, tree_set, tree_under, union
+from Rattle.rattle_ds.crate.proofs.TreeListLaws use Around, Sided, Under, around, away_both, away_left, away_right, disjoint_front, distinct_set, double, ends_here, few, fixed_left, fixed_right, flip, from_after, from_here, gone, is_it, item_kept, joined, kept_tree, map_at, map_join, map_out, map_put, map_set, map_size, mapped_join, no_nil, none_there, nothing_after, part_none, part_over, part_past, parts, read_back, same_but, sided, single_left, single_right, size_set, some_there, split, tree_away, tree_item, tree_set, tree_under, union
 from native.List use drop, drop-length, drop_of_length-le, get_elem?, get_elem?-eq-none, set, take, take-append-drop, take-length, take_of_length-le
 from native.Nat use mod-eq_of_lt
 from std.List use map
@@ -425,6 +426,62 @@ tree_list-find-returns g known l tree inside =
   let i = known.args.index in let here : i ≡ length a = let t = known.if-index-before.is in let u = known.if-index-before-2.is in omega only (t, u, n_a) in
   (s.x, ap (λ l. get_elem? l i) s.is ∙ at_middle a b (root, s.x) i here)
 
+-- What each step of a part puts out: the left side's, the node's own, and the right side's.
+parts_out : {A : Type 0} (f t n : ℕ) (o0 o1 o2 o3 a b mid rest : List A) (e : A) → length a ≡ n
+    → o1 ≡ o0 ++ part f t a → o2 ≡ o1 ++ mid → o3 ≡ o2 ++ rest → mid ++ rest ≡ part (f - n) (t - n) (e ∷ b)
+    → o3 ≡ o0 ++ part f t (a ++ (e ∷ b))
+parts_out f t n o0 o1 o2 o3 a b mid rest e size one two three is =
+  three ∙ ap (λ o. o ++ rest) (two ∙ ap (λ o. o ++ mid) one) ∙ joined (o0 ++ part f t a) mid rest ∙ joined o0 (part f t a) (mid ++ rest)
+    ∙ ap (λ l. o0 ++ (part f t a ++ l)) (is ∙ ap (λ m. part (f - m) (t - m) (e ∷ b)) (sym size)) ∙ ap (λ l. o0 ++ l) (sym (part_over f t a (e ∷ b)))
+
+pub tree_list-collect-returns-then-from-to {𝓁} : needs.tree_list-collect-returns-then-from-to-goal {𝓁}
+tree_list-collect-returns-then-from-to g known l tree =
+  let its = map (λ (e : ℕ × g.T.Value). e.1) l in let f = known.args.from in let t = known.args.to in
+  let none : part f t its ≡ [] = elim known.after-if-root-eq18446744073709551615-2.branch [
+      inl way ↦ part_past f t its (let n = ap length (none_there tree way.if-root-eq18446744073709551615.is) in let m = map_size l in omega only (n, m))
+    | inr way ↦ part_none f t its way.if-from-to.is ] in
+  ap all_seen known.end-out ∙ sym (ap (λ l. all_seen known.args.out.old ++ l) none ∙ nothing_after (all_seen known.args.out.old))
+
+pub tree_list-collect-returns {𝓁} : needs.tree_list-collect-returns-goal {𝓁}
+tree_list-collect-returns g known l tree =
+  let f = known.args.from in let t = known.args.to in let root = known.args.root in
+  let not_nil : root ≢ nil = known.if-root-eq18446744073709551615.is in
+  elim known.match-get.branch [
+      inl way ↦ (
+        let node = way.fields_of-node in
+        let here = sym known.get.ensures.value ∙ ap seen way.in-Some.is ∙ ap Some node.is in
+        let s = sided tree not_nil (node.left, node.right) (λ n at. let q = some_same (sym here ∙ at) in (ap (λ (n : g.T.Value × (ℕ × (ℕ × ℕ))). n.1.0) q, ap (λ (n : g.T.Value × (ℕ × (ℕ × ℕ))). n.1.1.0) q)) in
+        let n = way.size-before.result in let size : length s.a ≡ n = sym (way.size-before.ensures.value s.a s.on_left) in
+        let first = λ (e : ℕ × g.T.Value). e.1 in
+        let a = map first s.a in let b = map first s.b in let x = node.item in
+        let same : x ≡ s.x = ap (λ (n : g.T.Value × (ℕ × (ℕ × ℕ))). n.0) (some_same (sym here ∙ s.item.at)) in
+        let wide : length a ≡ n = map_size s.a ∙ size in
+        let o0 = all_seen known.args.out.old in let o1 = all_seen way.if-from-before.out in let o2 = all_seen way.after-if-from-before.out in let o3 = all_seen known.args.out.new in
+        let less = known.if-from-to.is in
+        let R = part (f - n - 1) (t - n - 1) b in
+        let one : o1 ≡ o0 ++ part f t a = elim way.if-from-before.branch [
+            inl w ↦ ap all_seen w.out-is ∙ w.collect.ensures.value s.a s.on_left
+          | inr w ↦ ap all_seen w.out-is ∙ sym (ap (λ l. o0 ++ l) (part_past f t a (let u = w.if-from-before.is in omega only (u, wide))) ∙ nothing_after o0) ] in
+        let three : o3 ≡ o2 ++ R = elim way.if-to-before.branch [
+            inl w ↦ (
+              let skips : w.if-from-before-then-to-before.skip ≡ f - n - 1 = elim w.if-from-before-then-to-before.branch [
+                  inl y ↦ y.skip-is ∙ y.skip.is
+                | inr y ↦ y.skip-is ∙ (let u = y.if-from-before-then-to-before.is in let z : 0 ≡ f - n - 1 = omega only (u) in z) ] in
+              w.collect-then-to-before.ensures.value s.b s.on_right ∙ ap (λ k. o2 ++ part k (t - n - 1) b) skips)
+          | inr w ↦ ap all_seen w.end-out ∙ sym (ap (λ l. o2 ++ l) (part_none (f - n - 1) (t - n - 1) b (let u = w.if-to-before.is in omega only (u))) ∙ nothing_after o2) ] in
+        let whole : (mid : List g.T.Value) → o2 ≡ o1 ++ mid → mid ++ R ≡ part (f - n) (t - n) (x ∷ b) → o3 ≡ o0 ++ part f t (map first l) =
+          λ mid two is. parts_out f t n o0 o1 o2 o3 a b mid R x wide one two three is
+            ∙ ap (λ y. o0 ++ part f t (a ++ (y ∷ b))) same
+            ∙ ap (λ m. o0 ++ part f t m) (sym (ap (map first) s.is ∙ map_join s.a ((root, s.x) ∷ s.b))) in
+        elim way.after-if-from-before.branch [
+            inl w ↦ whole (x ∷ []) (ap all_seen (w.out-is ∙ w.push.ensures.value) ∙ mapped_join (λ (it : RefValue g.T.Value). it.now) way.if-from-before.out _)
+              (let low = w.if-from-before-in-Some.is in let z : f - n - 1 ≡ 0 = omega only (low) in
+                ap (λ k. x ∷ part k (t - n - 1) b) z ∙ sym (from_here f t n x b low w.if-before-to.is))
+          | inr w ↦ whole [] (ap all_seen w.out-is ∙ sym (nothing_after o1)) (elim w.not-then-from-before.branch [
+                inl y ↦ (let low = y.if-from-before-in-Some.is in sym (from_after f t n x b low (omega only (low, less))))
+              | inr y ↦ (let high = y.if-before-to.is in part_none (f - n - 1) (t - n - 1) b (omega only (high)) ∙ sym (ends_here f t n (x ∷ b) high)) ]) ])
+    | inr way ↦ absurd (none_some (sym (ap seen way.in-None.is) ∙ known.get.ensures.value ∙ (parts tree not_nil).at)) ]
+
 -- ---- The list
 
 mod _ {A : Type 0} where
@@ -687,3 +744,9 @@ tree_list-impl-TreeList-T-remove-returns-in-Some-clause-rest g known =
       (let t = known.if-index-len.is in let m = v.size in omega only (t, m)) in
   let new = out_valid v t known.remove.ensures.held in
   known.end-self ∙ shown new ∙ map_out l i ∙ ap (λ s. take i s ++ drop (i + 1) s) (sym all)
+
+pub tree_list-impl-TreeList-T-slice-returns {𝓁} : needs.tree_list-impl-TreeList-T-slice-returns-goal {𝓁}
+tree_list-impl-TreeList-T-slice-returns g known =
+  let v = known.invariant_of-self.valid in
+  known.collect.ensures.value v.l v.tree ∙ ap (λ o. all_seen o ++ part known.args.from known.args.to (its v.l)) known.new-out.ensures.value
+    ∙ ap (part known.args.from known.args.to) (sym (known.fields_of-self.is ∙ shown v))

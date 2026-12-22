@@ -326,6 +326,7 @@ ages.insert("Ada", 36);        // None
 ages.insert("Ada", 37);        // Some(36), the old value
 ages.get(&"Ada");              // Some(&37)
 ages.as_slice();               // [("Ada", 37)], in order of the keys
+ages.range(&"A", &"B");         // [("Ada", 37)], from "A" up but less than "B"
 ages.remove(&"Ada");           // Some(37)
 ```
 
@@ -363,6 +364,13 @@ Gives `key` this value, and returns the one that it had. A key that is there alr
         Alters K-Ord.cmp self.old self.new (K-Ord.cmp key) (Some (key, value)) (Some value)
     }
 
+FlatMap: pub fn get_or_insert(&mut self, key: K, value: V) -> &mut V where K: Drop, V: Drop,
+The value for `key`, to change in place. If it has none, `value` goes in first, so there is always one. To count, for example: `*map.get_or_insert(word, 0) += 1`.
+    ensures was { result.old ≡ value_or value (lookup (K-Ord.cmp key) self.old) }
+    ensures alters {
+        Alters K-Ord.cmp self.old self.new (K-Ord.cmp key) (Some (key, result.new)) (Some result.new)
+    }
+
 FlatMap: pub fn remove(&mut self, key: &K) -> Option<V> where K: Drop,
 Takes out the entry for `key`, and returns its value.
     ensures old { result ≡ lookup (K-Ord.cmp key.now) self.old }
@@ -381,6 +389,10 @@ FlatMap: pub fn last(&self) -> Option<&(K, V)>
 The entry with the greatest key.
     ensures { Reads self.now (length self.now - 1) result }
     ensures ascends { Ascends K-Ord.cmp self.now }
+
+FlatMap: pub fn range(&self, from: &K, to: &K) -> &[(K, V)]
+The entries whose keys are at least `from` and less than `to`, in order. It takes O(log n) steps.
+    ensures { result.now ≡ between (K-Ord.cmp from.now) (K-Ord.cmp to.now) self.now }
 
 FlatMap: pub fn as_slice(&self) -> &[(K, V)]
 Every entry, in order of the keys.
@@ -531,6 +543,15 @@ Multiset: pub fn remove_all(&mut self, item: &T) -> usize where T: Drop,
 Takes out every copy of `item`, and returns how many there were.
     ensures count { result ≡ times (T-Ord.cmp item.now) self.old }
     ensures alters { Alters T-Ord.cmp self.old self.new (T-Ord.cmp item.now) None None }
+
+Multiset: pub fn at(&self, rank: usize) -> Option<&T>
+The member with this many before it, when they stand in order and each copy counts. So `at(0)` is the least, `at(len() / 2)` a median, and `at(len() - 1)` the greatest. It takes a step for each different member before that one. If there are many, and you ask often, see `percentile` or `tree_map`.
+    ensures { seen result ≡ member_at self.now rank }
+
+Multiset: pub fn rank(&self, item: &T) -> usize
+How many members are less than `item`, where each copy counts. It takes a step for each different one.
+    ensures { result ≡ copies_below (T-Ord.cmp item.now) self.now }
+    ensures ascends { Ascends T-Ord.cmp self.now }
 
 Multiset: pub fn as_slice(&self) -> &[(T, usize)]
 Each different member with how many copies of it there are, in order of the members.
@@ -2208,6 +2229,10 @@ The least number from `from` on that isn't in the set.
     ensures free { has self.now result ≡ false }
     ensures first { (x : ℕ) → from ≤ x → x < result → has self.now x ≡ true }
 
+IntervalSet: pub fn first_gap(&self, from: u64, length: u64) -> Option<u64>
+The first place from `from` on where `length` numbers in a row aren't in the set: a free hour, or a hole that is large enough. It is `None` only if there is no such place that ends before 2^64. It looks at each range after `from` once, until it finds one.
+    ensures { FirstGap self.now from length result }
+
 IntervalSet: pub fn covers(&self, from: u64, to: u64) -> bool
 Whether the set has every number at `from` and after it but before `to`.
     ensures yes { result ≡ true → (x : ℕ) → from ≤ x → x < to → has self.now x ≡ true }
@@ -2342,7 +2367,8 @@ A map in order of its keys, in which everything is fast, and that also counts: `
 are less than a given one, and `at` gives the entry with a given rank.
 
 `get`, `insert`, `remove`, `rank` and `at` each take O(log n) steps. With them you find a median or a
-percentile, count the keys in a range, or page through a leaderboard, all while it changes. If the map
+percentile, count the keys in a range, or page through a leaderboard, all while it changes. `slice` and
+`range` give many entries in order, for O(log n) steps and then a few for each. If the map
 seldom changes, `flat_map` is smaller and faster to read, with the same contracts.
 
 ```
@@ -2353,6 +2379,7 @@ scores.insert(82, "Cy");        // None
 scores.rank(&90);               // 2, since two have less
 scores.at(1);                   // Some(&(82, "Cy")), the median
 scores.at(scores.rank(&71));    // Some(&(82, "Cy")), the first from 71 up
+scores.range(&80, &100);         // [&(82, "Cy"), &(95, "Bo")], from 80 up but less than 100
 scores.remove(&82);             // Some("Cy")
 ```
 
@@ -2390,6 +2417,13 @@ Gives `key` this value, and returns the one that it had. A key that is there alr
         Alters K-Ord.cmp self.old self.new (K-Ord.cmp key) (Some (key, value)) (Some value)
     }
 
+TreeMap: pub fn get_or_insert(&mut self, key: K, value: V) -> &mut V where K: Drop, V: Drop,
+The value for `key`, to change in place. If it has none, `value` goes in first, so there is always one. To count, for example: `*map.get_or_insert(word, 0) += 1`.
+    ensures was { result.old ≡ value_or value (lookup (K-Ord.cmp key) self.old) }
+    ensures alters {
+        Alters K-Ord.cmp self.old self.new (K-Ord.cmp key) (Some (key, result.new)) (Some result.new)
+    }
+
 TreeMap: pub fn remove(&mut self, key: &K) -> Option<V> where K: Drop,
 Takes out the entry for `key`, and returns its value.
     ensures old { result ≡ lookup (K-Ord.cmp key.now) self.old }
@@ -2400,9 +2434,17 @@ How many keys are less than `key`: the rank that it has, or would have.
     ensures { Reached (K-Ord.cmp key.now) self.now result }
 
 TreeMap: pub fn at(&self, rank: usize) -> Option<&(K, V)>
-The entry with this many keys below it. So `at(0)` has the least key, and `at(map.len() - 1)` the greatest. To visit all in order, count up from 0.
+The entry with this many keys below it. So `at(0)` has the least key, and `at(map.len() - 1)` the greatest. To visit many in order, `slice` and `range` are faster.
     ensures entry { Reads self.now rank result }
     ensures ascends { Ascends K-Ord.cmp self.now }
+
+TreeMap: pub fn slice(&self, from: usize, to: usize) -> Vec<&(K, V)>
+The entries whose ranks are from `from` on but before `to`, in order; as many of them as there are. It takes O(log n) steps and then a few for each entry, so `slice(0, map.len())` is the way to visit them all.
+    ensures { all_seen result ≡ part from to self.now }
+
+TreeMap: pub fn range(&self, from: &K, to: &K) -> Vec<&(K, V)>
+The entries whose keys are at least `from` and less than `to`, in order. It takes O(log n) steps and then a few for each entry that it gives.
+    ensures { all_seen result ≡ between (K-Ord.cmp from.now) (K-Ord.cmp to.now) self.now }
 
 TreeMap: pub fn clear(&mut self) where K: Drop, V: Drop,
 Takes everything out.
@@ -2466,6 +2508,10 @@ TreeList: pub fn remove(&mut self, index: usize) -> Option<T>
 Takes out the item at `index`, if there is one.
     ensures item { result ≡ get_elem? self.old index }
     ensures rest { self.new ≡ take index self.old ++ drop (index + 1) self.old }
+
+TreeList: pub fn slice(&self, from: usize, to: usize) -> Vec<&T>
+The items from `from` on but before `to`, in order; as many of them as there are. It takes O(log n) steps and then a few for each item, so `slice(0, list.len())` is the way to visit them all.
+    ensures { all_seen result ≡ part from to self.now }
 
 TreeList: pub fn clear(&mut self) where T: Drop,
 Takes everything out.

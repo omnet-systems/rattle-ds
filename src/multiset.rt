@@ -20,8 +20,8 @@ use core::cmp::Ord;
 use core::marker::Model;
 use crate::flat_map::FlatMap;
 
-ghost { from Rattle.std.specs.Collections.BTree use Alters, Ascends, BTreeMap, Each, has };
-ghost { from Rattle.rattle_ds.specs.Multiset use copies, counted, times };
+ghost { from Rattle.std.specs.Collections.BTree use Alters, Ascends, BTreeMap, Each, has, seen };
+ghost { from Rattle.rattle_ds.specs.Multiset use copies, copies_below, counted, member_at, times };
 
 /// Each different member with how many times it is there, in order of the members.
 #[derive(Drop)]
@@ -151,6 +151,41 @@ impl<T: Ord> Multiset<T> {
             }
             None => return 0,
         }
+    }
+
+    /// The member with this many before it, when they stand in order and each copy counts. So `at(0)` is the
+    /// least, `at(len() / 2)` a median, and `at(len() - 1)` the greatest. It takes a step for each different
+    /// member before that one. If there are many, and you ask often, see `percentile` or `tree_map`.
+    pub fn at(&self, rank: usize) -> Option<&T>
+        ensures { seen result ≡ member_at self.now rank }
+    {
+        let entries = self.counts.as_slice();
+        let mut left = rank;
+        let mut i = 0;
+        while i < entries.len() {
+            if left < entries[i].1 {
+                return Some(&entries[i].0);
+            }
+            left -= entries[i].1;
+            i += 1;
+        }
+        None
+    }
+
+    /// How many members are less than `item`, where each copy counts. It takes a step for each different one.
+    pub fn rank(&self, item: &T) -> usize
+        ensures { result ≡ copies_below (T-Ord.cmp item.now) self.now }
+        ensures ascends { Ascends T-Ord.cmp self.now }
+    {
+        let end = self.counts.rank(item);
+        let entries = self.counts.as_slice();
+        let mut total = 0;
+        let mut i = 0;
+        while i < end {
+            total += entries[i].1;
+            i += 1;
+        }
+        total
     }
 
     /// Each different member with how many copies of it there are, in order of the members.

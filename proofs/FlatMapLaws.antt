@@ -3,9 +3,9 @@ from Rattle.core.specs.Lemmas.Traits.Cmp use flipped
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering
 from Rattle.std.specs.Collections.BTree use Alters, Ascends, Each, IsValid, altered, keyed, lookup, put
-from Rattle.rattle_ds.specs.FlatMap use Located, Reached
-from RattleGenerated.Prelude use Err, List, None, Ok, Option, Some, [], drop, inl, inr, length, refl, take, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ⊤
-from native.List use get_elem?, set
+from Rattle.rattle_ds.specs.FlatMap use Located, Reached, above, between
+from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Some, [], cond, drop, false, inl, inr, length, refl, take, true, ℕ, ⊤, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use drop-nil, get_elem?, set
 from std.Path use ap, subst, sym, ◌∙◌
 
 mod _ {K V : Type 0} where
@@ -198,5 +198,65 @@ mod _ {K V : Type 0} where
   pub absent : (query : K → Ordering) (entries : List (K × V)) (at : ℕ) → Located query entries (Err at) → lookup query entries ≡ None
   absent query entries at is = let m = missing query entries at is in lookup_none query entries at m.0 m.1 m.2
 
+pub mid_at : {A : Type 0} (list : List A) (at : ℕ) (x : A) → at ≤ length list → get_elem? (take at list ++ (x ∷ drop at list)) at ≡ Some x
+mid_at list zero x _ = refl
+mid_at [] (suc at) x le = absurd omega
+mid_at (_ ∷ rest) (suc at) x le = mid_at rest at x omega
+
+pub mid_set : {A : Type 0} (list : List A) (at : ℕ) (x y : A) → at ≤ length list → set (take at list ++ (x ∷ drop at list)) at y ≡ take at list ++ (y ∷ drop at list)
+mid_set list zero x y _ = refl
+mid_set [] (suc at) x y le = absurd omega
+mid_set (z ∷ rest) (suc at) x y le = ap (λ l. z ∷ l) (mid_set rest at x y omega)
+
+-- An entry that went in where the key belongs, and whose value is then changed.
+pub went_in : {K V : Type 0} (query : K → Ordering) (entries : List (K × V)) (at : ℕ) (key : K) (value new : V) (it : K × V) (mid final : List (K × V))
+    → Located query entries (Err at) → mid ≡ take at entries ++ ((key, value) ∷ drop at entries) → get_elem? mid at ≡ Some it
+    → final ≡ set mid at (it.0, new) → (it.1 ≡ value) × (final ≡ altered query (Some (key, new)) (Some new) entries)
+went_in {K} {V} query entries at key value new it mid final is mid_is there final_is =
+  let m = missing query entries at is in
+  let same : it ≡ (key, value) = same_there there (ap (λ l. get_elem? l at) mid_is ∙ mid_at entries at (key, value) m.0) in
+  (ap (λ (e : K × V). e.1) same,
+   final_is ∙ ap (λ (e : K × V). set mid at (e.0, new)) same ∙ ap (λ l. set l at (key, new)) mid_is ∙ mid_set entries at (key, value) (key, new) m.0
+     ∙ sym (altered_in query (Some (key, new)) (Some new) entries at m.0 m.1 m.2))
+
 pub subst2 : {A B : Type 0} (P : A → B → Type 0) {a b : A} {c d : B} → a ≡ b → c ≡ d → P a c → P b d
 subst2 P p q it = coe 0 1 (k. P (p k) (q k)) it
+
+-- ---- The entries between two keys
+
+not_above : (o : Ordering) → o ≢ Greater → above o ≡ false
+not_above Less _ = refl
+not_above Equal _ = refl
+not_above Greater not = absurd (not refl)
+
+mod _ {K V : Type 0} where
+  reached_later : {query : K → Ordering} {e : K × V} {l : List (K × V)} (n : ℕ) → Reached query (e ∷ l) (suc n) → Reached query l n
+  reached_later n r = let w = r.within in record {
+    within = omega only (w);
+    before = λ i it less at. r.before (suc i) it (omega only (less)) at;
+    from = λ i it more at. r.from (suc i) it (omega only (more)) at; }
+
+  reached_none : {query : K → Ordering} {e : K × V} {l : List (K × V)} → Reached query (e ∷ l) 0 → Reached query l 0
+  reached_none r = record {
+    within = omega;
+    before = λ i it less at. absurd (omega only (less));
+    from = λ i it more at. r.from (suc i) it omega at; }
+
+  pub part_between : (low high : K → Ordering) (l : List (K × V)) (a b : ℕ) → Reached low l a → Reached high l b
+      → drop a (take b l) ≡ between low high l
+  part_between low high [] a zero ra rb = drop-nil a
+  part_between low high [] a (suc b) ra rb = drop-nil a
+  part_between low high (e ∷ l) zero zero ra rb =
+    part_between low high l zero zero (reached_none ra) (reached_none rb)
+      ∙ sym (ap (λ c. cond c (between low high l) (cond (above (high e.0)) (e ∷ between low high l) (between low high l))) (not_above (low e.0) (ra.from 0 e omega refl))
+        ∙ ap (λ c. cond c (e ∷ between low high l) (between low high l)) (not_above (high e.0) (rb.from 0 e omega refl)))
+  part_between low high (e ∷ l) zero (suc b) ra rb =
+    ap (λ l. e ∷ l) (part_between low high l zero b (reached_none ra) (reached_later b rb))
+      ∙ sym (ap (λ c. cond c (between low high l) (cond (above (high e.0)) (e ∷ between low high l) (between low high l))) (not_above (low e.0) (ra.from 0 e omega refl))
+        ∙ ap (λ o. cond (above o) (e ∷ between low high l) (between low high l)) (rb.before 0 e omega refl))
+  part_between low high (e ∷ l) (suc a) zero ra rb =
+    sym (drop-nil a) ∙ part_between low high l a zero (reached_later a ra) (reached_none rb)
+      ∙ sym (ap (λ o. cond (above o) (between low high l) (cond (above (high e.0)) (e ∷ between low high l) (between low high l))) (ra.before 0 e omega refl))
+  part_between low high (e ∷ l) (suc a) (suc b) ra rb =
+    part_between low high l a b (reached_later a ra) (reached_later b rb)
+      ∙ sym (ap (λ o. cond (above o) (between low high l) (cond (above (high e.0)) (e ∷ between low high l) (between low high l))) (ra.before 0 e omega refl))

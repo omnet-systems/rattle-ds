@@ -19,12 +19,14 @@
 
 use core::marker::Model;
 use core::option::Option::{self, None, Some};
+use std::vec::Vec;
 use crate::slab::Slab;
 
 ghost { from Rattle.rattle_ds.specs.Reads use Reads };
 ghost { from Rattle.rattle_ds.specs.Slab use held };
-ghost { from Rattle.rattle_ds.specs.TreeList use Balances, Distinct, Done, Item, Joined, LendsAt, Taken, Tree, Valid, Whole, items, nil };
+ghost { from Rattle.rattle_ds.specs.TreeList use Balances, Distinct, Done, Item, Joined, LendsAt, Taken, Tree, Valid, Whole, all_seen, items, nil, part };
 ghost { from native.List use get_elem?, take, drop };
+ghost { from std.List use map };
 
 /// Stands for no node.
 const NONE: usize = usize::MAX;
@@ -151,6 +153,16 @@ impl<T> TreeList<T> {
             Some(node) => return Some(node.item),
             None => return None,
         }
+    }
+
+    /// The items from `from` on but before `to`, in order; as many of them as there are. It takes O(log n) steps and
+    /// then a few for each item, so `slice(0, list.len())` is the way to visit them all.
+    pub fn slice(&self, from: usize, to: usize) -> Vec<&T>
+        ensures { all_seen result ≡ part from to self.now }
+    {
+        let mut out = Vec::new();
+        collect(&self.nodes, self.root, self.len, from, to, &mut out);
+        out
     }
 
     /// Takes everything out.
@@ -323,4 +335,34 @@ pub(crate) fn find<T>(nodes: &Slab<Node<T>>, root: usize, count: usize, index: u
         return find(nodes, right, size(nodes, right), index - before - 1);
     }
     root
+}
+
+/// Puts the items from `from` on but before `to`, of the tree at `root` that has `count` nodes, at the end of `out`.
+fn collect<'a, T>(nodes: &'a Slab<Node<T>>, root: usize, count: usize, from: usize, to: usize, out: &mut Vec<&'a T>)
+    requires { Whole (held nodes.now) root count }
+    ensures {
+        (l : List (ℕ × T)) → Tree (held nodes.now) root l
+        → all_seen out.new ≡ all_seen out.old ++ part from to (map (λ (e : ℕ × T). e.1) l)
+    }
+{
+    if root == NONE || from >= to {
+        return;
+    }
+    match nodes.get(root) {
+        Some(node) => {
+            let before = size(nodes, node.left);
+            if from < before {
+                collect(nodes, node.left, before, from, to, out);
+            }
+            if from <= before && before < to {
+                out.push(&node.item);
+            }
+            if to > before + 1 {
+                let after = count - before - 1;
+                let skip = if from > before { from - before - 1 } else { 0 };
+                collect(nodes, node.right, after, skip, to - before - 1, out);
+            }
+        }
+        None => {}
+    }
 }

@@ -49,6 +49,8 @@ fn agrees_with_a_vec() {
                     assert_eq!(list.remove(index), expected);
                 }
             }
+            let (from, to) = (random.below(naive.len() + 3), random.below(naive.len() + 3));
+            assert_eq!(list.slice(from, to), naive.iter().take(to).skip(from).collect::<Vec<_>>());
             if step % 7 == 0 {
                 compare(&list, &naive);
             }
@@ -70,6 +72,7 @@ fn stays_fast_when_all_the_changes_are_at_one_end() {
     }
     assert_eq!(list.get(0), Some(&(COUNT - 1)));
     assert_eq!(list.get(COUNT), Some(&COUNT));
+    assert!(list.slice(0, usize::MAX).iter().enumerate().all(|(i, item)| **item == if i < COUNT { COUNT - 1 - i } else { i }));
     for i in 0..COUNT {
         assert_eq!(list.remove(0), Some(COUNT - 1 - i));
     }

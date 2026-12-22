@@ -1,10 +1,10 @@
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, None, Option, Some, Bool, true, false, cond, eqb, length, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr, refl
-from Rattle.rattle_ds.specs.TreeList use Away, Balances, Between, Distinct, Done, Item, Joined, Near, Taken, Tree, empty, items, nil, node, reads
+from Rattle.rattle_ds.specs.TreeList use Away, Balances, Between, Distinct, Done, Item, Joined, Near, Taken, Tree, empty, items, nil, node, part, reads
 from Rattle.rattle_ds.crate.proofs.LazySegmentTreeLaws use at_past, regrouped
 from Rattle.rattle_ds.crate.proofs.SequenceLaws use at_after, at_middle, last_out, nothing_in, out_left, out_middle, out_right, put_left, put_right, put_size, size_of, whole_at
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_front
-from native.List use drop, drop_of_length-le, get_elem?, length-append, set, take, take-append-drop
+from native.List use drop, drop_of_length-le, drop-nil, get_elem?, length-append, set, take, take-append-drop, take-nil
 from std.List use map
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -475,3 +475,58 @@ mod _ {A : Type 0} where
       numbers_same : {x y : ℕ × A} → Some x ≡ Some y → x.0 ≡ y.0
       numbers_same {x} e = ap (λ o. or_number o x.0) e
   distinct_set (q ∷ l) (suc j) e y at all = (away_set l q.0 j e y at all.0, distinct_set l j e y at all.1)
+
+-- ---- Parts of a list
+
+mod _ {A : Type 0} where
+  pub part_none : (f t : ℕ) (l : List A) → t ≤ f → part f t l ≡ []
+  part_none f zero l less = drop-nil f
+  part_none zero (suc t) l less = absurd omega
+  part_none (suc f) (suc t) [] less = refl
+  part_none (suc f) (suc t) (x ∷ l) less = part_none f t l (omega only (less))
+
+  pub part_past : (f t : ℕ) (l : List A) → length l ≤ f → part f t l ≡ []
+  part_past f zero l less = drop-nil f
+  part_past f (suc t) [] less = drop-nil f
+  part_past zero (suc t) (x ∷ l) less = absurd omega
+  part_past (suc f) (suc t) (x ∷ l) less = part_past f t l (omega only (less))
+
+  pub part_over : (f t : ℕ) (a c : List A) → part f t (a ++ c) ≡ part f t a ++ part (f - length a) (t - length a) c
+  part_over f t [] c = ap (λ n. part n t c) (let e : f ≡ f - 0 = omega in e) ∙ ap (λ n. part (f - 0) n c) (let e : t ≡ t - 0 = omega in e)
+    ∙ ap (λ l. l ++ part (f - 0) (t - 0) c) (sym (ap (drop f) (take-nil t) ∙ drop-nil f))
+  part_over f zero (x ∷ a) c = drop-nil f ∙ sym (ap (λ n. drop f [] ++ part (f - suc (length a)) n c) (let e : 0 - suc (length a) ≡ 0 = omega in e)
+    ∙ ap (λ l. l ++ drop (f - suc (length a)) []) (drop-nil f) ∙ drop-nil (f - suc (length a)))
+  part_over zero (suc t) (x ∷ a) c = ap (λ l. x ∷ l) (part_over zero t a c
+    ∙ ap (λ n. part 0 t a ++ part n (t - length a) c) (let e : 0 - length a ≡ 0 - suc (length a) = omega in e)
+    ∙ ap (λ n. part 0 t a ++ part (0 - suc (length a)) n c) (let e : t - length a ≡ suc t - suc (length a) = omega in e))
+  part_over (suc f) (suc t) (x ∷ a) c = part_over f t a c
+    ∙ ap (λ n. part f t a ++ part n (t - length a) c) (let e : f - length a ≡ suc f - suc (length a) = omega in e)
+    ∙ ap (λ n. part f t a ++ part (suc f - suc (length a)) n c) (let e : t - length a ≡ suc t - suc (length a) = omega in e)
+
+  pub from_here : (f t n : ℕ) (e : A) (b : List A) → f ≤ n → n < t → part (f - n) (t - n) (e ∷ b) ≡ e ∷ part 0 (t - n - 1) b
+  from_here f t n e b low high = ap (λ k. part k (t - n) (e ∷ b)) (let z : f - n ≡ 0 = omega only (low) in z)
+    ∙ ap (λ k. part 0 k (e ∷ b)) (let z : t - n ≡ suc (t - n - 1) = omega only (high) in z)
+
+  pub from_after : (f t n : ℕ) (e : A) (b : List A) → n < f → n < t → part (f - n) (t - n) (e ∷ b) ≡ part (f - n - 1) (t - n - 1) b
+  from_after f t n e b low high = ap (λ k. part k (t - n) (e ∷ b)) (let z : f - n ≡ suc (f - n - 1) = omega only (low) in z)
+    ∙ ap (λ k. part (suc (f - n - 1)) k (e ∷ b)) (let z : t - n ≡ suc (t - n - 1) = omega only (high) in z)
+
+  pub ends_here : (f t n : ℕ) (c : List A) → t ≤ n → part (f - n) (t - n) c ≡ []
+  ends_here f t n c low = part_none (f - n) (t - n) c (omega only (low))
+
+  pub nothing_after : (l : List A) → l ++ [] ≡ l
+  nothing_after [] = refl
+  nothing_after (x ∷ l) = ap (λ l. x ∷ l) (nothing_after l)
+
+  pub joined : (a b c : List A) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+  joined [] b c = refl
+  joined (x ∷ a) b c = ap (λ l. x ∷ l) (joined a b c)
+
+  pub map_join : (a b : List (ℕ × A)) → map (λ (e : ℕ × A). e.1) (a ++ b) ≡ map (λ (e : ℕ × A). e.1) a ++ map (λ (e : ℕ × A). e.1) b
+  map_join [] b = refl
+  map_join (x ∷ a) b = ap (λ l. x.1 ∷ l) (map_join a b)
+
+mod _ {A B : Type 0} (f : A → B) where
+  pub mapped_join : (a b : List A) → map f (a ++ b) ≡ map f a ++ map f b
+  mapped_join [] b = refl
+  mapped_join (x ∷ a) b = ap (λ l. f x ∷ l) (mapped_join a b)

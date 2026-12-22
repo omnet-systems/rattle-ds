@@ -33,6 +33,16 @@ pub fn test() {
             assert_eq!(bag.contains(&probe), plain.contains_key(&probe));
             let all: Vec<(String, usize)> = plain.clone().into_iter().collect();
             assert_eq!(bag.as_slice(), &all[..]);
+            let mut spread = vec![];
+            for (item, count) in &all {
+                for _ in 0..*count {
+                    spread.push(item);
+                }
+            }
+            for rank in 0..spread.len() + 2 {
+                assert_eq!(bag.at(rank), spread.get(rank).copied());
+            }
+            assert_eq!(bag.rank(&probe), spread.iter().filter(|item| ***item < probe).count());
         }
         bag.clear();
         assert!(bag.is_empty() && bag.len() == 0);

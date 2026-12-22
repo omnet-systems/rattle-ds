@@ -32,6 +32,9 @@ pub fn test() {
                 assert_eq!(set.first_free(x), (x..).find(|y| !model[*y as usize]).unwrap());
                 let y = random.next() % (size + 12);
                 assert_eq!(set.covers(x, y), (x..y).all(|z| model[z as usize]));
+                let length = random.next() % 9;
+                let free = |start: u64| (start..start + length).all(|z| !model.get(z as usize).copied().unwrap_or(false));
+                assert_eq!(set.first_gap(x, length), (x..).find(|&start| free(start)));
                 assert_eq!(set.overlaps(x, y), (x..y).any(|z| model[z as usize]));
             }
         }
@@ -41,6 +44,10 @@ pub fn test() {
     set.insert(u64::MAX - 1, u64::MAX);
     set.insert(0, 1);
     assert_eq!(set.ranges(), &[(0, 1), (u64::MAX - 1, u64::MAX)]);
+    assert_eq!(set.first_gap(0, u64::MAX - 2), Some(1));
+    assert_eq!(set.first_gap(0, u64::MAX - 1), None);
+    assert_eq!(set.first_gap(u64::MAX, 0), Some(u64::MAX));
+    assert_eq!(set.first_gap(u64::MAX, 1), None);
     set.insert(0, u64::MAX);
     assert_eq!(set.ranges(), &[(0, u64::MAX)]);
     set.remove(5, u64::MAX);

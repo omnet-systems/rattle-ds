@@ -1,8 +1,10 @@
 from Prim.Native.Nat use suc, zero
+from native.List use get_elem?
+from Rattle.rattle_ds.specs.FlatMap use Reached
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
-from Rattle.std.specs.Collections.BTree use Alters, Each, altered, keyed, lookup, put
-from Rattle.rattle_ds.specs.Multiset use copies, counted, times
-from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, refl, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.std.specs.Collections.BTree use Alters, Each, altered, keyed, lookup, pick, put
+from Rattle.rattle_ds.specs.Multiset use copies, copies_below, counted, member_at, times
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, drop, inl, inr, length, ltb, refl, take, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from std.Path use ap, subst, sym, ◌∙◌
 
 pub by_order : (r : Ordering) → (r ≡ Less) ⊎ ((r ≡ Equal) ⊎ (r ≡ Greater))
@@ -149,3 +151,36 @@ mod _ {T : Type 0} (query : T → Ordering) where
           ∙ ap (λ v. altered query None v old) (ap counted (sym last.0) ∙ same)
       | inr more ↦ more.1 ∙ is ∙ ap (λ v. altered query None v old) (sym (counted_some (c - 1) more.0) ∙ same)
       ]
+
+-- ---- By rank
+
+mod _ {T : Type 0} where
+  pub member_step : (list : List (T × ℕ)) (i left : ℕ) (it : T × ℕ) → get_elem? list i ≡ Some it
+      → member_at (drop i list) left ≡ cond (ltb left it.1) (Some it.0) (member_at (drop (suc i) list) (left - it.1))
+  member_step [] i left it at = absurd (grind_qf only (at))
+  member_step (first ∷ rest) zero left it at = let e : first ≡ it = grind_qf only (at) in
+    ap (λ (e : T × ℕ). cond (ltb left e.1) (Some e.0) (member_at rest (left - e.1))) e
+  member_step (_ ∷ rest) (suc i) left it at = member_step rest i left it at
+
+  pub copies_step : (list : List (T × ℕ)) (i : ℕ) (it : T × ℕ) → get_elem? list i ≡ Some it → copies (take (suc i) list) ≡ copies (take i list) + it.1
+  copies_step [] i it at = absurd (grind_qf only (at))
+  copies_step (first ∷ rest) zero it at = let e : first.1 ≡ it.1 = ap (λ (o : Option (T × ℕ)). elim o [ Some e ↦ e.1 | None ↦ 0 ]) at in omega
+  copies_step (first ∷ rest) (suc i) it at = let more = copies_step rest i it at in omega
+
+  pub copies_part : (list : List (T × ℕ)) (n : ℕ) → copies (take n list) ≤ copies list
+  copies_part list zero = omega
+  copies_part [] (suc n) = omega
+  copies_part (first ∷ rest) (suc n) = let more = copies_part rest n in omega
+
+  pub below_rank : (query : T → Ordering) (list : List (T × ℕ)) (rank : ℕ) → Reached query list rank → copies_below query list ≡ copies (take rank list)
+  below_rank query [] zero is = refl
+  below_rank query [] (suc rank) is = refl
+  below_rank query (first ∷ rest) zero is = let more = below_rank query rest zero
+        (record { within = omega; before = λ i it lt at. absurd omega; from = λ i it le at. is.from (suc i) it omega at; }) in
+    let no_more = is.from 0 first omega refl in elim (by_order (query first.0)) [
+        inl e ↦ (let z = ap (λ o. pick o 0 0 first.1) e in omega)
+      | inr (inl e) ↦ (let z = ap (λ o. pick o 0 0 first.1) e in omega)
+      | inr (inr e) ↦ absurd (no_more e) ]
+  below_rank query (first ∷ rest) (suc rank) is = let more = below_rank query rest rank
+        (record { within = (let w = is.within in omega); before = λ i it lt at. is.before (suc i) it omega at; from = λ i it le at. is.from (suc i) it omega at; }) in
+    let z = ap (λ o. pick o 0 0 first.1) (is.before 0 first omega refl) in omega
