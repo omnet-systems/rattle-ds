@@ -12,13 +12,13 @@ from Rattle.rattle_ds.crate.proofs.JsonNumberLaws use char_dropped, char_inside,
 from Rattle.rattle_ds.crate.proofs.ListLaws use or_at
 from Rattle.rattle_ds.crate.proofs.Lz77Laws use length_drop
 from Rattle.rattle_ds.crate.proofs.RegexReadLaws use Fork, Line, Small, Whole, copies_last, first_over, fork_ends, fork_none, fork_on, fork_over, fork_starts, group_deep, group_none, group_open, group_read,
-    item_none, item_open, item_over, item_plain, item_read, joins, joins_more, leaf_bracket, leaf_byte, leaf_class, leaf_end, leaf_start, letters, class_front, branch_over, line_ends, line_none, line_on, line_over, line_starts,
+    item_fixed, item_none, item_open, item_over, item_plain, item_read, joins, joins_more, leaf_bracket, leaf_byte, leaf_class, leaf_end, leaf_start, letters, class_front, branch_over, line_ends, line_none, line_on, line_over, line_starts,
     looped_onto, more_copies, one_none, one_over, one_range, one_read, repeated_some, repeats_not, then_over
 from Rattle.rattle_ds.specs.JsonNumber use char
 from Rattle.rattle_ds.specs.Regex use Byte, End, OneOf, Pattern, Start, in_ranges, is_one_of
 from Rattle.rattle_ds.specs.RegexCode use Code, code, copies, looped, optional, repeated, table
 from Rattle.rattle_ds.specs.RegexRead use Reads
-from Rattle.rattle_ds.specs.RegexText use Atom, Bracket, Choice, Item, Leaf, Ranges, Sequence, class, class_size, inside, is_end, literal, quantifier
+from Rattle.rattle_ds.specs.RegexText use Atom, Bracket, Choice, Item, Leaf, Ranges, Sequence, class, class_size, inside, is_anchor, is_end, literal, quantifier
 from Rattle.rattle_ds.types use Again, Join, Loop, Save, Swap, Within, regex_code-Op
 from RattleLanguage.Target use address_space
 from native.List use drop, drop-drop, drop_of_length-le, length-append, take, take_of_length-le
@@ -288,7 +288,7 @@ regex_read-atom-returns-then-peek-eq40-clause-read known =
       | inr b ↦ grind only (one, two, known.peek-then-peek-eq40.ensures.value, b.if-peek-eq63.is, b.peek-then-peek-eq63.ensures.value, b.if-peek-eq58.is, a.inside.is, a.inside-is) ] ] in
   let i = known.after-if-peek-eq63.inside in
   let (ops, next) = known.in-Some.field-0 in let mark = known.peek-then-peek-eq40-2.ensures.value in let reads = subst (Reads Choice text i limit (most - 1)) known.in-Some.is known.choice-ops.ensures.read in
-  group_read text at limit most i ops next here place reads (sym mark ∙ known.if-peek-ne41.is)
+  group_read text at limit most i ops next here known.if-most-eq0.is place reads (sym mark ∙ known.if-peek-ne41.is)
 
 pub regex_read-atom-returns-then-limit-eq0-clause-read {𝓁} : needs.regex_read-atom-returns-then-limit-eq0-clause-read-goal {𝓁}
 regex_read-atom-returns-then-limit-eq0-clause-read known =
@@ -322,12 +322,24 @@ regex_read-item-returns-else-atom-clause-read known =
   let text = known.args.text.now in let at = known.args.at in let limit = known.args.limit in let most = known.args.most in
   item_none text at limit most (subst (Reads Atom text at limit most) known.in-None.is known.atom-ops.ensures.read)
 
+pub regex_read-item-returns-then-first-eq36-clause-read {𝓁} : needs.regex_read-item-returns-then-first-eq36-clause-read-goal {𝓁}
+regex_read-item-returns-then-first-eq36-clause-read known =
+  let text = known.args.text.now in let at = known.args.at in let limit = known.args.limit in let most = known.args.most in
+  let (ops, next) = known.in-Some.field-0 in let reads = subst (Reads Atom text at limit most) known.in-Some.is known.atom-ops.ensures.read in
+  let how : quantifier (drop next text) ≡ Some known.in-Some-repetition.field-0 = sym known.repetition.ensures.value ∙ known.in-Some-repetition.is in
+  let front = front_dropped text at in let mark = known.peek-first.ensures.value in
+  let fixed : is_anchor (drop at text) ≡ true = elim known.after-if-first-eq94-in-Some.branch [
+      inl a ↦ grind only (front, mark, a.if-first-eq94.is)
+    | inr a ↦ grind only (front, mark, a.if-first-eq36.is) ] in
+  item_fixed text at limit most ops next known.in-Some-repetition.field-0 reads how fixed
+
 pub regex_read-item-returns-else-repeat-clause-read {𝓁} : needs.regex_read-item-returns-else-repeat-clause-read-goal {𝓁}
 regex_read-item-returns-else-repeat-clause-read known =
   let text = known.args.text.now in let at = known.args.at in let limit = known.args.limit in let most = known.args.most in
   let (ops, next) = known.in-Some.field-0 in let reads = subst (Reads Atom text at limit most) known.in-Some.is known.atom-ops.ensures.read in
   let ((least, extra), size) = known.in-Some-repetition.field-0 in let how : quantifier (drop next text) ≡ Some ((least, extra), size) = sym known.repetition.ensures.value ∙ known.in-Some-repetition.is in
-  item_over text at limit most ops next size least extra reads how (subst (λ l. limit < length (repeated least extra l)) known.as_slice.ensures.value (subst (λ r. elim r [ Some out ↦ (out ≡ repeated least extra known.as_slice.result.now) × (length out ≤ limit) | None ↦ limit < length (repeated least extra known.as_slice.result.now) ]) known.in-None-repeat.is known.repeat-out.ensures.value))
+  let free : is_anchor (drop at text) ≡ false = grind only (front_dropped text at, known.peek-first.ensures.value, known.if-first-eq94.is, known.if-first-eq36.is) in
+  item_over text at limit most ops next size least extra reads how free (subst (λ l. limit < length (repeated least extra l)) known.as_slice.ensures.value (subst (λ r. elim r [ Some out ↦ (out ≡ repeated least extra known.as_slice.result.now) × (length out ≤ limit) | None ↦ limit < length (repeated least extra known.as_slice.result.now) ]) known.in-None-repeat.is known.repeat-out.ensures.value))
 
 pub regex_read-item-returns-in-Some-clause-read {𝓁} : needs.regex_read-item-returns-in-Some-clause-read-goal {𝓁}
 regex_read-item-returns-in-Some-clause-read known =
@@ -335,7 +347,8 @@ regex_read-item-returns-in-Some-clause-read known =
   let (ops, next) = known.in-Some.field-0 in let reads = subst (Reads Atom text at limit most) known.in-Some.is known.atom-ops.ensures.read in
   let ((least, extra), size) = known.in-Some-repetition.field-0 in let how : quantifier (drop next text) ≡ Some ((least, extra), size) = sym known.repetition.ensures.value ∙ known.in-Some-repetition.is in
   let made = subst (λ r. elim r [ Some out ↦ (out ≡ repeated least extra known.as_slice.result.now) × (length out ≤ limit) | None ↦ limit < length (repeated least extra known.as_slice.result.now) ]) known.in-Some-repeat.is known.repeat-out.ensures.value in
-  item_read text at limit most ops known.in-Some-repeat.field-0 next size least extra reads how (made.0 ∙ ap (repeated least extra) known.as_slice.ensures.value)
+  let free : is_anchor (drop at text) ≡ false = grind only (front_dropped text at, known.peek-first.ensures.value, known.if-first-eq94.is, known.if-first-eq36.is) in
+  item_read text at limit most ops known.in-Some-repeat.field-0 next size least extra reads how free (made.0 ∙ ap (repeated least extra) known.as_slice.ensures.value)
 
 pub regex_read-item-returns-clause-read {𝓁} : needs.regex_read-item-returns-clause-read-goal {𝓁}
 regex_read-item-returns-clause-read known =
@@ -350,7 +363,7 @@ regex_read-item-returns-clause-read known =
 pub regex_read-sequence-loop-next-init {𝓁} : needs.regex_read-sequence-loop-next-init-goal {𝓁}
 regex_read-sequence-loop-next-init known =
   let text = known.args.text.now in let at = known.args.at in
-  subst (λ l. (at ≤ at) × (at ≤ length text) × (length l ≤ known.args.limit) × Line text at at l) (sym known.new-out.ensures.value) (omega, known.requires, omega, line_starts text at)
+  subst (λ l. (at ≤ at) × (at ≤ length text) × (length l ≤ known.args.limit) × Line text known.args.most at at l) (sym known.new-out.ensures.value) (omega, known.requires, omega, line_starts text known.args.most at)
 
 pub regex_read-sequence-in_bounds-text {𝓁} : needs.regex_read-sequence-in_bounds-text-goal {𝓁}
 regex_read-sequence-in_bounds-text known =
@@ -412,7 +425,7 @@ regex_read-sequence-returns-then-len-limit-clause-read known =
   let now = or_at text next known.element-text.value 0 known.element-text.is in
   let goes = goes_at text next (omega only (known.if-next-len.is, known.len.ensures.value)) (λ e. known.if-text-eq124.is (sym now ∙ e)) (λ e. known.if-text-eq41.is (sym now ∙ e)) in
   let (ops, end) = known.in-Some.field-0 in
-  let line2 : Line text at end known.borrow-append-2.new = subst (Line text at end) (sym known.append.ensures.elements)
+  let line2 : Line text known.args.most at end known.borrow-append-2.new = subst (Line text known.args.most at end) (sym known.append.ensures.elements)
     (line_on text at next end limit most known.loop-next.out ops goes (subst (Reads Item text next limit most) known.in-Some.is known.item-ops.ensures.read) line) in
   line_over text at end limit most known.borrow-append-2.new (omega only (known.if-len-limit.is, known.len-2.ensures.value)) line2
 
@@ -422,7 +435,7 @@ regex_read-sequence-loop-next-preserved known =
   let now = or_at text next known.element-text.value 0 known.element-text.is in
   let goes = goes_at text next (omega only (known.if-next-len.is, known.len.ensures.value)) (λ e. known.if-text-eq124.is (sym now ∙ e)) (λ e. known.if-text-eq41.is (sym now ∙ e)) in
   let (ops, end) = known.in-Some.field-0 in
-  let line2 : Line text at end known.borrow-append-2.new = subst (Line text at end) (sym known.append.ensures.elements)
+  let line2 : Line text known.args.most at end known.borrow-append-2.new = subst (Line text known.args.most at end) (sym known.append.ensures.elements)
     (line_on text at next end limit most known.loop-next.out ops goes (subst (Reads Item text next limit most) known.in-Some.is known.item-ops.ensures.read) line) in
   let small = subst (λ r. elim r [ Some (ops, end) ↦ (next < end) × (end ≤ length text) × (length ops ≤ limit) | None ↦ ⊤ ]) known.in-Some.is known.item-ops.ensures.small in
   (omega only (small.0, known.loop-next.invariant.0), small.1, omega only (known.if-len-limit.is, known.len-2.ensures.value), line2)
@@ -436,7 +449,7 @@ regex_read-sequence-loop-next-smaller known =
 pub regex_read-choice-loop-text-init {𝓁} : needs.regex_read-choice-loop-text-init-goal {𝓁}
 regex_read-choice-loop-text-init known =
   let text = known.args.text.now in let at = known.args.at in
-  (omega, known.requires, omega, subst (λ l. Fork text at at l 0) (sym known.new-out.ensures.value) (fork_starts text at))
+  (omega, known.requires, omega, subst (λ l. Fork text known.args.most at at l 0) (sym known.new-out.ensures.value) (fork_starts text known.args.most at))
 
 pub regex_read-choice-sequence-ops-requires {𝓁} : needs.regex_read-choice-sequence-ops-requires-goal {𝓁}
 regex_read-choice-sequence-ops-requires known =
@@ -536,7 +549,7 @@ regex_read-choice-loop-text-preserved known =
   let fork2 = fork_on text at next end limit most out ops known.borrow-push-3.new count reads bar all fork in
   let less = char_inside text end (let e = known.if-peek-ne124.is in grind only (mark, e)) in
   (omega only (known.loop-text.invariant.0, small.0, known.next.is), omega only (less, known.next.is), omega only (known.loop-text.invariant.2, small.0, known.next.is, known.joins.is),
-    subst (λ n. Fork text at n known.borrow-push-3.new known.joins.result) (sym known.next.is) (subst (Fork text at (end + 1) known.borrow-push-3.new) (sym (known.joins.is ∙ (let e : count + 1 ≡ suc count = omega in e))) fork2))
+    subst (λ n. Fork text known.args.most at n known.borrow-push-3.new known.joins.result) (sym known.next.is) (subst (Fork text known.args.most at (end + 1) known.borrow-push-3.new) (sym (known.joins.is ∙ (let e : count + 1 ≡ suc count = omega in e))) fork2))
 
 pub regex_read-choice-loop-text-smaller {𝓁} : needs.regex_read-choice-loop-text-smaller-goal {𝓁}
 regex_read-choice-loop-text-smaller known =

@@ -95,6 +95,9 @@ fn atom(random: &mut Random, deep: usize, out: &mut String) -> Tree {
 
 fn item(random: &mut Random, deep: usize, out: &mut String) -> Tree {
     let inner = atom(random, deep, out);
+    if matches!(inner, Tree::Start | Tree::End) {
+        return inner;
+    }
     let least = random.below(3);
     let more = random.below(3);
     let (least, extra) = match random.below(12) {
@@ -145,12 +148,12 @@ fn finds_what_the_pattern_means() {
 }
 
 fn takes_patterns_and_nothing_else() {
-    for good in ["", "|", "()", "a||b", "[-a]", "[a-]", "[^^]", "[a^]", "a{0}", "a{1000}", "\\x7F", "\\-", "(a*)*", "é", "[.*]", "^*", "a{2,}"] {
+    for good in ["", "|", "()", "a||b", "[-a]", "[a-]", "[^^]", "[a^]", "a{0}", "a{1000}", "\\x7F", "\\-", "(a*)*", "é", "[.*]", "(^)*", "($|a){2}", "\\^*", "[$]?", "^a*$", "a{2,}"] {
         assert!(Regex::new(good.as_bytes(), 5000).is_some(), "{}", good);
     }
     for bad in [
         "(", ")", "a)", "(a", "[", "[]", "[a", "[^]", "]", "{", "}", "*", "+a", "a**", "a+?", "a{", "a{}", "a{,3}", "a{3,2}", "a{1001}", "a{1,1001}",
-        "a{99999999999999999999}", "\\", "\\q", "\\x1", "\\xg0", "[b-a]", "[\\D]", "[[]", "(?=a)", "|*", "\\1", "\\b",
+        "a{99999999999999999999}", "\\", "\\q", "\\x1", "\\xg0", "[b-a]", "[\\D]", "[[]", "(?=a)", "|*", "\\1", "\\b", "^*", "$?", "^+a", "a$*", "^{3}", "(a|${0,1})",
     ] {
         assert!(Regex::new(bad.as_bytes(), 5000).is_none(), "{}", bad);
     }
@@ -161,6 +164,7 @@ fn stays_within_its_limits() {
     assert!(Regex::new(b"abc", 2).is_none());
     assert!(Regex::new(b"((a{1000}){1000}){1000}", 10000).is_none());
     assert!(Regex::new(b"((a{1000}){1000}){0}", 10000).is_none());
+    assert!(Regex::new(b"(a{0}){5}", 1).is_some());
     let deep = |n: usize| ["(".repeat(n), ")".repeat(n)].concat();
     assert!(Regex::new(deep(100).as_bytes(), 0).is_some());
     assert!(Regex::new(deep(101).as_bytes(), 0).is_none());

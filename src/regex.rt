@@ -1,15 +1,17 @@
 //! Regular expressions that no text can make slow: patterns over bytes, and where they match.
 //!
-//! What is proved: `Regex::new` takes only what is a pattern by the grammar in `specs/RegexText.antt`, and every
-//! such pattern that stays within the limits. A pattern's text can be read in only one way. `specs/Regex.antt` says
-//! which parts of a text a pattern stands for. `is_match` is `true` just when there is such a part, and `find` gives
-//! the one that starts first, and of those that start there the longest. Nothing here panics.
+//! What is proved: `Regex::new` takes only what is a pattern by the grammar in `specs/RegexText.antt`, never one
+//! whose program is longer than `limit`, and every such pattern that stays within the limits. A pattern's text can
+//! be read in only one way. `specs/Regex.antt` says which parts of a text a pattern stands for. `is_match` is `true`
+//! just when there is such a part, and `find` gives the one that starts first, and of those that start there the
+//! longest. Nothing here panics.
 //!
 //! Patterns:
 //!
 //! - `a` is this byte, `.` any byte but a line feed, `ab` the one and then the other, `a|b` one of the two.
 //! - `a*`, `a+` and `a?` stand for any number of it, at least one, and at most one. `a{3}`, `a{3,}` and `a{3,5}` count,
-//!   up to 1000. They belong to the byte, class or group before them. To repeat what is repeated, put it in parentheses.
+//!   up to 1000. They belong to the byte, class or group before them. After `^` and `$` they are refused. To repeat
+//!   what is repeated, or an anchor, put it in parentheses.
 //! - `(ab)` is a group. So is `(?:ab)`, which means the same, as there are no captures.
 //! - `[a-z_]` is one of these bytes and `[^a-z_]` any other. `[`, `]` and `\` need a backslash there. A `-` is
 //!   itself before the `]` and wherever the next byte, range or class would start, as in `[-a]`.
@@ -48,6 +50,7 @@ use super::regex_read::choice;
 use std::vec::Vec;
 
 ghost { from Rattle.rattle_ds.specs.Regex use Finds, Found, depth, size };
+ghost { from Rattle.rattle_ds.specs.RegexCode use code };
 ghost { from Rattle.rattle_ds.specs.RegexRead use IsRead };
 ghost { from Rattle.rattle_ds.specs.RegexText use IsPattern };
 
@@ -65,13 +68,14 @@ impl Model for Regex {
 }
 
 impl Regex {
-    /// Reads a pattern. It is `None` just when the text isn't a pattern, or when its program has more than `limit`
-    /// steps or its groups stand more than 100 deep in each other. `(..){0}` counts as many steps as `(..)`. No text
-    /// is two patterns.
+    /// Reads a pattern. `Some` is only for a pattern whose program has at most `limit` steps and whose groups stand at
+    /// most 100 deep in each other. `None` is only for a text that isn't a pattern, or one that has more steps or
+    /// deeper groups than that. There `(..){0}`, which has no steps in the program, counts as many as `(..)`, so
+    /// `None` is possible for a pattern with such a part though its program would fit. No text is two patterns.
     pub fn new(pattern: &[u8], limit: usize) -> Option<Regex>
         ensures right {
             elim result [
-              Some regex ↦ (regex ≡ pattern.now) × ((p : _) × IsPattern p pattern.now × ((other : _) → IsPattern other pattern.now → other ≡ p))
+              Some regex ↦ (regex ≡ pattern.now) × ((p : _) × IsPattern p pattern.now × (length (code p) ≤ limit) × (depth p ≤ 100) × ((other : _) → IsPattern other pattern.now → other ≡ p))
             | None ↦ ⊤
             ]
         }
