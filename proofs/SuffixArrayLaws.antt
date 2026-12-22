@@ -1,0 +1,228 @@
+-- Ranks by twice as many places, from the sorted pairs of ranks.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Option, Some, cond, eqb, inl, inr, length, refl, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or, same_or
+from Rattle.rattle_ds.crate.proofs.SchedulingLaws use moved
+from Rattle.rattle_ds.specs.SuffixArray use
+    AreKeys, AreRanks, AreSorted, IsApart, IsBefore, IsBeforeBy, IsFrom, IsKey, IsLess, IsSame, IsSuffixOrder, Key, SameFor, Smaller,
+    after, change, level
+from native.List use get_elem?, get_elem?-eq-none
+from std.List use Permᴰ
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Two places with the same element are still two places after a sort.
+pub moved_two : {A : Type 0} {old new : List A} → Permᴰ old new → (i j : ℕ) (x : A) → i ≢ j → get_elem? old i ≡ Some x → get_elem? old j ≡ Some x
+    → (k : ℕ) × (l : ℕ) × (k ≢ l) × (get_elem? new k ≡ Some x) × (get_elem? new l ≡ Some x)
+moved_two Permᴰ.nil i j x other a b = (i, j, other, a, b)
+moved_two (Permᴰ.cons heads tails) zero zero x other a b = absurd (other refl)
+moved_two (Permᴰ.cons heads tails) zero (suc j) x other a b = let (l, at) = moved tails j x b in
+  (zero, suc l, (λ e. omega only (e)), ap Some (sym heads) ∙ a, at)
+moved_two (Permᴰ.cons heads tails) (suc i) zero x other a b = let (l, at) = moved tails i x a in
+  (suc l, zero, (λ e. omega only (e)), at, ap Some (sym heads) ∙ b)
+moved_two (Permᴰ.cons heads tails) (suc i) (suc j) x other a b =
+  let (k, l, apart, c, d) = moved_two tails i j x (λ e. other (ap suc e)) a b in (suc k, suc l, (λ e. apart (omega only (e))), c, d)
+moved_two (Permᴰ.swap down up) zero zero x other a b = absurd (other refl)
+moved_two (Permᴰ.swap down up) zero (suc zero) x other a b = (1, 0, (λ e. omega only (e)), ap Some (sym down) ∙ a, ap Some (sym up) ∙ b)
+moved_two (Permᴰ.swap down up) (suc zero) zero x other a b = (0, 1, (λ e. omega only (e)), ap Some (sym up) ∙ a, ap Some (sym down) ∙ b)
+moved_two (Permᴰ.swap down up) (suc zero) (suc zero) x other a b = absurd (other refl)
+moved_two (Permᴰ.swap down up) zero (suc (suc j)) x other a b = (1, suc (suc j), (λ e. omega only (e)), ap Some (sym down) ∙ a, b)
+moved_two (Permᴰ.swap down up) (suc zero) (suc (suc j)) x other a b = (0, suc (suc j), (λ e. omega only (e)), ap Some (sym up) ∙ a, b)
+moved_two (Permᴰ.swap down up) (suc (suc i)) zero x other a b = (suc (suc i), 1, (λ e. omega only (e)), a, ap Some (sym down) ∙ b)
+moved_two (Permᴰ.swap down up) (suc (suc i)) (suc zero) x other a b = (suc (suc i), 0, (λ e. omega only (e)), a, ap Some (sym up) ∙ b)
+moved_two (Permᴰ.swap down up) (suc (suc i)) (suc (suc j)) x other a b = (suc (suc i), suc (suc j), other, a, b)
+moved_two (Permᴰ.trans first second) i j x other a b =
+  let (k, l, apart, c, d) = moved_two first i j x other a b in moved_two second k l x apart c d
+
+pub past : {A : Type 0} (list : List A) (i : ℕ) → get_elem? list i ≡ None → length list ≤ i
+past list i none = elim (below_or i (length list)) [
+    inl less ↦ let (x, at) = has_some list i less in absurd (grind_qf only (none, at))
+  | inr more ↦ more ]
+
+mod _ (text : List ℕ) where
+  same_at : (a b c d : ℕ) → a ≡ c → b ≡ d → get_elem? text a ≡ get_elem? text b → get_elem? text c ≡ get_elem? text d
+  same_at a b c d ac bd is = ap (get_elem? text) (sym ac) ∙ is ∙ ap (get_elem? text) bd
+
+  smaller_at : (a b c d : ℕ) → a ≡ c → b ≡ d → Smaller (get_elem? text a) (get_elem? text b) → Smaller (get_elem? text c) (get_elem? text d)
+  smaller_at a b c d ac bd is = subst (λ c. Smaller (get_elem? text c) (get_elem? text d)) ac (subst (λ d. Smaller (get_elem? text a) (get_elem? text d)) bd is)
+
+  chained : (i j w v : ℕ) → SameFor text i j w → SameFor text (i + w) (j + w) v → SameFor text i j (w + v)
+  chained i j w v first then t less = elim (below_or t w) [
+      inl low ↦ first t low
+    | inr high ↦ same_at (i + w + (t - w)) (j + w + (t - w)) _ _ (omega only (high)) (omega only (high)) (then (t - w) (omega only (high, less))) ]
+
+  -- Suffixes that agree up to the end of the text are one.
+  pub one_suffix : (i j w : ℕ) → i < length text → j < length text → length text ≤ w → SameFor text i j w → i ≡ j
+  one_suffix i j w i_in j_in far same =
+    let n = length text in
+    let cases : (i ≡ j) ⊎ (i < j) ⊎ (j < i) = omega in
+    elim cases [
+      inl e ↦ e
+    | inr (inl less) ↦
+        let (x, at) = has_some text (i + (n - j)) (omega only (less, j_in)) in
+        let end = get_elem?-eq-none text {n = j + (n - j)} (omega only (j_in)) in
+        absurd (grind_qf only (at, end, same (n - j) (omega only (far, less, j_in))))
+    | inr (inr less) ↦
+        let (x, at) = has_some text (j + (n - i)) (omega only (less, i_in)) in
+        let end = get_elem?-eq-none text {n = i + (n - i)} (omega only (i_in)) in
+        absurd (grind_qf only (at, end, same (n - i) (omega only (far, less, i_in)))) ]
+
+  mod _ (w : ℕ) (ranks : List ℕ) (some : 1 ≤ w) (size : length ranks ≡ length text) (ranked : AreRanks text w ranks) where
+    second_less : (i j : ℕ) (o p : Option ℕ) → SameFor text i j w → get_elem? ranks (i + w) ≡ o → get_elem? ranks (j + w) ≡ p
+        → after o < after p → IsBeforeBy text (w + w) i j
+    second_less i j None None same a b less = absurd (omega only (less))
+    second_less i j (Some r) None same a b less = absurd (omega only (less))
+    second_less i j None (Some s) same a b less =
+      let (y, at) = has_some text (j + w) (let c = at_bound ranks (j + w) b in omega only (c, size)) in
+      let end = get_elem?-eq-none text {n = i + w} (let c = past ranks (i + w) a in omega only (c, size)) in
+      (w, omega only (some), same, subst (λ o. Smaller o (get_elem? text (j + w))) (sym end) (subst (Smaller None) (sym at) tt))
+    second_less i j (Some r) (Some s) same a b less =
+      let (k, inside, agree, then) = (ranked (i + w) (j + w) r s a b).0 (omega only (less)) in
+      (w + k, omega only (inside), chained i j w k same agree, smaller_at (i + w + k) (j + w + k) _ _ omega omega then)
+
+    second_same : (i j : ℕ) (o p : Option ℕ) → SameFor text i j w → get_elem? ranks (i + w) ≡ o → get_elem? ranks (j + w) ≡ p
+        → after o ≡ after p → SameFor text i j (w + w)
+    second_same i j None (Some s) same a b is = absurd (omega only (is))
+    second_same i j (Some r) None same a b is = absurd (omega only (is))
+    second_same i j None None same a b is = chained i j w w same (λ t _.
+      get_elem?-eq-none text {n = i + w + t} (let c = past ranks (i + w) a in omega only (c, size))
+      ∙ sym (get_elem?-eq-none text {n = j + w + t} (let c = past ranks (j + w) b in omega only (c, size))))
+    second_same i j (Some r) (Some s) same a b is = chained i j w w same ((ranked (i + w) (j + w) r s a b).1 (omega only (is)))
+
+    pub key_less : (one other : Key) → IsKey ranks w one → IsKey ranks w other → IsLess one other → IsBeforeBy text (w + w) one.2 other.2
+    key_less one other (a, a') (b, b') way = elim way [
+        inl less ↦ let (k, inside, agree, then) = (ranked one.2 other.2 one.0 other.0 a b).0 less in (k, omega only (inside), agree, then)
+      | inr (is, less) ↦ second_less one.2 other.2 _ _ ((ranked one.2 other.2 one.0 other.0 a b).1 is) refl refl (omega only (a', b', less)) ]
+
+    pub key_same : (one other : Key) → IsKey ranks w one → IsKey ranks w other → IsSame one other → SameFor text one.2 other.2 (w + w)
+    key_same one other (a, a') (b, b') (is, is') =
+      second_same one.2 other.2 _ _ ((ranked one.2 other.2 one.0 other.0 a b).1 is) refl refl (omega only (a', b', is'))
+
+-- One step along the keys.
+pub step_same : (one other : Key) → IsSame one other → change (Some one) (Some other) ≡ 0
+step_same one other (a, b) = grind only (a, b)
+
+pub step_other : (one other : Key) → (one.0 ≢ other.0) ⊎ (one.1 ≢ other.1) → change (Some one) (Some other) ≡ 1
+step_other one other way = elim way [ inl a ↦ grind only (a) | inr b ↦ grind only (b) ]
+
+pub level_next : (keys : List Key) (k : ℕ) (one other : Key) → 0 < k → get_elem? keys (k - 1) ≡ Some one → get_elem? keys k ≡ Some other
+    → level keys k ≡ level keys (k - 1) + change (Some one) (Some other)
+level_next keys zero one other some at at' = absurd (omega only (some))
+level_next keys (suc k) one other some at at' =
+  let e : suc k - 1 ≡ k = omega in
+  ap (λ o. level keys k + change o (get_elem? keys (suc k))) (ap (get_elem? keys) (sym e) ∙ at) ∙ ap (λ o. level keys k + change (Some one) o) at'
+  ∙ ap (λ n. level keys n + change (Some one) (Some other)) (sym e)
+
+mod _ (keys : List Key) (sorted : AreSorted keys) where
+  -- From key `a` on, either nothing has changed, or the level is higher and the key greater.
+  pub climbs : (d a n : ℕ) (one other : Key) → n ≡ a + d → get_elem? keys a ≡ Some one → get_elem? keys n ≡ Some other
+      → ((level keys a ≡ level keys n) × IsSame one other) ⊎ ((level keys a < level keys n) × IsLess one other)
+  climbs zero a n one other is at at' = let e : one ≡ other = (let f = ap (get_elem? keys) (let e : n ≡ a = omega only (is) in e) in grind_qf only (f, at, at')) in inl (ap (level keys) (omega only (is)), (ap (λ (k : Key). k.0) e, ap (λ (k : Key). k.1) e))
+  climbs (suc d) a zero one other is at at' = absurd (omega only (is))
+  climbs (suc d) a (suc n) one other is at at' =
+    let (last, at_last) = has_some keys n (let b = at_bound keys (suc n) at' in omega only (b)) in
+    let c : level keys (suc n) ≡ level keys n + change (Some last) (Some other) =
+      ap (λ o. level keys n + change o (get_elem? keys (suc n))) at_last ∙ ap (λ o. level keys n + change (Some last) o) at' in
+    let before = climbs d a n one last (omega only (is)) at at_last in
+    elim (sorted n (suc n) last other omega at_last at') [
+      inr (x, y) ↦ let s = step_same last other (x, y) in elim before [
+          inl (l, (p, q)) ↦ inl (omega only (c, s, l), (omega only (x, p), omega only (y, q)))
+        | inr (l, less) ↦ inr (omega only (c, s, l), elim less [ inl p ↦ inl (omega only (p, x)) | inr (p, q) ↦ inr (omega only (p, x), omega only (q, y)) ]) ]
+    | inl less' ↦
+        let s = step_other last other (elim less' [ inl p ↦ inl (λ e. omega only (p, e)) | inr (_, q) ↦ inr (λ e. omega only (q, e)) ]) in
+        inr (elim before [ inl (l, _) ↦ omega only (c, s, l) | inr (l, _) ↦ omega only (c, s, l) ], elim before [
+          inl (_, (p, q)) ↦ elim less' [ inl x ↦ inl (omega only (p, x)) | inr (x, y) ↦ inr (omega only (p, x), omega only (q, y)) ]
+        | inr (_, less) ↦ elim less [
+            inl p ↦ inl (elim less' [ inl x ↦ omega only (p, x) | inr (x, _) ↦ omega only (p, x) ])
+          | inr (p, q) ↦ elim less' [ inl x ↦ inl (omega only (p, x)) | inr (x, y) ↦ inr (omega only (p, x), omega only (q, y)) ] ] ]) ]
+
+at_most_one : (o p : Option Key) → change o p ≤ 1
+at_most_one None p = omega
+at_most_one (Some one) None = omega
+at_most_one (Some one) (Some other) = grind
+
+pub slow : (keys : List Key) (d a n : ℕ) → n ≡ a + d → level keys n ≤ level keys a + d
+slow keys zero a n is = let e = ap (level keys) (let e : n ≡ a = omega only (is) in e) in omega only (e)
+slow keys (suc d) a zero is = absurd (omega only (is))
+slow keys (suc d) a (suc n) is =
+  let one = slow keys d a n (omega only (is)) in let two = at_most_one (get_elem? keys n) (get_elem? keys (suc n)) in omega only (one, two)
+
+pub low : (keys : List Key) (k : ℕ) → level keys k ≤ k
+low keys zero = omega
+low keys (suc k) = let one = low keys k in let two = at_most_one (get_elem? keys k) (get_elem? keys (suc k)) in omega only (one, two)
+
+mod _ (text : List ℕ) (w : ℕ) (ranks : List ℕ) (keys : List Key) (some : 1 ≤ w) (size : length ranks ≡ length text)
+    (ranked : AreRanks text w ranks) (made : AreKeys ranks w keys) where
+  -- The levels are ranks by twice as many places.
+  pub ranked_twice : (new : List ℕ) → length new ≡ length ranks
+      → ((k : ℕ) (key : Key) → get_elem? keys k ≡ Some key → get_elem? new key.2 ≡ Some (level keys k)) → AreRanks text (w + w) new
+  ranked_twice new same_size placed i j a b at_i at_j =
+    let (k, one, at_k, is_i) = made.2 i (let c = at_bound new i at_i in omega only (c, same_size)) in
+    let (l, other, at_l, is_j) = made.2 j (let c = at_bound new j at_j in omega only (c, same_size)) in
+    let a_is : a ≡ level keys k = let p = placed k one at_k in let e = ap (get_elem? new) is_i in grind_qf only (p, e, at_i) in
+    let b_is : b ≡ level keys l = let p = placed l other at_l in let e = ap (get_elem? new) is_j in grind_qf only (p, e, at_j) in
+    let one_key = made.1 k one at_k in let other_key = made.1 l other at_l in
+    let up : k ≤ l → ((level keys k ≡ level keys l) × IsSame one other) ⊎ ((level keys k < level keys l) × IsLess one other) = λ order.
+      climbs keys made.4 (l - k) k l one other (omega only (order)) at_k at_l in
+    let down : l ≤ k → ((level keys l ≡ level keys k) × IsSame other one) ⊎ ((level keys l < level keys k) × IsLess other one) = λ order.
+      climbs keys made.4 (k - l) l k other one (omega only (order)) at_l at_k in
+    ((λ less. at_starts is_i is_j (IsBeforeBy text (w + w)) (key_less text w ranks some size ranked one other one_key other_key
+        (elim (below_or l k) [
+            inl before ↦ elim (down (omega only (before))) [ inl (e, _) ↦ absurd (omega only (e, a_is, b_is, less)) | inr (e, _) ↦ absurd (omega only (e, a_is, b_is, less)) ]
+          | inr order ↦ elim (up order) [ inl (e, _) ↦ absurd (omega only (e, a_is, b_is, less)) | inr (_, it) ↦ it ] ]))),
+     (λ is. at_starts is_i is_j (λ i j. SameFor text i j (w + w)) (key_same text w ranks some size ranked one other one_key other_key
+        (elim (below_or l k) [
+            inl before ↦ elim (down (omega only (before))) [ inl (_, (p, q)) ↦ (sym p, sym q) | inr (e, _) ↦ absurd (omega only (e, a_is, b_is, is)) ]
+          | inr order ↦ elim (up order) [ inl (_, it) ↦ it | inr (e, _) ↦ absurd (omega only (e, a_is, b_is, is)) ] ]))))
+    where
+      at_starts : {a b c d : ℕ} → a ≡ c → b ≡ d → (P : ℕ → ℕ → Type 0) → P a b → P c d
+      at_starts {a} {b} {c} {d} x y P it = subst (λ c. P c d) x (subst (P a) y it)
+
+  -- Once each key is less than the next, the starts are in order.
+  in_order : (starts : List ℕ) → IsFrom keys starts
+      → ((a b : ℕ) (one other : Key) → a < b → get_elem? keys a ≡ Some one → get_elem? keys b ≡ Some other → IsLess one other)
+      → IsSuffixOrder text starts
+  in_order starts (count, from) strict = (
+    omega only (count, made.0, size),
+    (λ k i at. let (key, at_key, is) = key_of k i at in
+      let c = at_bound ranks key.2 (made.1 k key at_key).0 in omega only (c, size, is)),
+    (λ i inside. let (k, key, at, is) = made.2 i (omega only (inside, size)) in (k, from k key at ∙ ap Some is)),
+    (λ a b i j less at at'.
+      let (one, at_one, is) = key_of a i at in let (other, at_other, is') = key_of b j at' in
+      let (k, _, agree, then) = key_less text w ranks some size ranked one other (made.1 a one at_one) (made.1 b other at_other)
+        (strict a b one other less at_one at_other) in
+      subst (λ i. IsBefore text i j) is (subst (λ j. IsBefore text one.2 j) is' (k, agree, then))))
+    where
+      key_of : (k i : ℕ) → get_elem? starts k ≡ Some i → (key : Key) × (get_elem? keys k ≡ Some key) × (key.2 ≡ i)
+      key_of k i at = let (key, at_key) = has_some keys k (let c = at_bound starts k at in omega only (c, count)) in
+        (key, at_key, (let p = from k key at_key in grind_qf only (p, at)))
+
+  pub by_width : (starts : List ℕ) → IsFrom keys starts → length text ≤ w → IsSuffixOrder text starts
+  by_width starts is far = in_order starts is (λ a b one other less at at'. elim (made.4 a b one other less at at') [
+      inl it ↦ it
+    | inr same ↦
+        let one_key = made.1 a one at in let other_key = made.1 b other at' in
+        let e = one_suffix text one.2 other.2 (w + w) (let c = at_bound ranks one.2 one_key.0 in omega only (c, size)) (let c = at_bound ranks other.2 other_key.0 in omega only (c, size))
+          (omega only (far)) (key_same text w ranks some size ranked one other one_key other_key same) in
+        absurd (let e = made.3 a b one other at at' e in omega only (e, less)) ])
+
+  pub by_levels : (starts : List ℕ) → IsFrom keys starts → length text - 1 ≤ level keys (length keys - 1) → IsSuffixOrder text starts
+  by_levels starts is far = in_order starts is (λ a b one other less at at'.
+    let inside = at_bound keys b at' in let n = length keys - 1 in
+    let last : level keys n ≤ level keys b + (n - b) = slow keys (n - b) b n (omega only (inside)) in
+    let first = low keys a in
+    elim (climbs keys made.4 (b - a) a b one other (omega only (less)) at at') [
+      inl (e, _) ↦ absurd (omega only (e, last, first, less, far, inside, made.0, size))
+    | inr (_, it) ↦ it ])
+
+-- The bytes themselves are the ranks by one place.
+pub bytes_rank : (text ranks : List ℕ) → length ranks ≡ length text → ((k : ℕ) → k < length text → get_elem? ranks k ≡ get_elem? text k) → AreRanks text 1 ranks
+bytes_rank text ranks size same i j a b at_i at_j =
+  let one = sym (same i (let c = at_bound ranks i at_i in omega only (c, size))) ∙ at_i in
+  let two = sym (same j (let c = at_bound ranks j at_j in omega only (c, size))) ∙ at_j in
+  ((λ less. (0, omega, (λ t none. absurd (omega only (none))),
+      subst (λ o. Smaller o (get_elem? text (j + 0))) (sym (ap (get_elem? text) (let e : i + 0 ≡ i = omega in e) ∙ one))
+        (subst (Smaller (Some a)) (sym (ap (get_elem? text) (let e : j + 0 ≡ j = omega in e) ∙ two)) less))),
+   (λ is t none. let e : t ≡ 0 = omega only (none) in
+      ap (get_elem? text) (let f : i + t ≡ i = omega only (e) in f) ∙ one ∙ ap Some is ∙ sym two ∙ ap (get_elem? text) (let f : j ≡ j + t = omega only (e) in f)))

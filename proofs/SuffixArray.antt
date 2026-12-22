@@ -1,0 +1,249 @@
+from RattleGenerated.Prelude use ThisTarget
+mod SuffixArray ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+use std.List.Permᴰ
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], inl, inr, length, refl, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, has_some
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, below_or, same_or
+from Rattle.rattle_ds.crate.proofs.SchedulingLaws use moved
+from Rattle.rattle_ds.crate.proofs.SuffixArrayLaws use by_levels, by_width, bytes_rank, level_next, low, moved_two, ranked_twice, step_other, step_same
+from Rattle.rattle_ds.crate.proofs.SuffixSearchLaws use classed, rises
+from Rattle.rattle_ds.specs.SuffixArray use AreKeys, AreRanks, AreSorted, IsApart, IsBefore, IsClass, IsFrom, IsKey, IsLess, IsSame, IsSuffixOrder, Key, Smaller, Stands, after, change, level
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, get_elem?-eq-none, length-append, length-set, set
+from std.List use Permᴰ
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub suffix_array-starts-loop-k-preserved {𝓁} : needs.suffix_array-starts-loop-k-preserved-goal {𝓁}
+suffix_array-starts-loop-k-preserved known =
+  let old = known.loop-k.invariant in let i = known.loop-k.k in let starts = known.loop-k.starts in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let v = known.element-keys.value.2 in let push = known.push.ensures.value in
+  (ap length push ∙ length-append starts [ v ] ∙ ap (λ n. n + 1) old.0 ∙ sym next,
+   λ k key small at. elim (below_or k i) [
+      inl less ↦ ap (λ l. get_elem? l k) push ∙ at_front starts [ v ] k (omega only (less, old.0)) ∙ old.1 k key less at
+    | inr more ↦ let e : k ≡ i = omega only (small, more, next) in
+        let same : key ≡ known.element-keys.value = let f = ap (get_elem? known.args.keys.now) e in grind_qf only (f, at, known.element-keys.is) in
+        ap (λ l. get_elem? l k) push ∙ ap (get_elem? (starts ++ [ v ])) (e ∙ sym old.0) ∙ at_end starts v ∙ ap (λ (k : Key). Some k.2) (sym same) ])
+
+pub suffix_array-starts-returns-clause-starts {𝓁} : needs.suffix_array-starts-returns-clause-starts-goal {𝓁}
+suffix_array-starts-returns-clause-starts known =
+  let old = known.loop-k.invariant in
+  let e : known.loop-k.k ≡ length known.args.keys.now = omega only (known.loop-k-test.is, known.loop-k.is-between, known.len-2.ensures.value) in
+  (old.0 ∙ e, λ k key at. old.1 k key (let b = at_bound known.args.keys.now k at in omega only (b, e)) at)
+
+pub suffix_array-sorted_keys-loop-i-preserved {𝓁} : needs.suffix_array-sorted_keys-loop-i-preserved-goal {𝓁}
+suffix_array-sorted_keys-loop-i-preserved known =
+  let old = known.loop-i.invariant in let i = known.loop-i.i in let keys = known.loop-i.keys in
+  let ranks = known.args.ranks.now in let w = known.args.width in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let second : known.if-width-len.second ≡ after (get_elem? ranks (i + w)) = elim known.if-width-len.branch [
+      inl way ↦ way.second-is ∙ way.second.is ∙ ap after (sym way.element-ranks.is)
+    | inr way ↦ way.second-is ∙ ap after (sym (get_elem?-eq-none ranks {n = i + w} (omega only (way.if-width-len.is, known.len-3.ensures.value)))) ] in
+  let v : Key = (known.element-ranks.value, known.if-width-len.second, i) in let push = known.push.ensures.value in
+  (ap length push ∙ length-append keys [ v ] ∙ ap (λ n. n + 1) old.0 ∙ sym next,
+   λ k small. elim (below_or k i) [
+      inl less ↦ let (key, at, is, here) = old.1 k less in
+        (key, ap (λ l. get_elem? l k) push ∙ at_front keys [ v ] k (omega only (less, old.0)) ∙ at, is, here)
+    | inr more ↦ let e : k ≡ i = omega only (small, more, next) in
+        (v, ap (λ l. get_elem? l k) push ∙ ap (get_elem? (keys ++ [ v ])) (e ∙ sym old.0) ∙ at_end keys v,
+         (known.element-ranks.is, second), sym e) ])
+
+pub suffix_array-sorted_keys-returns-clause-keys {𝓁} : needs.suffix_array-sorted_keys-returns-clause-keys-goal {𝓁}
+suffix_array-sorted_keys-returns-clause-keys known =
+  let first = known.loop-i.invariant in let old = known.loop-i.keys in let ranks = known.args.ranks.now in
+  let i_is : known.loop-i.i ≡ length ranks = omega only (known.loop-i-test.is, known.loop-i.is-between, known.len-2.ensures.value) in
+  let is_new : known.borrow-as_mut_slice.new ≡ known.borrow.new = known.as_mut_slice.ensures.after ∙ known.end-value in
+  let moves = subst (λ l. Permᴰ l known.borrow.new) known.as_mut_slice.ensures.before known.sort_unstable.ensures.moves in
+  let size = known.borrow.length ∙ ap length known.as_mut_slice.ensures.before in
+  let from : (k : ℕ) (key : Key) → get_elem? known.borrow.new k ≡ Some key → (l : ℕ) × (get_elem? old l ≡ Some key) × (key.2 ≡ l) × IsKey ranks known.args.width key =
+    λ k key at.
+      let (l, at_l) = moved (Permᴰ.symm moves) k key at in
+      let (other, at_other, is, here) = first.1 l (let b = at_bound old l at_l in omega only (b, first.0)) in
+      let same : other ≡ key = grind_qf only (at_l, at_other) in
+      (l, at_l, ap (λ (k : Key). k.2) (sym same) ∙ here, subst (IsKey ranks known.args.width) same is) in
+  subst (AreKeys ranks known.args.width) (sym is_new)
+    (size ∙ first.0 ∙ i_is,
+     (λ k key at. let (l, _, _, is) = from k key at in is),
+     (λ i inside.
+        let (key, at, _, here) = first.1 i (omega only (inside, i_is)) in
+        let (k, at_k) = moved moves i key at in (k, key, at_k, here)),
+     (λ a b one other at at' same. elim (same_or a b) [
+         inl e ↦ e
+       | inr apart ↦
+           let (l, at_l, is, _) = from a one at in let (m, at_m, is', _) = from b other at' in
+           let e : l ≡ m = omega only (is, is', same) in
+           let equal : one ≡ other = let f = ap (get_elem? old) e in grind_qf only (f, at_l, at_m) in
+           let (p, q, away, at_p, at_q) = moved_two (Permᴰ.symm moves) a b other apart (at ∙ ap Some equal) at' in
+           let place : (p : ℕ) → get_elem? old p ≡ Some other → other.2 ≡ p = λ p at_p.
+             let (key, at_key, _, here) = first.1 p (let b = at_bound old p at_p in omega only (b, first.0)) in
+             let same : key ≡ other = grind_qf only (at_p, at_key) in ap (λ (k : Key). k.2) (sym same) ∙ here in
+           absurd (away (sym (place p at_p) ∙ place q at_q)) ]),
+     (λ a b one other less at at'. let s = known.sort_unstable.ensures.sorts a b one other less at at' in grind_qf only (s)))
+
+pub suffix_array-renumber-loop-k-preserved {𝓁} : needs.suffix_array-renumber-loop-k-preserved-goal {𝓁}
+suffix_array-renumber-loop-k-preserved known =
+  let old = known.loop-k.invariant in let i = known.loop-k.k in let keys = known.args.keys.now in let ranks = known.loop-k.ranks in
+  let one = known.element-keys.value in let at = known.element-keys.is in let rank = known.if-k-gt0.rank in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let is : rank ≡ level keys i = elim known.if-k-gt0.branch [
+      inl way ↦
+        let before = way.element-keys-2.value in let some = way.if-k-gt0.is in
+        let step = level_next keys i before one some way.element-keys-2.is at in
+        elim way.after-if-before-first.branch [
+          inl more ↦
+            let c = step_other before one (elim more.after-if-before-first-then-k-gt0.branch [ inl a ↦ inl a.if-before-first.is | inr b ↦ inr b.if-before-second.is ]) in
+            omega only (way.rank-is, more.rank-is, more.rank.is, old.2, step, c)
+        | inr same ↦
+            let c = step_same before one (same.if-before-first.is, same.if-before-second.is) in
+            omega only (way.rank-is, same.rank-is, old.2, step, c) ]
+    | inr way ↦
+        let zero : i ≡ 0 = omega only (way.if-k-gt0.is) in
+        way.rank-is ∙ old.2 ∙ ap (level keys) (omega only (zero)) ] in
+  let small = low keys i in
+  let start = one.2 in let inside : start < length ranks = at_bound ranks start known.element-ranks.is in
+  subst (λ n. (length (set ranks start rank) ≡ length known.args.ranks.old) × (rank ≤ n) × (rank ≡ level keys (n - 1))
+      × ((k : ℕ) (key : Key) → k < n → get_elem? keys k ≡ Some key → get_elem? (set ranks start rank) key.2 ≡ Some (level keys k))) (sym next)
+    (length-set ranks start rank ∙ old.0, omega only (is, small), is ∙ ap (level keys) (let e : i ≡ i + 1 - 1 = omega in e),
+     (λ k key less at_k. elim (below_or k i) [
+        inr more ↦ let e : k ≡ i = omega only (less, more) in
+          let same : key ≡ one = let f = ap (get_elem? keys) e in grind_qf only (f, at, at_k) in
+          ap (λ (key : Key). get_elem? (set ranks start rank) key.2) same ∙ at_set_same ranks start rank inside
+            ∙ ap Some (is ∙ ap (level keys) (sym e))
+      | inl before ↦
+          let away : key.2 ≢ start = λ e. (let f = known.requires.apart k i key one at_k at e in omega only (f, before)) in
+          at_set_other ranks start key.2 rank away ∙ old.3 k key before at_k ]))
+
+pub suffix_array-renumber-returns-clause-placed {𝓁} : needs.suffix_array-renumber-returns-clause-placed-goal {𝓁}
+suffix_array-renumber-returns-clause-placed known = λ k key at.
+  ap (λ l. get_elem? l key.2) known.end-ranks
+    ∙ known.loop-k.invariant.3 k key (let b = at_bound known.args.keys.now k at in omega only (b, known.loop-k-test.is, known.len.ensures.value)) at
+
+pub suffix_array-suffix_array-loop-i-preserved {𝓁} : needs.suffix_array-suffix_array-loop-i-preserved-goal {𝓁}
+suffix_array-suffix_array-loop-i-preserved known =
+  let old = known.loop-i.invariant in let i = known.loop-i.i in let ranks = known.loop-i.ranks in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let v = known.element-text.value in let push = known.push.ensures.value in
+  (ap length push ∙ length-append ranks [ v ] ∙ ap (λ n. n + 1) old.0 ∙ sym next,
+   λ k small. elim (below_or k i) [
+      inl less ↦ ap (λ l. get_elem? l k) push ∙ at_front ranks [ v ] k (omega only (less, old.0)) ∙ old.1 k less
+    | inr more ↦ let e : k ≡ i = omega only (small, more, next) in
+        ap (λ l. get_elem? l k) push ∙ ap (get_elem? (ranks ++ [ v ])) (e ∙ sym old.0) ∙ at_end ranks v ∙ sym known.element-text.is
+          ∙ ap (get_elem? known.args.text.now) (sym e) ])
+
+pub suffix_array-suffix_array-loop-width-init {𝓁} : needs.suffix_array-suffix_array-loop-width-init-goal {𝓁}
+suffix_array-suffix_array-loop-width-init known =
+  let old = known.loop-i.invariant in let text = known.args.text.now in let ranks = known.loop-i.ranks in
+  let e : known.loop-i.i ≡ length text = omega only (known.loop-i-test.is, known.loop-i.is-between, known.len-2.ensures.value) in
+  (omega, old.0 ∙ e, bytes_rank text ranks (old.0 ∙ e) (λ k less. old.1 k (omega only (less, e))),
+   (λ i r at. let less = at_bound ranks i at in
+      let small = known.ranges.text-items i r (sym (old.1 i (omega only (less, old.0))) ∙ at) in omega only (small)))
+
+pub suffix_array-suffix_array-renumber-last-requires-clause-inside {𝓁} : needs.suffix_array-suffix_array-renumber-last-requires-clause-inside-goal {𝓁}
+suffix_array-suffix_array-renumber-last-requires-clause-inside known = λ k key at.
+  let made = subst (λ r. AreKeys r known.loop-width.width known.sorted_keys-keys.result) known.as_slice.ensures.value known.sorted_keys-keys.ensures.keys in
+  let inside = at_bound known.loop-width.ranks key.2 (made.1 k key (ap (λ l. get_elem? l k) (sym known.as_slice-2.ensures.value) ∙ at)).0 in
+  let e = ap length known.as_mut_slice.ensures.before in omega only (inside, e)
+
+pub suffix_array-suffix_array-returns-then-width-len-clause-order {𝓁} : needs.suffix_array-suffix_array-returns-then-width-len-clause-order-goal {𝓁}
+suffix_array-suffix_array-returns-then-width-len-clause-order known =
+  let old = known.loop-width.invariant in let w = known.loop-width.width in let keys = known.sorted_keys-keys.result in
+  let made = subst (λ r. AreKeys r w keys) known.as_slice.ensures.value known.sorted_keys-keys.ensures.keys in
+  by_width known.args.text.now w known.loop-width.ranks keys old.0 old.1 old.2 made known.starts.result
+    (subst (λ k. IsFrom k known.starts.result) known.as_slice-then-width-len.ensures.value known.starts.ensures.starts)
+    (omega only (known.if-width-len.is, known.len-3.ensures.value))
+
+pub suffix_array-suffix_array-returns-then-last-len-clause-order {𝓁} : needs.suffix_array-suffix_array-returns-then-last-len-clause-order-goal {𝓁}
+suffix_array-suffix_array-returns-then-last-len-clause-order known =
+  let old = known.loop-width.invariant in let w = known.loop-width.width in let keys = known.sorted_keys-keys.result in
+  let made = subst (λ r. AreKeys r w keys) known.as_slice.ensures.value known.sorted_keys-keys.ensures.keys in
+  let last = known.renumber-last.ensures.last ∙ ap (λ k. level k (length k - 1)) known.as_slice-2.ensures.value in
+  by_levels known.args.text.now w known.loop-width.ranks keys old.0 old.1 old.2 made known.starts-then-last-len.result
+    (subst (λ k. IsFrom k known.starts-then-last-len.result) known.as_slice-then-last-len.ensures.value known.starts-then-last-len.ensures.starts)
+    (omega only (known.if-last-len.is, known.len-4.ensures.value, last))
+
+pub suffix_array-suffix_array-loop-width-preserved {𝓁} : needs.suffix_array-suffix_array-loop-width-preserved-goal {𝓁}
+suffix_array-suffix_array-loop-width-preserved known =
+  let text = known.args.text.now in let old = known.loop-width.invariant in let w = known.loop-width.width in let keys = known.sorted_keys-keys.result in
+  let ranks = known.loop-width.ranks in let new = known.borrow-as_mut_slice.new in
+  let made = subst (λ r. AreKeys r w keys) known.as_slice.ensures.value known.sorted_keys-keys.ensures.keys in
+  let is_new : new ≡ known.borrow.new = known.as_mut_slice.ensures.after ∙ known.end-value in
+  let size : length new ≡ length ranks = ap length is_new ∙ known.borrow.length ∙ ap length known.as_mut_slice.ensures.before in
+  let placed : (k : ℕ) (key : Key) → get_elem? keys k ≡ Some key → get_elem? new key.2 ≡ Some (level keys k) = λ k key at.
+    ap (λ l. get_elem? l key.2) is_new
+      ∙ known.renumber-last.ensures.placed k key (ap (λ l. get_elem? l k) known.as_slice-2.ensures.value ∙ at)
+      ∙ ap (λ l. Some (level l k)) known.as_slice-2.ensures.value in
+  (omega only (known.width.is, old.0), size ∙ old.1,
+   subst (λ w. AreRanks text w new) (let e : w + w ≡ known.width.result = omega only (known.width.is) in e)
+     (ranked_twice text w ranks keys old.0 old.1 old.2 made new size placed),
+   (λ i r at.
+      let (k, key, at_k, here) = made.2 i (let b = at_bound new i at in omega only (b, size)) in
+      let e : r ≡ level keys k = let p = placed k key at_k in let f = ap (get_elem? new) here in grind_qf only (p, f, at) in
+      let less = low keys k in let b = at_bound keys k at_k in omega only (e, less, b, made.0, old.1)))
+
+pub suffix_array-class_of-returns-then-t-len-clause-class {𝓁} : needs.suffix_array-class_of-returns-then-t-len-clause-class-goal {𝓁}
+suffix_array-class_of-returns-then-t-len-clause-class known =
+  let text = known.args.text.now in let pattern = known.args.pattern.now in let at = known.args.start in let k = known.loop-t.t in
+  let inside : k < length pattern = omega only (known.loop-t-test.is, known.len.ensures.value) in
+  let (y, at_y) = has_some pattern k inside in
+  let end = get_elem?-eq-none text {n = at + k} (elim known.after-if-start-len-2.branch [
+      inl way ↦ omega only (way.if-start-len.is, known.len-2.ensures.value)
+    | inr way ↦ omega only (way.if-start-len.is, way.if-t-len.is, way.len-else-start-len.ensures.value, known.len-2.ensures.value) ]) in
+  inl (refl, (k, inside, (known.loop-t.invariant, subst (λ o. Smaller o (get_elem? pattern k)) (sym end) (subst (Smaller None) (sym at_y) tt))))
+
+pub suffix_array-first_above-loop-low-init {𝓁} : needs.suffix_array-first_above-loop-low-init-goal {𝓁}
+suffix_array-first_above-loop-low-init known =
+  let e = known.len-high.ensures.value in
+  (omega, omega only (e), λ _ k at c at_k _. ((λ none. absurd (omega only (none))),
+    (λ far. absurd (let b = at_bound known.args.order.now k at_k in omega only (b, far, e)))))
+
+pub suffix_array-first_above-loop-low-preserved {𝓁} : needs.suffix_array-first_above-loop-low-preserved-goal {𝓁}
+suffix_array-first_above-loop-low-preserved known =
+  let text = known.args.text.now in let order = known.args.order.now in let pattern = known.args.pattern.now in let limit = known.args.limit in
+  let old = known.loop-low.invariant in let m = known.middle.result in let low = known.loop-low.low in let high = known.loop-low.high in
+  let place : (low ≤ m) × (m < high) = (omega only (known.middle.is), omega only (known.middle.is, known.loop-low-test.is)) in
+  let one = known.class_of.ensures.class in let start = known.element-order.value in let c' = known.class_of.result in
+  let below : IsSuffixOrder text order → (k at c : ℕ) → get_elem? order k ≡ Some at → IsClass text pattern at c → k ≤ m → c ≤ c' = λ ordered k at c at_k is near.
+    rises text pattern at start c c' (elim (below_or k m) [
+        inl less ↦ inr (ordered.3 k m at start less at_k known.element-order.is)
+      | inr more ↦ inl (let f = ap (get_elem? order) (let e : k ≡ m = omega only (near, more) in e) in grind_qf only (f, at_k, known.element-order.is)) ]) is one in
+  let above : IsSuffixOrder text order → (k at c : ℕ) → get_elem? order k ≡ Some at → IsClass text pattern at c → m ≤ k → c' ≤ c = λ ordered k at c at_k is far.
+    rises text pattern start at c' c (elim (below_or m k) [
+        inl less ↦ inr (ordered.3 m k start at less known.element-order.is at_k)
+      | inr more ↦ inl (let f = ap (get_elem? order) (let e : k ≡ m = omega only (far, more) in e) in grind_qf only (f, at_k, known.element-order.is)) ]) one is in
+  elim known.if-class_of-limit.branch [
+    inl way ↦ let a = way.high-is in let b : known.if-class_of-limit.low ≡ m + 1 = omega only (way.low-is, way.low.is) in let c_is = way.if-class_of-limit.is in
+      (omega only (a, b, place), omega only (a, old.1), λ ordered k at c at_k is.
+        ((λ less. let d = below ordered k at c at_k is (omega only (less, b)) in omega only (d, c_is)),
+         (λ far. (old.2 ordered k at c at_k is).1 (omega only (far, a)))))
+  | inr way ↦ let a = way.high-is in let b = way.low-is in let c_is = way.if-class_of-limit.is in
+      (omega only (a, b, place), omega only (a, old.1, place), λ ordered k at c at_k is.
+        ((λ less. (old.2 ordered k at c at_k is).0 (omega only (less, b))),
+         (λ far. let d = above ordered k at c at_k is (omega only (far, a)) in omega only (d, c_is)))) ]
+
+pub suffix_array-matches-returns-clause-right {𝓁} : needs.suffix_array-matches-returns-clause-right-goal {𝓁}
+suffix_array-matches-returns-clause-right known = λ ordered k at at_k from to.
+  let (c, is) = classed known.args.text.now known.args.pattern.now at in
+  let one = known.first_above-from.ensures.parted ordered k at c at_k is in let two = known.first_above-to.ensures.parted ordered k at c at_k is in
+  let range : (known.first_above-from.result ≤ k) × (k < known.first_above-to.result) = elim known.if-to-from.branch [
+      inl way ↦ let a = ap (λ (r : ℕ × ℕ). r.0) way.value-is in let b = ap (λ (r : ℕ × ℕ). r.1) way.value-is in absurd (omega only (a, b, from, to))
+    | inr way ↦ let a = ap (λ (r : ℕ × ℕ). r.0) way.value-is in let b = ap (λ (r : ℕ × ℕ). r.1) way.value-is in (omega only (a, from), omega only (b, to)) ] in
+  let more = one.1 range.0 in let less = two.0 range.1 in
+  elim is [
+    inl (e, _) ↦ absurd (omega only (e, more))
+  | inr (inl (_, stands)) ↦ stands
+  | inr (inr (e, _)) ↦ absurd (omega only (e, less)) ]
+
+pub suffix_array-matches-returns-clause-complete {𝓁} : needs.suffix_array-matches-returns-clause-complete-goal {𝓁}
+suffix_array-matches-returns-clause-complete known = λ ordered k at at_k stands.
+  let one = known.first_above-from.ensures.parted ordered k at 1 at_k (inr (inl (refl, stands))) in
+  let two = known.first_above-to.ensures.parted ordered k at 1 at_k (inr (inl (refl, stands))) in
+  let from : known.first_above-from.result ≤ k = elim (below_or k known.first_above-from.result) [
+      inl less ↦ absurd (let f = one.0 less in omega only (f)) | inr more ↦ more ] in
+  let to : k < known.first_above-to.result = elim (below_or k known.first_above-to.result) [
+      inl less ↦ less | inr more ↦ absurd (let f = two.1 more in omega only (f)) ] in
+  elim known.if-to-from.branch [
+    inl way ↦ absurd (omega only (way.if-to-from.is, from, to))
+  | inr way ↦ let a = ap (λ (r : ℕ × ℕ). r.0) way.value-is in let b = ap (λ (r : ℕ × ℕ). r.1) way.value-is in (omega only (a, from), omega only (b, to)) ]

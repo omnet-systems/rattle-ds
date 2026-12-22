@@ -1,0 +1,100 @@
+-- Suffixes in order are first those below a pattern, then those that begin with it, and then those above it.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, inl, inr, length, refl, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or
+from Rattle.rattle_ds.specs.SuffixArray use IsBefore, IsClass, IsFirst, Smaller, Stands
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+smaller_trans : (a b c : Option ℕ) → Smaller a b → Smaller b c → Smaller a c
+smaller_trans None None c x y = absurd x
+smaller_trans (Some a) None c x y = absurd x
+smaller_trans None (Some b) None x y = y
+smaller_trans None (Some b) (Some c) x y = tt
+smaller_trans (Some a) (Some b) None x y = y
+smaller_trans (Some a) (Some b) (Some c) x y = omega only (x, y)
+
+not_itself : (a : Option ℕ) → Smaller a a → ⊥
+not_itself None is = is
+not_itself (Some a) is = omega only (is)
+
+compared : (a b : Option ℕ) → (a ≡ b) ⊎ (Smaller a b) ⊎ (Smaller b a)
+compared None None = inl refl
+compared None (Some b) = inr (inl tt)
+compared (Some a) None = inr (inr tt)
+compared (Some a) (Some b) =
+  let cases : (a ≡ b) ⊎ (a < b) ⊎ (b < a) = omega in elim cases [ inl e ↦ inl (ap Some e) | inr (inl x) ↦ inr (inl x) | inr (inr x) ↦ inr (inr x) ]
+
+-- Two differences one after the other: the earlier one decides.
+first_trans : (f g h : ℕ → Option ℕ) (k l : ℕ) → IsFirst f g k → IsFirst g h l → (n : ℕ) × (n ≤ k) × (n ≤ l) × IsFirst f h n
+first_trans f g h k l (same, less) (same', less') =
+  let cases : (k < l) ⊎ (l < k) ⊎ (k ≡ l) = omega in
+  elim cases [
+    inl a ↦ (k, omega, omega only (a), ((λ t in_k. same t in_k ∙ same' t (omega only (in_k, a))), subst (Smaller (f k)) (same' k a) less))
+  | inr (inl a) ↦ (l, omega only (a), omega, ((λ t in_l. same t (omega only (in_l, a)) ∙ same' t in_l), subst (λ o. Smaller o (h l)) (sym (same l a)) less'))
+  | inr (inr e) ↦ (l, omega only (e), omega, ((λ t in_l. same t (omega only (in_l, e)) ∙ same' t in_l),
+      smaller_trans (f l) (g l) (h l) (subst (λ n. Smaller (f n) (g n)) e less) less')) ]
+
+mod _ (text pattern : List ℕ) where
+  abbrev Low : (at : ℕ) → Type 0
+  Low at = (k : ℕ) × (k < length pattern) × IsFirst (λ t. get_elem? text (at + t)) (get_elem? pattern) k
+
+  abbrev High : (at : ℕ) → Type 0
+  High at = (k : ℕ) × (k < length pattern) × IsFirst (get_elem? pattern) (λ t. get_elem? text (at + t)) k
+
+  low_stands : (at : ℕ) → Low at → Stands text pattern at → ⊥
+  low_stands at (k, inside, (_, less)) is = not_itself _ (subst (λ o. Smaller o (get_elem? pattern k)) (is k inside) less)
+
+  high_stands : (at : ℕ) → High at → Stands text pattern at → ⊥
+  high_stands at (k, inside, (_, less)) is = not_itself _ (subst (Smaller (get_elem? pattern k)) (is k inside) less)
+
+  low_high : (at : ℕ) → Low at → High at → ⊥
+  low_high at (k, _, low) (l, _, high) =
+    let (n, _, _, (_, less)) = first_trans (λ t. get_elem? text (at + t)) (get_elem? pattern) (λ t. get_elem? text (at + t)) k l low high in not_itself _ less
+
+  -- Classes never fall along the order.
+  pub rises : (i j c d : ℕ) → (i ≡ j) ⊎ IsBefore text i j → IsClass text pattern i c → IsClass text pattern j d → c ≤ d
+  rises i j c d way one other =
+    let down : Low j → Low i = λ low. elim way [
+        inl e ↦ subst Low (sym e) low
+      | inr (k, same, less) ↦ let (l, inside, first) = low in
+          let (n, _, small, it) = first_trans (λ t. get_elem? text (i + t)) (λ t. get_elem? text (j + t)) (get_elem? pattern) k l (same, less) first in
+          (n, omega only (small, inside), it) ] in
+    let up : High i → High j = λ high. elim way [
+        inl e ↦ subst High e high
+      | inr (k, same, less) ↦ let (l, inside, first) = high in
+          let (n, small, _, it) = first_trans (get_elem? pattern) (λ t. get_elem? text (i + t)) (λ t. get_elem? text (j + t)) l k first (same, less) in
+          (n, omega only (small, inside), it) ] in
+    elim one [
+      inl (is, _) ↦ omega only (is)
+    | inr (inl (is, stands)) ↦ elim other [
+        inl (_, low) ↦ absurd (low_stands i (down low) stands)
+      | inr (inl (is', _)) ↦ omega only (is, is')
+      | inr (inr (is', _)) ↦ omega only (is, is') ]
+    | inr (inr (is, high)) ↦ elim other [
+        inl (_, low) ↦ absurd (low_high j low (up high))
+      | inr (inl (_, stands)) ↦ absurd (high_stands j (up high) stands)
+      | inr (inr (is', _)) ↦ omega only (is, is') ] ]
+
+  abbrev Until : (at m : ℕ) → Type 0
+  Until at m = ((t : ℕ) → t < m → get_elem? text (at + t) ≡ get_elem? pattern t)
+    ⊎ ((k : ℕ) × (k < length pattern) × ((t : ℕ) → t < k → get_elem? text (at + t) ≡ get_elem? pattern t)
+        × (Smaller (get_elem? text (at + k)) (get_elem? pattern k) ⊎ Smaller (get_elem? pattern k) (get_elem? text (at + k))))
+
+  -- Each suffix has a class.
+  pub classed : (at : ℕ) → (c : ℕ) × IsClass text pattern at c
+  classed at = elim (upto (length pattern) omega) [
+      inl same ↦ (1, inr (inl (refl, same)))
+    | inr (k, inside, same, way) ↦ elim way [
+        inl less ↦ (0, inl (refl, (k, inside, (same, less))))
+      | inr more ↦ (2, inr (inr (refl, (k, inside, ((λ t less. sym (same t less)), more))))) ] ]
+    where
+      upto : (m : ℕ) → m ≤ length pattern → Until at m
+      upto zero _ = inl (λ t none. absurd (omega only (none)))
+      upto (suc m) inside = elim (upto m (omega only (inside))) [
+          inr found ↦ inr found
+        | inl same ↦ elim (compared (get_elem? text (at + m)) (get_elem? pattern m)) [
+            inl e ↦ inl (λ t less. elim (below_or t m) [
+                inl before ↦ same t before
+              | inr here ↦ let is : m ≡ t = omega only (here, less) in subst (λ t. get_elem? text (at + t) ≡ get_elem? pattern t) is e ])
+          | inr way ↦ inr (m, omega only (inside), same, way) ] ]

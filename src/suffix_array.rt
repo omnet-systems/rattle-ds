@@ -1,0 +1,155 @@
+//! The suffix array: where each ending of a text starts, in the order of a dictionary.
+//!
+//! With it, every place where a pattern stands is found in O(m log n) steps for a pattern of m bytes, however
+//! many patterns there are. Building it takes O(n log² n) steps in the worst case, by sorting pairs of
+//! ranks whose reach doubles each time, and memory for 5 n numbers.
+//!
+//! ```text
+//! use rattle_ds::suffix_array::{matches, suffix_array};
+//!
+//! let order = suffix_array(b"banana");    // [5, 3, 1, 0, 4, 2]: a, ana, anana, banana, na, nana
+//! matches(b"banana", &order, b"an")       // (1, 3), as "an" stands at order[1] and order[2], 3 and 1
+//! ```
+
+use std::vec::Vec;
+
+ghost { from native.List use get_elem? as item_at };
+ghost { from Rattle.rattle_ds.specs.SuffixArray use AreKeys, IsApart, IsClass, IsFrom, IsSuffixOrder, Stands, level };
+
+/// The start of every suffix, from the least suffix to the greatest. A suffix is less than another if it is
+/// at the first byte that differs, or if it ends first.
+///
+/// Proved: each index of the text is there once, and each suffix is less than all after it.
+pub fn suffix_array(text: &[u8]) -> Vec<usize>
+    ensures order { IsSuffixOrder text.now result }
+{
+    // The ranks order the suffixes by their first `width` bytes.
+    let mut ranks: Vec<usize> = Vec::with_capacity(text.len());
+    for i in 0..text.len() {
+        ranks.push(text[i] as usize);
+    }
+    let mut width = 1;
+    loop {
+        let keys = sorted_keys(ranks.as_slice(), width);
+        let last = renumber(keys.as_slice(), ranks.as_mut_slice());
+        if width >= text.len() {
+            return starts(keys.as_slice());
+        }
+        if last >= text.len() - 1 {
+            return starts(keys.as_slice());
+        }
+        width *= 2;
+    }
+}
+
+/// Where in `order`, which is the suffix array of the text, the starts of the pattern's matches are: from the
+/// first number up to the second. So there are as many matches as the difference. The empty pattern stands everywhere.
+///
+/// Proved: the pattern stands at each of those entries and at no other, if `order` is the suffix array. For any
+/// other list the range is still inside it.
+pub fn matches(text: &[u8], order: &[usize], pattern: &[u8]) -> (usize, usize)
+    ensures inside { (result.0 ≤ result.1) × (result.1 ≤ length order.now) }
+    ensures right {
+        IsSuffixOrder text.now order.now → (k at : ℕ) → item_at order.now k ≡ Some at
+          → result.0 ≤ k → k < result.1 → Stands text.now pattern.now at
+    }
+    ensures complete {
+        IsSuffixOrder text.now order.now → (k at : ℕ) → item_at order.now k ≡ Some at
+          → Stands text.now pattern.now at → (result.0 ≤ k) × (k < result.1)
+    }
+{
+    let from = first_above(text, order, pattern, 0);
+    let to = first_above(text, order, pattern, 1);
+    if to < from { (from, from) } else { (from, to) }
+}
+
+/// The first entry whose suffix is above `limit` in the sense of `class_of`.
+fn first_above(text: &[u8], order: &[usize], pattern: &[u8], limit: usize) -> usize
+    ensures inside { result ≤ length order.now }
+    ensures parted {
+        IsSuffixOrder text.now order.now → (k at c : ℕ) → item_at order.now k ≡ Some at → IsClass text.now pattern.now at c
+          → (k < result → c ≤ limit) × (result ≤ k → limit < c)
+    }
+{
+    let mut low = 0;
+    let mut high = order.len();
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if class_of(text, order[middle], pattern) <= limit {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
+
+/// 0 if the suffix is less than the pattern, 1 if it begins with it, and 2 if it is greater.
+fn class_of(text: &[u8], start: usize, pattern: &[u8]) -> usize
+    ensures class { IsClass text.now pattern.now start result }
+{
+    for t in 0..pattern.len() {
+        if start >= text.len() || t >= text.len() - start {
+            return 0;
+        }
+        let byte = text[start + t];
+        if byte < pattern[t] {
+            return 0;
+        }
+        if byte > pattern[t] {
+            return 2;
+        }
+    }
+    1
+}
+
+/// For each suffix its rank, that of the suffix `width` further on (plus one, or 0 past the end), and its
+/// start, sorted.
+fn sorted_keys(ranks: &[usize], width: usize) -> Vec<(usize, usize, usize)>
+    requires small { (i r : ℕ) → item_at ranks.now i ≡ Some r → r + 1 < 2 ^ 64 }
+    ensures keys { AreKeys ranks.now width result }
+{
+    let mut keys: Vec<(usize, usize, usize)> = Vec::with_capacity(ranks.len());
+    for i in 0..ranks.len() {
+        let mut second = 0;
+        if width < ranks.len() - i {
+            second = ranks[i + width] + 1;
+        }
+        keys.push((ranks[i], second, i));
+    }
+    keys.as_mut_slice().sort_unstable();
+    keys
+}
+
+/// Gives the suffixes new ranks, from 0 on, with the same rank where both ranks in the keys are the same.
+fn renumber(keys: &[(usize, usize, usize)], ranks: &mut [usize]) -> usize
+    requires inside { (k : ℕ) (key : ℕ × ℕ × ℕ) → item_at keys.now k ≡ Some key → key.2 < length ranks.old }
+    requires apart { IsApart keys.now }
+    ensures size { length ranks.new ≡ length ranks.old }
+    ensures placed { (k : ℕ) (key : ℕ × ℕ × ℕ) → item_at keys.now k ≡ Some key → item_at ranks.new key.2 ≡ Some (level keys.now k) }
+    ensures last { result ≡ level keys.now (length keys.now - 1) }
+{
+    let mut rank = 0;
+    for k in 0..keys.len() {
+        let (first, second, start) = keys[k];
+        if k > 0 {
+            let before = keys[k - 1];
+            if before.0 != first || before.1 != second {
+                rank += 1;
+            }
+        }
+        ranks[start] = rank;
+    }
+    rank
+}
+
+/// The last number of each key.
+fn starts(keys: &[(usize, usize, usize)]) -> Vec<usize>
+    ensures starts { IsFrom keys.now result }
+{
+    let mut starts = Vec::with_capacity(keys.len());
+    for k in 0..keys.len() {
+        starts.push(keys[k].2);
+    }
+    starts
+}

@@ -1,0 +1,98 @@
+-- The order of the suffixes of a text, and the ranks and keys that find it.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, cond, eqb, length, ℕ, ⊤, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?
+
+-- What a text has at a place, or its end, which is less than any byte.
+abbrev pub Smaller : (one other : Option ℕ) → Type 0
+Smaller None None = ⊥
+Smaller None (Some y) = ⊤
+Smaller (Some x) None = ⊥
+Smaller (Some x) (Some y) = x < y
+
+mod _ (text : List ℕ) where
+  -- The suffixes from `i` and from `j` agree for `count` places.
+  abbrev pub SameFor : (i j count : ℕ) → Type 0
+  SameFor i j count = (t : ℕ) → t < count → get_elem? text (i + t) ≡ get_elem? text (j + t)
+
+  -- The suffix from `i` is less than that from `j`: it is so at the first place where they differ.
+  abbrev pub IsBefore : (i j : ℕ) → Type 0
+  IsBefore i j = (k : ℕ) × SameFor i j k × Smaller (get_elem? text (i + k)) (get_elem? text (j + k))
+
+  -- The same, where the first `width` places tell.
+  abbrev pub IsBeforeBy : (width i j : ℕ) → Type 0
+  IsBeforeBy width i j = (k : ℕ) × (k < width) × SameFor i j k × Smaller (get_elem? text (i + k)) (get_elem? text (j + k))
+
+  abbrev pub IsSuffixOrder : (order : List ℕ) → Type 0
+  IsSuffixOrder order =
+    (length order ≡ length text)
+    × ((k i : ℕ) → get_elem? order k ≡ Some i → i < length text)
+    × ((i : ℕ) → i < length text → (k : ℕ) × (get_elem? order k ≡ Some i))
+    × ((a b i j : ℕ) → a < b → get_elem? order a ≡ Some i → get_elem? order b ≡ Some j → IsBefore i j)
+
+  -- The ranks order the suffixes by their first `width` places.
+  abbrev pub AreRanks : (width : ℕ) (ranks : List ℕ) → Type 0
+  AreRanks width ranks = (i j a b : ℕ) → get_elem? ranks i ≡ Some a → get_elem? ranks j ≡ Some b
+    → (a < b → IsBeforeBy width i j) × (a ≡ b → SameFor i j width)
+
+abbrev pub Key : Type 0
+Key = ℕ × ℕ × ℕ
+
+abbrev pub after : Option ℕ → ℕ
+after None = 0
+after (Some rank) = rank + 1
+
+-- The first two numbers of a key are less than, or the same as, those of another.
+abbrev pub IsLess : (one other : Key) → Type 0
+IsLess one other = (one.0 < other.0) ⊎ ((one.0 ≡ other.0) × (one.1 < other.1))
+
+abbrev pub IsSame : (one other : Key) → Type 0
+IsSame one other = (one.0 ≡ other.0) × (one.1 ≡ other.1)
+
+-- No start is in two keys.
+abbrev pub IsApart : (keys : List Key) → Type 0
+IsApart keys = (a b : ℕ) (one other : Key) → get_elem? keys a ≡ Some one → get_elem? keys b ≡ Some other → one.2 ≡ other.2 → a ≡ b
+
+abbrev pub IsKey : (ranks : List ℕ) (width : ℕ) (key : Key) → Type 0
+IsKey ranks width key = (get_elem? ranks key.2 ≡ Some key.0) × (key.1 ≡ after (get_elem? ranks (key.2 + width)))
+
+abbrev pub AreSorted : (keys : List Key) → Type 0
+AreSorted keys = (a b : ℕ) (one other : Key) → a < b → get_elem? keys a ≡ Some one → get_elem? keys b ≡ Some other
+  → IsLess one other ⊎ IsSame one other
+
+abbrev pub AreKeys : (ranks : List ℕ) (width : ℕ) (keys : List Key) → Type 0
+AreKeys ranks width keys =
+  (length keys ≡ length ranks)
+  × ((k : ℕ) (key : Key) → get_elem? keys k ≡ Some key → IsKey ranks width key)
+  × ((i : ℕ) → i < length ranks → (k : ℕ) × (key : Key) × (get_elem? keys k ≡ Some key) × (key.2 ≡ i))
+  × IsApart keys × AreSorted keys
+
+-- How often the first two numbers of the keys change on the way to key `k`.
+abbrev pub change : (one other : Option Key) → ℕ
+change None other = 0
+change (Some one) None = 0
+change (Some one) (Some other) = cond (eqb one.0 other.0) (cond (eqb one.1 other.1) 0 1) 1
+
+abbrev pub level : (keys : List Key) (k : ℕ) → ℕ
+level keys zero = 0
+level keys (suc k) = level keys k + change (get_elem? keys k) (get_elem? keys (suc k))
+
+abbrev pub IsFrom : (keys : List Key) (starts : List ℕ) → Type 0
+IsFrom keys starts = (length starts ≡ length keys)
+  × ((k : ℕ) (key : Key) → get_elem? keys k ≡ Some key → get_elem? starts k ≡ Some key.2)
+
+-- The first place where two sequences differ, at which the first is less.
+abbrev pub IsFirst : (one other : ℕ → Option ℕ) (k : ℕ) → Type 0
+IsFirst one other k = ((t : ℕ) → t < k → one t ≡ other t) × Smaller (one k) (other k)
+
+mod _ (text pattern : List ℕ) (at : ℕ) where
+  -- The pattern stands in the text at `at`.
+  abbrev pub Stands : Type 0
+  Stands = (t : ℕ) → t < length pattern → get_elem? text (at + t) ≡ get_elem? pattern t
+
+  -- 0 if the suffix at `at` is less than the pattern, 1 if it begins with it, and 2 if it is greater.
+  abbrev pub IsClass : (class : ℕ) → Type 0
+  IsClass class =
+    ((class ≡ 0) × ((k : ℕ) × (k < length pattern) × IsFirst (λ t. get_elem? text (at + t)) (get_elem? pattern) k))
+    ⊎ ((class ≡ 1) × Stands)
+    ⊎ ((class ≡ 2) × ((k : ℕ) × (k < length pattern) × IsFirst (get_elem? pattern) (λ t. get_elem? text (at + t)) k))
