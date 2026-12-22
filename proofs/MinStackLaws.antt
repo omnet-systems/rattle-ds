@@ -1,0 +1,106 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_unless_less, equals_itself, flipped, less_then_at_most
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_take
+from Rattle.core.specs.Traits.Cmp use Greater, IsTotalOrder, Less, Ordering
+from Rattle.rattle_ds.specs.MinStack use IsLow, Marks
+from RattleGenerated.Prelude use List, Some, [], length, inl, inr, take, ℕ, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, refl
+from native.List use get_elem?, lengths
+from std.Path use ap, sym, ◌∙◌
+
+-- What one pushed item is at, in the longer list.
+pub at_pushed_or : {A : Type 0} (xs : List A) (v : A) (i : ℕ) (y : A) → get_elem? (xs ++ [ v ]) i ≡ Some y
+    → ((i < length xs) × (get_elem? xs i ≡ Some y)) ⊎ ((i ≡ length xs) × (y ≡ v))
+at_pushed_or xs v i y at =
+    let bound = at_bound (xs ++ [ v ]) i at in
+    let cases : (i < length xs) ⊎ (i ≡ length xs) = grind only (bound, lengths) in
+    elim cases [
+      inl lt ↦ inl (lt, sym (at_front xs [ v ] i lt) ∙ at)
+    | inr is ↦ inr (is, let e = at_back xs [ v ] i 0 (omega) in grind_qf only (at, e))
+    ]
+
+pub at_new : {A : Type 0} (xs : List A) (v : A) (i : ℕ) → i ≡ length xs → get_elem? (xs ++ [ v ]) i ≡ Some v
+at_new xs v i is = at_back xs [ v ] i 0 omega
+
+subst2 : {A B : Type 0} (P : A → B → Type 0) {a b : A} {c d : B} → a ≡ b → c ≡ d → P a c → P b d
+subst2 P p q it = coe 0 1 (k. P (p k) (q k)) it
+
+pub at_same : {A : Type 0} (xs : List A) (i : ℕ) (x y : A) → get_elem? xs i ≡ Some x → get_elem? xs i ≡ Some y → x ≡ y
+at_same xs i x y a b = grind_qf only (a, b)
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} where
+  -- Only the items before `count` matter.
+  pub same_front : (xs ys : List A) (count low : ℕ) (x : A)
+      → ((i : ℕ) → i < count → get_elem? ys i ≡ get_elem? xs i) → IsLow cmp xs count low x → IsLow cmp ys count low x
+  same_front xs ys count low x same is = record {
+    within = is.within;
+    there = same low is.within ∙ is.there;
+    least = λ i y lt at. is.least i y lt (sym (same i lt) ∙ at);
+    first = λ i y lt at. let b = is.within in is.first i y lt (sym (same i omega) ∙ at);
+  }
+
+  pub not_less_itself : IsTotalOrder cmp → (x : A) → cmp x x ≢ Less
+  not_less_itself order x less = let e = equals_itself order x in grind_qf only (e, less)
+
+  pub not_both : IsTotalOrder cmp → (x y : A) → cmp x y ≡ Less → cmp y x ≢ Less
+  not_both order x y a b = let e = flipped order a in grind_qf only (e, b)
+
+  -- A lesser item than all before it is the new least.
+  pub low_moves : IsTotalOrder cmp → (xs : List A) (v x : A) (n low : ℕ) → length xs ≡ suc n
+      → IsLow cmp xs (suc n) low x → cmp v x ≡ Less → IsLow cmp (xs ++ [ v ]) (suc (length xs)) (length xs) v
+  low_moves order xs v x n low len is less = record {
+      within = omega;
+      there = at_new xs v (length xs) refl;
+      least = λ i y _ at. elim (at_pushed_or xs v i y at) [
+          inl old ↦ not_both order v y (beats i y old.0 old.1)
+        | inr new ↦ λ e. not_less_itself order v (ap (λ z. cmp z v) (sym new.1) ∙ e)
+        ];
+      first = λ i y lt at. beats i y lt (sym (at_front xs [ v ] i lt) ∙ at);
+    }
+    where
+      beats : (i : ℕ) (y : A) → i < length xs → get_elem? xs i ≡ Some y → cmp v y ≡ Less
+      beats i y lt at = less_then_at_most order v x y less (at_most_unless_less order x y (is.least i y omega at))
+
+  pub low_stays : IsTotalOrder cmp → (xs : List A) (v x : A) (n low : ℕ) → length xs ≡ suc n
+      → IsLow cmp xs (suc n) low x → cmp v x ≢ Less → IsLow cmp (xs ++ [ v ]) (suc (length xs)) low x
+  low_stays order xs v x n low len is not_less = let b = is.within in record {
+      within = omega;
+      there = at_front xs [ v ] low omega ∙ is.there;
+      least = λ i y _ at. elim (at_pushed_or xs v i y at) [
+          inl old ↦ (let c = old.0 in is.least i y omega old.1)
+        | inr new ↦ λ e. not_less (ap (λ z. cmp z x) (sym new.1) ∙ e)
+        ];
+      first = λ i y lt at. is.first i y lt (sym (at_front xs [ v ] i omega) ∙ at);
+    }
+
+  pub low_alone : IsTotalOrder cmp → (xs : List A) (v : A) → length xs ≡ 0 → IsLow cmp (xs ++ [ v ]) (suc (length xs)) 0 v
+  low_alone order xs v none = record {
+      within = omega;
+      there = at_new xs v 0 (sym none);
+      least = λ i y _ at. elim (at_pushed_or xs v i y at) [
+          inl old ↦ (let c = old.0 in absurd omega)
+        | inr new ↦ λ e. not_less_itself order v (ap (λ z. cmp z v) (sym new.1) ∙ e)
+        ];
+      first = λ i y lt at. absurd omega;
+    }
+
+  -- The marks after a push, given what the new mark says.
+  pub marks_push : (xs : List A) (v : A) (lows : List ℕ) (low : ℕ) (x : A) → Marks cmp xs lows
+      → IsLow cmp (xs ++ [ v ]) (suc (length xs)) low x → Marks cmp (xs ++ [ v ]) (lows ++ [ low ])
+  marks_push xs v lows low x marks new = let same = marks.lengths in record {
+      lengths = grind only (same, lengths);
+      each = λ i l at. elim (at_pushed_or lows low i l at) [
+          inl old ↦ (let m = marks.each i l old.1 in let b = old.0 in
+            (m.0, same_front xs (xs ++ [ v ]) (suc i) l m.0 (λ j lt. at_front xs [ v ] j omega) m.1))
+        | inr is ↦ (x, subst2 (λ n m. IsLow cmp (xs ++ [ v ]) (suc n) m x) (sym (is.0 ∙ same)) (sym is.1) new)
+        ];
+    }
+
+  pub marks_take : (xs : List A) (lows : List ℕ) (n : ℕ) → Marks cmp xs lows → Marks cmp (take n xs) (take n lows)
+  marks_take xs lows n marks = let same = marks.lengths in record {
+      lengths = grind only (same, lengths);
+      each = λ i l at.
+          let b = at_bound (take n lows) i at in
+          let c : i < n = grind only (b, lengths) in
+          let m = marks.each i l (sym (at_take lows n i c) ∙ at) in
+          (m.0, same_front xs (take n xs) (suc i) l m.0 (λ j lt. at_take xs n j omega) m.1);
+    }

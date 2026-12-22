@@ -1,0 +1,112 @@
+//! A stack that always knows its least item.
+//!
+//! Every operation takes constant time. It needs one extra `usize` for each item, and never copies one.
+//!
+//! ```
+//! let mut stack = MinStack::new();
+//! stack.push(3);
+//! stack.push(1);
+//! stack.push(2);
+//! stack.min();                   // Some(&1)
+//! stack.pop();                   // Some(2)
+//! stack.pop();                   // Some(1)
+//! stack.min();                   // Some(&3)
+//! ```
+
+use core::cmp::{Ord, Ordering};
+use core::marker::Model;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.MinStack use Marks, IsLeast };
+ghost { from Rattle.rattle_ds.specs.Reads use Reads };
+ghost { from native.List use get_elem? as item_at };
+
+/// Items in the order that they were pushed. `lows[i]` is where the least of the first `i + 1` is.
+#[derive(Drop)]
+#[keyed_by(Ord)]
+pub struct MinStack<T: Ord> {
+    items: Vec<T>,
+    lows: Vec<usize>,
+    ghost marks: { Marks T-Ord.cmp items lows },
+}
+
+impl<T: Ord> Model for MinStack<T> {
+    ghost Value = { List T };
+    ghost MinStack = { λ items lows. items };
+}
+
+impl<T: Ord> MinStack<T> {
+    /// A stack of nothing.
+    pub fn new() -> MinStack<T>
+        ensures { result ≡ [] }
+    {
+        MinStack { items: Vec::new(), lows: Vec::new() }
+    }
+
+    /// How many items there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.items.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.items.len() == 0
+    }
+
+    /// Puts `value` on top.
+    pub fn push(&mut self, value: T)
+        ensures { self.new ≡ self.old ++ [ value ] }
+    {
+        let low = lowest(self.items.as_slice(), self.lows.as_slice(), &value);
+        self.items.push(value);
+        self.lows.push(low);
+    }
+
+    /// Takes the top item off.
+    pub fn pop(&mut self) -> Option<T>
+        ensures last { result ≡ item_at self.old (length self.old - 1) }
+        ensures rest { self.new ≡ take (length self.old - 1) self.old }
+    {
+        self.lows.pop();
+        self.items.pop()
+    }
+
+    /// The item on top.
+    pub fn top(&self) -> Option<&T>
+        ensures { Reads self.now (length self.now - 1) result }
+    {
+        self.items.as_slice().last()
+    }
+
+    /// The least item: it is in the stack, and none is less. Of equal ones, it is the one that was
+    /// pushed first. There is none only if the stack is empty.
+    pub fn min(&self) -> Option<&T>
+        ensures { IsLeast T-Ord.cmp self.now result }
+    {
+        let count = self.lows.len();
+        if count == 0 {
+            return None;
+        }
+        Some(&self.items[self.lows[count - 1]])
+    }
+}
+
+/// Where the least item will be, once `value` is pushed.
+fn lowest<T: Ord>(items: &[T], lows: &[usize], value: &T) -> usize
+    requires marks { Marks T-Ord.cmp items.now lows.now }
+    ensures { Marks T-Ord.cmp (items.now ++ [ value.now ]) (lows.now ++ [ result ]) }
+{
+    let count = lows.len();
+    if count == 0 {
+        return 0;
+    }
+    let low = lows[count - 1];
+    match value.cmp(&items[low]) {
+        Ordering::Less => return count,
+        _ => return low,
+    }
+}
