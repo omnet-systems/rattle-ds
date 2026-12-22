@@ -1,0 +1,106 @@
+-- The parts of a URL, as section 3 of RFC 3986 has them, and queries as forms send them. All are lists of bytes:
+-- 58 is a colon, 47 a slash, 63 a question mark, 35 a number sign, 38 an ampersand, 61 an equals sign, 43 a plus and 32 a space.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, leb, length, true, ℕ, ⊤, ◌⊎◌, ◌&&◌, ◌||◌, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌
+from Rattle.rattle_ds.specs.JsonNumber use char
+from Rattle.rattle_ds.specs.Percent use Spells, encoded
+from Rattle.rattle_ds.types use url-Url
+from native.List use drop, take
+
+-- How many bytes from the start on are none of these three. Fewer are given by naming one more than once.
+abbrev pub until : (a b c : ℕ) (text : List ℕ) → ℕ
+until a b c [] = 0
+until a b c (d ∷ text) = cond (eqb d a || (eqb d b || eqb d c)) 0 (suc (until a b c text))
+
+abbrev pub HasNone : (a b c : ℕ) (text : List ℕ) → Type 0
+HasNone a b c text = until a b c text ≡ length text
+
+abbrev pub is_letter : (c : ℕ) → Bool
+is_letter c = (leb 97 c && leb c 122) || (leb 65 c && leb c 90)
+
+-- Letters, digits, + - and .
+abbrev pub is_in_scheme : (c : ℕ) → Bool
+is_in_scheme c = (leb 97 c && leb c 122) || ((leb 65 c && leb c 90) || ((leb 48 c && leb c 57) || (eqb c 43 || (eqb c 45 || eqb c 46))))
+
+abbrev pub scheme_run : (text : List ℕ) → ℕ
+scheme_run [] = 0
+scheme_run (c ∷ text) = cond (is_in_scheme c) (suc (scheme_run text)) 0
+
+-- The size of the scheme that a text starts with, or 0: it starts with a letter, and a colon comes after it.
+abbrev pub scheme_size : (text : List ℕ) → ℕ
+scheme_size text = cond (is_letter (char text 0) && eqb (char text (scheme_run text)) 58) (scheme_run text) 0
+
+-- The text of the parts.
+abbrev pub scheme_text : Option (List ℕ) → List ℕ
+scheme_text (Some scheme) = scheme ++ [ 58 ]
+scheme_text None = []
+
+abbrev pub authority_text : Option (List ℕ) → List ℕ
+authority_text (Some authority) = 47 ∷ 47 ∷ authority
+authority_text None = []
+
+abbrev pub marked_text : (mark : ℕ) → Option (List ℕ) → List ℕ
+marked_text mark (Some part) = mark ∷ part
+marked_text mark None = []
+
+abbrev pub joined : (url : url-Url) → List ℕ
+joined url = scheme_text url.scheme ++ (authority_text url.authority ++ (url.path ++ (marked_text 63 url.query ++ marked_text 35 url.fragment)))
+
+-- A scheme is one, and without one the text doesn't look as if there were one.
+abbrev pub SchemeFits : Option (List ℕ) → (path : List ℕ) → Type 0
+SchemeFits (Some scheme) path = (0 < length scheme) × (is_letter (char scheme 0) ≡ true) × (scheme_run scheme ≡ length scheme)
+SchemeFits None path = scheme_size path ≡ 0
+
+-- An authority ends at / ? or #, so the path after it is empty or starts with a /. Without one the path doesn't start with //.
+abbrev pub AuthorityFits : Option (List ℕ) → (path : List ℕ) → Type 0
+AuthorityFits (Some authority) path = HasNone 47 63 35 authority × ((path ≡ []) ⊎ (char path 0 ≡ 47))
+AuthorityFits None path = (char path 0 ≡ 47) → char path 1 ≢ 47
+
+abbrev pub QueryFits : Option (List ℕ) → Type 0
+QueryFits (Some query) = HasNone 35 35 35 query
+QueryFits None = ⊤
+
+abbrev pub IsUrl : (url : url-Url) → Type 0
+IsUrl url = SchemeFits url.scheme url.path × AuthorityFits url.authority url.path × HasNone 63 35 35 url.path × QueryFits url.query
+
+-- ---- queries
+
+-- What is between the ampersands: one piece more than there are of them.
+abbrev pub on_first : (c : ℕ) (pieces : List (List ℕ)) → List (List ℕ)
+on_first c [] = [ [ c ] ]
+on_first c (piece ∷ pieces) = (c ∷ piece) ∷ pieces
+
+abbrev pub pieces : (text : List ℕ) → List (List ℕ)
+pieces [] = [ [] ]
+pieces (c ∷ text) = cond (eqb c 38) ([] ∷ pieces text) (on_first c (pieces text))
+
+-- The part of a piece before its first =, and the one after it.
+abbrev pub name_of : (piece : List ℕ) → List ℕ
+name_of piece = take (until 61 61 61 piece) piece
+
+abbrev pub value_of : (piece : List ℕ) → List ℕ
+value_of piece = drop (until 61 61 61 piece + 1) piece
+
+-- Each + is a space.
+abbrev pub spaced : (text : List ℕ) → List ℕ
+spaced [] = []
+spaced (c ∷ text) = cond (eqb c 43) 32 c ∷ spaced text
+
+-- The pairs that the pieces say, where empty pieces say nothing. `Spells` is percent-encoding.
+abbrev pub IsQuery : (pairs : List (List ℕ × List ℕ)) (pieces : List (List ℕ)) → Type 0
+IsQuery pairs [] = pairs ≡ []
+IsQuery pairs ([] ∷ pieces) = IsQuery pairs pieces
+IsQuery pairs ((c ∷ piece) ∷ pieces) =
+  (name value : List ℕ) × (more : List (List ℕ × List ℕ)) × (pairs ≡ (name, value) ∷ more)
+    × Spells (spaced (name_of (c ∷ piece))) name × Spells (spaced (value_of (c ∷ piece))) value × IsQuery more pieces
+
+abbrev pub pair_written : (pair : List ℕ × List ℕ) → List ℕ
+pair_written pair = encoded pair.0 ++ (61 ∷ encoded pair.1)
+
+abbrev pub more_written : (pairs : List (List ℕ × List ℕ)) → List ℕ
+more_written [] = []
+more_written (pair ∷ pairs) = 38 ∷ (pair_written pair ++ more_written pairs)
+
+abbrev pub query_written : (pairs : List (List ℕ × List ℕ)) → List ℕ
+query_written [] = []
+query_written (pair ∷ pairs) = pair_written pair ++ more_written pairs

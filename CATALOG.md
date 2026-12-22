@@ -1,6 +1,6 @@
 # Catalog
 
-116 modules with 561 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+117 modules with 565 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -133,6 +133,7 @@
 | [`json`](src/json.rt) | JSON: a parser, a printer and the values between them, after RFC 8259. | `new`, `as_bytes`, `as_u64`, `as_i64`, `from_u64`, `from_i64`, `parse`, `is_null`, `as_bool`, `as_number`, `as_str`, `as_array`, `as_object`, `at`, `get`, `print` |
 | [`csv`](src/csv.rt) | Tables as comma-separated values (CSV), after RFC 4180: `parse` and `write`. | `parse`, `write` |
 | [`html_escape`](src/html_escape.rt) | Text in HTML pages: `escape` makes a text safe to put into one, and `unescape` gives it back. | `escape`, `unescape` |
+| [`url`](src/url.rt) | The parts of a URL, and the names and values of its query. | `split`, `join`, `parse_query`, `write_query` |
 | [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter`, `count_min` and `hyper_log_log`. | `hash_number`, `hash_bytes`, `place` |
 
 ## Geometry

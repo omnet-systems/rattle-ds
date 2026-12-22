@@ -112,6 +112,7 @@ mod tree_list;
 mod tree_map;
 mod trie;
 mod union_find;
+mod url;
 mod varint;
 mod z_function;
 
@@ -229,6 +230,7 @@ fn main() {
     support::run("tree_map", &only, tree_map::test);
     support::run("trie", &only, trie::test);
     support::run("union_find", &only, union_find::test);
+    support::run("url", &only, url::test);
     support::run("varint", &only, varint::test);
     support::run("z_function", &only, z_function::test);
 }

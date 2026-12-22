@@ -4442,6 +4442,54 @@ pub fn unescape(text: &str) -> String
 The text with the seven names replaced by the characters that they stand for. It goes once from the start to the end, so `&amp;lt;` becomes `&lt;`.  Proved: it is what `unescaped` in `specs/HtmlEscape.antt` says, for every text.
     ensures { result ≡ unescaped text.now }
 
+## rattle_ds::url
+
+The parts of a URL, and the names and values of its query.
+
+`split` takes a URL or a reference to one (`/shop?ID=3`) apart as section 3 of RFC 3986 does, and `join` puts one
+together. `split` takes any bytes: it finds the parts and doesn't judge them, so the authority isn't split into
+user, host and port, `%` and two digits stay as they are, and `..` in a path stays too. Check what you take from
+a user. A scheme is a letter, and then letters, digits, `+`, `-` and `.`, up to a colon. It isn't made lower case.
+
+`parse_query` and `write_query` are for what forms send (`application/x-www-form-urlencoded`): `&` between
+the pairs, `=` between a name and its value, and `+` or `%20` for a space. `write_query` writes `%20`.
+
+The time of each is proportional to the size of the text.
+
+```text
+use rattle_ds::url::{parse_query, split};
+
+let url = split(b"https://a.org/shop?ID=3&note=a+b%21#top");
+url.scheme                                // Some(b"https")
+url.authority                             // Some(b"a.org")
+url.path                                  // b"/shop"
+url.fragment                              // Some(b"top")
+parse_query(b"ID=3&note=a+b%21")        // Some([(b"ID", b"3"), (b"note", b"a b!")])
+```
+
+pub struct Url
+The parts of a URL, without the marks around them.
+
+pub fn split(text: &[u8]) -> Url
+The parts of a URL.  Proved: `join` of the answer is the text. Each part has no byte that would end it, by `IsUrl` in `specs/Url.antt`, and these are the only parts like that which give this text.
+    ensures back { joined result ≡ text.now }
+    ensures right { IsUrl result }
+    ensures only { (url : _) → IsUrl url → joined url ≡ text.now → result ≡ url }
+
+pub fn join(url: &Url) -> Vec<u8>
+The text of these parts, with the marks that belong between them. It doesn't check them: `split` gives them back if they are as `IsUrl` in `specs/Url.antt` wants them.
+    ensures { result ≡ joined url.now }
+
+pub fn parse_query(text: &[u8]) -> Option<Vec<(Vec<u8>, Vec<u8>)>>
+The names and values of a query, in its order. A pair without `=` has an empty value, and nothing between two `&` is no pair. A name can come more than once. It is `None` if two hexadecimal digits don't follow some `%`.  Proved: `Some` is what the query says, by `IsQuery` in `specs/Url.antt`. If it says some pairs, those are the answer, so `None` means that it says none.
+    ensures right { elim result [ Some pairs ↦ IsQuery pairs (pieces text.now) | None ↦ ⊤ ] }
+    ensures complete { (pairs : _) → IsQuery pairs (pieces text.now) → result ≡ Some pairs }
+
+pub fn write_query(pairs: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8>
+The text of a query with these names and values.  Proved: it is what `query_written` in `specs/Url.antt` says, and the query says these pairs, so `parse_query` gives them back.
+    ensures same { result ≡ query_written pairs.now }
+    ensures right { IsQuery pairs.now (pieces result) }
+
 ## rattle_ds::hashing
 
 Hashes that are the same on every machine and in every run, for the structures here that take a hash:

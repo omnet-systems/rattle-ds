@@ -1,0 +1,283 @@
+-- What a query says, a piece at a time, and that written queries say their pairs.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ⊤, ◌%◌, ◌/◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌&&◌, ◌||◌
+from Rattle.rattle_ds.crate.proofs.CsvLaws use cut_at, take_drop
+from Rattle.rattle_ds.crate.proofs.HtmlEscapeLaws use either
+from Rattle.rattle_ds.crate.proofs.ListLaws use same_or, same_some
+from Rattle.rattle_ds.crate.proofs.Lz77Laws use between_is
+from Rattle.rattle_ds.crate.proofs.PercentLaws use spells_encoded
+from Rattle.rattle_ds.crate.proofs.ReadLaws use Complete, Right, complete_last, complete_more, complete_none, right_more
+from Rattle.rattle_ds.specs.Hex use upper
+from Rattle.rattle_ds.specs.Percent use IsBytes, Spells, encoded, is_kept
+from Rattle.rattle_ds.specs.Url use IsQuery, more_written, name_of, on_first, pair_written, pieces, query_written, spaced, until, value_of
+from native.List use drop, drop-drop, drop_of_length-le, get_elem?, length-append, length-take, take
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub Pair : Type 0
+Pair = List ℕ × List ℕ
+
+-- ---- pieces
+
+pub pieces_plain : (c : ℕ) (text : List ℕ) → c ≢ 38 → pieces (c ∷ text) ≡ on_first c (pieces text)
+pieces_plain c text n = ap (λ b. cond b ([] ∷ pieces text) (on_first c (pieces text))) (let e : eqb c 38 ≡ false = grind only (n) in e)
+
+pub pieces_mark : (c : ℕ) (text : List ℕ) → c ≡ 38 → pieces (c ∷ text) ≡ [] ∷ pieces text
+pieces_mark c text e = ap (λ b. cond b ([] ∷ pieces text) (on_first c (pieces text))) (let e : eqb c 38 ≡ true = grind only (e) in e)
+
+until_mark : (c : ℕ) (text : List ℕ) → c ≡ 38 → until 38 38 38 (c ∷ text) ≡ 0
+until_mark c text e = grind only (e)
+
+until_plain : (c : ℕ) (text : List ℕ) → c ≢ 38 → until 38 38 38 (c ∷ text) ≡ suc (until 38 38 38 text)
+until_plain c text n = grind only (n)
+
+pub pieces_last : (text : List ℕ) → length text ≤ until 38 38 38 text → pieces text ≡ [ text ]
+pieces_last [] _ = refl
+pieces_last (c ∷ text) all = elim (same_or c 38) [
+    inl e ↦ absurd (let z = until_mark c text e in omega only (z, all))
+  | inr n ↦ pieces_plain c text n ∙ ap (on_first c) (pieces_last text (let z = until_plain c text n in omega only (z, all))) ]
+
+pub pieces_more : (text : List ℕ) → until 38 38 38 text < length text
+    → pieces text ≡ take (until 38 38 38 text) text ∷ pieces (drop (until 38 38 38 text + 1) text)
+pieces_more [] some = absurd (omega only (some))
+pieces_more (c ∷ text) some = let k = until 38 38 38 text in elim (same_or c 38) [
+    inl e ↦ pieces_mark c text e ∙ ap (λ n. take n (c ∷ text) ∷ pieces (drop (n + 1) (c ∷ text))) (sym (until_mark c text e))
+  | inr n ↦ pieces_plain c text n ∙ ap (on_first c) (pieces_more text (let z = until_plain c text n in omega only (z, some)))
+      ∙ ap (λ m. take (suc k) (c ∷ text) ∷ pieces (drop m (c ∷ text))) {x = suc (k + 1)} {y = suc k + 1} omega
+      ∙ ap (λ n. take n (c ∷ text) ∷ pieces (drop (n + 1) (c ∷ text))) (sym (until_plain c text n)) ]
+
+-- ---- what one piece adds to the pairs
+
+abbrev pub Adds : (piece : List ℕ) (add : List Pair) → Type 0
+Adds piece add = (all : List Pair) (more : List (List ℕ))
+  → (IsQuery all more → IsQuery (add ++ all) (piece ∷ more)) × (IsQuery all (piece ∷ more) → (later : List Pair) × (all ≡ add ++ later) × IsQuery later more)
+
+abbrev pub IsStuck : (piece : List ℕ) → Type 0
+IsStuck piece = (all : List Pair) (more : List (List ℕ)) → IsQuery all (piece ∷ more) → ⊥
+
+abbrev pub ReadRight : (text : List ℕ) (result : Option (List ℕ)) → Type 0
+ReadRight text result = elim result [ Some bytes ↦ Spells (spaced text) bytes | None ↦ ⊤ ]
+
+abbrev pub ReadComplete : (text : List ℕ) (result : Option (List ℕ)) → Type 0
+ReadComplete text result = (bytes : List ℕ) → Spells (spaced text) bytes → result ≡ Some bytes
+
+pub adds_none : (piece : List ℕ) → piece ≡ [] → Adds piece []
+adds_none [] _ all more = (λ it. it, λ it. (all, refl, it))
+adds_none (c ∷ piece) is all more = absurd (grind only (is))
+
+pub adds_pair : (piece name value : List ℕ) (one other : Option (List ℕ)) → 0 < length piece → one ≡ Some name → other ≡ Some value
+    → ReadRight (name_of piece) one → ReadComplete (name_of piece) one → ReadRight (value_of piece) other → ReadComplete (value_of piece) other
+    → Adds piece [ (name, value) ]
+adds_pair [] name value one other some _ _ _ _ _ _ all more = absurd (omega only (some))
+adds_pair (c ∷ piece) name value one other _ one_is other_is n_right n_complete v_right v_complete all more =
+  (λ it. (name, value, all, refl, subst (ReadRight (name_of (c ∷ piece))) one_is n_right, subst (ReadRight (value_of (c ∷ piece))) other_is v_right, it),
+    λ (n, v, later, is, n_it, v_it, it).
+      let n_same = same_some n name (sym (n_complete n n_it) ∙ one_is) in let v_same = same_some v value (sym (v_complete v v_it) ∙ other_is) in
+      (later, is ∙ (λ i. (n_same i, v_same i) ∷ later), it))
+
+pub stuck_name : (piece : List ℕ) (one : Option (List ℕ)) → 0 < length piece → one ≡ None → ReadComplete (name_of piece) one → IsStuck piece
+stuck_name [] one some _ _ all more it = absurd (omega only (some))
+stuck_name (c ∷ piece) one _ none complete all more it = let (n, v, later, is, n_it, v_it, _) = it in absurd (let e = sym none ∙ complete n n_it in grind only (e))
+
+pub stuck_value : (piece : List ℕ) (one : Option (List ℕ)) → 0 < length piece → one ≡ None → ReadComplete (value_of piece) one → IsStuck piece
+stuck_value [] one some _ _ all more it = absurd (omega only (some))
+stuck_value (c ∷ piece) one _ none complete all more it = let (n, v, later, is, n_it, v_it, _) = it in absurd (let e = sym none ∙ complete v v_it in grind only (e))
+
+-- ---- the state of the reading
+
+abbrev pub Says : (text : List ℕ) (pairs : List Pair) → Type 0
+Says text pairs = IsQuery pairs (pieces text)
+
+abbrev pub State : (text : List ℕ) (pairs : List Pair) (at : ℕ) → Type 0
+State text pairs at = Right Says text pairs (drop at text) × Complete Says text pairs (drop at text)
+
+pub state_starts : (text : List ℕ) → State text [] 0
+state_starts text = (λ more it. it, λ all it. (all, refl, it))
+
+pub cut_length : (text : List ℕ) (at end : ℕ) → end ≤ length text → at ≤ end → length (drop at (take end text)) + at ≡ end
+cut_length text at end inside order =
+  let k = end - at in let e : at + k ≡ end = omega only (order) in
+  let long = ap length (sym (ap (λ n. drop at (take n text)) e) ∙ between_is text at k) in
+  let a = length-take k (drop at text) in let b = length_dropped at text in omega only (long, a, b, e, inside, order)
+  where
+    length_dropped : (at : ℕ) (text : List ℕ) → length (drop at text) ≡ length text - at
+    length_dropped zero text = omega
+    length_dropped (suc at) [] = omega
+    length_dropped (suc at) (c ∷ text) = let e = length_dropped at text in omega only (e)
+
+pub piece_is : (text : List ℕ) (at end : ℕ) → end ≡ at + until 38 38 38 (drop at text) → drop at (take end text) ≡ take (until 38 38 38 (drop at text)) (drop at text)
+piece_is text at end is = ap (λ n. drop at (take n text)) is ∙ between_is text at (until 38 38 38 (drop at text))
+
+pub state_more : (text : List ℕ) (pairs add : List Pair) (at end : ℕ) → at ≤ length text → end ≡ at + until 38 38 38 (drop at text) → end < length text
+    → Adds (drop at (take end text)) add → State text pairs at → State text (pairs ++ add) (end + 1)
+state_more text pairs add at end inside is less adds (right, complete) =
+  let rest = drop at text in let k = until 38 38 38 rest in
+  let long = cut_length text at (length text) omega inside in
+  let some : k < length rest = let l = whole text at in omega only (long, l, is, less) in
+  let left : drop (k + 1) rest ≡ drop (end + 1) text = drop-drop (k + 1) at text ∙ ap (λ n. drop n text) {x = at + (k + 1)} {y = end + 1} (omega only (is)) in
+  let split : pieces rest ≡ drop at (take end text) ∷ pieces (drop (end + 1) text) =
+    pieces_more rest some ∙ (λ i. sym (piece_is text at end is) i ∷ pieces (left i)) in
+  (right_more Says text rest (drop (end + 1) text) pairs add (λ more it. subst (IsQuery (add ++ more)) (sym split) ((adds more (pieces (drop (end + 1) text))).0 it)) right,
+    complete_more Says text rest (drop (end + 1) text) pairs add (λ more it. (adds more (pieces (drop (end + 1) text))).1 (subst (IsQuery more) split it)) complete)
+  where
+    whole : (text : List ℕ) (at : ℕ) → length (drop at (take (length text) text)) ≡ length (drop at text)
+    whole text at = ap (λ t. length (drop at t)) (all text)
+      where
+        all : (text : List ℕ) → take (length text) text ≡ text
+        all [] = refl
+        all (c ∷ text) = ap (λ l. c ∷ l) (all text)
+
+last_piece : (text : List ℕ) (at end : ℕ) → at ≤ length text → end ≡ at + until 38 38 38 (drop at text) → length text ≤ end
+    → pieces (drop at text) ≡ [ drop at (take end text) ]
+last_piece text at end inside is over =
+  let rest = drop at text in let k = until 38 38 38 rest in
+  let long : length rest ≤ k = let l = short at text in omega only (l, is, over) in
+  pieces_last rest long ∙ ap (λ l. [ l ]) (sym (piece_is text at end is ∙ all k rest long))
+  where
+    short : (at : ℕ) (text : List ℕ) → length (drop at text) ≤ length text - at
+    short zero text = omega
+    short (suc at) [] = omega
+    short (suc at) (c ∷ text) = let e = short at text in omega only (e)
+    all : (k : ℕ) (text : List ℕ) → length text ≤ k → take k text ≡ text
+    all zero [] _ = refl
+    all zero (c ∷ text) less = absurd (omega only (less))
+    all (suc k) [] _ = refl
+    all (suc k) (c ∷ text) less = ap (λ l. c ∷ l) (all k text (omega only (less)))
+
+pub state_last : (text : List ℕ) (pairs add : List Pair) (at end : ℕ) → at ≤ length text → end ≡ at + until 38 38 38 (drop at text) → length text ≤ end
+    → Adds (drop at (take end text)) add → State text pairs at → Says text (pairs ++ add) × ((all : List Pair) → Says text all → pairs ++ add ≡ all)
+state_last text pairs add at end inside is over adds (right, complete) =
+  let split = last_piece text at end inside is over in
+  (right add (subst (IsQuery add) (sym split) (subst (λ l. IsQuery l [ drop at (take end text) ]) (append-nil add) ((adds [] []).0 refl))),
+    complete_last Says text (drop at text) pairs add (λ more it.
+      let (later, more_is, none) = (adds more []).1 (subst (IsQuery more) split it) in more_is ∙ ap (λ l. add ++ l) none ∙ append-nil add) complete)
+
+pub state_stuck : (text : List ℕ) (pairs : List Pair) (at end : ℕ) → at ≤ length text → end ≡ at + until 38 38 38 (drop at text) → end ≤ length text
+    → IsStuck (drop at (take end text)) → State text pairs at → (all : List Pair) → Says text all → ⊥
+state_stuck text pairs at end inside is within stuck (_, complete) =
+  complete_none Says text (drop at text) pairs (λ more it.
+    elim (let cases : (length text ≤ end) ⊎ (end < length text) = omega in cases) [
+        inl over ↦ stuck more [] (subst (IsQuery more) (last_piece text at end inside is over) it)
+      | inr less ↦
+          let some : until 38 38 38 (drop at text) < length (drop at text) = let l = long at text in omega only (l, is, less) in
+          stuck more (pieces (drop (until 38 38 38 (drop at text) + 1) (drop at text)))
+            (subst (IsQuery more) (pieces_more (drop at text) some ∙ ap (λ p. p ∷ pieces (drop (until 38 38 38 (drop at text) + 1) (drop at text))) (sym (piece_is text at end is))) it) ]) complete
+  where
+    long : (at : ℕ) (text : List ℕ) → length text ≤ length (drop at text) + at
+    long zero text = omega
+    long (suc at) [] = omega
+    long (suc at) (c ∷ text) = let e = long at text in omega only (e)
+
+-- The two parts of a piece, as the program cuts them out of the text.
+pub name_cut : (text : List ℕ) (at end middle : ℕ) → middle ≡ until 61 61 61 (drop at (take end text)) + at → middle ≤ end
+    → drop at (take middle text) ≡ name_of (drop at (take end text))
+name_cut text at end middle is order = let u = until 61 61 61 (drop at (take end text)) in
+  ap (drop at) (sym (less middle end text order)) ∙ ap (λ n. drop at (take n (take end text))) (is ∙ omega) ∙ between_is (take end text) at u
+  where
+    less : (m n : ℕ) (text : List ℕ) → m ≤ n → take m (take n text) ≡ take m text
+    less zero n text _ = refl
+    less (suc m) zero text order = absurd (omega only (order))
+    less (suc m) (suc n) [] _ = refl
+    less (suc m) (suc n) (c ∷ text) order = ap (λ l. c ∷ l) (less m n text (omega only (order)))
+
+pub value_cut : (text : List ℕ) (at end middle start : ℕ) → at ≤ end → end ≤ length text → middle ≡ until 61 61 61 (drop at (take end text)) + at
+    → ((middle < end) × (start ≡ middle + 1)) ⊎ ((end ≤ middle) × (start ≡ end))
+    → drop start (take end text) ≡ value_of (drop at (take end text))
+value_cut text at end middle start order inside is (inl (_, start_is)) = let u = until 61 61 61 (drop at (take end text)) in
+  ap (λ n. drop n (take end text)) {x = start} {y = at + (u + 1)} (omega only (is, start_is)) ∙ sym (drop-drop (u + 1) at (take end text))
+value_cut text at end middle start order inside is (inr (over, start_is)) = let piece = drop at (take end text) in
+  let l = length-take end text in let long = cut_length text at end inside order in
+  drop_of_length-le (take end text) {i = start} (omega only (start_is, l))
+    ∙ sym (drop_of_length-le piece {i = until 61 61 61 piece + 1} (omega only (long, is, over)))
+
+-- ---- writing
+
+-- None of & = and +
+abbrev pub IsClean : (text : List ℕ) → Type 0
+IsClean [] = ⊤
+IsClean (c ∷ text) = (c ≢ 38) × (c ≢ 61) × (c ≢ 43) × IsClean text
+
+upper_clean : (d : ℕ) (rest : List ℕ) → IsClean rest → IsClean (upper d ∷ rest)
+upper_clean d rest it = let cases : (d < 10) ⊎ (10 ≤ d) = omega in elim cases [
+    inl less ↦ let e : upper d ≡ 48 + d = grind only (less) in (λ f. omega only (e, f), λ f. omega only (e, f, less), λ f. omega only (e, f), it)
+  | inr more ↦ let e : upper d ≡ 55 + d = grind only (more) in (λ f. omega only (e, f), λ f. omega only (e, f, more), λ f. omega only (e, f), it) ]
+
+encoded_clean : (bytes : List ℕ) → IsClean (encoded bytes)
+encoded_clean [] = record {}
+encoded_clean (c ∷ bytes) = let later = encoded_clean bytes in
+  let Goal = λ (b : Bool). IsClean (cond b (c ∷ encoded bytes) (37 ∷ upper (c / 16) ∷ upper (c % 16) ∷ encoded bytes)) in
+  elim (either (is_kept c)) [
+      inl is ↦ subst Goal (sym is) ((λ e. grind only (is, e)), (λ e. grind only (is, e)), (λ e. grind only (is, e)), later)
+    | inr is ↦ subst Goal (sym is) ((λ e. omega only (e)), (λ e. omega only (e)), (λ e. omega only (e)),
+        upper_clean (c / 16) (upper (c % 16) ∷ encoded bytes) (upper_clean (c % 16) (encoded bytes) later)) ]
+
+clean_spaced : (text : List ℕ) → IsClean text → spaced text ≡ text
+clean_spaced [] _ = refl
+clean_spaced (c ∷ text) (_, _, n, more) = (λ i. (let e : cond (eqb c 43) 32 c ≡ c = grind only (n) in e) i ∷ clean_spaced text more i)
+
+clean_name : (one other : List ℕ) → IsClean one → until 61 61 61 (one ++ (61 ∷ other)) ≡ length one
+clean_name [] other _ = refl
+clean_name (c ∷ one) other (_, n, _, more) = let later = clean_name one other more in grind only (n, later)
+
+-- A text without & before the end or an & is a piece.
+clean_pieces : (one : List ℕ) (rest : List ℕ) (first : List ℕ) (more : List (List ℕ)) → IsClean one → pieces rest ≡ first ∷ more → pieces (one ++ rest) ≡ (one ++ first) ∷ more
+clean_pieces [] rest first more _ is = is
+clean_pieces (c ∷ one) rest first more (n, _, _, clean) is = pieces_plain c (one ++ rest) n ∙ ap (on_first c) (clean_pieces one rest first more clean is)
+
+pair_pieces : (pair : Pair) (rest : List ℕ) (more : List (List ℕ)) → pieces rest ≡ [] ∷ more → pieces (pair_written pair ++ rest) ≡ pair_written pair ∷ more
+pair_pieces (name, value) rest more is =
+  let N = encoded name in let V = encoded value in
+  ap pieces (append_assoc N (61 ∷ V) rest)
+    ∙ clean_pieces N (61 ∷ (V ++ rest)) (61 ∷ V) more (encoded_clean name)
+        (pieces_plain 61 (V ++ rest) (λ e. omega only (e)) ∙ ap (on_first 61) (clean_pieces V rest [] more (encoded_clean value) is) ∙ ap (λ l. (61 ∷ l) ∷ more) (append-nil V))
+
+says_pair : (pair : Pair) (pairs : List Pair) (more : List (List ℕ)) → IsBytes pair.0 → IsBytes pair.1 → IsQuery pairs more → IsQuery (pair ∷ pairs) (pair_written pair ∷ more)
+says_pair (name, value) pairs more name_bytes value_bytes it =
+  let N = encoded name in let V = encoded value in let piece = N ++ (61 ∷ V) in
+  let (one, other) = cut_at N (61 ∷ V) piece (until 61 61 61 piece) refl (clean_name N V (encoded_clean name)) in
+  let n : spaced (name_of piece) ≡ N = ap spaced one ∙ clean_spaced N (encoded_clean name) in
+  let v : spaced (value_of piece) ≡ V = ap spaced (sym (drop-drop 1 (until 61 61 61 piece) piece) ∙ ap (drop 1) (sym other)) ∙ clean_spaced V (encoded_clean value) in
+  go piece (some N V) (subst (λ t. Spells t name) (sym n) (spells_encoded name name_bytes)) (subst (λ t. Spells t value) (sym v) (spells_encoded value value_bytes))
+  where
+    some : (one other : List ℕ) → 0 < length (one ++ (61 ∷ other))
+    some [] other = omega
+    some (c ∷ one) other = omega
+    go : (piece : List ℕ) → 0 < length piece → Spells (spaced (name_of piece)) name → Spells (spaced (value_of piece)) value → IsQuery ((name, value) ∷ pairs) (piece ∷ more)
+    go [] some _ _ = absurd (omega only (some))
+    go (c ∷ piece) _ n v = (name, value, pairs, refl, n, v, it)
+
+abbrev pub AllBytes : (pairs : List Pair) → Type 0
+AllBytes [] = ⊤
+AllBytes (pair ∷ pairs) = IsBytes pair.0 × IsBytes pair.1 × AllBytes pairs
+
+more_right : (pairs : List Pair) → AllBytes pairs → (more : List (List ℕ)) × (pieces (more_written pairs) ≡ [] ∷ more) × IsQuery pairs more
+more_right [] _ = ([], refl, refl)
+more_right (pair ∷ pairs) (one, other, bytes) =
+  let (more, is, it) = more_right pairs bytes in
+  (pair_written pair ∷ more, ap (λ l. [] ∷ l) (pair_pieces pair (more_written pairs) more is), says_pair pair pairs more one other it)
+
+pub query_right : (pairs : List Pair) → AllBytes pairs → IsQuery pairs (pieces (query_written pairs))
+query_right [] _ = refl
+query_right (pair ∷ pairs) (one, other, bytes) =
+  let (more, is, it) = more_right pairs bytes in
+  subst (IsQuery (pair ∷ pairs)) (sym (pair_pieces pair (more_written pairs) more is)) (says_pair pair pairs more one other it)
+
+pub bytes_of : (bytes : List ℕ) → ((i c : ℕ) → get_elem? bytes i ≡ Some c → c < 256) → IsBytes bytes
+bytes_of [] _ = record {}
+bytes_of (c ∷ bytes) each = (each 0 c refl, bytes_of bytes (λ i c is. each (suc i) c is))
+
+pub all_bytes : (pairs : List Pair) → ((i : ℕ) (pair : Pair) → get_elem? pairs i ≡ Some pair → IsBytes pair.0 × IsBytes pair.1) → AllBytes pairs
+all_bytes [] _ = record {}
+all_bytes (pair ∷ pairs) each = let here = each 0 pair refl in (here.0, here.1, all_bytes pairs (λ i pair is. each (suc i) pair is))
+
+more_written_last : (pairs : List Pair) (pair : Pair) → more_written (pairs ++ [ pair ]) ≡ more_written pairs ++ (38 ∷ pair_written pair)
+more_written_last [] pair = ap (λ l. 38 ∷ l) (append-nil (pair_written pair))
+more_written_last (p ∷ pairs) pair = ap (λ l. 38 ∷ (pair_written p ++ l)) (more_written_last pairs pair) ∙ ap (λ l. 38 ∷ l) (sym (append_assoc (pair_written p) (more_written pairs) (38 ∷ pair_written pair)))
+
+pub query_first : (pairs : List Pair) (pair : Pair) → length pairs ≡ 0 → query_written (pairs ++ [ pair ]) ≡ query_written pairs ++ pair_written pair
+query_first [] pair _ = append-nil (pair_written pair)
+query_first (p ∷ pairs) pair none = absurd (omega only (none))
+
+pub query_last : (pairs : List Pair) (pair : Pair) → 0 < length pairs → query_written (pairs ++ [ pair ]) ≡ query_written pairs ++ (38 ∷ pair_written pair)
+query_last [] pair some = absurd (omega only (some))
+query_last (p ∷ pairs) pair _ = ap (λ l. pair_written p ++ l) (more_written_last pairs pair) ∙ sym (append_assoc (pair_written p) (more_written pairs) (38 ∷ pair_written pair))

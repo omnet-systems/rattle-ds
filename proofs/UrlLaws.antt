@@ -1,0 +1,340 @@
+-- The parts of a URL, one after the other, and what a query says.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ⊤, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌&&◌, ◌||◌
+from Rattle.rattle_ds.crate.proofs.CsvLaws use cut_at, take_drop
+from Rattle.rattle_ds.crate.proofs.HtmlEscapeLaws use either
+from Rattle.rattle_ds.crate.proofs.JsonNumberLaws use char_inside
+from Rattle.rattle_ds.crate.proofs.ListLaws use same_or
+from Rattle.rattle_ds.specs.JsonNumber use char
+from Rattle.rattle_ds.specs.Url use
+    AuthorityFits, HasNone, IsUrl, QueryFits, SchemeFits, authority_text, is_in_scheme, is_letter, joined, marked_text, scheme_run, scheme_size, scheme_text, until
+from Rattle.rattle_ds.types use url-Url
+from native.List use drop, drop-drop, take
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- up to one of three bytes
+
+abbrev pub is_one : (a b c d : ℕ) → Bool
+is_one a b c d = eqb d a || (eqb d b || eqb d c)
+
+-- The text is over or goes on with one of them.
+abbrev pub Stops : (a b c : ℕ) (text : List ℕ) → Type 0
+Stops a b c [] = ⊤
+Stops a b c (d ∷ text) = is_one a b c d ≡ true
+
+pub stops_after : (a b c : ℕ) (text : List ℕ) → Stops a b c (drop (until a b c text) text)
+stops_after a b c [] = record {}
+stops_after a b c (d ∷ text) = elim (either (is_one a b c d)) [
+    inl is ↦ subst (λ n. Stops a b c (drop n (d ∷ text))) (sym (ap (λ s. cond s 0 (suc (until a b c text))) is)) is
+  | inr is ↦ subst (λ n. Stops a b c (drop n (d ∷ text))) (sym (ap (λ s. cond s 0 (suc (until a b c text))) is)) (stops_after a b c text) ]
+
+pub none_taken : (a b c n : ℕ) (text : List ℕ) → n ≡ until a b c text → HasNone a b c (take n text)
+none_taken a b c zero text _ = refl
+none_taken a b c (suc n) [] _ = refl
+none_taken a b c (suc n) (d ∷ text) is = elim (either (is_one a b c d)) [
+    inl s ↦ absurd (let z : until a b c (d ∷ text) ≡ 0 = ap (λ s. cond s 0 (suc (until a b c text))) s in omega only (is, z))
+  | inr s ↦ let z : until a b c (d ∷ text) ≡ suc (until a b c text) = ap (λ s. cond s 0 (suc (until a b c text))) s in
+      ap (λ s. cond s 0 (suc (until a b c (take n text)))) s ∙ ap suc (none_taken a b c n text (omega only (is, z))) ]
+
+pub until_whole : (a b c : ℕ) (part after : List ℕ) → HasNone a b c part → Stops a b c after → until a b c (part ++ after) ≡ length part
+until_whole a b c [] [] _ _ = refl
+until_whole a b c [] (d ∷ after) _ stops = ap (λ s. cond s 0 (suc (until a b c after))) stops
+until_whole a b c (d ∷ part) after is stops = elim (either (is_one a b c d)) [
+    inl s ↦ absurd (let z : until a b c (d ∷ part) ≡ 0 = ap (λ s. cond s 0 (suc (until a b c part))) s in omega only (is, z))
+  | inr s ↦ let z : until a b c (d ∷ part) ≡ suc (until a b c part) = ap (λ s. cond s 0 (suc (until a b c part))) s in
+      ap (λ s. cond s 0 (suc (until a b c (part ++ after)))) s ∙ ap suc (until_whole a b c part after (omega only (is, z)) stops) ]
+
+-- A part without these bytes, and what stops it, are what is found.
+pub part_found : (a b c : ℕ) (part after text : List ℕ) → HasNone a b c part → Stops a b c after → text ≡ part ++ after
+    → (take (until a b c text) text ≡ part) × (drop (until a b c text) text ≡ after)
+part_found a b c part after text none stops is =
+  let (one, other) = cut_at part after text (until a b c text) is (ap (until a b c) is ∙ until_whole a b c part after none stops) in (one, sym other)
+
+-- ---- the parts, each with what is left after it
+
+abbrev pub SchemeCut : (text : List ℕ) (scheme : Option (List ℕ)) (left : List ℕ) → Type 0
+SchemeCut text scheme left = let n = scheme_size text in
+  ((0 < n) × (scheme ≡ Some (take n text)) × (left ≡ drop (n + 1) text)) ⊎ ((n ≡ 0) × (scheme ≡ None) × (left ≡ text))
+
+abbrev pub AuthorityCut : (text : List ℕ) (authority : Option (List ℕ)) (left : List ℕ) → Type 0
+AuthorityCut text authority left = let n = until 47 63 35 (drop 2 text) in
+  ((char text 0 ≡ 47) × (char text 1 ≡ 47) × (authority ≡ Some (take n (drop 2 text))) × (left ≡ drop n (drop 2 text)))
+    ⊎ ((char text 0 ≡ 47 → char text 1 ≢ 47) × (authority ≡ None) × (left ≡ text))
+
+abbrev pub PathCut : (text path left : List ℕ) → Type 0
+PathCut text path left = let n = until 63 35 35 text in (path ≡ take n text) × (left ≡ drop n text)
+
+abbrev pub QueryCut : (text : List ℕ) (query : Option (List ℕ)) (left : List ℕ) → Type 0
+QueryCut text query left = let n = until 35 35 35 (drop 1 text) in
+  ((char text 0 ≡ 63) × (query ≡ Some (take n (drop 1 text))) × (left ≡ drop n (drop 1 text)))
+    ⊎ ((char text 0 ≢ 63) × (query ≡ None) × (left ≡ text))
+
+abbrev pub FragmentCut : (text : List ℕ) (fragment : Option (List ℕ)) → Type 0
+FragmentCut text fragment = ((char text 0 ≡ 35) × (fragment ≡ Some (drop 1 text))) ⊎ ((char text 0 ≢ 35) × (fragment ≡ None))
+
+abbrev pub Cut : (text : List ℕ) (url : url-Url) (one two three four : List ℕ) → Type 0
+Cut text url one two three four = SchemeCut text url.scheme one × AuthorityCut one url.authority two × PathCut two url.path three
+  × QueryCut three url.query four × FragmentCut four url.fragment
+
+pub front_is : (text : List ℕ) (c : ℕ) → 0 < c → char text 0 ≡ c → text ≡ c ∷ drop 1 text
+front_is [] c some is = absurd (omega only (some, is))
+front_is (d ∷ text) c some is = ap (λ d. d ∷ text) is
+
+two_front : (text : List ℕ) → char text 0 ≡ 47 → char text 1 ≡ 47 → text ≡ 47 ∷ 47 ∷ drop 2 text
+two_front [] is _ = absurd (omega only (is))
+two_front [ c ] _ is = absurd (omega only (is))
+two_front (c ∷ d ∷ text) is other = ap (λ c. c ∷ d ∷ text) is ∙ ap (λ d. 47 ∷ d ∷ text) other
+
+-- ---- schemes
+
+sizes : (text : List ℕ) → ((scheme_size text ≡ 0) ⊎ ((is_letter (char text 0) ≡ true) × (char text (scheme_run text) ≡ 58) × (scheme_size text ≡ scheme_run text)))
+sizes text = elim (either (is_letter (char text 0) && eqb (char text (scheme_run text)) 58)) [
+    inl is ↦ inr (grind only (is), grind only (is), ap (λ b. cond b (scheme_run text) 0) is)
+  | inr is ↦ inl (ap (λ b. cond b (scheme_run text) 0) is) ]
+
+pub run_taken : (n : ℕ) (text : List ℕ) → n ≡ scheme_run text → scheme_run (take n text) ≡ length (take n text)
+run_taken zero text _ = refl
+run_taken (suc n) [] _ = refl
+run_taken (suc n) (c ∷ text) is = elim (either (is_in_scheme c)) [
+    inr s ↦ absurd (let z : scheme_run (c ∷ text) ≡ 0 = ap (λ s. cond s (suc (scheme_run text)) 0) s in omega only (is, z))
+  | inl s ↦ let z : scheme_run (c ∷ text) ≡ suc (scheme_run text) = ap (λ s. cond s (suc (scheme_run text)) 0) s in
+      ap (λ s. cond s (suc (scheme_run (take n text))) 0) s ∙ ap suc (run_taken n text (omega only (is, z))) ]
+
+-- Neither in a scheme nor its end.
+abbrev pub Ends : (text : List ℕ) → Type 0
+Ends text = (is_in_scheme (char text 0) ≡ false) × (char text 0 ≢ 58)
+
+run_before : (part after : List ℕ) → is_in_scheme (char after 0) ≡ false → scheme_run (part ++ after) ≡ scheme_run part
+run_before [] [] _ = refl
+run_before [] (c ∷ after) is = ap (λ s. cond s (suc (scheme_run after)) 0) is
+run_before (c ∷ part) after is = ap (λ n. cond (is_in_scheme c) (suc n) 0) (run_before part after is)
+
+at_run : (part after : List ℕ) → char after 0 ≢ 58 → eqb (char (part ++ after) (scheme_run part)) 58 ≡ eqb (char part (scheme_run part)) 58
+at_run [] after is = grind only (is)
+at_run (c ∷ part) after is = let later = at_run part after is in elim (either (is_in_scheme c)) [
+    inl s ↦ let z : scheme_run (c ∷ part) ≡ suc (scheme_run part) = ap (λ s. cond s (suc (scheme_run part)) 0) s in
+      ap (λ n. eqb (char (c ∷ (part ++ after)) n) 58) z ∙ later ∙ ap (λ n. eqb (char (c ∷ part) n) 58) (sym z)
+  | inr s ↦ let z : scheme_run (c ∷ part) ≡ 0 = ap (λ s. cond s (suc (scheme_run part)) 0) s in
+      ap (λ n. eqb (char (c ∷ (part ++ after)) n) 58) z ∙ ap (λ n. eqb (char (c ∷ part) n) 58) (sym z) ]
+
+letter_first : (part after : List ℕ) → is_in_scheme (char after 0) ≡ false → is_letter (char (part ++ after) 0) ≡ is_letter (char part 0)
+letter_first [] after is = grind only (is)
+letter_first (c ∷ part) after _ = refl
+
+-- What comes after the path doesn't matter for whether there is a scheme.
+pub size_before : (part after : List ℕ) → Ends after → scheme_size (part ++ after) ≡ scheme_size part
+size_before part after (one, other) =
+  ap (λ n. cond (is_letter (char (part ++ after) 0) && eqb (char (part ++ after) n) 58) n 0) (run_before part after one)
+    ∙ ap (λ b. cond (is_letter (char (part ++ after) 0) && b) (scheme_run part) 0) (at_run part after other)
+    ∙ ap (λ b. cond (b && eqb (char part (scheme_run part)) 58) (scheme_run part) 0) (letter_first part after one)
+
+run_whole : (part after : List ℕ) → scheme_run part ≡ length part → scheme_run (part ++ (58 ∷ after)) ≡ length part
+run_whole part after is = run_before part (58 ∷ after) refl ∙ is
+
+char_past : (part after : List ℕ) → char (part ++ after) (length part) ≡ char after 0
+char_past [] after = refl
+char_past (c ∷ part) after = char_past part after
+
+pub size_whole : (scheme after : List ℕ) → SchemeFits (Some scheme) after → scheme_size (scheme ++ (58 ∷ after)) ≡ length scheme
+size_whole [] after (some, _, _) = absurd (omega only (some))
+size_whole (c ∷ scheme) after (_, letter, run) =
+  let all = (c ∷ scheme) ++ (58 ∷ after) in
+  let n : scheme_run all ≡ length (c ∷ scheme) = run_whole (c ∷ scheme) after run in
+  let colon : char all (scheme_run all) ≡ 58 = ap (char all) n ∙ char_past (c ∷ scheme) (58 ∷ after) in
+  ap (λ b. cond (b && eqb (char all (scheme_run all)) 58) (scheme_run all) 0) letter ∙ ap (λ d. cond (eqb d 58) (scheme_run all) 0) colon ∙ n
+
+-- ---- the parts are right
+
+drop_more : (n : ℕ) (text : List ℕ) (c : ℕ) → 0 < c → char text n ≡ c → drop n text ≡ c ∷ drop (n + 1) text
+drop_more zero text c some is = front_is text c some is
+drop_more (suc n) [] c some is = absurd (omega only (some, is))
+drop_more (suc n) (d ∷ text) c some is = drop_more n text c some is ∙ ap (λ m. c ∷ drop m (d ∷ text)) {x = suc (n + 1)} {y = suc n + 1} omega
+
+pub scheme_back : (text : List ℕ) (scheme : Option (List ℕ)) (left : List ℕ) → SchemeCut text scheme left → scheme_text scheme ++ left ≡ text
+scheme_back text scheme left (inr (_, is, left_is)) = ap (λ s. scheme_text s ++ left) is ∙ left_is
+scheme_back text scheme left (inl (some, is, left_is)) =
+  let n = scheme_size text in
+  elim (sizes text) [
+      inl none ↦ absurd (omega only (some, none))
+    | inr (_, colon, size) ↦
+        ap (λ s. scheme_text s ++ left) is ∙ append_assoc (take n text) [ 58 ] left ∙ ap (λ l. take n text ++ (58 ∷ l)) left_is
+          ∙ ap (λ l. take n text ++ l) (sym (drop_more n text 58 omega (ap (char text) size ∙ colon))) ∙ take_drop n text ]
+
+pub authority_back : (text : List ℕ) (authority : Option (List ℕ)) (left : List ℕ) → AuthorityCut text authority left → authority_text authority ++ left ≡ text
+authority_back text authority left (inr (_, is, left_is)) = ap (λ s. authority_text s ++ left) is ∙ left_is
+authority_back text authority left (inl (one, two, is, left_is)) = let n = until 47 63 35 (drop 2 text) in
+  ap (λ s. authority_text s ++ left) is ∙ ap (λ l. 47 ∷ 47 ∷ (take n (drop 2 text) ++ l)) left_is
+    ∙ ap (λ l. 47 ∷ 47 ∷ l) (take_drop n (drop 2 text)) ∙ sym (two_front text one two)
+
+pub path_back : (text path left : List ℕ) → PathCut text path left → path ++ left ≡ text
+path_back text path left (is, left_is) = let n = until 63 35 35 text in ap (λ p. p ++ left) is ∙ ap (λ l. take n text ++ l) left_is ∙ take_drop n text
+
+pub query_back : (text : List ℕ) (query : Option (List ℕ)) (left : List ℕ) → QueryCut text query left → marked_text 63 query ++ left ≡ text
+query_back text query left (inr (_, is, left_is)) = ap (λ s. marked_text 63 s ++ left) is ∙ left_is
+query_back text query left (inl (one, is, left_is)) = let n = until 35 35 35 (drop 1 text) in
+  ap (λ s. marked_text 63 s ++ left) is ∙ ap (λ l. 63 ∷ (take n (drop 1 text) ++ l)) left_is ∙ ap (λ l. 63 ∷ l) (take_drop n (drop 1 text))
+    ∙ sym (front_is text 63 omega one)
+
+pub fragment_back : (text : List ℕ) (fragment : Option (List ℕ)) → Stops 35 35 35 text → FragmentCut text fragment → marked_text 35 fragment ≡ text
+fragment_back text fragment _ (inl (one, is)) = ap (marked_text 35) is ∙ sym (front_is text 35 omega one)
+fragment_back [] fragment _ (inr (_, is)) = ap (marked_text 35) is
+fragment_back (c ∷ text) fragment stops (inr (other, is)) = absurd (other (grind only (stops)))
+
+query_stops : (text : List ℕ) (query : Option (List ℕ)) (left : List ℕ) → Stops 63 35 35 text → QueryCut text query left → Stops 35 35 35 left
+query_stops text query left _ (inl (_, _, is)) = subst (Stops 35 35 35) (sym is) (stops_after 35 35 35 (drop 1 text))
+query_stops text query left stops (inr (other, _, is)) = subst (Stops 35 35 35) (sym is) (go text stops other)
+  where
+    go : (text : List ℕ) → Stops 63 35 35 text → char text 0 ≢ 63 → Stops 35 35 35 text
+    go [] _ _ = record {}
+    go (c ∷ text) stops other = grind only (stops, other)
+
+pub cut_back : (text : List ℕ) (url : url-Url) (one two three four : List ℕ) → Cut text url one two three four → joined url ≡ text
+cut_back text url one two three four (s, a, p, q, f) =
+  let stops = subst (Stops 63 35 35) (sym p.1) (stops_after 63 35 35 two) in
+  let S = scheme_text url.scheme in let A = authority_text url.authority in
+  ap (λ l. S ++ (A ++ (url.path ++ (marked_text 63 url.query ++ l)))) (fragment_back four url.fragment (query_stops three url.query four stops q) f)
+    ∙ ap (λ l. S ++ (A ++ (url.path ++ l))) (query_back three url.query four q)
+    ∙ ap (λ l. S ++ (A ++ l)) (path_back two url.path three p) ∙ ap (λ l. S ++ l) (authority_back one url.authority two a) ∙ scheme_back text url.scheme one s
+
+ends_of : (text : List ℕ) → Stops 63 35 35 text → Ends text
+ends_of [] _ = (refl, λ e. omega only (e))
+ends_of (c ∷ text) stops = let cases : (c ≡ 63) ⊎ (c ≡ 35) = grind only (stops) in elim cases [
+    inl e ↦ (subst (λ c. is_in_scheme c ≡ false) (sym e) refl, λ f. omega only (e, f))
+  | inr e ↦ (subst (λ c. is_in_scheme c ≡ false) (sym e) refl, λ f. omega only (e, f)) ]
+
+char_taken : (n : ℕ) (text : List ℕ) → 0 < n → char (take n text) 0 ≡ char text 0
+char_taken zero text some = absurd (omega only (some))
+char_taken (suc n) [] _ = refl
+char_taken (suc n) (c ∷ text) _ = refl
+
+taken_some : (n : ℕ) (text : List ℕ) → 0 < n → char text 0 ≢ 0 → 0 < length (take n text)
+taken_some zero text some _ = absurd (omega only (some))
+taken_some (suc n) [] _ some = absurd (some refl)
+taken_some (suc n) (c ∷ text) _ _ = omega
+
+-- The path of an authority is empty or starts with a slash.
+slash_or : (text path left : List ℕ) → Stops 47 63 35 text → PathCut text path left → (path ≡ []) ⊎ (char path 0 ≡ 47)
+slash_or [] path left _ (is, _) = inl is
+slash_or (c ∷ text) path left stops (is, _) = elim (same_or c 47) [
+    inl e ↦ inr (ap (λ p. char p 0) is ∙ subst (λ c. char (take (until 63 35 35 (c ∷ text)) (c ∷ text)) 0 ≡ 47) (sym e) refl)
+  | inr n ↦ let z : is_one 63 35 35 c ≡ true = grind only (stops, n) in inl (is ∙ ap (λ s. take (cond s 0 (suc (until 63 35 35 text))) (c ∷ text)) z) ]
+
+no_size : (path : List ℕ) → (path ≡ []) ⊎ (char path 0 ≡ 47) → scheme_size path ≡ 0
+no_size path (inl is) = ap scheme_size is
+no_size path (inr is) = ap (λ c. cond (is_letter c && eqb (char path (scheme_run path)) 58) (scheme_run path) 0) is
+
+authority_fits : (text : List ℕ) (authority : Option (List ℕ)) (path two three : List ℕ) → AuthorityCut text authority two → PathCut two path three → AuthorityFits authority path
+authority_fits text authority path two three (inl (_, _, is, left_is)) p =
+  let n = until 47 63 35 (drop 2 text) in
+  subst (λ a. AuthorityFits a path) (sym is) (none_taken 47 63 35 n (drop 2 text) refl,
+    slash_or two path three (subst (Stops 47 63 35) (sym left_is) (stops_after 47 63 35 (drop 2 text))) p)
+authority_fits text authority path two three (inr (other, is, left_is)) p =
+  let back = path_back two path three p ∙ left_is in
+  subst (λ a. AuthorityFits a path) (sym is) (λ first second. let here = both path three first second in
+    other (sym (ap (λ t. char t 0) back) ∙ here.0) (sym (ap (λ t. char t 1) back) ∙ here.1))
+  where
+    both : (path after : List ℕ) → char path 0 ≡ 47 → char path 1 ≡ 47 → (char (path ++ after) 0 ≡ 47) × (char (path ++ after) 1 ≡ 47)
+    both [] after one _ = absurd (omega only (one))
+    both [ c ] after _ two = absurd (omega only (two))
+    both (c ∷ d ∷ path) after one two = (one, two)
+
+scheme_fits : (text : List ℕ) (scheme authority : Option (List ℕ)) (path one two three : List ℕ)
+    → SchemeCut text scheme one → AuthorityCut one authority two → PathCut two path three → Stops 63 35 35 three → SchemeFits scheme path
+scheme_fits text scheme authority path one two three (inl (some, is, _)) _ _ _ = elim (sizes text) [
+    inl none ↦ absurd (omega only (some, none))
+  | inr (letter, colon, size) ↦ let n = scheme_size text in subst (λ s. SchemeFits s path) (sym is)
+      (taken_some n text some (λ z. absurd (let e : is_letter 0 ≡ true = sym (ap is_letter z) ∙ letter in grind only (e))),
+        ap is_letter (char_taken n text some) ∙ letter, run_taken n text size) ]
+scheme_fits text scheme authority path one two three (inr (none, is, left_is)) a p stops = subst (λ s. SchemeFits s path) (sym is) (elim a [
+    inl (_, _, _, t) ↦ no_size path (slash_or two path three (subst (Stops 47 63 35) (sym t) (stops_after 47 63 35 (drop 2 one))) p)
+  | inr (_, _, t) ↦ sym (size_before path three (ends_of three stops)) ∙ ap scheme_size (path_back two path three p ∙ t ∙ left_is) ∙ none ])
+
+query_fits : (text : List ℕ) (query : Option (List ℕ)) (left : List ℕ) → QueryCut text query left → QueryFits query
+query_fits text query left (inl (_, is, _)) = subst QueryFits (sym is) (none_taken 35 35 35 (until 35 35 35 (drop 1 text)) (drop 1 text) refl)
+query_fits text query left (inr (_, is, _)) = subst QueryFits (sym is) (record {})
+
+pub cut_right : (text : List ℕ) (url : url-Url) (one two three four : List ℕ) → Cut text url one two three four → IsUrl url
+cut_right text url one two three four (s, a, p, q, f) =
+  (scheme_fits text url.scheme url.authority url.path one two three s a p (subst (Stops 63 35 35) (sym p.1) (stops_after 63 35 35 two)),
+    authority_fits one url.authority url.path two three a p,
+    subst (HasNone 63 35 35) (sym p.0) (none_taken 63 35 35 (until 63 35 35 two) two refl), query_fits three url.query four q)
+
+-- ---- and no others are
+
+stops_marked : (query fragment : Option (List ℕ)) → Stops 63 35 35 (marked_text 63 query ++ marked_text 35 fragment)
+stops_marked (Some q) fragment = refl
+stops_marked None (Some f) = refl
+stops_marked None None = record {}
+
+stops_last : (fragment : Option (List ℕ)) → Stops 35 35 35 (marked_text 35 fragment)
+stops_last (Some f) = refl
+stops_last None = record {}
+
+stops_path : (path after : List ℕ) → (path ≡ []) ⊎ (char path 0 ≡ 47) → Stops 63 35 35 after → Stops 47 63 35 (path ++ after)
+stops_path [] [] _ _ = record {}
+stops_path [] (c ∷ after) _ stops = grind only (stops)
+stops_path (c ∷ path) after (inl is) _ = absurd (grind only (is))
+stops_path (c ∷ path) after (inr is) _ = grind only (is)
+
+only_scheme : (text : List ℕ) (scheme found : Option (List ℕ)) (path rest left : List ℕ) → SchemeFits scheme path → (scheme ≡ None → scheme_size rest ≡ 0)
+    → text ≡ scheme_text scheme ++ rest → SchemeCut text found left → (found ≡ scheme) × (left ≡ rest)
+only_scheme text (Some scheme) found path rest left fits none is cut =
+  let whole : text ≡ scheme ++ (58 ∷ rest) = is ∙ append_assoc scheme [ 58 ] rest in
+  let size : scheme_size text ≡ length scheme = ap scheme_size whole ∙ size_whole scheme rest fits in
+  elim cut [
+      inr (z, _, _) ↦ absurd (let some = fits.0 in omega only (z, size, some))
+    | inl (_, found_is, left_is) ↦ let (one, other) = cut_at scheme (58 ∷ rest) text (scheme_size text) whole size in
+        (found_is ∙ ap (λ s. Some s) one, left_is ∙ sym (drop-drop 1 (scheme_size text) text) ∙ ap (drop 1) (sym other)) ]
+only_scheme text None found path rest left fits none is cut = elim cut [
+      inl (some, _, _) ↦ absurd (let z = none refl in let size = ap scheme_size is in omega only (some, z, size))
+    | inr (_, found_is, left_is) ↦ (found_is, left_is ∙ is) ]
+
+only_authority : (text : List ℕ) (authority found : Option (List ℕ)) (path after left : List ℕ) → AuthorityFits authority path → Stops 63 35 35 after
+    → text ≡ authority_text authority ++ (path ++ after) → AuthorityCut text found left → (found ≡ authority) × (left ≡ path ++ after)
+only_authority text (Some a) found path after left (none, start) stops is (inl (_, _, found_is, left_is)) =
+  let (one, other) = part_found 47 63 35 a (path ++ after) (drop 2 text) none (stops_path path after start stops) (ap (drop 2) is) in
+  (found_is ∙ ap (λ s. Some s) one, left_is ∙ other)
+only_authority text (Some a) found path after left _ _ is (inr (other, _, _)) = absurd (other (ap (λ t. char t 0) is) (ap (λ t. char t 1) is))
+only_authority text None found path after left _ _ is (inr (_, found_is, left_is)) = (found_is, left_is ∙ is)
+only_authority text None found path after left fits stops is (inl (first, second, _, _)) =
+  absurd (go path after fits stops (sym (ap (λ t. char t 0) is) ∙ first) (sym (ap (λ t. char t 1) is) ∙ second))
+  where
+    none : (after : List ℕ) → Stops 63 35 35 after → char after 0 ≡ 47 → ⊥
+    none [] _ is = omega only (is)
+    none (c ∷ after) stops is = grind only (stops, is)
+    go : (path after : List ℕ) → (char path 0 ≡ 47 → char path 1 ≢ 47) → Stops 63 35 35 after → char (path ++ after) 0 ≡ 47 → char (path ++ after) 1 ≡ 47 → ⊥
+    go [] after _ stops one two = none after stops one
+    go [ c ] after _ stops one two = none after stops two
+    go (c ∷ d ∷ path) after other _ one two = other one two
+
+only_query : (text : List ℕ) (query found fragment : Option (List ℕ)) (left : List ℕ) → QueryFits query
+    → text ≡ marked_text 63 query ++ marked_text 35 fragment → QueryCut text found left → (found ≡ query) × (left ≡ marked_text 35 fragment)
+only_query text (Some q) found fragment left none is (inl (_, found_is, left_is)) =
+  let (one, other) = part_found 35 35 35 q (marked_text 35 fragment) (drop 1 text) none (stops_last fragment) (ap (drop 1) is) in
+  (found_is ∙ ap (λ s. Some s) one, left_is ∙ other)
+only_query text (Some q) found fragment left none is (inr (other, _, _)) = absurd (other (ap (λ t. char t 0) is))
+only_query text None found fragment left _ is (inr (_, found_is, left_is)) = (found_is, left_is ∙ is)
+only_query text None found (Some f) left _ is (inl (first, _, _)) = absurd (let e = sym (ap (λ t. char t 0) is) ∙ first in omega only (e))
+only_query text None found None left _ is (inl (first, _, _)) = absurd (let e = sym (ap (λ t. char t 0) is) ∙ first in omega only (e))
+
+only_fragment : (text : List ℕ) (fragment found : Option (List ℕ)) → text ≡ marked_text 35 fragment → FragmentCut text found → found ≡ fragment
+only_fragment text (Some f) found is (inl (_, found_is)) = found_is ∙ ap (λ t. Some (drop 1 t)) is
+only_fragment text (Some f) found is (inr (other, _)) = absurd (other (ap (λ t. char t 0) is))
+only_fragment text None found is (inl (first, _)) = absurd (let e = sym (ap (λ t. char t 0) is) ∙ first in omega only (e))
+only_fragment text None found is (inr (_, found_is)) = found_is
+
+no_scheme : (authority : Option (List ℕ)) (path after : List ℕ) → scheme_size path ≡ 0 → Stops 63 35 35 after → scheme_size (authority_text authority ++ (path ++ after)) ≡ 0
+no_scheme (Some a) path after _ _ = refl
+no_scheme None path after none stops = size_before path after (ends_of after stops) ∙ none
+
+pub cut_only : (text : List ℕ) (found url : url-Url) (one two three four : List ℕ) → Cut text found one two three four → IsUrl url → joined url ≡ text → found ≡ url
+cut_only text found url one two three four (s, a, p, q, f) (s_fits, a_fits, p_fits, q_fits) is =
+  let last = marked_text 63 url.query ++ marked_text 35 url.fragment in let stops = stops_marked url.query url.fragment in
+  let (s_is, one_is) = only_scheme text url.scheme found.scheme url.path (authority_text url.authority ++ (url.path ++ last)) one s_fits
+    (λ none. no_scheme url.authority url.path last (subst (λ s. SchemeFits s url.path) none s_fits) stops) (sym is) s in
+  let (a_is, two_is) = only_authority one url.authority found.authority url.path last two a_fits stops one_is a in
+  let (path_is, rest_is) = part_found 63 35 35 url.path last two p_fits stops two_is in
+  let (q_is, four_is) = only_query three url.query found.query url.fragment four q_fits (p.1 ∙ rest_is) q in
+  let f_is = only_fragment four url.fragment found.fragment four_is f in
+  λ i. record { scheme = s_is i; authority = a_is i; path = (p.0 ∙ path_is) i; query = q_is i; fragment = f_is i }

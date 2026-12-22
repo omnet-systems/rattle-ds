@@ -1,0 +1,349 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Url ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ⊤, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌%◌, ◌&&◌
+from Rattle.core.specs.Lemmas.Auto use with_exact_clones
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.rattle_ds.crate.proofs.DiffLaws use take_more
+from Rattle.rattle_ds.crate.proofs.JsonNumberLaws use char_dropped, char_inside, front_dropped
+from Rattle.rattle_ds.crate.proofs.Lz77Laws use between_is
+from Rattle.rattle_ds.crate.proofs.UrlLaws use Cut, SchemeCut, AuthorityCut, PathCut, QueryCut, FragmentCut, cut_back, cut_only, cut_right
+from Rattle.rattle_ds.crate.proofs.UrlQueryLaws use
+    Adds, IsStuck, Pair, Says, State, adds_none, adds_pair, all_bytes, bytes_of, cut_length, name_cut, query_first, query_last, query_right, state_last, state_more, state_starts,
+    state_stuck, stuck_name, stuck_value, value_cut
+from Rattle.rattle_ds.specs.JsonNumber use char
+from Rattle.rattle_ds.specs.Percent use IsBytes, Spells, encoded
+from RattleLanguage.Target use address_space
+from Rattle.rattle_ds.types use url-Url
+from Rattle.rattle_ds.specs.Url use IsQuery, IsUrl, authority_text, is_in_scheme, is_letter, joined, marked_text, scheme_text, pair_written, pieces, query_written, scheme_run, scheme_size, spaced, until
+from native.List use drop, drop-drop, drop_of_length-le, get_elem?, length-take, take, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- skip
+
+until_next : (a b c : ℕ) (text : List ℕ) (at d : ℕ) → get_elem? text at ≡ Some d
+    → until a b c (drop at text) ≡ until a b c (d ∷ drop (at + 1) text)
+until_next a b c text at d is = ap (until a b c) (drop_next text at is)
+
+pub url-skip-loop-end-init {𝓁} : needs.url-skip-loop-end-init-goal {𝓁}
+url-skip-loop-end-init known = (omega, known.requires, refl)
+
+pub url-skip-loop-end-preserved {𝓁} : needs.url-skip-loop-end-preserved-goal {𝓁}
+url-skip-loop-end-preserved known =
+  let text = known.args.text.now in let end = known.loop-end.end in let a = known.args.a in let b = known.args.b in let c = known.args.c in
+  let next = until_next a b c text end known.element-text.value known.element-text.is in let inv = known.loop-end.invariant in
+  let more : until a b c (drop end text) ≡ 1 + until a b c (drop (end + 1) text) = grind only (next, known.if-text-a.is, known.if-text-b.is, known.if-text-c.is) in
+  let here = ap (λ n. until a b c (drop n text)) known.end.is in
+  (omega only (inv.0, known.end.is), omega only (known.end.is, known.if-end-len.is, known.len.ensures.value), omega only (inv.0, inv.2, more, here, known.end.is))
+
+pub url-skip-returns {𝓁} : needs.url-skip-returns-goal {𝓁}
+url-skip-returns known =
+  let text = known.args.text.now in let end = known.loop-end.end in let inv = known.loop-end.invariant in
+  let a = known.args.a in let b = known.args.b in let c = known.args.c in
+  let none : until a b c (drop end text) ≡ 0 = elim known.not-then-end-len.branch [
+      inl w ↦ ap (until a b c) (drop_of_length-le text {i = end} (omega only (w.if-end-len.is, known.len.ensures.value)))
+    | inr (inl w) ↦ let next = until_next a b c text end w.element-text.value w.element-text.is in grind only (next, w.if-text-a.is)
+    | inr (inr (inl w)) ↦ let next = until_next a b c text end w.element-text.value w.element-text.is in grind only (next, w.if-text-b.is)
+    | inr (inr (inr w)) ↦ let next = until_next a b c text end w.element-text.value w.element-text.is in grind only (next, w.if-text-c.is) ] in
+  omega only (none, inv.0, inv.2)
+
+-- ---- find_scheme
+
+run_next : (text : List ℕ) (at c : ℕ) → get_elem? text at ≡ Some c → scheme_run (drop at text) ≡ cond (is_in_scheme c) (1 + scheme_run (drop (at + 1) text)) 0
+run_next text at c is = ap scheme_run (drop_next text at is) ∙ grind_qf
+
+pub url-find_scheme-loop-end-preserved {𝓁} : needs.url-find_scheme-loop-end-preserved-goal {𝓁}
+url-find_scheme-loop-end-preserved known =
+  let text = known.args.text.now in let end = known.loop-end.end in
+  let next = run_next text end known.element-text.value known.element-text.is in let inv = known.loop-end.invariant in
+  let more : scheme_run (drop end text) ≡ 1 + scheme_run (drop (end + 1) text) = grind only (next, known.in_scheme.ensures.value, known.if-in_scheme.is) in
+  let here = ap (λ n. scheme_run (drop n text)) known.end.is in
+  (omega only (known.end.is, known.if-end-len.is, known.len.ensures.value), omega only (inv.1, more, here, known.end.is))
+
+pub url-find_scheme-returns-else-first-ge65 {𝓁} : needs.url-find_scheme-returns-else-first-ge65-goal {𝓁}
+url-find_scheme-returns-else-first-ge65 known =
+  let text = known.args.text.now in let is = known.peek-first.ensures.value in
+  let no : is_letter (char text 0) ≡ false = elim known.not-then-first-ge97.branch [
+      inl a ↦ elim known.not-then-first-ge65.branch [
+          inl b ↦ grind only (is, a.if-first-ge97.is, b.if-first-ge65.is) | inr b ↦ grind only (is, a.if-first-ge97.is, b.if-first-le90.is) ]
+    | inr a ↦ elim known.not-then-first-ge65.branch [
+          inl b ↦ grind only (is, a.if-first-le122.is, b.if-first-ge65.is) | inr b ↦ grind only (is, a.if-first-le122.is, b.if-first-le90.is) ] ] in
+  sym (ap (λ b. cond (b && eqb (char text (scheme_run text)) 58) (scheme_run text) 0) no)
+
+pub url-find_scheme-returns {𝓁} : needs.url-find_scheme-returns-goal {𝓁}
+url-find_scheme-returns known =
+  let text = known.args.text.now in let end = known.loop-end.end in let inv = known.loop-end.invariant in let is = known.peek-first.ensures.value in
+  let letter : is_letter (char text 0) ≡ true = elim known.after-if-first-ge97-3.branch [
+      inl a ↦ grind only (is, a.if-first-ge97.is, a.if-first-le122.is) | inr a ↦ grind only (is, a.if-first-ge65.is, a.if-first-le90.is) ] in
+  let none : scheme_run (drop end text) ≡ 0 = elim known.not-then-end-len.branch [
+      inl w ↦ ap scheme_run (drop_of_length-le text {i = end} (omega only (w.if-end-len.is, known.len.ensures.value)))
+    | inr w ↦ let next = run_next text end w.element-text.value w.element-text.is in grind only (next, w.in_scheme.ensures.value, w.if-in_scheme.is) ] in
+  let run : end ≡ scheme_run text = omega only (none, inv.1) in
+  let size : scheme_size text ≡ cond (eqb (char text end) 58) end 0 =
+    ap (λ b. cond (b && eqb (char text (scheme_run text)) 58) (scheme_run text) 0) letter ∙ ap (λ n. cond (eqb (char text n) 58) n 0) (sym run) in
+  let c = known.peek.ensures.value in
+  elim known.if-peek-eq58.branch [
+      inl w ↦ grind only (size, c, w.if-peek-eq58.is, w.value-is)
+    | inr w ↦ grind only (size, c, w.if-peek-eq58.is, w.value-is) ]
+
+-- ---- component
+
+spaced_append : (a b : List ℕ) → spaced (a ++ b) ≡ spaced a ++ spaced b
+spaced_append [] b = refl
+spaced_append (c ∷ a) b = ap (λ l. cond (eqb c 43) 32 c ∷ l) (spaced_append a b)
+
+pub url-component-loop-i-preserved {𝓁} : needs.url-component-loop-i-preserved-goal {𝓁}
+url-component-loop-i-preserved known =
+  let text = known.args.text.now in let i = known.loop-i.i in let c = known.element-text.value in
+  let one : known.if-c-eq43.value ≡ cond (eqb c 43) 32 c = elim known.if-c-eq43.branch [
+      inl w ↦ grind only (w.value-is, w.if-c-eq43.is) | inr w ↦ grind only (w.value-is, w.if-c-eq43.is) ] in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  subst (λ n. known.borrow-push.new ≡ spaced (take n text)) (sym next) (known.push.ensures.value ∙ (λ k. known.loop-i.invariant k ++ [ one k ]) ∙ sym (spaced_append (take i text) [ c ]) ∙ ap spaced (sym (take_more text i c known.element-text.is)))
+
+component_ended : (text plain read : List ℕ) (i : ℕ) → plain ≡ spaced (take i text) → length text ≤ i → read ≡ plain → read ≡ spaced text
+component_ended text plain read i is over same = same ∙ is ∙ ap spaced (take_of_length-le text {i = i} over)
+
+pub url-component-returns-clause-right {𝓁} : needs.url-component-returns-clause-right-goal {𝓁}
+url-component-returns-clause-right known =
+  let is = component_ended known.args.text.now known.loop-i.plain known.as_slice.result.now known.loop-i.i known.loop-i.invariant
+    (omega only (known.loop-i-test.is, known.len-2.ensures.value)) (grind_qf) in
+  subst (λ t. elim known.decode.result [ Some bytes ↦ Spells t bytes | None ↦ ⊤ ]) is known.decode.ensures.right
+
+pub url-component-returns-clause-complete {𝓁} : needs.url-component-returns-clause-complete-goal {𝓁}
+url-component-returns-clause-complete known bytes it =
+  let is = component_ended known.args.text.now known.loop-i.plain known.as_slice.result.now known.loop-i.i known.loop-i.invariant
+    (omega only (known.loop-i-test.is, known.len-2.ensures.value)) (grind_qf) in
+  known.decode.ensures.complete bytes (subst (λ t. Spells t bytes) (sym is) it)
+
+-- ---- split
+
+part : (text piece copy : List ℕ) (at end n : ℕ) → copy ≡ piece → piece ≡ drop at (take end text) → end ≡ at + n → copy ≡ take n (drop at text)
+part text piece copy at end n same is e = same ∙ is ∙ ap (λ m. drop at (take m text)) e ∙ between_is text at n
+
+left_from : (text : List ℕ) (at skipped n end : ℕ) → end ≡ at + skipped + n → drop end text ≡ drop n (drop skipped (drop at text))
+left_from text at skipped n end e = ap (λ m. drop m text) e ∙ sym (drop-drop n (at + skipped) text) ∙ ap (drop n) (sym (drop-drop skipped at text))
+
+pub url-cut-returns {𝓁} : needs.url-cut-returns-goal {𝓁}
+url-cut-returns known =
+  let text = known.args.text.now in let one = known.if-size-gt0.at in let two = known.after-if-peek-eq47.at in let three = known.skip-end-2.result in let four = known.if-peek-eq63.at in
+  let size = known.find_scheme-size.ensures.value in
+  let s : SchemeCut text known.if-size-gt0.scheme (drop one text) = elim known.if-size-gt0.branch [
+      inl w ↦ inl (omega only (size, w.if-size-gt0.is),
+        w.scheme-is ∙ ap Some ((grind with_exact_clones) ∙ w.index.ensures.value ∙ ap (λ n. take n text) size),
+        ap (λ n. drop n text) (w.at-is ∙ w.at.is ∙ ap (λ n. n + 1) size))
+    | inr w ↦ inr (omega only (size, w.if-size-gt0.is), w.scheme-is, ap (λ n. drop n text) w.at-is) ] in
+  let c = front_dropped text one ∙ sym known.peek.ensures.value in
+  let a : AuthorityCut (drop one text) known.after-if-peek-eq47.authority (drop two text) = elim known.after-if-peek-eq47.branch [
+      inl w ↦
+        let d = char_dropped text one 1 ∙ sym w.peek-then-peek-eq47.ensures.value in let end = w.skip-end.result in let n = until 47 63 35 (drop (one + 2) text) in
+        let there = drop-drop 2 one text in
+        inl (c ∙ w.if-peek-eq47.is, d ∙ w.if-peek-eq47-then-peek-eq47.is,
+          w.authority-is ∙ ap Some (part text w.index-then-peek-eq47.result.now w.to_vec-then-peek-eq47.result (one + 2) end n (grind with_exact_clones)
+            w.index-then-peek-eq47.ensures.value w.skip-end.ensures.value ∙ ap (λ t. take (until 47 63 35 t) t) (sym there)),
+          left_from text one 2 n two (w.at-is ∙ w.skip-end.ensures.value) ∙ ap (λ t. drop (until 47 63 35 t) (drop 2 (drop one text))) (sym there))
+    | inr w ↦ inr ((λ e f. elim w.not-then-peek-eq47.branch [
+          inl v ↦ v.if-peek-eq47.is (sym c ∙ e)
+        | inr v ↦ v.if-peek-eq47-then-peek-eq47.is (v.peek-then-peek-eq47.ensures.value ∙ sym (char_dropped text one 1) ∙ f) ]),
+        w.authority-is, ap (λ n. drop n text) w.at-is) ] in
+  let p : PathCut (drop two text) known.to_vec-path.result (drop three text) =
+    let n = until 63 35 35 (drop two text) in
+    (part text known.index-2.result.now known.to_vec-path.result two three n (grind with_exact_clones) known.index-2.ensures.value known.skip-end-2.ensures.value,
+      ap (λ m. drop m text) known.skip-end-2.ensures.value ∙ sym (drop-drop n two text)) in
+  let c = front_dropped text three ∙ sym known.peek-2.ensures.value in
+  let q : QueryCut (drop three text) known.if-peek-eq63.query (drop four text) = elim known.if-peek-eq63.branch [
+      inl w ↦
+        let end = w.skip-end-then-peek-eq63.result in let n = until 35 35 35 (drop (three + 1) text) in let there = drop-drop 1 three text in
+        inl (c ∙ w.if-peek-eq63.is,
+          w.query-is ∙ ap Some (part text w.index-then-peek-eq63.result.now w.to_vec-then-peek-eq63.result (three + 1) end n (grind with_exact_clones)
+            w.index-then-peek-eq63.ensures.value w.skip-end-then-peek-eq63.ensures.value ∙ ap (λ t. take (until 35 35 35 t) t) (sym there)),
+          left_from text three 1 n four (w.at-is ∙ w.skip-end-then-peek-eq63.ensures.value) ∙ ap (λ t. drop (until 35 35 35 t) (drop 1 (drop three text))) (sym there))
+    | inr w ↦ inr ((λ e. w.if-peek-eq63.is (sym c ∙ e)), w.query-is, ap (λ n. drop n text) w.at-is) ] in
+  let c = front_dropped text four ∙ sym known.peek-3.ensures.value in
+  let f : FragmentCut (drop four text) known.if-peek-eq35.fragment = elim known.if-peek-eq35.branch [
+      inl w ↦ inl (c ∙ w.if-peek-eq35.is, w.fragment-is ∙ ap Some ((grind with_exact_clones) ∙ w.index-then-peek-eq35.ensures.value ∙ sym (drop-drop 1 four text)))
+    | inr w ↦ inr ((λ e. w.if-peek-eq35.is (sym c ∙ e)), w.fragment-is) ] in
+  let found : url-Url = record { scheme = known.if-size-gt0.scheme; authority = known.after-if-peek-eq47.authority; path = known.to_vec-path.result; query = known.if-peek-eq63.query; fragment = known.if-peek-eq35.fragment } in
+  let all : Cut text found (drop one text) (drop two text) (drop three text) (drop four text) = (s, a, p, q, f) in
+  (cut_back text found (drop one text) (drop two text) (drop three text) (drop four text) all,
+    cut_right text found (drop one text) (drop two text) (drop three text) (drop four text) all,
+    λ url fits is. cut_only text found url (drop one text) (drop two text) (drop three text) (drop four text) all fits is)
+
+pub url-split-returns-clause-back {𝓁} : needs.url-split-returns-clause-back-goal {𝓁}
+url-split-returns-clause-back known = known.cut.ensures.value.0
+
+pub url-split-returns-clause-right {𝓁} : needs.url-split-returns-clause-right-goal {𝓁}
+url-split-returns-clause-right known = known.cut.ensures.value.1
+
+pub url-split-returns-clause-only {𝓁} : needs.url-split-returns-clause-only-goal {𝓁}
+url-split-returns-clause-only known = known.cut.ensures.value.2
+
+-- ---- join
+
+marked : (text new : List ℕ) (part : Option (List ℕ)) (mark : ℕ) → ((p : List ℕ) × (part ≡ Some p) × (new ≡ (text ++ [ mark ]) ++ p)) ⊎ ((part ≡ None) × (new ≡ text))
+    → new ≡ text ++ marked_text mark part
+marked text new part mark (inl (p, is, new_is)) = new_is ∙ append_assoc text [ mark ] p ∙ ap (λ q. text ++ marked_text mark q) (sym is)
+marked text new part mark (inr (is, new_is)) = new_is ∙ sym (append-nil text) ∙ ap (λ q. text ++ marked_text mark q) (sym is)
+
+pub url-join-returns {𝓁} : needs.url-join-returns-goal {𝓁}
+url-join-returns known =
+  let url = known.args.url.now in let s = known.after-match-scheme.text in let a = known.after-match-authority.text in let p = known.borrow-extend_from_slice-2.new in
+  let q = known.after-match-query.text in let S = scheme_text url.scheme in let A = authority_text url.authority in
+  let Q = marked_text 63 url.query in let F = marked_text 35 url.fragment in
+  let one : s ≡ S = elim known.after-match-scheme.branch [
+      inl w ↦ w.text-is ∙ w.push.ensures.value ∙ ap (λ t. t ++ [ 58 ]) (grind with_exact_clones) ∙ ap scheme_text (sym w.in-Some.is)
+    | inr w ↦ w.text-is ∙ known.new-text.ensures.value ∙ ap scheme_text (sym w.in-None.is) ] in
+  let two : a ≡ s ++ A = elim known.after-match-authority.branch [
+      inl w ↦ let x = w.in-Some-authority.field-0 in
+        let copied : w.borrow-extend_from_slice-in-Some.new ≡ w.borrow-push-in-Some-2.new ++ x = grind with_exact_clones in
+        w.text-is ∙ copied ∙ ap (λ t. t ++ x) (w.push-in-Some-2.ensures.value ∙ ap (λ t. t ++ [ 47 ]) w.push-in-Some.ensures.value ∙ append_assoc s [ 47 ] [ 47 ])
+          ∙ append_assoc s [ 47, 47 ] x ∙ ap (λ t. s ++ authority_text t) (sym w.in-Some-authority.is)
+    | inr w ↦ w.text-is ∙ sym (append-nil s) ∙ ap (λ t. s ++ authority_text t) (sym w.in-None-authority.is) ] in
+  let three : p ≡ a ++ url.path = grind with_exact_clones in
+  let four : q ≡ p ++ Q = marked p q url.query 63 (elim known.after-match-query.branch [
+      inl w ↦ inl (w.in-Some-query.field-0, w.in-Some-query.is,
+        w.text-is ∙ (let copied : w.borrow-extend_from_slice-in-Some-2.new ≡ w.borrow-push-in-Some-3.new ++ w.in-Some-query.field-0 = grind with_exact_clones in copied)
+          ∙ ap (λ t. t ++ w.in-Some-query.field-0) w.push-in-Some-3.ensures.value)
+    | inr w ↦ inr (w.in-None-query.is, w.text-is) ]) in
+  let five : known.after-match-fragment.text ≡ q ++ F = marked q known.after-match-fragment.text url.fragment 35 (elim known.after-match-fragment.branch [
+      inl w ↦ inl (w.in-Some-fragment.field-0, w.in-Some-fragment.is,
+        w.text-is ∙ (let copied : w.borrow-extend_from_slice-in-Some-3.new ≡ w.borrow-push-in-Some-4.new ++ w.in-Some-fragment.field-0 = grind with_exact_clones in copied)
+          ∙ ap (λ t. t ++ w.in-Some-fragment.field-0) w.push-in-Some-4.ensures.value)
+    | inr w ↦ inr (w.in-None-fragment.is, w.text-is) ]) in
+  five ∙ ap (λ t. t ++ F) (four ∙ ap (λ t. t ++ Q) (three ∙ ap (λ t. t ++ url.path) (two ∙ ap (λ t. t ++ A) one)))
+    ∙ append_assoc (((S ++ A) ++ url.path)) Q F ∙ append_assoc (S ++ A) url.path (Q ++ F) ∙ append_assoc S A (url.path ++ (Q ++ F))
+
+-- ---- parse_query
+
+middle_is : (text part : List ℕ) (at end skipped middle : ℕ) → part ≡ drop at (take end text) → skipped ≡ 0 + until 61 61 61 part → middle ≡ skipped + at
+    → middle ≡ until 61 61 61 (drop at (take end text)) + at
+middle_is text part at end skipped middle is skip add = add ∙ ap (λ n. n + at) (skip ∙ ap (λ n. n) {x = 0 + until 61 61 61 part} {y = until 61 61 61 part} omega ∙ ap (until 61 61 61) is)
+
+middle_in : (text part : List ℕ) (at end skipped middle : ℕ) → part ≡ drop at (take end text) → skipped ≤ length part → middle ≡ skipped + at → end ≤ length text → at < end
+    → middle ≤ end
+middle_in text part at end skipped middle is skip add inside less =
+  let long = cut_length text at end inside (omega only (less)) in let e = ap length is in omega only (long, e, skip, add)
+
+abbrev Reads : (text : List ℕ) (result : Option (List ℕ)) → Type 0
+Reads text result = elim result [ Some bytes ↦ Spells (spaced text) bytes | None ↦ ⊤ ] × ((bytes : List ℕ) → Spells (spaced text) bytes → result ≡ Some bytes)
+
+piece_some : (text : List ℕ) (at end : ℕ) → at < end → end ≤ length text → 0 < length (drop at (take end text))
+piece_some text at end less inside = let long = cut_length text at end inside (omega only (less)) in omega only (long, less)
+
+adds_here : (text n_text v_text name value : List ℕ) (one other : Option (List ℕ)) (at end middle start : ℕ) → at < end → end ≤ length text
+    → middle ≡ until 61 61 61 (drop at (take end text)) + at → middle ≤ end → ((middle < end) × (start ≡ middle + 1)) ⊎ ((end ≤ middle) × (start ≡ end))
+    → n_text ≡ drop at (take middle text) → v_text ≡ drop start (take end text) → Reads n_text one → Reads v_text other → one ≡ Some name → other ≡ Some value
+    → Adds (drop at (take end text)) [ (name, value) ]
+adds_here text n_text v_text name value one other at end middle start less inside m_is m_in way n_is v_is n_reads v_reads one_is other_is =
+  let n = subst (λ t. Reads t one) (n_is ∙ name_cut text at end middle m_is m_in) n_reads in
+  let v = subst (λ t. Reads t other) (v_is ∙ value_cut text at end middle start (omega only (less)) inside m_is way) v_reads in
+  adds_pair (drop at (take end text)) name value one other (piece_some text at end less inside) one_is other_is n.0 n.1 v.0 v.1
+
+adds_nothing : (text : List ℕ) (at end : ℕ) → end ≤ at → end ≤ length text → Adds (drop at (take end text)) []
+adds_nothing text at end over inside = adds_none (drop at (take end text)) (drop_of_length-le (take end text) {i = at} (let l = length-take end text in omega only (l, over)))
+
+pub url-parse_query-loop-at-init {𝓁} : needs.url-parse_query-loop-at-init-goal {𝓁}
+url-parse_query-loop-at-init known = (omega, subst (λ p. State known.args.text.now p 0) (sym known.new-pairs.ensures.value) (state_starts known.args.text.now))
+
+pub url-parse_query-returns-else-component-clause-complete {𝓁} : needs.url-parse_query-returns-else-component-clause-complete-goal {𝓁}
+url-parse_query-returns-else-component-clause-complete known all it =
+  let text = known.args.text.now in let at = known.loop-at.at in let end = known.skip-end.result in let less = known.if-at-end.is in let inside = known.skip-end.ensures.inside in
+  let i = known.index.ensures.value in let m = middle_is text known.index.result.now at end known.skip.result known.middle.result i known.skip.ensures.value known.middle.is in
+  let m_in = middle_in text known.index.result.now at end known.skip.result known.middle.result i known.skip.ensures.inside known.middle.is inside less in
+  absurd (state_stuck text known.loop-at.pairs at end known.loop-at.invariant.0 known.skip-end.ensures.value inside
+    (stuck_name (drop at (take end text)) known.component-name.result (piece_some text at end less inside) known.in-None.is
+      (subst (λ t. (bytes : List ℕ) → Spells (spaced t) bytes → known.component-name.result ≡ Some bytes)
+        (known.index-then-at-end.ensures.value ∙ name_cut text at end known.middle.result m m_in) known.component-name.ensures.complete)) known.loop-at.invariant.1 all it)
+
+pub url-parse_query-returns-else-component-2-clause-complete {𝓁} : needs.url-parse_query-returns-else-component-2-clause-complete-goal {𝓁}
+url-parse_query-returns-else-component-2-clause-complete known all it =
+  let text = known.args.text.now in let at = known.loop-at.at in let end = known.skip-end.result in let less = known.if-at-end.is in let inside = known.skip-end.ensures.inside in
+  let i = known.index.ensures.value in let m = middle_is text known.index.result.now at end known.skip.result known.middle.result i known.skip.ensures.value known.middle.is in
+  let way : ((known.middle.result < end) × (known.if-middle-end.start ≡ known.middle.result + 1)) ⊎ ((end ≤ known.middle.result) × (known.if-middle-end.start ≡ end)) =
+    elim known.if-middle-end.branch [ inl w ↦ inl (w.if-middle-end.is, w.start-is ∙ w.start.is) | inr w ↦ inr (w.if-middle-end.is, w.start-is) ] in
+  absurd (state_stuck text known.loop-at.pairs at end known.loop-at.invariant.0 known.skip-end.ensures.value inside
+    (stuck_value (drop at (take end text)) known.component-value.result (piece_some text at end less inside) known.in-None-component.is
+      (subst (λ t. (bytes : List ℕ) → Spells (spaced t) bytes → known.component-value.result ≡ Some bytes)
+        (known.index-then-at-end-2.ensures.value ∙ value_cut text at end known.middle.result known.if-middle-end.start (omega only (less)) inside m way) known.component-value.ensures.complete))
+    known.loop-at.invariant.1 all it)
+
+pub url-parse_query-returns-then-end-len-clause-right {𝓁} : needs.url-parse_query-returns-then-end-len-clause-right-goal {𝓁}
+url-parse_query-returns-then-end-len-clause-right known =
+  let text = known.args.text.now in let at = known.loop-at.at in let end = known.skip-end.result in let inside = known.skip-end.ensures.inside in
+  let added : (add : List Pair) × (known.if-at-end.pairs ≡ known.loop-at.pairs ++ add) × Adds (drop at (take end text)) add = elim known.if-at-end.branch [
+      inr w ↦ ([], w.pairs-is ∙ sym (append-nil known.loop-at.pairs), adds_nothing text at end w.if-at-end.is inside)
+    | inl w ↦ let i = w.index.ensures.value in let middle = w.middle.result in let start = w.if-middle-end.start in
+        ([ (w.in-Some.field-0, w.in-Some-component.field-0) ], w.pairs-is ∙ w.push.ensures.value,
+          adds_here text w.index-then-at-end.result.now w.index-then-at-end-2.result.now w.in-Some.field-0 w.in-Some-component.field-0 w.component-name.result w.component-value.result
+            at end middle start w.if-at-end.is inside (middle_is text w.index.result.now at end w.skip.result middle i w.skip.ensures.value w.middle.is)
+            (middle_in text w.index.result.now at end w.skip.result middle i w.skip.ensures.inside w.middle.is inside w.if-at-end.is)
+            (elim w.if-middle-end.branch [ inl v ↦ inl (v.if-middle-end.is, v.start-is ∙ v.start.is) | inr v ↦ inr (v.if-middle-end.is, v.start-is) ])
+            w.index-then-at-end.ensures.value w.index-then-at-end-2.ensures.value (w.component-name.ensures.right, w.component-name.ensures.complete)
+            (w.component-value.ensures.right, w.component-value.ensures.complete) w.in-Some.is w.in-Some-component.is) ] in
+  let (add, pairs_is, adds) = added in let inv = known.loop-at.invariant in
+  subst (Says text) (sym pairs_is) (state_last text known.loop-at.pairs add at end inv.0 known.skip-end.ensures.value (omega only (known.if-end-len.is, known.len.ensures.value)) adds inv.1).0
+
+pub url-parse_query-returns-then-end-len-clause-complete {𝓁} : needs.url-parse_query-returns-then-end-len-clause-complete-goal {𝓁}
+url-parse_query-returns-then-end-len-clause-complete known all it =
+  let text = known.args.text.now in let at = known.loop-at.at in let end = known.skip-end.result in let inside = known.skip-end.ensures.inside in
+  let added : (add : List Pair) × (known.if-at-end.pairs ≡ known.loop-at.pairs ++ add) × Adds (drop at (take end text)) add = elim known.if-at-end.branch [
+      inr w ↦ ([], w.pairs-is ∙ sym (append-nil known.loop-at.pairs), adds_nothing text at end w.if-at-end.is inside)
+    | inl w ↦ let i = w.index.ensures.value in let middle = w.middle.result in let start = w.if-middle-end.start in
+        ([ (w.in-Some.field-0, w.in-Some-component.field-0) ], w.pairs-is ∙ w.push.ensures.value,
+          adds_here text w.index-then-at-end.result.now w.index-then-at-end-2.result.now w.in-Some.field-0 w.in-Some-component.field-0 w.component-name.result w.component-value.result
+            at end middle start w.if-at-end.is inside (middle_is text w.index.result.now at end w.skip.result middle i w.skip.ensures.value w.middle.is)
+            (middle_in text w.index.result.now at end w.skip.result middle i w.skip.ensures.inside w.middle.is inside w.if-at-end.is)
+            (elim w.if-middle-end.branch [ inl v ↦ inl (v.if-middle-end.is, v.start-is ∙ v.start.is) | inr v ↦ inr (v.if-middle-end.is, v.start-is) ])
+            w.index-then-at-end.ensures.value w.index-then-at-end-2.ensures.value (w.component-name.ensures.right, w.component-name.ensures.complete)
+            (w.component-value.ensures.right, w.component-value.ensures.complete) w.in-Some.is w.in-Some-component.is) ] in
+  let (add, pairs_is, adds) = added in let inv = known.loop-at.invariant in
+  ap Some (pairs_is ∙ (state_last text known.loop-at.pairs add at end inv.0 known.skip-end.ensures.value (omega only (known.if-end-len.is, known.len.ensures.value)) adds inv.1).1 all it)
+
+pub url-parse_query-loop-at-preserved {𝓁} : needs.url-parse_query-loop-at-preserved-goal {𝓁}
+url-parse_query-loop-at-preserved known =
+  let text = known.args.text.now in let at = known.loop-at.at in let end = known.skip-end.result in let inside = known.skip-end.ensures.inside in
+  let added : (add : List Pair) × (known.if-at-end.pairs ≡ known.loop-at.pairs ++ add) × Adds (drop at (take end text)) add = elim known.if-at-end.branch [
+      inr w ↦ ([], w.pairs-is ∙ sym (append-nil known.loop-at.pairs), adds_nothing text at end w.if-at-end.is inside)
+    | inl w ↦ let i = w.index.ensures.value in let middle = w.middle.result in let start = w.if-middle-end.start in
+        ([ (w.in-Some.field-0, w.in-Some-component.field-0) ], w.pairs-is ∙ w.push.ensures.value,
+          adds_here text w.index-then-at-end.result.now w.index-then-at-end-2.result.now w.in-Some.field-0 w.in-Some-component.field-0 w.component-name.result w.component-value.result
+            at end middle start w.if-at-end.is inside (middle_is text w.index.result.now at end w.skip.result middle i w.skip.ensures.value w.middle.is)
+            (middle_in text w.index.result.now at end w.skip.result middle i w.skip.ensures.inside w.middle.is inside w.if-at-end.is)
+            (elim w.if-middle-end.branch [ inl v ↦ inl (v.if-middle-end.is, v.start-is ∙ v.start.is) | inr v ↦ inr (v.if-middle-end.is, v.start-is) ])
+            w.index-then-at-end.ensures.value w.index-then-at-end-2.ensures.value (w.component-name.ensures.right, w.component-name.ensures.complete)
+            (w.component-value.ensures.right, w.component-value.ensures.complete) w.in-Some.is w.in-Some-component.is) ] in
+  let (add, pairs_is, adds) = added in let inv = known.loop-at.invariant in
+  let less : end < length text = omega only (known.if-end-len.is, known.len.ensures.value) in
+  (omega only (known.at.is, less), subst (State text known.if-at-end.pairs) (sym known.at.is) (subst (λ p. State text p (end + 1)) (sym pairs_is)
+    (state_more text known.loop-at.pairs add at end inv.0 known.skip-end.ensures.value less adds inv.1)))
+
+-- ---- write_query
+
+pub url-write_query-loop-i-preserved {𝓁} : needs.url-write_query-loop-i-preserved-goal {𝓁}
+url-write_query-loop-i-preserved known =
+  let pairs = known.args.pairs.now in let i = known.loop-i.i in let pair = known.element-pairs.value in let before = take i pairs in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let l = length-take i pairs in let less = at_bound pairs i known.element-pairs.is in
+  let front = known.if-i-gt0.text in let N = encoded pair.0 in let V = encoded pair.1 in
+  let one : known.borrow-extend_from_slice.new ≡ front ++ N = grind with_exact_clones in
+  let two : known.borrow-extend_from_slice-2.new ≡ known.borrow-push-2.new ++ V = grind with_exact_clones in
+  let wrote : known.borrow-extend_from_slice-2.new ≡ front ++ pair_written pair =
+    two ∙ ap (λ t. t ++ V) (known.push-2.ensures.value ∙ ap (λ t. t ++ [ 61 ]) one ∙ append_assoc front N [ 61 ]) ∙ append_assoc front (N ++ [ 61 ]) V
+      ∙ ap (λ t. front ++ t) (append_assoc N [ 61 ] V) in
+  subst (λ n. known.borrow-extend_from_slice-2.new ≡ query_written (take n pairs)) (sym next)
+    (wrote ∙ elim known.if-i-gt0.branch [
+        inl w ↦ ap (λ t. t ++ pair_written pair) (w.text-is ∙ w.push.ensures.value ∙ ap (λ t. t ++ [ 38 ]) known.loop-i.invariant)
+          ∙ append_assoc (query_written before) [ 38 ] (pair_written pair) ∙ sym (query_last before pair (omega only (l, less, w.if-i-gt0.is)))
+      | inr w ↦ ap (λ t. t ++ pair_written pair) (w.text-is ∙ known.loop-i.invariant) ∙ sym (query_first before pair (omega only (l, w.if-i-gt0.is))) ]
+      ∙ ap query_written (sym (take_more pairs i pair known.element-pairs.is)))
+
+pub url-write_query-returns-clause-same {𝓁} : needs.url-write_query-returns-clause-same-goal {𝓁}
+url-write_query-returns-clause-same known =
+  known.loop-i.invariant ∙ ap query_written (take_of_length-le known.args.pairs.now {i = known.loop-i.i} (omega only (known.loop-i-test.is, known.len.ensures.value)))
+
+pub url-write_query-returns-clause-right {𝓁} : needs.url-write_query-returns-clause-right-goal {𝓁}
+url-write_query-returns-clause-right known =
+  let pairs = known.args.pairs.now in
+  subst (λ t. IsQuery pairs (pieces t)) (sym (url-write_query-returns-clause-same known)) (query_right pairs (all_bytes pairs (λ i pair is.
+    (bytes_of pair.0 (known.ranges.pairs-items-field-0-facts i pair is).1, bytes_of pair.1 (known.ranges.pairs-items-field-1-facts i pair is).1))))
