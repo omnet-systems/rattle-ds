@@ -1,0 +1,202 @@
+//! Counts different items in a stream, in a few kilobytes however long the stream is: the visitors of a
+//! site, or the values of a column. The count is an estimate.
+//!
+//! `add` takes constant time. With `bits` the sketch takes 2^bits bytes, and the estimate is usually within
+//! 1.04 / sqrt(2^bits) of the truth: about 1.6% for 12 bits, in 4 KB. That comes from the theory of
+//! HyperLogLog, for hashes that behave as random ones do, and is not proved here.
+//!
+//! ```
+//! let mut today = HyperLogLog::new(12);
+//! today.add(hash_bytes(b"ada"));
+//! today.add(hash_bytes(b"bob"));
+//! today.add(hash_bytes(b"ada"));     // changes nothing
+//! today.estimate();                  // 2
+//! today.merge(&yesterday);           // now it counts who came on either day
+//! ```
+//!
+//! What is proved: a sketch depends only on which hashes went in, and not on their order or on how often
+//! each came; merging gives exactly the sketch of both streams together; and `estimate` is exactly the
+//! formula that is written in specs/HyperLogLog.antt.
+
+use core::marker::Model;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.HyperLogLog use Sketch, added, by_mean, drawn, empties, estimate_of, highest, holds, sketch, weight, zeros };
+ghost { from RattleGenerated.Prelude use max, min };
+
+/// A register for each value of the first `bits` bits of a hash.
+#[derive(Drop)]
+pub struct HyperLogLog {
+    registers: Vec<u8>,
+    bits: u32,
+    ghost bits: { 4 ≤ bits × bits ≤ 16 },
+    ghost count: { length registers ≡ 2 ^ bits },
+    ghost small: { (i register : ℕ) → item_at registers i ≡ Some register → register ≤ 61 },
+}
+
+ghost { from native.List use get_elem? as item_at };
+
+impl Model for HyperLogLog {
+    ghost Value = { Sketch };
+    ghost HyperLogLog = { λ registers bits. record { bits = bits; registers = registers } };
+}
+
+impl HyperLogLog {
+    /// A sketch of nothing, of 2^bits bytes. Fewer bits than 4 count as 4, and more than 16 as 16.
+    ///
+    /// `same` says that two streams with the same hashes in them, in any order and any number of times,
+    /// have the same sketch.
+    pub fn new(bits: u32) -> HyperLogLog
+        ensures bits { result.bits ≡ max 4 (min 16 bits) }
+        ensures registers { result.registers ≡ sketch result.bits [] }
+        ensures same {
+            (some others : List ℕ) → ((hash : ℕ) → holds hash some ≡ holds hash others)
+                → sketch result.bits some ≡ sketch result.bits others
+        }
+    {
+        let bits = if bits < 4 {
+            4
+        } else if bits > 16 {
+            16
+        } else {
+            bits
+        };
+        let count = 1usize << bits;
+        let mut registers = Vec::with_capacity(count);
+        let mut i = 0;
+        while i < count {
+            registers.push(0);
+            i += 1;
+        }
+        HyperLogLog { registers, bits }
+    }
+
+    /// The number of bits that it was made with.
+    pub fn bits(&self) -> u32
+        ensures { result ≡ self.now.bits }
+    {
+        self.bits
+    }
+
+    /// Counts the item with this hash, which `hashing` makes. Nothing changes if it went in before.
+    pub fn add(&mut self, hash: u64)
+        ensures registers { self.new.registers ≡ added self.old.bits hash self.old.registers }
+        ensures bits { self.new.bits ≡ self.old.bits }
+        ensures sketch {
+            (hashes : List ℕ) → self.old.registers ≡ sketch self.old.bits hashes
+                → self.new.registers ≡ sketch self.new.bits (hash ∷ hashes)
+        }
+        ensures again {
+            (hashes : List ℕ) → self.old.registers ≡ sketch self.old.bits hashes → holds hash hashes ≡ true
+                → self.new.registers ≡ self.old.registers
+        }
+    {
+        let place = (hash >> (64 - self.bits)) as usize;
+        let zeros = (hash << self.bits).leading_zeros();
+        let most = 64 - self.bits;
+        let depth = (if zeros < most { zeros } else { most }) as u8 + 1;
+        let registers = self.registers.as_mut_slice();
+        if registers[place] < depth {
+            registers[place] = depth;
+        }
+    }
+
+    /// Adds what went into `other`: this is then the sketch of both streams together. It is false, and
+    /// nothing changes, if they were made with different numbers of bits.
+    pub fn merge(&mut self, other: &HyperLogLog) -> bool
+        ensures fits { result ≡ eqb self.old.bits other.now.bits }
+        ensures registers {
+            self.new.registers ≡ cond result (highest self.old.registers other.now.registers) self.old.registers
+        }
+        ensures bits { self.new.bits ≡ self.old.bits }
+        ensures sketch {
+            (mine others : List ℕ) → result ≡ true → self.old.registers ≡ sketch self.old.bits mine
+                → other.now.registers ≡ sketch other.now.bits others
+                → self.new.registers ≡ sketch self.new.bits (mine ++ others)
+        }
+    {
+        let theirs = other.registers.as_slice();
+        if self.bits != other.bits {
+            return false;
+        }
+        raise(self.registers.as_mut_slice(), theirs);
+        true
+    }
+
+    /// About how many different items went in. How near it is to the truth is not proved.
+    pub fn estimate(&self) -> usize
+        ensures { result ≡ estimate_of self.now.registers }
+    {
+        let registers = self.registers.as_slice();
+        let count = registers.len();
+        let (total, empty) = weigh(registers);
+        let mean = by_mean(count as u128, total);
+        if 2 * mean <= 5 * count as u128 && empty > 0 {
+            return (draws(count, empty) + 32768) / 65536;
+        }
+        if mean < 1 << 64 { mean as usize } else { usize::MAX }
+    }
+}
+
+/// The harmonic mean of the registers, times what corrects its bias.
+fn by_mean(count: u128, total: u128) -> u128
+    requires some { 1 ≤ count × count ≤ 65536 }
+    requires few { 1 ≤ total × total ≤ 65536 * 2 ^ 61 }
+    ensures value { result ≡ by_mean count total }
+    ensures small { result < 2 ^ 126 }
+{
+    7213 * (count * count * count) * (1 << 61) / ((10000 * count + 10790) * total)
+}
+
+/// Raises each register to the other one, where that is higher.
+fn raise(registers: &mut [u8], others: &[u8])
+    requires { length registers.old ≡ length others.now }
+    ensures { registers.new ≡ highest registers.old others.now }
+{
+    let mut i = 0;
+    while i < registers.len() {
+        if registers[i] < others[i] {
+            registers[i] = others[i];
+        }
+        i += 1;
+    }
+}
+
+/// The weight of all the registers, and how many of them are 0.
+fn weigh(registers: &[u8]) -> (u128, usize)
+    requires few { length registers.now ≤ 65536 }
+    requires small { (i register : ℕ) → item_at registers.now i ≡ Some register → register ≤ 61 }
+    ensures value { result ≡ (weight registers.now, empties registers.now) }
+    ensures some { length registers.now ≤ result.0 }
+    ensures most { result.0 ≤ length registers.now * 2 ^ 61 }
+    ensures there { result.1 ≤ length registers.now }
+{
+    let mut total: u128 = 0;
+    let mut empty = 0;
+    let mut i = 0;
+    while i < registers.len() {
+        let register = registers[i];
+        total += 1 << (61 - register);
+        if register == 0 {
+            empty += 1;
+        }
+        i += 1;
+    }
+    (total, empty)
+}
+
+/// 65536 times how many draws on average leave `empty` of `count` registers empty.
+fn draws(count: usize, empty: usize) -> usize
+    requires few { count ≤ 65536 }
+    requires some { empty ≤ count }
+    ensures value { result ≡ drawn count empty (count - empty) }
+    ensures small { result ≤ 65536 * 2 ^ 32 }
+{
+    let mut total = 0;
+    let mut n = 0;
+    while n < count - empty {
+        total += count * 65536 / (empty + n + 1);
+        n += 1;
+    }
+    total
+}

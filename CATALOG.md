@@ -1,6 +1,6 @@
 # Catalog
 
-76 modules with 354 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+77 modules with 359 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -22,6 +22,7 @@
 | [`persistent_stack`](src/persistent_stack.rt) | Stacks that never change: a push or a pop gives a new version, and every older one is still there. | `new`, `newest`, `push`, `top`, `pop`, `len`, `clear` |
 | [`bloom_filter`](src/bloom_filter.rt) | A set in very little memory that may be wrong in one direction: `contains` is always true for what was put in, and sometimes true for something that wasn't. | `new`, `insert`, `contains`, `merge`, `clear` |
 | [`count_min`](src/count_min.rt) | How often each thing came by, in a fixed and small amount of memory, however many different things there are: the busiest addresses, the commonest words, or a limit on each user's requests. | `new`, `add`, `estimate` |
+| [`hyper_log_log`](src/hyper_log_log.rt) | Counts different items in a stream, in a few kilobytes however long the stream is: the visitors of a site, or the values of a column. | `new`, `bits`, `add`, `merge`, `estimate` |
 
 ## Put things in order
 

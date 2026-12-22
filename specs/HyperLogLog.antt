@@ -1,0 +1,69 @@
+-- For each hash, one register keeps the longest run of zero bits that was seen there.
+from Prim.Native.Nat use log2, suc, zero
+from RattleGenerated.Prelude use Bool, List, None, [], cond, eqb, false, leb, length, max, min, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌, ◌^◌, ◌||◌, ◌≡◌, ◌≤◌
+from native.List use get_or, set
+
+pub record Sketch : Type 0 where
+  pub bits : ℕ
+  pub registers : List ℕ
+
+-- The top `bits` bits of a hash choose its register.
+abbrev pub register_of : (bits hash : ℕ) → ℕ
+register_of bits hash = hash / 2 ^ (64 - bits)
+
+abbrev pub leading : ℕ → ℕ
+leading number = cond (eqb number 0) 64 (63 - log2 number)
+
+-- One more than the zeros that the other bits start with.
+abbrev pub depth_of : (bits hash : ℕ) → ℕ
+depth_of bits hash = min (leading ((hash * 2 ^ bits) % 2 ^ 64)) (64 - bits) + 1
+
+-- A hash goes in.
+abbrev pub added : (bits hash : ℕ) → List ℕ → List ℕ
+added bits hash registers =
+    set registers (register_of bits hash) (max (get_or registers (register_of bits hash) 0) (depth_of bits hash))
+
+abbrev pub zeros : ℕ → List ℕ
+zeros zero = []
+zeros (suc n) = 0 ∷ zeros n
+
+-- The registers when all these hashes have gone in.
+abbrev pub sketch : (bits : ℕ) → List ℕ → List ℕ
+sketch bits [] = zeros (2 ^ bits)
+sketch bits (hash ∷ hashes) = added bits hash (sketch bits hashes)
+
+abbrev pub holds : ℕ → List ℕ → Bool
+holds _ [] = false
+holds x (y ∷ rest) = eqb x y || holds x rest
+
+-- The higher of each two registers.
+abbrev pub highest : (one other : List ℕ) → List ℕ
+highest [] _ = []
+highest (x ∷ xs) [] = x ∷ xs
+highest (x ∷ xs) (y ∷ ys) = max x y ∷ highest xs ys
+
+-- ---- The estimate, in whole numbers
+
+-- The sum of 2 ^ -register, times 2 ^ 61.
+abbrev pub weight : List ℕ → ℕ
+weight [] = 0
+weight (register ∷ rest) = 2 ^ (61 - register) + weight rest
+
+abbrev pub empties : List ℕ → ℕ
+empties [] = 0
+empties (register ∷ rest) = cond (eqb register 0) 1 0 + empties rest
+
+-- The harmonic mean, with the usual correction of its bias.
+abbrev pub by_mean : (count weight : ℕ) → ℕ
+by_mean count weight = 7213 * (count * count * count) * 2 ^ 61 / ((10000 * count + 10790) * weight)
+
+-- 65536 times how many items, on average, leave just `empty` of `count` registers empty, when there are `n` more
+-- than that: count / (empty + 1) + .. + count / (empty + n).
+abbrev pub drawn : (count empty n : ℕ) → ℕ
+drawn _ _ zero = 0
+drawn count empty (suc n) = drawn count empty n + count * 65536 / (empty + n + 1)
+
+abbrev pub estimate_of : List ℕ → ℕ
+estimate_of registers =
+    let count = length registers in let empty = empties registers in let mean = by_mean count (weight registers) in
+    cond (leb (2 * mean) (5 * count) && leb 1 empty) ((drawn count empty (count - empty) + 32768) / 65536) (min mean (2 ^ 64 - 1))

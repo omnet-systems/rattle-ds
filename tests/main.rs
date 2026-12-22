@@ -29,6 +29,7 @@ mod hashing;
 mod heap;
 mod heap_sort;
 mod hex;
+mod hyper_log_log;
 mod increasing;
 mod indexed_heap;
 mod insertion_sort;
@@ -106,6 +107,7 @@ fn main() {
     support::run("heap", &only, heap::test);
     support::run("heap_sort", &only, heap_sort::test);
     support::run("hex", &only, hex::test);
+    support::run("hyper_log_log", &only, hyper_log_log::test);
     support::run("increasing", &only, increasing::test);
     support::run("indexed_heap", &only, indexed_heap::test);
     support::run("insertion_sort", &only, insertion_sort::test);

@@ -1,0 +1,246 @@
+from Prim.Native.Nat use log2, suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, has_some, same_elements
+from Rattle.rattle_ds.crate.proofs.CountingSortLaws use take_more
+from Rattle.rattle_ds.crate.proofs.BitSetLaws use get_or_at
+from Rattle.rattle_ds.crate.proofs.LinkedOrderLaws use by_bool, is_it, not_it
+from Rattle.rattle_ds.crate.proofs.SlabLaws use set_same, value_set
+from Rattle.core.specs.Numbers.Bits use LeadingZeros
+from Rattle.rattle_ds.specs.HyperLogLog use added, by_mean, depth_of, drawn, empties, highest, holds, leading, register_of, sketch, weight, zeros
+from RattleGenerated.Prelude use Bool, List, None, Some, [], cond, eqb, false, inl, inr, leb, length, max, min, refl, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌^◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-set, lengths, set
+from native.Nat use div-lt_iff_lt-mul, div-le_self, mul-le-mul, mul-le-mul_left, mul-pos, mul_comm, pow-add, pow-le-pow_right
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Lists of numbers by their places
+pub same_by : (one other : List ℕ) → length one ≡ length other → ((k : ℕ) → k < length one → get_or one k 0 ≡ get_or other k 0) → one ≡ other
+same_by [] [] _ _ = refl
+same_by [] (_ ∷ _) len _ = absurd omega
+same_by (_ ∷ _) [] len _ = absurd omega
+same_by (x ∷ xs) (y ∷ ys) len each =
+    let first : x ≡ y = each 0 omega in let rest = same_by xs ys omega (λ k lt. each (suc k) omega) in ap (λ x. x ∷ xs) first ∙ ap (λ list. y ∷ list) rest
+
+pub zeros_length : (n : ℕ) → length (zeros n) ≡ n
+zeros_length zero = refl
+zeros_length (suc n) = ap suc (zeros_length n)
+
+pub zeros_more : (n : ℕ) → zeros n ++ [ 0 ] ≡ zeros (suc n)
+zeros_more zero = refl
+zeros_more (suc n) = ap (λ list. 0 ∷ list) (zeros_more n)
+
+pub zeros_at : (n k : ℕ) → get_or (zeros n) k 0 ≡ 0
+zeros_at zero k = refl
+zeros_at (suc n) zero = refl
+zeros_at (suc n) (suc k) = zeros_at n k
+
+pub zeros_small : (n i x : ℕ) → get_elem? (zeros n) i ≡ Some x → x ≤ 61
+zeros_small n i x at = let v = get_or_at (zeros n) i x (at_bound (zeros n) i at) at in let z = zeros_at n i in omega
+
+pub highest_length : (one other : List ℕ) → length (highest one other) ≡ length one
+highest_length [] _ = refl
+highest_length (_ ∷ _) [] = refl
+highest_length (_ ∷ xs) (_ ∷ ys) = ap suc (highest_length xs ys)
+
+pub highest_at : (one other : List ℕ) (k : ℕ) → length one ≡ length other → get_or (highest one other) k 0 ≡ max (get_or one k 0) (get_or other k 0)
+highest_at [] [] k _ = refl
+highest_at [] (_ ∷ _) k len = absurd omega
+highest_at (_ ∷ _) [] k len = absurd omega
+highest_at (_ ∷ _) (_ ∷ _) zero _ = refl
+highest_at (_ ∷ xs) (_ ∷ ys) (suc k) len = highest_at xs ys k omega
+
+pub highest_small : (one other : List ℕ) → length one ≡ length other
+    → ((i x : ℕ) → get_elem? one i ≡ Some x → x ≤ 61) → ((i x : ℕ) → get_elem? other i ≡ Some x → x ≤ 61)
+    → (i x : ℕ) → get_elem? (highest one other) i ≡ Some x → x ≤ 61
+highest_small one other len a b i x at =
+    let lt = at_bound (highest one other) i at in let l = highest_length one other in
+    let v = get_or_at (highest one other) i x lt at in let h = highest_at one other i len in
+    let p = has_some one i omega in let q = has_some other i omega in
+    let pv = get_or_at one i p.0 omega p.1 in let qv = get_or_at other i q.0 omega q.1 in
+    let ps = a i p.0 p.1 in let qs = b i q.0 q.1 in omega
+
+-- ---- What a sketch has in each register: the greatest depth of the hashes that belong there.
+
+abbrev greatest : (bits : ℕ) → List ℕ → ℕ → ℕ
+greatest bits [] _ = 0
+greatest bits (hash ∷ rest) k = cond (eqb k (register_of bits hash)) (max (greatest bits rest k) (depth_of bits hash)) (greatest bits rest k)
+
+pub added_length : (bits hash : ℕ) (registers : List ℕ) → length (added bits hash registers) ≡ length registers
+added_length bits hash registers = length-set registers (register_of bits hash) (max (get_or registers (register_of bits hash) 0) (depth_of bits hash))
+
+pub sketch_length : (bits : ℕ) (hashes : List ℕ) → length (sketch bits hashes) ≡ 2 ^ bits
+sketch_length bits [] = zeros_length (2 ^ bits)
+sketch_length bits (hash ∷ rest) = added_length bits hash (sketch bits rest) ∙ sketch_length bits rest
+
+put_at : (list : List ℕ) (p x k : ℕ) → k < length list → get_or (set list p x) k 0 ≡ cond (eqb k p) x (get_or list k 0)
+put_at list p x k lt = let cases : (p < length list) ⊎ (length list ≤ p) = omega in elim cases [
+      inl inside ↦ value_set list 0 x p k inside
+    | inr outside ↦
+        let e = not_it k p (λ e. let e = e in absurd omega) in let same = set_past list p x outside in
+        ap (λ list. get_or list k 0) same ∙ grind_qf only (e)
+    ]
+  where
+    set_past : (list : List ℕ) (p x : ℕ) → length list ≤ p → set list p x ≡ list
+    set_past [] _ _ _ = refl
+    set_past (_ ∷ _) zero _ le = absurd omega
+    set_past (y ∷ rest) (suc p) x le = ap (λ list. y ∷ list) (set_past rest p x omega)
+
+at_sketch : (bits : ℕ) (hashes : List ℕ) (k : ℕ) → k < 2 ^ bits → get_or (sketch bits hashes) k 0 ≡ greatest bits hashes k
+at_sketch bits [] k _ = zeros_at (2 ^ bits) k
+at_sketch bits (hash ∷ rest) k lt =
+    let more = at_sketch bits rest k lt in let len = sketch_length bits rest in let p = register_of bits hash in
+    let put = put_at (sketch bits rest) p (max (get_or (sketch bits rest) p 0) (depth_of bits hash)) k omega in
+    elim (by_bool (eqb k p)) [
+      inl same ↦
+        let at : get_or (sketch bits rest) p 0 ≡ greatest bits rest k = ap (λ k. get_or (sketch bits rest) k 0) (sym (is_it k p same)) ∙ more in
+        put ∙ ap (λ b. cond b (max (get_or (sketch bits rest) p 0) (depth_of bits hash)) (get_or (sketch bits rest) k 0)) same
+          ∙ ap (λ x. max x (depth_of bits hash)) at ∙ sym (ap (λ b. cond b (max (greatest bits rest k) (depth_of bits hash)) (greatest bits rest k)) same)
+    | inr apart ↦ grind_qf only (put, apart, more)
+    ]
+
+by_greatest : (bits : ℕ) (one other : List ℕ) → ((k : ℕ) → greatest bits one k ≡ greatest bits other k) → sketch bits one ≡ sketch bits other
+by_greatest bits one other each = let a = sketch_length bits one in let b = sketch_length bits other in
+    same_by (sketch bits one) (sketch bits other) omega λ k lt. at_sketch bits one k omega ∙ each k ∙ sym (at_sketch bits other k omega)
+
+-- A hash that went in counts already.
+member_low : (bits hash : ℕ) (hashes : List ℕ) (k : ℕ) → holds hash hashes ≡ true → eqb k (register_of bits hash) ≡ true → depth_of bits hash ≤ greatest bits hashes k
+member_low bits hash [] k never _ = absurd (grind_qf only (never))
+member_low bits hash (h ∷ rest) k some here = elim (by_bool (eqb hash h)) [
+      inl same ↦
+        (let is = is_it hash h same in let at : eqb k (register_of bits h) ≡ true = ap (λ h. eqb k (register_of bits h)) (sym is) ∙ here in
+         let e : greatest bits (h ∷ rest) k ≡ max (greatest bits rest k) (depth_of bits h) = ap (λ b. cond b (max (greatest bits rest k) (depth_of bits h)) (greatest bits rest k)) at in
+         let d = ap (depth_of bits) is in omega)
+    | inr apart ↦
+        (let more = member_low bits hash rest k (grind_qf only (some, apart)) here in
+         elim (by_bool (eqb k (register_of bits h))) [
+           inl at ↦ (let e : greatest bits (h ∷ rest) k ≡ max (greatest bits rest k) (depth_of bits h) = ap (λ b. cond b (max (greatest bits rest k) (depth_of bits h)) (greatest bits rest k)) at in omega)
+         | inr at ↦ (let e : greatest bits (h ∷ rest) k ≡ greatest bits rest k = ap (λ b. cond b (max (greatest bits rest k) (depth_of bits h)) (greatest bits rest k)) at in omega)
+         ])
+    ]
+
+subset_low : (bits : ℕ) (one other : List ℕ) (k : ℕ) → ((hash : ℕ) → holds hash one ≡ true → holds hash other ≡ true) → greatest bits one k ≤ greatest bits other k
+subset_low bits [] other k _ = omega
+subset_low bits (h ∷ rest) other k inside =
+    let self : holds h (h ∷ rest) ≡ true = (let e : eqb h h ≡ true = grind in grind_qf only (e)) in
+    let more = subset_low bits rest other k λ x some. inside x (elim (by_bool (eqb x h)) [ inl e ↦ grind_qf only (e, some) | inr e ↦ grind_qf only (e, some) ]) in
+    elim (by_bool (eqb k (register_of bits h))) [
+      inl at ↦
+        (let e : greatest bits (h ∷ rest) k ≡ max (greatest bits rest k) (depth_of bits h) = ap (λ b. cond b (max (greatest bits rest k) (depth_of bits h)) (greatest bits rest k)) at in
+         let mine = member_low bits h other k (inside h self) at in omega)
+    | inr at ↦ (let e : greatest bits (h ∷ rest) k ≡ greatest bits rest k = ap (λ b. cond b (max (greatest bits rest k) (depth_of bits h)) (greatest bits rest k)) at in omega)
+    ]
+
+-- Only which hashes went in matters.
+pub same_sketch : (bits : ℕ) (one other : List ℕ) → ((hash : ℕ) → holds hash one ≡ holds hash other) → sketch bits one ≡ sketch bits other
+same_sketch bits one other same = by_greatest bits one other λ k.
+    let a = subset_low bits one other k (λ h some. sym (same h) ∙ some) in let b = subset_low bits other one k (λ h some. same h ∙ some) in omega
+
+pub again : (bits hash : ℕ) (hashes : List ℕ) → holds hash hashes ≡ true → sketch bits (hash ∷ hashes) ≡ sketch bits hashes
+again bits hash hashes some = same_sketch bits (hash ∷ hashes) hashes λ h. elim (by_bool (eqb h hash)) [
+      inl e ↦ (let is = ap (λ h. holds h hashes) (is_it h hash e) in grind_qf only (e, is, some))
+    | inr e ↦ grind_qf only (e)
+    ]
+
+greatest_both : (bits : ℕ) (one other : List ℕ) (k : ℕ) → greatest bits (one ++ other) k ≡ max (greatest bits one k) (greatest bits other k)
+greatest_both bits [] other k = omega
+greatest_both bits (h ∷ rest) other k = let more = greatest_both bits rest other k in elim (by_bool (eqb k (register_of bits h))) [
+      inl at ↦
+        (let a : greatest bits (h ∷ rest) k ≡ max (greatest bits rest k) (depth_of bits h) = ap (λ b. cond b (max (greatest bits rest k) (depth_of bits h)) (greatest bits rest k)) at in
+         let b : greatest bits (h ∷ (rest ++ other)) k ≡ max (greatest bits (rest ++ other) k) (depth_of bits h)
+           = ap (λ b. cond b (max (greatest bits (rest ++ other) k) (depth_of bits h)) (greatest bits (rest ++ other) k)) at in omega)
+    | inr at ↦
+        (let a : greatest bits (h ∷ rest) k ≡ greatest bits rest k = ap (λ b. cond b (max (greatest bits rest k) (depth_of bits h)) (greatest bits rest k)) at in
+         let b : greatest bits (h ∷ (rest ++ other)) k ≡ greatest bits (rest ++ other) k
+           = ap (λ b. cond b (max (greatest bits (rest ++ other) k) (depth_of bits h)) (greatest bits (rest ++ other) k)) at in omega)
+    ]
+
+pub both : (bits : ℕ) (one other : List ℕ) → highest (sketch bits one) (sketch bits other) ≡ sketch bits (one ++ other)
+both bits one other =
+    let a = sketch_length bits one in let b = sketch_length bits other in let c = sketch_length bits (one ++ other) in
+    let d = highest_length (sketch bits one) (sketch bits other) in
+    same_by (highest (sketch bits one) (sketch bits other)) (sketch bits (one ++ other)) omega λ k lt.
+      (let h = highest_at (sketch bits one) (sketch bits other) k omega in
+       let x = at_sketch bits one k omega in let y = at_sketch bits other k omega in
+       let z = at_sketch bits (one ++ other) k omega in let g = greatest_both bits one other k in omega)
+
+-- ---- Bounds
+pub register_inside : (bits hash : ℕ) → bits ≤ 64 → hash < 2 ^ 64 → register_of bits hash < 2 ^ bits
+register_inside bits hash le lt =
+    let whole : 2 ^ bits * 2 ^ (64 - bits) ≡ 2 ^ 64 = sym (pow-add 2 bits (64 - bits)) ∙ (let e : bits + (64 - bits) ≡ 64 = omega in ap (λ n. 2 ^ n) e) in
+    div_below hash (2 ^ (64 - bits)) (2 ^ bits) (subst (λ n. hash < n) (sym whole) lt)
+  where
+    div_below : (n d q : ℕ) → n < q * d → n / d < q
+    div_below n d q lt = grind
+
+pub room : (bits : ℕ) → bits ≤ 16 → 2 ^ bits ≤ 65536
+room bits le = pow-le-pow_right {n = 2} omega le
+
+pub some_room : (bits : ℕ) → 1 ≤ 2 ^ bits
+some_room bits = pow-le-pow_right {n = 2} omega {i = 0} {j = bits} omega
+
+power_low : (n : ℕ) → n ≤ 61 → 2 ^ n ≤ 2 ^ 61
+power_low n le = pow-le-pow_right {n = 2} omega le
+
+pub term_low : (register : ℕ) → (1 ≤ 2 ^ (61 - register)) × (2 ^ (61 - register) ≤ 2 ^ 61)
+term_low register = (some_room (61 - register), power_low (61 - register) omega)
+
+-- ---- Sums over the registers
+weight_end : (list : List ℕ) (x : ℕ) → weight (list ++ [ x ]) ≡ weight list + 2 ^ (61 - x)
+weight_end [] x = omega
+weight_end (y ∷ rest) x = let more = weight_end rest x in omega
+
+empties_end : (list : List ℕ) (x : ℕ) → empties (list ++ [ x ]) ≡ empties list + cond (eqb x 0) 1 0
+empties_end [] x = omega
+empties_end (y ∷ rest) x = let more = empties_end rest x in omega
+
+pub weight_next : (list : List ℕ) (i x : ℕ) → get_elem? list i ≡ Some x → weight (take (i + 1) list) ≡ weight (take i list) + 2 ^ (61 - x)
+weight_next list i x at = ap weight (take_more list i x at) ∙ weight_end (take i list) x
+
+pub empties_next : (list : List ℕ) (i x : ℕ) → get_elem? list i ≡ Some x → empties (take (i + 1) list) ≡ empties (take i list) + cond (eqb x 0) 1 0
+empties_next list i x at = ap empties (take_more list i x at) ∙ empties_end (take i list) x
+
+-- ---- The mean
+pub mean_top : (count total : ℕ) → count ≤ 65536 → (count * count ≤ 2 ^ 32) × (count * count * count ≤ 2 ^ 48)
+mean_top count total le = let two = mul-le-mul le le in (two, mul-le-mul {n₁ = count * count} {n₂ = 2 ^ 32} two le)
+
+pub mean_down : (count total : ℕ) → count ≤ 65536 → total ≤ 65536 * 2 ^ 61 → (10000 * count + 10790) * total ≤ (10000 * 65536 + 10790) * (65536 * 2 ^ 61)
+mean_down count total le le2 = let a : 10000 * count + 10790 ≤ 10000 * 65536 + 10790 = omega in mul-le-mul a le2
+
+pub mean_low : (count total : ℕ) → count ≤ 65536 → by_mean count total < 2 ^ 126
+mean_low count total le =
+    let top = (mean_top count total le).1 in let less = div-le_self (7213 * (count * count * count) * 2 ^ 61) ((10000 * count + 10790) * total) in omega
+
+pub drawn_term : (count k : ℕ) → count ≤ 65536 → count * 65536 / k ≤ 2 ^ 32
+drawn_term count k le = let less = div-le_self (count * 65536) k in omega
+
+-- ---- What `add` writes
+pub raised : (registers new : List ℕ) (p x depth : ℕ) → get_elem? registers p ≡ Some x
+    → ((x < depth) × (new ≡ set registers p depth)) ⊎ ((depth ≤ x) × (new ≡ registers)) → new ≡ set registers p (max (get_or registers p 0) depth)
+raised registers new p x depth at ways = let v = get_or_at registers p x (at_bound registers p at) at in elim ways [
+      inl way ↦ way.1 ∙ ap (set registers p) (let a = way.0 in omega)
+    | inr way ↦ way.1 ∙ sym (set_same registers p x at) ∙ ap (set registers p) (let a = way.0 in omega)
+    ]
+
+pub leading_is : (n count : ℕ) → LeadingZeros 64 n count → count ≡ leading n
+leading_is zero count is = is.of_zero refl
+leading_is (suc n) count is = let a = is.above_one omega in let e : eqb (suc n) 0 ≡ false = grind in let c = ap (λ b. cond {A = ℕ} b 64 (63 - log2 (suc n))) e in omega
+
+pub deep : (bits hash zeros_ value : ℕ) → LeadingZeros 64 ((hash * 2 ^ bits) % 2 ^ 64) zeros_
+    → ((zeros_ < 64 - bits) × (value ≡ zeros_)) ⊎ ((64 - bits ≤ zeros_) × (value ≡ 64 - bits)) → value + 1 ≡ depth_of bits hash
+deep bits hash zeros_ value is ways = let l = leading_is ((hash * 2 ^ bits) % 2 ^ 64) zeros_ is in elim ways [
+      inl way ↦ (let a = way.0 in let b = way.1 in omega) | inr way ↦ (let a = way.0 in let b = way.1 in omega) ]
+
+pub added_small : (bits hash : ℕ) (registers : List ℕ) → 4 ≤ bits → ((i x : ℕ) → get_elem? registers i ≡ Some x → x ≤ 61)
+    → (i x : ℕ) → get_elem? (added bits hash registers) i ≡ Some x → x ≤ 61
+added_small bits hash registers four small i x at = let p = register_of bits hash in
+    elim (at_set registers p i (max (get_or registers p 0) (depth_of bits hash)) at) [
+      inl new ↦
+        (let is = new.1 in let b = at_bound (added bits hash registers) i at in let l = added_length bits hash registers in
+         let inside : p < length registers = (let e = new.0 in omega) in
+         let it = has_some registers p inside in let v = get_or_at registers p it.0 inside it.1 in let s = small p it.0 it.1 in omega)
+    | inr old ↦ small i x old.1
+    ]
+
+pub take_whole : (list : List ℕ) (n : ℕ) → length list ≤ n → take n list ≡ list
+take_whole [] zero _ = refl
+take_whole [] (suc n) _ = refl
+take_whole (x ∷ rest) zero le = absurd omega
+take_whole (x ∷ rest) (suc n) le = ap (λ it. x ∷ it) (take_whole rest n omega)

@@ -1126,6 +1126,74 @@ CountMin: pub fn estimate(&self, hash: u64) -> usize
 About how many times the item with this hash was counted, and never less than that.
     ensures { result ≡ estimated self.now hash }
 
+## rattle_ds::hyper_log_log
+
+Counts different items in a stream, in a few kilobytes however long the stream is: the visitors of a
+site, or the values of a column. The count is an estimate.
+
+`add` takes constant time. With `bits` the sketch takes 2^bits bytes, and the estimate is usually within
+1.04 / sqrt(2^bits) of the truth: about 1.6% for 12 bits, in 4 KB. That comes from the theory of
+HyperLogLog, for hashes that behave as random ones do, and is not proved here.
+
+```
+let mut today = HyperLogLog::new(12);
+today.add(hash_bytes(b"ada"));
+today.add(hash_bytes(b"bob"));
+today.add(hash_bytes(b"ada"));     // changes nothing
+today.estimate();                  // 2
+today.merge(&yesterday);           // now it counts who came on either day
+```
+
+What is proved: a sketch depends only on which hashes went in, and not on their order or on how often
+each came; merging gives exactly the sketch of both streams together; and `estimate` is exactly the
+formula that is written in specs/HyperLogLog.antt.
+
+pub struct HyperLogLog
+A register for each value of the first `bits` bits of a hash.
+
+HyperLogLog: pub fn new(bits: u32) -> HyperLogLog
+A sketch of nothing, of 2^bits bytes. Fewer bits than 4 count as 4, and more than 16 as 16.  `same` says that two streams with the same hashes in them, in any order and any number of times, have the same sketch.
+    ensures bits { result.bits ≡ max 4 (min 16 bits) }
+    ensures registers { result.registers ≡ sketch result.bits [] }
+    ensures same {
+        (some others : List ℕ) → ((hash : ℕ) → holds hash some ≡ holds hash others)
+        → sketch result.bits some ≡ sketch result.bits others
+    }
+
+HyperLogLog: pub fn bits(&self) -> u32
+The number of bits that it was made with.
+    ensures { result ≡ self.now.bits }
+
+HyperLogLog: pub fn add(&mut self, hash: u64)
+Counts the item with this hash, which `hashing` makes. Nothing changes if it went in before.
+    ensures registers { self.new.registers ≡ added self.old.bits hash self.old.registers }
+    ensures bits { self.new.bits ≡ self.old.bits }
+    ensures sketch {
+        (hashes : List ℕ) → self.old.registers ≡ sketch self.old.bits hashes
+        → self.new.registers ≡ sketch self.new.bits (hash ∷ hashes)
+    }
+    ensures again {
+        (hashes : List ℕ) → self.old.registers ≡ sketch self.old.bits hashes → holds hash hashes ≡ true
+        → self.new.registers ≡ self.old.registers
+    }
+
+HyperLogLog: pub fn merge(&mut self, other: &HyperLogLog) -> bool
+Adds what went into `other`: this is then the sketch of both streams together. It is false, and nothing changes, if they were made with different numbers of bits.
+    ensures fits { result ≡ eqb self.old.bits other.now.bits }
+    ensures registers {
+        self.new.registers ≡ cond result (highest self.old.registers other.now.registers) self.old.registers
+    }
+    ensures bits { self.new.bits ≡ self.old.bits }
+    ensures sketch {
+        (mine others : List ℕ) → result ≡ true → self.old.registers ≡ sketch self.old.bits mine
+        → other.now.registers ≡ sketch other.now.bits others
+        → self.new.registers ≡ sketch self.new.bits (mine ++ others)
+    }
+
+HyperLogLog: pub fn estimate(&self) -> usize
+About how many different items went in. How near it is to the truth is not proved.
+    ensures { result ≡ estimate_of self.now.registers }
+
 # Put things in order
 
 ## rattle_ds::search
