@@ -1,0 +1,96 @@
+//! Percent-encoding of bytes for URLs, as in RFC 3986.
+//!
+//! `encode` makes one component of a URL, such as a value in its query. It keeps letters, digits, `-`, `.`,
+//! `_` and `~`, and writes every other byte as `%` and two upper case hexadecimal digits. So a `/`, a `&`,
+//! or a space in the bytes can't be taken for part of the URL. `decode` takes back that and what others
+//! write: digits in either case, and characters that needn't have been left alone.
+//!
+//! Both take one pass. A `+` stands for itself here, although web forms use it for a space.
+//!
+//! ```text
+//! use rattle_ds::percent::{decode, encode};
+//!
+//! encode(b"a b/c")       // b"a%20b%2Fc"
+//! decode(b"a%20b%2fc")   // Some(b"a b/c")
+//! decode(b"100%")        // None, as two digits have to follow a %
+//! ```
+
+use crate::hex::{digit_value, upper_digit};
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Percent use IsBytes, Spells, encoded, is_kept };
+
+/// The bytes as one component of a URL.
+///
+/// Proved: the text is each byte itself if it is a letter, a digit or one of `-._~`, and otherwise a `%` and
+/// its two digits.
+pub fn encode(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ encoded bytes.now }
+{
+    let mut text = Vec::with_capacity(bytes.len());
+    for i in 0..bytes.len() {
+        let byte = bytes[i];
+        if keeps(byte) {
+            text.push(byte);
+        } else {
+            text.push(37);
+            text.push(upper_digit(byte / 16));
+            text.push(upper_digit(byte % 16));
+        }
+    }
+    text
+}
+
+/// The bytes that a text stands for: a `%` and two hexadecimal digits are that byte, and any other character
+/// is itself. It is `None` if two digits don't follow some `%`.
+///
+/// Proved: the text spells the answer, whatever a text spells is the answer, so `None` means that it spells
+/// nothing, and what `encode` made comes back.
+pub fn decode(text: &[u8]) -> Option<Vec<u8>>
+    ensures right { elim result [ Some bytes ↦ Spells text.now bytes | None ↦ ⊤ ] }
+    ensures complete { (bytes : List ℕ) → Spells text.now bytes → result ≡ Some bytes }
+    ensures back { (bytes : List ℕ) → IsBytes bytes → text.now ≡ encoded bytes → result ≡ Some bytes }
+{
+    read(text)
+}
+
+fn read(text: &[u8]) -> Option<Vec<u8>>
+    ensures right { elim result [ Some bytes ↦ Spells text.now bytes | None ↦ ⊤ ] }
+    ensures complete { (bytes : List ℕ) → Spells text.now bytes → result ≡ Some bytes }
+{
+    let n = text.len();
+    let mut bytes = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        let character = text[i];
+        if character != 37 {
+            bytes.push(character);
+            i += 1;
+        } else {
+            if n - i < 3 {
+                return None;
+            }
+            let high = digit_value(text[i + 1]);
+            let low = digit_value(text[i + 2]);
+            if high > 15 || low > 15 {
+                return None;
+            }
+            bytes.push(high * 16 + low);
+            i += 3;
+        }
+    }
+    Some(bytes)
+}
+
+#[inline(always)]
+fn keeps(byte: u8) -> bool
+    ensures { result ≡ is_kept byte }
+{
+    (byte >= 97 && byte <= 122)
+        || (byte >= 65 && byte <= 90)
+        || (byte >= 48 && byte <= 57)
+        || byte == 45
+        || byte == 46
+        || byte == 95
+        || byte == 126
+}

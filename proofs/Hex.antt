@@ -47,6 +47,15 @@ digit_read c d small (inr is) = ap worth is ∙ worth_upper d small
 value : (c v : ℕ) → get_elem? hex-VALUES-value.now c ≡ Some v → v ≡ worth c
 value c v is = grind only (is, get_elem?-eq-get_or hex-VALUES-value.now 0 (at_bound hex-VALUES-value.now c is))
 
+pub hex-digit_value-returns-clause-right : needs.hex-digit_value-returns-clause-right-goal
+hex-digit_value-returns-clause-right known low =
+  let c = known.args.character in let is = value c known.element-value.value known.element-value.is in
+  subst (IsDigit c) (sym is) (read_digit c known.ranges.character (omega only (is, low)))
+
+pub hex-digit_value-returns-clause-complete : needs.hex-digit_value-returns-clause-complete-goal
+hex-digit_value-returns-clause-complete known d small is =
+  let c = known.args.character in value c known.element-value.value known.element-value.is ∙ digit_read c d small is
+
 pub hex-encode-loop-i-preserved : needs.hex-encode-loop-i-preserved-goal
 hex-encode-loop-i-preserved known =
   let i = known.loop-i.i in let byte = known.element-bytes.value in let bytes = known.args.bytes.now in
@@ -112,14 +121,12 @@ hex-read-returns-then-low-gt15-clause-complete known all spells =
   let rest = drop (2 * (i + 1)) text in
   let complete : Complete text known.loop-i.bytes (h ∷ l ∷ rest) =
     subst (Complete text known.loop-i.bytes) (two text i h l known.element-text.is known.element-text-2.is) known.loop-i.invariant.1 in
-  let high = value h known.element-value.value known.element-value.is in
   absurd (complete_bad text known.loop-i.bytes rest h l complete (λ c small at_h at_l.
-    let hv = digit_read h (c / 16) (omega only (small)) at_h in let lv = digit_read l (c % 16) omega at_l in
+    let hv = known.digit_value-high.ensures.complete (c / 16) (omega only (small)) at_h in
+    let lv = known.digit_value-low.ensures.complete (c % 16) omega at_l in
     elim known.after-if-high-gt15-2.branch [
-        inl way ↦ let bad = way.if-high-gt15.is in omega only (bad, high, hv, small)
-      | inr way ↦
-          let bad = way.if-low-gt15.is in
-          let low = value l known.element-value-2.value known.element-value-2.is in omega only (bad, low, lv) ]) all spells)
+        inl way ↦ let bad = way.if-high-gt15.is in omega only (bad, hv, small)
+      | inr way ↦ let bad = way.if-low-gt15.is in omega only (bad, lv) ]) all spells)
 
 pub hex-read-loop-i-preserved : needs.hex-read-loop-i-preserved-goal
 hex-read-loop-i-preserved known =
@@ -127,23 +134,22 @@ hex-read-loop-i-preserved known =
   let rest = drop (2 * (i + 1)) text in let out = known.loop-i.bytes in
   let (right, complete) = subst (λ t. Right text out t × Complete text out t)
     (two text i h l known.element-text.is known.element-text-2.is) known.loop-i.invariant in
-  let hv = known.element-value.value in let lv = known.element-value-2.value in
-  let high : hv ≡ worth h = value h hv known.element-value.is in
-  let low : lv ≡ worth l = value l lv known.element-value-2.is in
+  let hv = known.digit_value-high.result in let lv = known.digit_value-low.result in
   let hs = known.if-high-gt15.is in let ls = known.if-low-gt15.is in
   let b = hv * 16 + lv in
   let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
-  let is_h : IsDigit h (b / 16) = subst (IsDigit h) (omega only (high, hs, ls))
-    (read_digit h (known.ranges.text-items (2 * i) h known.element-text.is) (omega only (high, hs))) in
-  let is_l : IsDigit l (b % 16) = subst (IsDigit l) (omega only (low, hs, ls))
-    (read_digit l (known.ranges.text-items (2 * i + 1) l known.element-text-2.is) (omega only (low, ls))) in
+  let is_h : IsDigit h (b / 16) =
+    subst (IsDigit h) (omega only (hs, ls)) (known.digit_value-high.ensures.right (omega only (hs))) in
+  let is_l : IsDigit l (b % 16) =
+    subst (IsDigit l) (omega only (hs, ls)) (known.digit_value-low.ensures.right (omega only (ls))) in
   let written : known.borrow-push.new ≡ out ++ [ b ] = grind_qf only (known.push.ensures.value, hs, ls) in
   subst (λ n. Right text known.borrow-push.new (drop (2 * n) text) × Complete text known.borrow-push.new (drop (2 * n) text)) (sym next)
     (subst (λ o. Right text o rest × Complete text o rest) (sym written)
       (right_next text out rest h l b right (omega only (hs, ls)) is_h is_l,
        complete_next text out rest h l b complete (λ c small at_h at_l.
-         let hr = digit_read h (c / 16) (omega only (small)) at_h in let lr = digit_read l (c % 16) omega at_l in
-         omega only (hr, lr, high, low))))
+         let hr = known.digit_value-high.ensures.complete (c / 16) (omega only (small)) at_h in
+         let lr = known.digit_value-low.ensures.complete (c % 16) omega at_l in
+         omega only (hr, lr))))
 
 pub hex-read-returns-clause-right : needs.hex-read-returns-clause-right-goal
 hex-read-returns-clause-right known =
@@ -154,3 +160,9 @@ pub hex-read-returns-clause-complete : needs.hex-read-returns-clause-complete-go
 hex-read-returns-clause-complete known all spells =
   ap Some (complete_all known.args.text.now known.loop-i.bytes (2 * known.loop-i.i)
     (omega only (known.loop-i-test.is, known.half.is, known.len-2.ensures.value, known.if-len-eq1.is, known.len.ensures.value)) known.loop-i.invariant.1 all spells)
+
+pub hex-upper_digit-returns : needs.hex-upper_digit-returns-goal
+hex-upper_digit-returns known =
+  let d = known.args.digit in
+  grind only (known.element-value.is, get_elem?-eq-get_or hex-UPPER-value.now 0 (at_bound hex-UPPER-value.now d known.element-value.is))
+    ∙ upper_at d known.requires

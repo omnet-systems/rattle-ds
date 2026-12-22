@@ -1,0 +1,84 @@
+-- Percent-encoded texts, a byte at a time.
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Hex use IsDigit, upper
+from Rattle.rattle_ds.specs.Percent use IsBytes, IsCoded, Spells, encoded, is_kept
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.rattle_ds.crate.proofs.ReadLaws use Complete, Right, complete_more, right_more
+from native.List use drop, get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+kept_not : (byte : ℕ) → is_kept byte ≡ true → byte ≢ 37
+kept_not byte is e = grind only (is, e)
+
+either : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+either true = inl refl
+either false = inr refl
+
+pub spells_encoded : (bytes : List ℕ) → IsBytes bytes → Spells (encoded bytes) bytes
+spells_encoded [] _ = refl
+spells_encoded (byte ∷ rest) (small, more) =
+  (encoded rest,
+   elim (either (is_kept byte)) [
+     inl is ↦ inl (ap (λ k. cond k (byte ∷ encoded rest) (37 ∷ upper (byte / 16) ∷ upper (byte % 16) ∷ encoded rest)) is, kept_not byte is)
+   | inr is ↦ inr (upper (byte / 16), upper (byte % 16),
+       ap (λ k. cond k (byte ∷ encoded rest) (37 ∷ upper (byte / 16) ∷ upper (byte % 16) ∷ encoded rest)) is, small, inr refl, inr refl) ],
+   spells_encoded rest more)
+
+-- What a text that begins with another character than a % spells.
+pub plain_spelled : (c : ℕ) (text more : List ℕ) → c ≢ 37 → Spells (c ∷ text) more
+    → (later : List ℕ) × (more ≡ c ∷ later) × Spells text later
+plain_spelled c text [] other is = absurd (grind only (is))
+plain_spelled c text (b ∷ more) other (rest, inl (is, _), spells) =
+  (more, grind_qf only (is), subst (λ t. Spells t more) (grind_qf only (is)) spells)
+plain_spelled c text (b ∷ more) other (rest, inr (h, l, is, _, _, _), spells) = absurd (other (grind_qf only (is)))
+
+-- What a text that begins with a % and two characters spells.
+pub coded_spelled : (h l : ℕ) (text more : List ℕ) → Spells (37 ∷ h ∷ l ∷ text) more
+    → (b : ℕ) × (later : List ℕ) × (more ≡ b ∷ later) × (b < 256) × IsDigit h (b / 16) × IsDigit l (b % 16) × Spells text later
+coded_spelled h l text [] is = absurd (grind only (is))
+coded_spelled h l text (b ∷ more) (rest, inl (is, other), spells) = absurd (other (grind_qf only (is)))
+coded_spelled h l text (b ∷ more) (rest, inr (h', l', is, small, high, low), spells) =
+  (b, more, refl, small, subst (λ h. IsDigit h (b / 16)) (grind_qf only (is)) high,
+   subst (λ l. IsDigit l (b % 16)) (grind_qf only (is)) low, subst (λ t. Spells t more) (grind_qf only (is)) spells)
+
+-- A % needs two more characters.
+pub cut_spelled : (text more : List ℕ) → length text < 2 → Spells (37 ∷ text) more → ⊥
+cut_spelled text [] short is = grind only (is)
+cut_spelled text (b ∷ more) short (rest, inl (is, other), spells) = other (grind_qf only (is))
+cut_spelled text (b ∷ more) short (rest, inr (h, l, is, _, _, _), spells) = let e = ap length is in omega only (e, short)
+
+pub nothing_spelled : (more : List ℕ) → Spells [] more → more ≡ []
+nothing_spelled [] _ = refl
+nothing_spelled (b ∷ more) (rest, inl (is, _), _) = absurd (grind only (is))
+nothing_spelled (b ∷ more) (rest, inr (h, l, is, _, _, _), _) = absurd (grind only (is))
+
+-- What is known when the text is read up to `i`.
+abbrev pub State : (text out : List ℕ) (i : ℕ) → Type 0
+State text out i = (i ≤ length text) × Right Spells text out (drop i text) × Complete Spells text out (drop i text)
+
+pub step_plain : (text out : List ℕ) (i c : ℕ) → get_elem? text i ≡ Some c → c ≢ 37 → State text out i → State text (out ++ [ c ]) (i + 1)
+step_plain text out i c at_i other (_, right, complete) =
+  let here = drop_next text i at_i in let rest = drop i text in let left = drop (i + 1) text in
+  (omega only (at_bound text i at_i),
+   right_more Spells text rest left out [ c ] (λ more spells. (left, inl (here, other), spells)) right,
+   complete_more Spells text rest left out [ c ] (λ more spells.
+     plain_spelled c left more other (subst (λ t. Spells t more) here spells)) complete)
+
+pub three_here : (text : List ℕ) (i h l : ℕ) → get_elem? text i ≡ Some 37 → get_elem? text (i + 1) ≡ Some h → get_elem? text (i + 2) ≡ Some l
+    → drop i text ≡ 37 ∷ h ∷ l ∷ drop (i + 3) text
+three_here text i h l at_i at_h at_l =
+  let one : i + 1 + 1 ≡ i + 2 = omega in let two : i + 2 + 1 ≡ i + 3 = omega in
+  drop_next text i at_i ∙ ap (λ t. 37 ∷ t) (drop_next text (i + 1) at_h ∙ ap (λ t. h ∷ t)
+    (ap (λ n. drop n text) one ∙ drop_next text (i + 2) at_l ∙ ap (λ n. l ∷ drop n text) two))
+
+pub step_coded : (text out : List ℕ) (i h l b : ℕ) → get_elem? text i ≡ Some 37 → get_elem? text (i + 1) ≡ Some h → get_elem? text (i + 2) ≡ Some l
+    → b < 256 → IsDigit h (b / 16) → IsDigit l (b % 16)
+    → ((c : ℕ) → c < 256 → IsDigit h (c / 16) → IsDigit l (c % 16) → c ≡ b)
+    → State text out i → State text (out ++ [ b ]) (i + 3)
+step_coded text out i h l b at_i at_h at_l small high low one (_, right, complete) =
+  let here = three_here text i h l at_i at_h at_l in let rest = drop i text in let left = drop (i + 3) text in
+  (omega only (at_bound text (i + 2) at_l),
+   right_more Spells text rest left out [ b ] (λ more spells. (left, inr (h, l, here, small, high, low), spells)) right,
+   complete_more Spells text rest left out [ b ] (λ more spells.
+     let (c, later, is, c_small, c_high, c_low, there) = coded_spelled h l left more (subst (λ t. Spells t more) here spells) in
+     (later, is ∙ ap (λ c. c ∷ later) (one c c_small c_high c_low), there)) complete)

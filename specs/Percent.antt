@@ -1,0 +1,30 @@
+-- Percent-encoding, as in section 2 of RFC 3986.
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, leb, ℕ, ⊤, ◌%◌, ◌&&◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌||◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Hex use IsDigit, upper
+
+-- The characters that a URL's parts never need to encode: a to z, A to Z, 0 to 9, and - . _ ~
+abbrev pub is_kept : (byte : ℕ) → Bool
+is_kept byte =
+  (leb 97 byte && leb byte 122) || ((leb 65 byte && leb byte 90) || ((leb 48 byte && leb byte 57)
+    || (eqb byte 45 || (eqb byte 46 || (eqb byte 95 || eqb byte 126)))))
+
+-- Each byte itself, or a % and its two digits in upper case.
+abbrev pub encoded : (bytes : List ℕ) → List ℕ
+encoded [] = []
+encoded (byte ∷ rest) =
+  cond (is_kept byte) (byte ∷ encoded rest) (37 ∷ upper (byte / 16) ∷ upper (byte % 16) ∷ encoded rest)
+
+-- The text begins with a % and the two digits of the byte, in either case, and then there is `rest`.
+abbrev pub IsCoded : (text : List ℕ) (byte : ℕ) (rest : List ℕ) → Type 0
+IsCoded text byte rest =
+  (high low : ℕ) × (text ≡ 37 ∷ high ∷ low ∷ rest) × (byte < 256) × IsDigit high (byte / 16) × IsDigit low (byte % 16)
+
+-- For each byte the text has the byte itself, unless that is a %, or a % and two digits, and nothing else.
+abbrev pub Spells : (text bytes : List ℕ) → Type 0
+Spells text [] = text ≡ []
+Spells text (byte ∷ bytes) =
+  (rest : List ℕ) × (((text ≡ byte ∷ rest) × (byte ≢ 37)) ⊎ IsCoded text byte rest) × Spells rest bytes
+
+abbrev pub IsBytes : (bytes : List ℕ) → Type 0
+IsBytes [] = ⊤
+IsBytes (byte ∷ rest) = (byte < 256) × IsBytes rest

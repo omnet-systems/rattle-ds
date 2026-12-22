@@ -48,6 +48,7 @@ mod min_stack;
 mod mod_pow;
 mod multiset;
 mod palindrome;
+mod percent;
 mod permutation;
 mod persistent_stack;
 mod prefix_sum;
@@ -124,6 +125,7 @@ fn main() {
     support::run("mod_pow", &only, mod_pow::test);
     support::run("multiset", &only, multiset::test);
     support::run("palindrome", &only, palindrome::test);
+    support::run("percent", &only, percent::test);
     support::run("permutation", &only, permutation::test);
     support::run("persistent_stack", &only, persistent_stack::test);
     support::run("prefix_sum", &only, prefix_sum::test);
