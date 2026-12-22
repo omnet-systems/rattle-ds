@@ -1,0 +1,108 @@
+//! The area that rectangles cover together, where what lies under several counts once.
+//!
+//! The sides are along the axes, and coordinates are `i32`, so the answer is a whole number. For n rectangles
+//! it takes O(n²) steps, one look at each of them for each of the 2n edges, and memory for O(n). That is fast
+//! up to some thousands of them.
+//!
+//! ```text
+//! use rattle_ds::rectangles::union_area;
+//!
+//! union_area(&[((0, 0), (4, 3)), ((2, 1), (6, 5))])       // 24: 12 and 16, less the 4 they share
+//! ```
+
+use std::vec::Vec;
+
+use crate::radix_sort::radix_sort;
+
+ghost { from native.List use get_elem? as item_at };
+ghost { from Rattle.rattle_ds.specs.Rectangles use Box, Covered, IsSize, Reached, Rectangle, Rising, box_of, lift };
+
+/// The area of all points that are in at least one of the rectangles. A rectangle is given by two corners that
+/// are across from each other, in either order.
+///
+/// Proved: it is the number of unit squares that are inside a rectangle.
+pub fn union_area(rectangles: &[((i32, i32), (i32, i32))]) -> u64
+    ensures { IsSize (Covered rectangles.now) result }
+{
+    let boxes = by_low(rectangles);
+    let edges = edges_of(boxes.as_slice());
+    let mut area = 0;
+    let mut k = 1;
+    while k < edges.len() {
+        // No rectangle begins or ends between two edges, so the same ones cover all of the strip.
+        let (from, to) = (edges[k - 1], edges[k]);
+        if from < to {
+            area += (to - from) * height(boxes.as_slice(), from);
+        }
+        k += 1;
+    }
+    area
+}
+
+/// How much of the line at `x` is covered.
+fn height(boxes: &[(u32, u32, u32, u32)], x: u64) -> u64
+    requires rising { Rising boxes.now }
+    requires upright { (i : ℕ) (b : Box) → item_at boxes.now i ≡ Some b → b.0 ≤ b.1 }
+    ensures size { IsSize (λ y. Reached boxes.now (length boxes.now) x y) result }
+    ensures small { result ≤ 4294967295 }
+{
+    let mut sum = 0u64;
+    let mut top = 0u32;
+    let mut i = 0;
+    while i < boxes.len() {
+        let (low, high, left, right) = boxes[i];
+        if high > top && left as u64 <= x && x < right as u64 {
+            sum += (high - if low > top { low } else { top }) as u64;
+            top = high;
+        }
+        i += 1;
+    }
+    sum
+}
+
+/// Where the boxes begin and end from left to right, in order.
+fn edges_of(boxes: &[(u32, u32, u32, u32)]) -> Vec<u64>
+    ensures sorted { (i j x y : ℕ) → i < j → item_at result i ≡ Some x → item_at result j ≡ Some y → x ≤ y }
+    ensures small { (i x : ℕ) → item_at result i ≡ Some x → x ≤ 4294967295 }
+    ensures left { (i : ℕ) (b : Box) → item_at boxes.now i ≡ Some b → (k : ℕ) × (item_at result k ≡ Some b.2) }
+    ensures right { (i : ℕ) (b : Box) → item_at boxes.now i ≡ Some b → (k : ℕ) × (item_at result k ≡ Some b.3) }
+{
+    let mut edges = Vec::new();
+    let mut i = 0;
+    while i < boxes.len() {
+        let (_, _, left, right) = boxes[i];
+        edges.push(left as u64);
+        edges.push(right as u64);
+        i += 1;
+    }
+    radix_sort(edges.as_mut_slice());
+    edges
+}
+
+/// The rectangles as their least y, greatest y, least x and greatest x, all from 0 up, by the least y.
+fn by_low(rectangles: &[((i32, i32), (i32, i32))]) -> Vec<(u32, u32, u32, u32)>
+    ensures rising { Rising result }
+    ensures some { (k : ℕ) (b : Box) → item_at result k ≡ Some b → (j : ℕ) × (r : Rectangle) × (item_at rectangles.now j ≡ Some r) × (box_of r ≡ b) }
+    ensures all { (j : ℕ) (r : Rectangle) → item_at rectangles.now j ≡ Some r → (k : ℕ) × (item_at result k ≡ Some (box_of r)) }
+{
+    let mut boxes = Vec::with_capacity(rectangles.len());
+    let mut i = 0;
+    while i < rectangles.len() {
+        let (a, b) = rectangles[i];
+        let (left, right) = in_order(a.0, b.0);
+        let (low, high) = in_order(a.1, b.1);
+        boxes.push((low, high, left, right));
+        i += 1;
+    }
+    boxes.as_mut_slice().sort_unstable();
+    boxes
+}
+
+/// The two numbers from 0 up, the lesser first.
+fn in_order(a: i32, b: i32) -> (u32, u32)
+    ensures { result ≡ (min (lift a) (lift b), max (lift a) (lift b)) }
+{
+    let a = (a as i64 + 2_147_483_648) as u32;
+    let b = (b as i64 + 2_147_483_648) as u32;
+    if a < b { (a, b) } else { (b, a) }
+}

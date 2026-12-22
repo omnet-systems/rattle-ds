@@ -1,6 +1,6 @@
 # Catalog
 
-110 modules with 533 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+112 modules with 536 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -137,6 +137,8 @@
 | [`orientation`](src/orientation.rt) | Which way three points turn, and whether segments meet, without rounding. | `cross`, `orientation`, `on_segment`, `segments_meet` |
 | [`convex_hull`](src/convex_hull.rt) | The smallest convex shape around some points: what a rubber band around them would touch. | `convex_hull` |
 | [`closest_pair`](src/closest_pair.rt) | The two of some points that are nearest to each other. | `closest_pair`, `square_of_distance` |
+| [`polygon`](src/polygon.rt) | The area of a polygon, and whether a point is inside, without rounding. | `twice_area`, `contains` |
+| [`rectangles`](src/rectangles.rt) | The area that rectangles cover together, where what lies under several counts once. | `union_area` |
 
 ## Numbers
 

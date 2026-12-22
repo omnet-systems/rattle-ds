@@ -1,0 +1,97 @@
+//! The area of a polygon, and whether a point is inside, without rounding.
+//!
+//! A polygon is the list of its corners, in the order around it, either way. The last is joined to the first.
+//! Coordinates are `i32`, so with corners on a grid the answers are exact. Both functions look at each corner
+//! once, and need no memory.
+//!
+//! ```text
+//! use rattle_ds::polygon::{contains, twice_area};
+//!
+//! let corners = [(0, 0), (4, 0), (4, 3), (0, 3)];
+//! twice_area(&corners)                // 24
+//! contains(&corners, (1, 1))          // true
+//! contains(&corners, (4, 2))          // true: on a side
+//! contains(&corners, (5, 2))          // false
+//! ```
+
+use crate::orientation::{cross, on_segment};
+
+ghost { from Rattle.rattle_ds.specs.Orientation use Between };
+ghost { from Rattle.rattle_ds.specs.Polygon use Crosses, Crossings, OnSide, area_of, sides, triangles };
+
+/// Twice the area inside, which is a whole number: above 0 if the corners go around counterclockwise, and below
+/// 0 if clockwise.
+///
+/// Proved: it is what the shoelace formula gives, and it is the sum of the triangles that any point makes with
+/// each side, those that go around clockwise counted below 0. That this is the area if no two sides cross is well
+/// known, but not proved here.
+pub fn twice_area(corners: &[(i32, i32)]) -> i128
+    ensures formula { result ≡ area_of (sides corners.now) }
+    ensures triangles { (o : ℤ × ℤ) → result ≡ triangles o (sides corners.now) }
+{
+    if corners.len() == 0 {
+        return 0;
+    }
+    let mut before = corners[corners.len() - 1];
+    let mut sum = 0i128;
+    let mut i = 0;
+    while i < corners.len() {
+        let next = corners[i];
+        sum += before.0 as i128 * next.1 as i128 - before.1 as i128 * next.0 as i128;
+        before = next;
+        i += 1;
+    }
+    sum
+}
+
+/// Whether `point` is inside or on a side.
+///
+/// Proved: the answer is `true` just when the point is on a side, or an odd number of sides cross the ray that
+/// goes from it to the right. A side counts if one of its ends is higher than the point and the other isn't, so a
+/// corner on the ray isn't counted twice. If sides cross each other, this is the even-odd rule.
+pub fn contains(corners: &[(i32, i32)], point: (i32, i32)) -> bool
+    ensures {
+        (n : ℕ) × Crossings point (sides corners.now) n
+            × ((result ≡ true) ↔ (OnSide point (sides corners.now) ⊎ (n % 2 ≡ 1)))
+    }
+{
+    if corners.len() == 0 {
+        return false;
+    }
+    let mut before = corners[corners.len() - 1];
+    let mut odd = false;
+    let mut i = 0;
+    while i < corners.len() {
+        let next = corners[i];
+        if !misses(point, before, next) {
+            if on_segment(point, before, next) {
+                return true;
+            }
+            if crosses(point, before, next) {
+                odd = !odd;
+            }
+        }
+        before = next;
+        i += 1;
+    }
+    odd
+}
+
+/// Whether the side from `a` to `b` is all above the point or all below.
+fn misses(point: (i32, i32), a: (i32, i32), b: (i32, i32)) -> bool
+    ensures { result ≡ true → (point.1 <ℤ a.1 × point.1 <ℤ b.1) ⊎ (a.1 <ℤ point.1 × b.1 <ℤ point.1) }
+{
+    a.1 > point.1 && b.1 > point.1 || a.1 < point.1 && b.1 < point.1
+}
+
+/// Whether the side from `a` to `b` crosses the ray from the point to the right.
+fn crosses(point: (i32, i32), a: (i32, i32), b: (i32, i32)) -> bool
+    ensures yes { result ≡ true → Crosses point a b }
+    ensures no { result ≡ false → Crosses point a b → ⊥ }
+{
+    if a.1 <= point.1 {
+        b.1 > point.1 && cross(a, b, point) > 0
+    } else {
+        b.1 <= point.1 && cross(a, b, point) < 0
+    }
+}

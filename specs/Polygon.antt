@@ -1,0 +1,47 @@
+-- Polygons given by their corners: their area, and which points are inside.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use List, [], pos, ℕ, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌∷◌, ◌≡◌, ◌≤ℤ◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Orientation use Between, Point, cross
+
+abbrev pub Side : Type 0
+Side = Point × Point
+
+abbrev pub last_of : Point → List Point → Point
+last_of a [] = a
+last_of a (b ∷ rest) = last_of b rest
+
+-- From `before` to the first, and on from each to the next.
+abbrev pub path : (before : Point) → List Point → List Side
+path before [] = []
+path before (a ∷ rest) = (before, a) ∷ path a rest
+
+-- One side ends at each corner. The first comes from the last corner.
+abbrev pub sides : (corners : List Point) → List Side
+sides [] = []
+sides (a ∷ rest) = path (last_of a rest) (a ∷ rest)
+
+-- Twice the area by the formula of the shoelace.
+abbrev pub area_of : List Side → ℤ
+area_of [] = pos 0
+area_of ((a, b) ∷ rest) = (a.0 *ℤ b.1 -ℤ a.1 *ℤ b.0) +ℤ area_of rest
+
+-- The sum of the triangles that `o` makes with each side, each below 0 if it goes around clockwise.
+abbrev pub triangles : (o : Point) → List Side → ℤ
+triangles o [] = pos 0
+triangles o ((a, b) ∷ rest) = cross o a b +ℤ triangles o rest
+
+-- `p` is on one of the sides, ends included.
+abbrev pub OnSide : (p : Point) → List Side → Type 0
+OnSide p [] = ⊥
+OnSide p ((a, b) ∷ rest) = Between p a b ⊎ OnSide p rest
+
+-- One end is above `p`, and the other isn't. The point of the side that is as high as `p`, which is the part s/m of
+-- the way along it, is to the right of `p`.
+abbrev pub Crosses : (p a b : Point) → Type 0
+Crosses p a b = ((a.1 ≤ℤ p.1 × p.1 <ℤ b.1) ⊎ (b.1 ≤ℤ p.1 × p.1 <ℤ a.1))
+  × ((m s : ℤ) × (pos 0 <ℤ m) × (pos 0 ≤ℤ s) × (s ≤ℤ m) × (m *ℤ (p.1 -ℤ a.1) ≡ s *ℤ (b.1 -ℤ a.1)) × (m *ℤ (p.0 -ℤ a.0) <ℤ s *ℤ (b.0 -ℤ a.0)))
+
+-- `n` of the sides cross the ray from `p` to the right.
+abbrev pub Crossings : (p : Point) → List Side → (n : ℕ) → Type 0
+Crossings p [] n = n ≡ 0
+Crossings p ((a, b) ∷ rest) n = (Crosses p a b × (m : ℕ) × (n ≡ suc m) × Crossings p rest m) ⊎ ((Crosses p a b → ⊥) × Crossings p rest n)

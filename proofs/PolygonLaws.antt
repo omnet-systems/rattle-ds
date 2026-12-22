@@ -1,0 +1,179 @@
+-- The shoelace formula from any point, and when a side crosses the ray to the right.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, Some, [], inl, inr, length, pos, refl, ℕ, ℤ, ◌%◌, ◌*ℤ◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌<◌, ◌<ℤ◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Numbers.Integers.Ring use *ℤ_comm
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.rattle_ds.crate.proofs.ConvexHullLaws use one_value, order_or
+from Rattle.rattle_ds.crate.proofs.RingLaws use cancel_positive, nonneg, positive, ring
+from Rattle.rattle_ds.specs.Orientation use Between, Point, cross
+from Rattle.rattle_ds.specs.Polygon use Crosses, Crossings, OnSide, area_of, last_of, path, sides, triangles
+from native.List use drop, get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- The area.
+
+last_is : (a : Point) (rest : List Point) → get_elem? (a ∷ rest) (length rest) ≡ Some (last_of a rest)
+last_is a [] = refl
+last_is a (b ∷ rest) = last_is b rest
+
+pub starts : (corners : List Point) (n : ℕ) (before : Point) → n + 1 ≡ length corners → get_elem? corners n ≡ Some before
+    → path before corners ≡ sides corners
+starts [] n before size at = absurd (omega only (size))
+starts (a ∷ rest) n before size at = ap (λ b. path b (a ∷ rest))
+  (one_value (get_elem? (a ∷ rest) (length rest)) before (last_of a rest)
+    (ap (get_elem? (a ∷ rest)) (let e : length rest ≡ n = omega only (size) in e) ∙ at) (last_is a rest))
+
+pub next_side : (corners : List Point) (i : ℕ) (before next : Point) → get_elem? corners i ≡ Some next
+    → path before (drop i corners) ≡ (before, next) ∷ path next (drop (i + 1) corners)
+next_side corners i before next at = ap (path before) (drop_next corners i at)
+
+-- What moving a corner of a triangle to the origin takes away.
+abbrev lever : (o p : Point) → ℤ
+lever o p = o.1 *ℤ p.0 -ℤ o.0 *ℤ p.1
+
+one_product : (o p a b : ℤ) → (a -ℤ o) *ℤ (b -ℤ p) ≡ a *ℤ b -ℤ p *ℤ a -ℤ o *ℤ b +ℤ o *ℤ p
+one_product o p a b = simp ring (omega auto)
+
+one_triangle : (o a b : Point) → cross o a b ≡ (a.0 *ℤ b.1 -ℤ a.1 *ℤ b.0) +ℤ (lever o b -ℤ lever o a)
+one_triangle o a b =
+  ap (λ x. x -ℤ (a.1 -ℤ o.1) *ℤ (b.0 -ℤ o.0)) (one_product o.0 o.1 a.0 b.1)
+    ∙ ap (λ y. (a.0 *ℤ b.1 -ℤ o.1 *ℤ a.0 -ℤ o.0 *ℤ b.1 +ℤ o.0 *ℤ o.1) -ℤ y) (one_product o.1 o.0 a.1 b.0)
+    ∙ sums (a.0 *ℤ b.1) (a.1 *ℤ b.0) (o.1 *ℤ a.0) (o.0 *ℤ b.1) (o.0 *ℤ a.1) (o.1 *ℤ b.0) (o.0 *ℤ o.1) (o.1 *ℤ o.0) (*ℤ_comm o.0 o.1)
+  where
+    sums : (x y c d e f g h : ℤ) → g ≡ h → (x -ℤ c -ℤ d +ℤ g) -ℤ (y -ℤ e -ℤ f +ℤ h) ≡ (x -ℤ y) +ℤ ((f -ℤ d) -ℤ (c -ℤ e))
+    sums x y c d e f g h same = drop_both (x -ℤ c -ℤ d) (y -ℤ e -ℤ f) g h same ∙ parts (x -ℤ c) d (y -ℤ e) f ∙ ap (λ n. n +ℤ (f -ℤ d)) (parts x c y e)
+        ∙ last (x -ℤ y) (e -ℤ c) (f -ℤ d) ∙ ap (λ n. (x -ℤ y) +ℤ n) (turn c e (f -ℤ d))
+      where
+        drop_both : (p q g h : ℤ) → g ≡ h → (p +ℤ g) -ℤ (q +ℤ h) ≡ p -ℤ q
+        drop_both p q g h same = omega only (auto, same)
+        parts : (x c y e : ℤ) → (x -ℤ c) -ℤ (y -ℤ e) ≡ (x -ℤ y) +ℤ (e -ℤ c)
+        parts x c y e = omega auto
+        last : (p q r : ℤ) → (p +ℤ q) +ℤ r ≡ p +ℤ (q +ℤ r)
+        last p q r = omega auto
+        turn : (c e r : ℤ) → (e -ℤ c) +ℤ r ≡ r -ℤ (c -ℤ e)
+        turn c e r = omega auto
+
+along_path : (o a : Point) (l : List Point) → triangles o (path a l) ≡ area_of (path a l) +ℤ (lever o (last_of a l) -ℤ lever o a)
+along_path o a [] = omega auto
+along_path o a (b ∷ rest) = let e = one_triangle o a b in let f = along_path o b rest in omega only (auto, e, f)
+
+pub any_point : (o : Point) (corners : List Point) → triangles o (sides corners) ≡ area_of (sides corners)
+any_point o [] = refl
+any_point o (a ∷ rest) = let e = along_path o (last_of a rest) (a ∷ rest) in omega only (auto, e)
+
+-- ---- A side and the ray.
+
+-- With the ways u, v along the side and x, y to the point.
+turns_by : (m s u v x y : ℤ) → m *ℤ y ≡ s *ℤ v → m *ℤ (u *ℤ y -ℤ v *ℤ x) ≡ v *ℤ (s *ℤ u -ℤ m *ℤ x)
+turns_by m s u v x y is =
+  let e : m *ℤ (u *ℤ y -ℤ v *ℤ x) ≡ u *ℤ (m *ℤ y) -ℤ m *ℤ (v *ℤ x) = simp ring (omega auto) in
+  let f : u *ℤ (s *ℤ v) -ℤ m *ℤ (v *ℤ x) ≡ v *ℤ (s *ℤ u -ℤ m *ℤ x) = simp ring (omega auto) in
+  e ∙ ap (λ n. u *ℤ n -ℤ m *ℤ (v *ℤ x)) is ∙ f
+
+opposite : (a b c d : ℤ) → (pos 0 -ℤ a) *ℤ b ≡ (pos 0 -ℤ c) *ℤ d → a *ℤ b ≡ c *ℤ d
+opposite a b c d e =
+  let f : (pos 0 -ℤ a) *ℤ b ≡ pos 0 -ℤ a *ℤ b = simp ring (omega auto) in
+  let g : (pos 0 -ℤ c) *ℤ d ≡ pos 0 -ℤ c *ℤ d = simp ring (omega auto) in omega only (auto, e, f, g)
+
+pub goes_up : (p a b : Point) → a.1 ≤ℤ p.1 → p.1 <ℤ b.1 → pos 0 <ℤ cross a b p → Crosses p a b
+goes_up p a b low high left =
+  (inl (low, high), (b.1 -ℤ a.1, p.1 -ℤ a.1, omega only (auto, low, high), omega only (auto, low), omega only (auto, high),
+   *ℤ_comm (b.1 -ℤ a.1) (p.1 -ℤ a.1),
+   (let e = *ℤ_comm (b.0 -ℤ a.0) (p.1 -ℤ a.1) in omega only (auto, e, left))))
+
+pub goes_down : (p a b : Point) → b.1 ≤ℤ p.1 → p.1 <ℤ a.1 → cross a b p <ℤ pos 0 → Crosses p a b
+goes_down p a b low high right =
+  let f : (a.1 -ℤ b.1) *ℤ (p.0 -ℤ a.0) ≡ pos 0 -ℤ (b.1 -ℤ a.1) *ℤ (p.0 -ℤ a.0) = simp ring (omega auto) in
+  let g : (a.1 -ℤ p.1) *ℤ (b.0 -ℤ a.0) ≡ pos 0 -ℤ (b.0 -ℤ a.0) *ℤ (p.1 -ℤ a.1) = simp ring (omega auto) in
+  (inr (low, high), (a.1 -ℤ b.1, a.1 -ℤ p.1, omega only (auto, low, high), omega only (auto, high), omega only (auto, low),
+   simp ring (omega auto), omega only (auto, f, g, right)))
+
+pub went_up : (p a b : Point) → a.1 <ℤ b.1 → Crosses p a b → pos 0 <ℤ cross a b p
+went_up p a b up (_, (m, s, some, _, _, high, right)) =
+  let e = turns_by m s (b.0 -ℤ a.0) (b.1 -ℤ a.1) (p.0 -ℤ a.0) (p.1 -ℤ a.1) high in
+  let f = positive (b.1 -ℤ a.1) (s *ℤ (b.0 -ℤ a.0) -ℤ m *ℤ (p.0 -ℤ a.0)) (omega only (auto, up)) (omega only (auto, right)) in
+  cancel_positive m (cross a b p) some (omega only (auto, e, f))
+
+pub went_down : (p a b : Point) → b.1 <ℤ a.1 → Crosses p a b → cross a b p <ℤ pos 0
+went_down p a b down (_, (m, s, some, _, _, high, right)) =
+  let e = turns_by m s (b.0 -ℤ a.0) (b.1 -ℤ a.1) (p.0 -ℤ a.0) (p.1 -ℤ a.1) high in
+  let d = s *ℤ (b.0 -ℤ a.0) -ℤ m *ℤ (p.0 -ℤ a.0) in
+  let f = positive (a.1 -ℤ b.1) d (omega only (auto, down)) (omega only (auto, right)) in
+  let g : (a.1 -ℤ b.1) *ℤ d ≡ pos 0 -ℤ (b.1 -ℤ a.1) *ℤ d = less_than_none (b.1 -ℤ a.1) (a.1 -ℤ b.1) d (omega auto) in
+  let h : m *ℤ (pos 0 -ℤ cross a b p) ≡ pos 0 -ℤ m *ℤ cross a b p = less_than_none_right m (cross a b p) in
+  let i = cancel_positive m (pos 0 -ℤ cross a b p) some (omega only (auto, e, f, g, h)) in omega only (auto, i)
+  where
+    less_than_none : (v w d : ℤ) → w ≡ pos 0 -ℤ v → w *ℤ d ≡ pos 0 -ℤ v *ℤ d
+    less_than_none v w d is = ap (λ w. w *ℤ d) is ∙ simp ring (omega auto)
+    less_than_none_right : (m c : ℤ) → m *ℤ (pos 0 -ℤ c) ≡ pos 0 -ℤ m *ℤ c
+    less_than_none_right m c = simp ring (omega auto)
+
+pub level_out : (p a b : Point) → (a.1 ≤ℤ p.1 × b.1 ≤ℤ p.1) ⊎ (p.1 <ℤ a.1 × p.1 <ℤ b.1) → Crosses p a b → ⊥
+level_out p a b out (ends, _) = elim ends [
+    inl (l, h) ↦ elim out [ inl (_, k) ↦ omega only (auto, h, k) | inr (k, _) ↦ omega only (auto, l, k) ]
+  | inr (l, h) ↦ elim out [ inl (k, _) ↦ omega only (auto, h, k) | inr (_, k) ↦ omega only (auto, l, k) ] ]
+
+decide : (p a b : Point) → Crosses p a b ⊎ (Crosses p a b → ⊥)
+decide p a b = elim (order_or a.1 p.1) [
+    inl low ↦ elim (order_or b.1 p.1) [
+        inl low' ↦ inr (level_out p a b (inl (low, low')))
+      | inr high ↦ elim (order_or (cross a b p) (pos 0)) [
+          inl never ↦ inr (λ it. let f = went_up p a b (omega only (auto, low, high)) it in omega only (auto, f, never))
+        | inr yes_ ↦ inl (goes_up p a b low high yes_) ] ]
+  | inr high ↦ elim (order_or b.1 p.1) [
+        inl low ↦ elim (order_or (pos 0) (cross a b p)) [
+          inl never ↦ inr (λ it. let f = went_down p a b (omega only (auto, low, high)) it in omega only (auto, f, never))
+        | inr yes_ ↦ inl (goes_down p a b low high yes_) ]
+      | inr high' ↦ inr (level_out p a b (inr (high, high'))) ] ]
+
+pub count_of : (p : Point) (l : List (Point × Point)) → (n : ℕ) × Crossings p l n
+count_of p [] = (0, refl)
+count_of p ((a, b) ∷ rest) = let (n, more) = count_of p rest in elim (decide p a b) [
+    inl yes_ ↦ (suc n, inl (yes_, n, refl, more))
+  | inr never ↦ (n, inr (never, more)) ]
+
+-- A point of the side isn't lower than both ends, and not higher.
+mean : (m s u v : ℤ) → pos 0 <ℤ m → pos 0 ≤ℤ s → s ≤ℤ m → pos 0 <ℤ u → pos 0 <ℤ v → pos 0 <ℤ (m -ℤ s) *ℤ u +ℤ s *ℤ v
+mean m s u v some low high up up' = elim (order_or s (pos 0)) [
+    inl none ↦ let f = positive (m -ℤ s) u (omega only (auto, none, some)) up in let g = nonneg s v low (omega only (auto, up')) in omega only (auto, f, g)
+  | inr more ↦ let f = nonneg (m -ℤ s) u (omega only (auto, high)) (omega only (auto, up)) in let g = positive s v more up' in omega only (auto, f, g) ]
+
+weighed : (m s p a b : ℤ) → (m -ℤ s) *ℤ (a -ℤ p) +ℤ s *ℤ (b -ℤ p) ≡ s *ℤ (b -ℤ a) -ℤ m *ℤ (p -ℤ a)
+weighed m s p a b = simp ring (omega auto)
+
+weighed_down : (m s p a b : ℤ) → (m -ℤ s) *ℤ (p -ℤ a) +ℤ s *ℤ (p -ℤ b) ≡ m *ℤ (p -ℤ a) -ℤ s *ℤ (b -ℤ a)
+weighed_down m s p a b = simp ring (omega auto)
+
+pub not_on : (p a b : Point) → (p.1 <ℤ a.1 × p.1 <ℤ b.1) ⊎ (a.1 <ℤ p.1 × b.1 <ℤ p.1) → Between p a b → ⊥
+not_on p a b out (m, s, some, low, high, _, is) = elim out [
+    inl (one, two) ↦ let f = mean m s (a.1 -ℤ p.1) (b.1 -ℤ p.1) some low high (omega only (auto, one)) (omega only (auto, two)) in
+      let e = weighed m s p.1 a.1 b.1 in omega only (auto, e, f, is)
+  | inr (one, two) ↦ let f = mean m s (p.1 -ℤ a.1) (p.1 -ℤ b.1) some low high (omega only (auto, one)) (omega only (auto, two)) in
+      let e = weighed_down m s p.1 a.1 b.1 in omega only (auto, e, f, is) ]
+
+pub misses_ray : (p a b : Point) → (p.1 <ℤ a.1 × p.1 <ℤ b.1) ⊎ (a.1 <ℤ p.1 × b.1 <ℤ p.1) → Crosses p a b → ⊥
+misses_ray p a b out = level_out p a b (elim out [
+    inl both ↦ inr both
+  | inr (one, two) ↦ inl (omega only (auto, one), omega only (auto, two)) ])
+
+-- ---- Side after side.
+
+-- `c` crossings are behind, and the rest of the sides are `rest`.
+abbrev pub Counted : (p : Point) (whole rest : List (Point × Point)) (odd : Type 0) → Type 0
+Counted p whole rest odd = ((c : ℕ) × (odd → c % 2 ≡ 1) × (c % 2 ≡ 1 → odd) × ((n : ℕ) → Crossings p rest n → Crossings p whole (c + n)))
+  × (OnSide p rest → OnSide p whole) × (OnSide p whole → OnSide p rest)
+
+mod _ (p : Point) (whole rest : List (Point × Point)) (a b : Point) (off : Between p a b → ⊥) where
+  pub not_crossed : (odd : Type 0) → Counted p whole ((a, b) ∷ rest) odd → (Crosses p a b → ⊥) → Counted p whole rest odd
+  not_crossed odd ((c, one, two, all), to, from) never =
+    ((c, one, two, λ n more. all n (inr (never, more))), (λ on. to (inr on)),
+     λ on. elim (from on) [ inl here ↦ absurd (off here) | inr there ↦ there ])
+
+  pub crossed : (odd odd' : Type 0) → Counted p whole ((a, b) ∷ rest) odd → Crosses p a b → (odd' → odd → ⊥) → ((odd → ⊥) → odd') → Counted p whole rest odd'
+  crossed odd odd' ((c, one, two, all), to, from) yes_ never other =
+    ((c + 1, (λ is. let cases : (c % 2 ≡ 1) ⊎ ((c + 1) % 2 ≡ 1) = omega in elim cases [ inl even ↦ absurd (never is (two even)) | inr done ↦ done ]),
+        (λ is. other (λ was. let e = one was in omega only (e, is))),
+        λ n more. subst (Crossings p whole) (let e : c + suc n ≡ c + 1 + n = omega in e) (all (suc n) (inl (yes_, n, refl, more)))),
+     (λ on. to (inr on)), λ on. elim (from on) [ inl here ↦ absurd (off here) | inr there ↦ there ])

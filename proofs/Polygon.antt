@@ -1,0 +1,146 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Polygon ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use Bool, List, Some, [], false, inl, inr, length, not, pos, refl, true, ℕ, ℤ, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌<◌, ◌<ℤ◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, is_nil
+from Rattle.rattle_ds.crate.proofs.PolygonLaws use
+    Counted, any_point, count_of, crossed, goes_down, goes_up, level_out, misses_ray, next_side, not_crossed, not_on, starts, went_down, went_up
+from Rattle.rattle_ds.crate.proofs.RingLaws use within
+from Rattle.rattle_ds.specs.Orientation use Between, Point, cross
+from Rattle.rattle_ds.specs.Polygon use Crosses, Crossings, OnSide, area_of, path, sides
+from RattleIntegers.Integer use magnitude
+from RattleLanguage.Target use PointerSize, bits32, bits64
+from native.List use drop, get_elem?, length-drop
+from native.Nat use zero-add
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- twice_area
+
+pub polygon-twice_area-loop-i-init {𝓁} : needs.polygon-twice_area-loop-i-init-goal {𝓁}
+polygon-twice_area-loop-i-init known =
+  let corners = known.args.corners.now in let size = known.len-2.ensures.value in let b = at_bound corners (known.len-2.result - 1) known.element-corners.is in
+  let e = starts corners (known.len-2.result - 1) known.element-corners.value (omega only (size, b)) known.element-corners.is in
+  (omega, (let f = ap area_of e in omega only (auto, f)), omega auto)
+
+one_side : (before next : Point) (r0 : magnitude before.0 ≤ 2 ^ 31) (r1 : magnitude before.1 ≤ 2 ^ 31) (r2 : magnitude next.0 ≤ 2 ^ 31) (r3 : magnitude next.1 ≤ 2 ^ 31)
+    → magnitude (before.0 *ℤ next.1 -ℤ before.1 *ℤ next.0) ≤ 2 ^ 63
+one_side before next r0 r1 r2 r3 =
+  let p = within (2 ^ 31) (2 ^ 31) before.0 next.1 r0 r3 in let q = within (2 ^ 31) (2 ^ 31) before.1 next.0 r1 r2 in omega only (auto, p, q)
+
+space_fits : (size : PointerSize) → 256 ^ elim size [ bits32 ↦ 4 | bits64 ↦ 8 ] ≤ 2 ^ 64
+space_fits bits32 = omega auto
+space_fits bits64 = omega auto
+
+pub polygon-twice_area-overflow_add-sum {𝓁} : needs.polygon-twice_area-overflow_add-sum-goal {𝓁}
+polygon-twice_area-overflow_add-sum known =
+  let corners = known.args.corners.now in let (_, _, small) = known.loop-i.invariant in let b = at_bound corners known.loop-i.i known.element-corners-2.is in
+  let r = known.ranges-loop-i in let r0 = r.before-field-0 in let r1 = r.before-field-1 in let n = known.ranges-next in let r2 = n.next-field-0 in let r3 = n.next-field-1 in
+  let one = one_side known.loop-i.before known.element-corners-2.value (omega only (auto, r0)) (omega only (auto, r1)) (omega only (auto, r2)) (omega only (auto, r3)) in
+  let l = known.ranges.corners-length in let s = space_fits known.target.pointer_size in omega only (auto, small, b, one, l, s)
+
+pub polygon-twice_area-loop-i-preserved {𝓁} : needs.polygon-twice_area-loop-i-preserved-goal {𝓁}
+polygon-twice_area-loop-i-preserved known =
+  let corners = known.args.corners.now in let (_, all, small) = known.loop-i.invariant in let b = at_bound corners known.loop-i.i known.element-corners-2.is in
+  let r = known.ranges-loop-i in let r0 = r.before-field-0 in let r1 = r.before-field-1 in let n = known.ranges-next in let r2 = n.next-field-0 in let r3 = n.next-field-1 in
+  let one = one_side known.loop-i.before known.element-corners-2.value (omega only (auto, r0)) (omega only (auto, r1)) (omega only (auto, r2)) (omega only (auto, r3)) in
+  let next : known.i.result ≡ known.loop-i.i + 1 = omega only (known.i.is) in
+  let e = ap area_of (next_side corners known.loop-i.i known.loop-i.before known.element-corners-2.value known.element-corners-2.is) in
+  let s = known.sum.is in
+  (omega only (next, b),
+   subst (λ n. known.sum.result +ℤ area_of (path known.element-corners-2.value (drop n corners)) ≡ area_of (sides corners)) (sym next) (omega only (auto, e, s, all)),
+   omega only (auto, next, s, small, one))
+
+none_left : (corners : List Point) (i : ℕ) → length corners ≤ i → drop i corners ≡ []
+none_left corners i all = is_nil (drop i corners) (let l = length-drop i corners in omega only (l, all))
+
+pub polygon-twice_area-returns-clause-formula {𝓁} : needs.polygon-twice_area-returns-clause-formula-goal {𝓁}
+polygon-twice_area-returns-clause-formula known =
+  let corners = known.args.corners.now in let (_, all, _) = known.loop-i.invariant in
+  let e = ap (λ l. area_of (path known.loop-i.before l)) (none_left corners known.loop-i.i (omega only (known.loop-i-test.is, known.len-3.ensures.value))) in
+  omega only (auto, all, e)
+
+pub polygon-twice_area-returns-clause-triangles {𝓁} : needs.polygon-twice_area-returns-clause-triangles-goal {𝓁}
+polygon-twice_area-returns-clause-triangles known o =
+  polygon-twice_area-returns-clause-formula known ∙ sym (any_point o known.args.corners.now)
+
+-- ---- contains
+
+pub polygon-contains-loop-i-init {𝓁} : needs.polygon-contains-loop-i-init-goal {𝓁}
+polygon-contains-loop-i-init known =
+  let corners = known.args.corners.now in let size = known.len-2.ensures.value in let b = at_bound corners (known.len-2.result - 1) known.element-corners.is in
+  let p = known.args.point in
+  let e = starts corners (known.len-2.result - 1) known.element-corners.value (omega only (size, b)) known.element-corners.is in
+  (omega, subst (λ l. Counted p (sides corners) l (false ≡ true)) (sym e)
+    ((0, (λ is. grind only (is)), (λ is. absurd (omega only (is))), λ n more. subst (Crossings p (sides corners)) (sym (zero-add n)) more), (λ on. on), λ on. on))
+
+pub polygon-contains-returns-then-on_segment {𝓁} : needs.polygon-contains-returns-then-on_segment-goal {𝓁}
+polygon-contains-returns-then-on_segment known =
+  let corners = known.args.corners.now in let p = known.args.point in let (_, (_, to, _)) = known.loop-i.invariant in let (n, count) = count_of p (sides corners) in
+  (n, count, ((λ _. inl (to (subst (OnSide p) (sym (next_side corners known.loop-i.i known.loop-i.before known.element-corners-2.value known.element-corners-2.is))
+    (inl (known.on_segment.ensures.yes known.if-on_segment.is))))), λ _. refl))
+
+flips : (one other : Bool) → other ≡ not one → (other ≡ true → one ≡ true → ⊥) × ((one ≡ true → ⊥) → other ≡ true)
+flips true other is = ((λ a b. grind only (a, is)), λ never. absurd (never refl))
+flips false other is = ((λ a b. grind only (b)), λ _. is)
+
+pub polygon-contains-loop-i-preserved {𝓁} : needs.polygon-contains-loop-i-preserved-goal {𝓁}
+polygon-contains-loop-i-preserved known =
+  let corners = known.args.corners.now in let p = known.args.point in let i = known.loop-i.i in let before = known.loop-i.before in let here = known.element-corners-2.value in
+  let b = at_bound corners i known.element-corners-2.is in let next : known.i.result ≡ i + 1 = omega only (known.i.is) in
+  let whole = sides corners in let rest = path here (drop (i + 1) corners) in
+  let old : Counted p whole ((before, here) ∷ rest) (known.loop-i.odd ≡ true) =
+    subst (λ l. Counted p whole l (known.loop-i.odd ≡ true)) (next_side corners i before here known.element-corners-2.is) known.loop-i.invariant.1 in
+  (omega only (next, b), subst (λ n. Counted p whole (path here (drop n corners)) (known.if-not-misses.odd ≡ true)) (sym next)
+    (elim known.if-not-misses.branch [
+        inl way ↦
+          let off = way.on_segment.ensures.no way.if-on_segment.is in
+          subst (λ o. Counted p whole rest (o ≡ true)) (sym way.odd-is) (elim way.if-crosses.branch [
+              inl yes_ ↦ let (one, other) = flips known.loop-i.odd yes_.odd.result yes_.odd.is in
+                subst (λ o. Counted p whole rest (o ≡ true)) (sym yes_.odd-is)
+                  (crossed p whole rest before here off (known.loop-i.odd ≡ true) (yes_.odd.result ≡ true) old (way.crosses.ensures.yes yes_.if-crosses.is) one other)
+            | inr never ↦ subst (λ o. Counted p whole rest (o ≡ true)) (sym never.odd-is)
+                (not_crossed p whole rest before here off (known.loop-i.odd ≡ true) old (way.crosses.ensures.no never.if-crosses.is)) ])
+      | inr way ↦
+          let out = known.misses.ensures.value way.if-not-misses.is in
+          subst (λ o. Counted p whole rest (o ≡ true)) (sym way.odd-is)
+            (not_crossed p whole rest before here (not_on p before here out) (known.loop-i.odd ≡ true) old (misses_ray p before here out)) ]))
+
+pub polygon-contains-returns {𝓁} : needs.polygon-contains-returns-goal {𝓁}
+polygon-contains-returns known =
+  let corners = known.args.corners.now in let p = known.args.point in let whole = sides corners in
+  let none = ap (path known.loop-i.before) (none_left corners known.loop-i.i (omega only (known.loop-i-test.is, known.len-3.ensures.value))) in
+  let ((c, one, two, all), _, from) = subst (λ l. Counted p whole l (known.loop-i.odd ≡ true)) none known.loop-i.invariant.1 in
+  (c, subst (Crossings p whole) (let e : c + 0 ≡ c = omega in e) (all 0 refl),
+    ((λ is. inr (one is)), λ it. elim it [ inl on ↦ absurd (from on) | inr is ↦ two is ]))
+
+-- ---- crosses
+
+pub polygon-crosses-returns-clause-yes {𝓁} : needs.polygon-crosses-returns-clause-yes-goal {𝓁}
+polygon-crosses-returns-clause-yes known held =
+  let p = known.args.point in let a = known.args.a in let b = known.args.b in elim known.if-a-point.branch [
+    inl way ↦ elim way.after-if-b-point.branch [
+        inl in_ ↦ goes_up p a b way.if-a-point.is in_.if-b-point.is (let e = in_.cross.ensures.value in let f = in_.if-cross-gt0.is in omega only (auto, e, f))
+      | inr out ↦ absurd (grind_qf only (held, way.value-is, out.value-is)) ]
+  | inr way ↦ elim way.after-if-b-point-else-a-point.branch [
+        inl in_ ↦ goes_down p a b in_.if-b-point-else-a-point.is way.if-a-point.is (let e = in_.cross-then-b-point.ensures.value in let f = in_.if-cross-lt0.is in omega only (auto, e, f))
+      | inr out ↦ absurd (grind_qf only (held, way.value-is, out.value-is)) ] ]
+
+pub polygon-crosses-returns-clause-no {𝓁} : needs.polygon-crosses-returns-clause-no-goal {𝓁}
+polygon-crosses-returns-clause-no known failed there =
+  let p = known.args.point in let a = known.args.a in let b = known.args.b in elim known.if-a-point.branch [
+    inl way ↦ let low = way.if-a-point.is in elim way.after-if-b-point.branch [
+        inl in_ ↦ grind_qf only (failed, way.value-is, in_.value-is)
+      | inr out ↦ elim out.not-then-b-point.branch [
+            inl one ↦ level_out p a b (inl (low, one.if-b-point.is)) there
+          | inr other ↦
+              let f = went_up p a b (let h = other.if-b-point.is in omega only (auto, low, h)) there in
+              let e = other.cross.ensures.value in let g = other.if-cross-gt0.is in omega only (auto, e, f, g) ] ]
+  | inr way ↦ let high = way.if-a-point.is in elim way.after-if-b-point-else-a-point.branch [
+        inl in_ ↦ grind_qf only (failed, way.value-is, in_.value-is)
+      | inr out ↦ elim out.not-then-b-point-else-a-point.branch [
+            inl one ↦ level_out p a b (inr (high, one.if-b-point-else-a-point.is)) there
+          | inr other ↦
+              let f = went_down p a b (let h = other.if-b-point-else-a-point.is in omega only (auto, high, h)) there in
+              let e = other.cross-then-b-point.ensures.value in let g = other.if-cross-lt0.is in omega only (auto, e, f, g) ] ] ]
