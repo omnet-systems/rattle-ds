@@ -3,6 +3,7 @@ mod support;
 mod fenwick;
 mod gcd;
 mod graph;
+mod heap;
 mod max_subarray;
 mod min_stack;
 mod mod_pow;
@@ -18,6 +19,7 @@ fn main() {
     support::run("fenwick", &only, fenwick::test);
     support::run("gcd", &only, gcd::test);
     support::run("graph", &only, graph::test);
+    support::run("heap", &only, heap::test);
     support::run("max_subarray", &only, max_subarray::test);
     support::run("min_stack", &only, min_stack::test);
     support::run("mod_pow", &only, mod_pow::test);

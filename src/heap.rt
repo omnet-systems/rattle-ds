@@ -1,0 +1,251 @@
+//! A priority queue whose least element comes out first.
+//!
+//! `std`'s `BinaryHeap` gives the greatest first. This one gives the least, which is what most algorithms
+//! need, and can replace its least element in one step. `push`, `pop` and `replace_least` take O(log n)
+//! comparisons, `from_vec` O(n) and `peek` none.
+//!
+//! ```text
+//! let mut heap = MinHeap::from_vec(vec![5u64, 1, 3]);
+//! heap.push(2);
+//! heap.pop()              // Some(1)
+//! heap.into_sorted_vec()  // [2, 3, 5]
+//! ```
+
+use core::cmp::{Ord, Ordering};
+use core::marker::Model;
+use core::mem;
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Heap use IsHeap, IsHeapFrom, IsLeast, MayRise, MaySink, Peeks, Takes, parent };
+ghost { from native.List use get_elem? as item_at };
+
+/// Contracts see it as a list of its elements in some order.
+#[keyed_by(Ord)]
+#[derive(Drop)]
+pub struct MinHeap<T: Ord> {
+    items: Vec<T>,
+    ghost order: { IsHeap T-Ord.cmp items },
+}
+
+impl<T: Ord> Model for MinHeap<T> {
+    ghost Value = { List T };
+    ghost MinHeap = { λ items. items };
+}
+
+impl<T: Ord> MinHeap<T> {
+    /// An empty heap.
+    pub fn new() -> MinHeap<T>
+        ensures { result ≡ [] }
+    {
+        MinHeap { items: Vec::new() }
+    }
+
+    /// A heap of the elements of `items`, in O(n) comparisons.
+    pub fn from_vec(items: Vec<T>) -> MinHeap<T>
+        ensures { specs.Perm result items }
+    {
+        let mut items = items;
+        make_heap(items.as_mut_slice());
+        MinHeap { items }
+    }
+
+    /// How many elements there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.items.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.items.len() == 0
+    }
+
+    /// The least element, which stays in the heap. There is none only if the heap is empty.
+    pub fn peek(&self) -> Option<&T>
+        ensures { Peeks T-Ord.cmp self.now result }
+    {
+        if self.items.len() == 0 {
+            return None;
+        }
+        Some(&self.items[0])
+    }
+
+    /// Puts `value` in.
+    pub fn push(&mut self, value: T)
+        ensures { specs.Perm self.new (value ∷ self.old) }
+    {
+        let place = self.items.len();
+        self.items.push(value);
+        sift_up(self.items.as_mut_slice(), place);
+    }
+
+    /// Takes the least element out. There is none only if the heap is empty.
+    pub fn pop(&mut self) -> Option<T>
+        ensures { Takes T-Ord.cmp self.old result self.new }
+    {
+        match self.items.pop() {
+            None => return None,
+            Some(last) => {
+                if self.items.len() == 0 {
+                    return Some(last);
+                }
+                return Some(trade(self.items.as_mut_slice(), last));
+            }
+        }
+    }
+
+    /// Puts `value` in, then takes the least element out, which may be `value` itself. This takes half the
+    /// time of a `push` and a `pop`. To keep the `k` greatest elements of a stream, call it on a heap of `k`.
+    pub fn push_pop(&mut self, value: T) -> T
+        ensures contents { specs.Perm (result ∷ self.new) (value ∷ self.old) }
+        ensures least { IsLeast T-Ord.cmp (value ∷ self.old) result }
+    {
+        if self.items.len() == 0 {
+            return value;
+        }
+        if !less(&self.items[0], &value) {
+            return value;
+        }
+        trade(self.items.as_mut_slice(), value)
+    }
+
+    /// Takes the least element out, then puts `value` in. This takes half the time of a `pop` and a `push`.
+    /// It gives `None` if the heap was empty, and then the heap has only `value`.
+    pub fn replace_least(&mut self, value: T) -> Option<T>
+        ensures none { result ≡ None → (self.old ≡ []) × (self.new ≡ [ value ]) }
+        ensures some {
+            (least : T) → result ≡ Some least
+            → specs.Perm (least ∷ self.new) (value ∷ self.old) × IsLeast T-Ord.cmp self.old least
+        }
+    {
+        if self.items.len() == 0 {
+            self.items.push(value);
+            return None;
+        }
+        Some(trade(self.items.as_mut_slice(), value))
+    }
+
+    /// Takes everything out.
+    pub fn clear(&mut self)
+    where
+        T: Drop,
+        ensures { self.new ≡ [] }
+    {
+        self.items.clear();
+    }
+
+    /// The elements, in the order that the heap has them.
+    pub fn into_vec(self) -> Vec<T>
+        ensures { result ≡ self }
+    {
+        self.items
+    }
+
+    /// The elements from the least to the greatest, in O(n log n) comparisons.
+    pub fn into_sorted_vec(self) -> Vec<T>
+        ensures contents { specs.Perm result self }
+        ensures sorted { specs.IsSorted T-Ord.cmp result }
+    {
+        let mut items = self.items;
+        items.as_mut_slice().sort_unstable();
+        items
+    }
+}
+
+/// Whether `a` is less than `b`.
+#[inline(always)]
+pub(crate) fn less<T: Ord>(a: &T, b: &T) -> bool
+    ensures yes { result ≡ true → T-Ord.cmp a.now b.now ≡ specs.Less }
+    ensures no { result ≡ false → T-Ord.cmp b.now a.now ≢ specs.Greater }
+{
+    match a.cmp(b) {
+        Ordering::Less => true,
+        _ => false,
+    }
+}
+
+/// Moves the element at `from` up to its place.
+pub(crate) fn sift_up<T: Ord>(items: &mut [T], from: usize)
+    requires inside { from < length items.old }
+    requires rises { MayRise T-Ord.cmp (item_at items.old) from }
+    ensures permutes { specs.Perm items.new items.old }
+    ensures heap { IsHeap T-Ord.cmp items.new }
+{
+    let mut k = from;
+    while k > 0 {
+        let up = (k - 1) / 2;
+        if !less(&items[k], &items[up]) {
+            return;
+        }
+        items.swap(k, up);
+        k = up;
+    }
+}
+
+/// The lesser child of `k`, which has one.
+#[inline(always)]
+fn lesser_child<T: Ord>(items: &[T], k: usize) -> usize
+    requires { k < length items.now / 2 }
+    ensures inside { result < length items.now }
+    ensures under { (0 < result) × (parent result ≡ k) }
+    ensures least {
+        (j : ℕ) (x y : T) → 0 < j → parent j ≡ k → item_at items.now j ≡ Some x → item_at items.now result ≡ Some y
+        → specs.IsAtMost T-Ord.cmp y x
+    }
+{
+    let left = 2 * k + 1;
+    let right = left + 1;
+    if right >= items.len() {
+        return left;
+    }
+    if less(&items[right], &items[left]) {
+        return right;
+    }
+    left
+}
+
+/// Moves the element at `from` down to its place.
+pub(crate) fn sift_down<T: Ord>(items: &mut [T], from: usize)
+    requires sinks { MaySink T-Ord.cmp from (item_at items.old) from }
+    ensures permutes { specs.Perm items.new items.old }
+    ensures heap { IsHeapFrom T-Ord.cmp from (item_at items.new) }
+{
+    let mut k = from;
+    while k < items.len() / 2 {
+        let child = lesser_child(items, k);
+        if !less(&items[child], &items[k]) {
+            return;
+        }
+        items.swap(k, child);
+        k = child;
+    }
+}
+
+/// Puts `value` in the place of the first element, which it gives back, and mends the heap.
+fn trade<T: Ord>(items: &mut [T], value: T) -> T
+    requires some { 0 < length items.old }
+    requires heap { IsHeap T-Ord.cmp items.old }
+    ensures first { item_at items.old 0 ≡ Some result }
+    ensures contents { specs.Perm (result ∷ items.new) (value ∷ items.old) }
+    ensures heap { IsHeap T-Ord.cmp items.new }
+{
+    let first = mem::replace(&mut items[0], value);
+    sift_down(items, 0);
+    first
+}
+
+/// Orders any elements into a heap, in O(n) comparisons.
+pub(crate) fn make_heap<T: Ord>(items: &mut [T])
+    ensures permutes { specs.Perm items.new items.old }
+    ensures heap { IsHeap T-Ord.cmp items.new }
+{
+    let mut k = items.len() / 2;
+    while k > 0 {
+        k -= 1;
+        sift_down(items, k);
+    }
+}

@@ -1,0 +1,197 @@
+-- How sifting restores a heap.
+from RattleGenerated.Prelude use List, length, Option, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌-◌, ◌/◌, ◌+◌, ◌*◌, ◌⊎◌, inl, inr, take, [], ◌∷◌, ◌++◌
+from Rattle.rattle_ds.specs.Heap use IsHeap, IsHeapFrom, IsHeapOf, IsLeast, MayRise, MaySink, Skips, Swapped, parent
+from Rattle.core.specs.Traits.Cmp use IsAtMost, IsTotalOrder, Ordering, Less, Equal, Greater
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_itself, at_most_trans, at_most_unless_less
+from std.Path use ap, sym, ◌∙◌, subst
+from Prim.Native.Nat use suc, zero
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-mem, get_or_of_mem, set, lengths, take-length
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, at_take, has_some, take_at
+from Rattle.core.specs.Traits.Cmp use Perm
+from std.List use Mem, eq-or-mem_of_mem-cons
+from std.Logic use ∥∥₁_elim, ∥∥₁_map
+use std.List.Perm
+use std.Logic.Or
+from std.HLevel use ⊥_prop
+
+pub which : (i j : ℕ) → (i ≡ j) ⊎ (i ≢ j)
+which i j = let cases : (i ≡ j) ⊎ ((i < j) ⊎ (j < i)) = omega in
+  elim cases [ inl e ↦ inl e | inr other ↦ inr (λ e. omega) ]
+
+mod _ {A : Type 0} where
+  pub same_item : {o : Option A} {x y : A} → o ≡ Some x → o ≡ Some y → x ≡ y
+  same_item p q = cc
+
+  -- What a list has, it has somewhere, and the other way round.
+  pub somewhere : (list : List A) {x : A} → Mem x list → ∥ ((i : ℕ) × (get_elem? list i ≡ Some x)) ∥₁
+  somewhere list {x} member = ∥∥₁_map (get_or_of_mem list x member) (λ at.
+    (at.0, get_elem?-eq-get_or list x at.1 ∙ ap Some at.2))
+
+  pub has_at : (list : List A) (i : ℕ) {x : A} → get_elem? list i ≡ Some x → Mem x list
+  has_at list i {x} at =
+    let b = at_bound list i at in
+    subst (λ y. Mem y list) (same_item (get_elem?-eq-get_or list x b) at) (get_or-mem list x b)
+
+  -- What a swap of two places in a list does.
+  pub swapped : (old new : List A) (i j : ℕ) {x y : A} → i ≢ j → get_elem? old i ≡ Some x → get_elem? old j ≡ Some y
+      → new ≡ set (set old i y) j x → Swapped (get_elem? old) (get_elem? new) i j x y
+  swapped old new i j {x} {y} apart at_i at_j is =
+      let bi = at_bound old i at_i in let bj = at_bound old j at_j in
+      record {
+        was_i = at_i;
+        was_j = at_j;
+        is_i = ap (λ l. get_elem? l i) is ∙ at_set_other (set old i y) j i x apart ∙ at_set_same old i y bi;
+        is_j = ap (λ l. get_elem? l j) is ∙ at_set_same (set old i y) j x (grind only (lengths, bj));
+        rest = λ k not_i not_j. ap (λ l. get_elem? l k) is ∙ at_set_other (set old i y) j k x not_j ∙ at_set_other old i k y not_i;
+      }
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
+  pub at_most_by : {x y a b : A} → x ≡ a → y ≡ b → IsAtMost cmp a b → IsAtMost cmp x y
+  at_most_by p q le e = le (sym (ap (λ z. cmp z _) p ∙ ap (cmp _) q) ∙ e)
+
+  pub at_most_of_less : {x y : A} → cmp x y ≡ Less → IsAtMost cmp x y
+  at_most_of_less less e = absurd (grind_qf only (less, e))
+
+  mod _ {f g : ℕ → Option A} where
+    pub rise : (k : ℕ) (e h : A) → 0 < k → Swapped f g k (parent k) e h → IsAtMost cmp e h
+        → MayRise cmp f k → MayRise cmp g (parent k)
+    rise k e h pos s le old = (all, above)
+      where
+        p : ℕ
+        p = parent k
+        all : (j : ℕ) (x y : A) → 0 < j → j ≢ p → g j ≡ Some x → g (parent j) ≡ Some y → IsAtMost cmp y x
+        all j x y j_pos not_p at_x at_y = elim (which j k) [
+            inl jk ↦ let x_is = same_item at_x (ap g jk ∙ s.is_i) in let y_is = same_item at_y (ap (λ n. g (parent n)) jk ∙ s.is_j) in
+              at_most_by y_is x_is le
+          | inr not_k ↦ let fx : f j ≡ Some x = sym (s.rest j not_k not_p) ∙ at_x in
+              elim (which (parent j) k) [
+                inl pk ↦ let y_is = same_item at_y (ap g pk ∙ s.is_i) in
+                  old.1 j x y j_pos pk pos fx (s.was_j ∙ ap Some (sym y_is))
+              | inr not_pk ↦ elim (which (parent j) p) [
+                  inl pp ↦ let y_is = same_item at_y (ap g pp ∙ s.is_j) in
+                    let a = old.0 j x h j_pos not_k fx (ap f pp ∙ s.was_j) in
+                    at_most_by y_is (refl_of x) (at_most_trans order e h x le a)
+                | inr not_pp ↦ old.0 j x y j_pos not_k fx (sym (s.rest (parent j) not_pk not_pp) ∙ at_y)
+                ]
+              ]
+          ]
+          where
+            refl_of : (z : A) → z ≡ z
+            refl_of z = λ _. z
+        above : Skips cmp g p
+        above j x y j_pos under p_pos at_x at_y =
+          let far : parent p ≢ p = λ e. omega in let far_k : parent p ≢ k = λ e. omega in
+          let fy : f (parent p) ≡ Some y = sym (s.rest (parent p) far_k far) ∙ at_y in
+          let p_not_k : p ≢ k = λ e. omega in
+          let y_h = old.0 p h y p_pos p_not_k s.was_j fy in
+          elim (which j k) [
+            inl jk ↦ at_most_by (λ _. y) (same_item at_x (ap g jk ∙ s.is_i)) y_h
+          | inr not_k ↦ let not_p : j ≢ p = λ e. omega in let fx : f j ≡ Some x = sym (s.rest j not_k not_p) ∙ at_x in
+              at_most_trans order y h x y_h (old.0 j x h j_pos not_k fx (ap f under ∙ s.was_j))
+          ]
+
+    -- `c` is the lesser child of `k`.
+    pub sink : (s₀ k c : ℕ) (e h : A) → s₀ ≤ k → 0 < c → parent c ≡ k → Swapped f g k c e h → IsAtMost cmp h e
+        → ((j : ℕ) (x : A) → 0 < j → parent j ≡ k → f j ≡ Some x → IsAtMost cmp h x)
+        → MaySink cmp s₀ f k → MaySink cmp s₀ g c
+    sink s₀ k c e h from c_pos up s le least old = (all, above)
+      where
+        k_not_c : k ≢ c
+        k_not_c e = omega
+        all : (j : ℕ) (x y : A) → 0 < j → s₀ ≤ parent j → parent j ≢ c → g j ≡ Some x → g (parent j) ≡ Some y → IsAtMost cmp y x
+        all j x y j_pos low not_under at_x at_y = elim (which (parent j) k) [
+            inl pk ↦ let y_is = same_item at_y (ap g pk ∙ s.is_i) in
+              elim (which j c) [
+                inl jc ↦ at_most_by y_is (same_item at_x (ap g jc ∙ s.is_j)) le
+              | inr not_c ↦ let not_k : j ≢ k = λ e. omega in
+                  at_most_by y_is (λ _. x) (least j x j_pos pk (sym (s.rest j not_k not_c) ∙ at_x))
+              ]
+          | inr not_pk ↦ let fy : f (parent j) ≡ Some y = sym (s.rest (parent j) not_pk not_under) ∙ at_y in
+              elim (which j k) [
+                inl jk ↦ at_most_by (λ _. y) (same_item at_x (ap g jk ∙ s.is_i))
+                  (old.1 c h y c_pos up (subst (λ n. 0 < n) jk j_pos) (subst (λ n. s₀ ≤ parent n) jk low) s.was_j (sym (ap (λ n. f (parent n)) jk) ∙ fy))
+              | inr not_k ↦ let not_c : j ≢ c = λ jc. not_pk (ap parent jc ∙ up) in
+                  old.0 j x y j_pos low not_pk (sym (s.rest j not_k not_c) ∙ at_x) fy
+              ]
+          ]
+        above : (j : ℕ) (x y : A) → 0 < j → parent j ≡ c → 0 < c → s₀ ≤ parent c → g j ≡ Some x → g (parent c) ≡ Some y → IsAtMost cmp y x
+        above j x y j_pos under _ _ at_x at_y =
+          let not_k : j ≢ k = λ e. omega in let not_c : j ≢ c = λ e. omega in
+          let not_pk : parent j ≢ k = λ e. k_not_c (sym e ∙ under) in
+          at_most_by (same_item at_y (ap g up ∙ s.is_i)) (λ _. x)
+            (old.0 j x h j_pos omega not_pk (sym (s.rest j not_k not_c) ∙ at_x) (ap f under ∙ s.was_j))
+
+    -- What sits well with its parent has risen far enough.
+  pub risen : {f : ℕ → Option A} (k : ℕ) → MayRise cmp f k
+      → ((x y : A) → 0 < k → f k ≡ Some x → f (parent k) ≡ Some y → IsAtMost cmp y x) → IsHeapOf cmp f
+  risen {f} k old here j x y pos at_x at_y = elim (which j k) [
+      inl jk ↦ here x y (subst (λ n. 0 < n) jk pos) (sym (ap f jk) ∙ at_x) (sym (ap (λ n. f (parent n)) jk) ∙ at_y)
+    | inr not_k ↦ old.0 j x y pos not_k at_x at_y
+    ]
+
+  pub sunk : {f : ℕ → Option A} (s₀ k : ℕ) → MaySink cmp s₀ f k
+      → ((j : ℕ) (x y : A) → 0 < j → parent j ≡ k → f j ≡ Some x → f k ≡ Some y → IsAtMost cmp y x) → IsHeapFrom cmp s₀ f
+  sunk {f} s₀ k old here j x y pos low at_x at_y = elim (which (parent j) k) [
+      inl pk ↦ here j x y pos pk at_x (sym (ap f pk) ∙ at_y)
+    | inr not_k ↦ old.0 j x y pos low not_k at_x at_y
+    ]
+
+  -- The first element of a heap is the least.
+  pub first_is_least : {f : ℕ → Option A} (first : A) → IsHeapOf cmp f → f 0 ≡ Some first
+      → ((j : ℕ) (x : A) → f j ≡ Some x → (y : A) × (f (parent j) ≡ Some y))
+      → (fuel j : ℕ) (x : A) → j ≤ fuel → f j ≡ Some x → IsAtMost cmp first x
+  first_is_least {f} first heap top solid zero j x small at_x =
+    let z : j ≡ 0 = omega in at_most_by (λ _. first) (same_item (sym (ap f z) ∙ at_x) top) (at_most_itself order first)
+  first_is_least {f} first heap top solid (suc fuel) j x small at_x =
+    let cases : (j ≡ 0) ⊎ (0 < j) = omega in elim cases [
+      inl z ↦ at_most_by (λ _. first) (same_item (sym (ap f z) ∙ at_x) top) (at_most_itself order first)
+    | inr pos ↦ let y = solid j x at_x in
+        at_most_trans order first y.0 x (first_is_least first heap top solid fuel (parent j) y.0 omega y.1)
+          (heap j x y.0 pos at_x y.1)
+    ]
+
+  pub first_least : (list : List A) (first : A) → IsHeap cmp list → get_elem? list 0 ≡ Some first → IsLeast cmp list first
+  first_least list first heap top x member greater = ∥∥₁_elim (somewhere list member) (λ it. absurd it) (λ at.
+    first_is_least {f = get_elem? list} first heap top
+      (λ j y at_y. let b = at_bound list j at_y in has_some list (parent j) omega) at.0 at.0 x omega at.1 greater)
+
+  pub least_of_more : (least v : A) (list : List A) → IsAtMost cmp least v → IsLeast cmp list least → IsLeast cmp (v ∷ list) least
+  least_of_more least v list head tail x member greater = Or.elim ⊥_prop (eq-or-mem_of_mem-cons member)
+    (λ same. at_most_by (λ _. least) same head greater) (λ later. tail x later greater)
+
+  -- The first element may be anything, if it can sink.
+  pub loose_first : (old new : List A) → ((k : ℕ) → k ≢ 0 → get_elem? new k ≡ get_elem? old k)
+      → IsHeap cmp old → MaySink cmp 0 (get_elem? new) 0
+  loose_first old new same heap =
+    ( (λ j x y pos _ apart at_x at_y. heap j x y pos (sym (same j (λ e. omega)) ∙ at_x) (sym (same (parent j) apart) ∙ at_y))
+    , (λ j x y _ _ pos. absurd (omega only pos)))
+
+  pub front_heap : (list : List A) (n : ℕ) → IsHeap cmp list → IsHeap cmp (take n list)
+  front_heap list n heap j x y pos at_x at_y =
+    let b = at_bound (take n list) j at_x in
+    let inside : j < n = grind only (lengths, b) in
+    heap j x y pos (sym (at_take list n j inside) ∙ at_x) (sym (at_take list n (parent j) omega) ∙ at_y)
+
+  -- A new last element may only have to rise.
+  pub rise_end : (list : List A) (v : A) → IsHeap cmp list → MayRise cmp (get_elem? (list ++ [ v ])) (length list)
+  rise_end list v heap =
+    ( (λ j x y pos apart at_x at_y.
+        let b = at_bound (list ++ [ v ]) j at_x in
+        let inside : j < length list = grind only (lengths, b, apart) in
+        heap j x y pos (sym (at_front list [ v ] j inside) ∙ at_x) (sym (at_front list [ v ] (parent j) omega) ∙ at_y))
+    , (λ j x y pos under some at_x at_y.
+        let b = at_bound (list ++ [ v ]) j at_x in
+        let inside : j < length list + 1 = grind only (lengths, b) in absurd (omega (inside, under, some, pos))))
+
+mod _ {A : Type 0} where
+  pub last_first : (list : List A) (x : A) → Perm (list ++ [ x ]) (x ∷ list)
+  last_first [] x = Perm.refl _
+  last_first (y ∷ rest) x = Perm.trans (Perm.cons y (last_first rest x)) (Perm.swap x y rest)
+
+  pub popped : (list : List A) (x : A) → 0 < length list → get_elem? list (length list - 1) ≡ Some x
+      → Perm (x ∷ take (length list - 1) list) list
+  popped list x some at_x =
+    let count : suc (length list - 1) ≡ length list = omega in
+    let whole : take (suc (length list - 1)) list ≡ list = ap (λ n. take n list) count ∙ take-length list in
+    Perm.symm (subst (λ l. Perm l (x ∷ take (length list - 1) list)) (sym (take_at list (length list - 1) at_x) ∙ whole)
+      (last_first (take (length list - 1) list) x))

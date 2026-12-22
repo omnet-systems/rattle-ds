@@ -1,0 +1,57 @@
+-- A heap whose least element is first. The children of place `k` are at `2 k + 1` and `2 k + 2`.
+from RattleGenerated.Prelude use List, length, Option, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌-◌, ◌/◌, ◌∷◌, []
+from Rattle.core.specs.Traits.Cmp use IsAtMost, Ordering, Perm
+from std.List use Mem
+from RattleOwnership.References use RefValue
+from native.List use get_elem?
+
+abbrev pub parent : ℕ → ℕ
+parent k = (k - 1) / 2
+
+mod _ {A : Type 0} (cmp : A → A → Ordering) where
+  -- `at` says what each place holds.
+  abbrev pub IsHeapOf : (at : ℕ → Option A) → Type 0
+  IsHeapOf at = (j : ℕ) (x y : A) → 0 < j → at j ≡ Some x → at (parent j) ≡ Some y → IsAtMost cmp y x
+
+  abbrev pub IsHeap : List A → Type 0
+  IsHeap list = IsHeapOf (get_elem? list)
+
+  -- What is under `k` is no less than what is above it.
+  abbrev pub Skips : (at : ℕ → Option A) → (k : ℕ) → Type 0
+  Skips at k = (j : ℕ) (x y : A) → 0 < j → parent j ≡ k → 0 < k → at j ≡ Some x → at (parent k) ≡ Some y → IsAtMost cmp y x
+
+  -- Only what is at `k` may be less than its parent.
+  abbrev pub MayRise : (at : ℕ → Option A) → (k : ℕ) → Type 0
+  MayRise at k =
+    ((j : ℕ) (x y : A) → 0 < j → j ≢ k → at j ≡ Some x → at (parent j) ≡ Some y → IsAtMost cmp y x) × Skips at k
+
+  -- The same as `IsHeapOf`, but only for parents from `s` on.
+  abbrev pub IsHeapFrom : (s : ℕ) → (at : ℕ → Option A) → Type 0
+  IsHeapFrom s at = (j : ℕ) (x y : A) → 0 < j → s ≤ parent j → at j ≡ Some x → at (parent j) ≡ Some y → IsAtMost cmp y x
+
+  -- Only what is at `k` may be greater than its children, among parents from `s` on.
+  abbrev pub MaySink : (s : ℕ) → (at : ℕ → Option A) → (k : ℕ) → Type 0
+  MaySink s at k =
+    ((j : ℕ) (x y : A) → 0 < j → s ≤ parent j → parent j ≢ k → at j ≡ Some x → at (parent j) ≡ Some y → IsAtMost cmp y x)
+    × ((j : ℕ) (x y : A) → 0 < j → parent j ≡ k → 0 < k → s ≤ parent k → at j ≡ Some x → at (parent k) ≡ Some y → IsAtMost cmp y x)
+
+  abbrev pub IsLeast : List A → A → Type 0
+  IsLeast list least = (x : A) → Mem x list → IsAtMost cmp least x
+
+  -- What a look at the least element gives.
+  abbrev pub Peeks : List A → Option (RefValue A) → Type 0
+  Peeks list (Some it) = Mem it.now list × IsLeast list it.now
+  Peeks list None = list ≡ []
+
+  -- What taking the least element out gives and leaves.
+  abbrev pub Takes : (old : List A) → Option A → (new : List A) → Type 0
+  Takes old (Some least) new = Perm (least ∷ new) old × IsLeast old least
+  Takes old None new = (old ≡ []) × (new ≡ [])
+
+-- What `at` becomes when `i` and `j` change places.
+pub record Swapped {A : Type 0} (f g : ℕ → Option A) (i j : ℕ) (x y : A) : Type 0 where
+  pub was_i : f i ≡ Some x
+  pub was_j : f j ≡ Some y
+  pub is_i : g i ≡ Some y
+  pub is_j : g j ≡ Some x
+  pub rest : (k : ℕ) → k ≢ i → k ≢ j → g k ≡ f k

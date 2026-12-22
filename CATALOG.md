@@ -1,6 +1,6 @@
 # Catalog
 
-12 modules with 55 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+13 modules with 67 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -14,6 +14,7 @@
 | Module | What it does | Functions |
 |---|---|---|
 | [`search`](src/search.rt) | Binary search over sorted slices, for any type with an order. | `lower_bound`, `upper_bound`, `equal_range`, `find`, `exponential_search` |
+| [`heap`](src/heap.rt) | A priority queue whose least element comes out first. | `new`, `from_vec`, `len`, `is_empty`, `peek`, `push`, `pop`, `push_pop`, `replace_least`, `clear`, `into_vec`, `into_sorted_vec` |
 
 ## Answer questions about ranges
 
