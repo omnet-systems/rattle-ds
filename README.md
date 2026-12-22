@@ -61,7 +61,7 @@ The first clause says what it returns. The second says that the shortcuts it lea
 
 ## What is and isn't proved
 
-- **Proved:** each contract, for the code as Rattle's compiler sees it. `scripts/prove` then gives a verdict for a whole program, which covers the executable. There are no axioms and no skipped proofs, and [a clean machine proves it all again](.github/workflows/proofs.yml) on every push.
+- **Proved:** each contract, for the code as Rattle's compiler sees it. `scripts/prove` then gives a verdict for a whole program, which covers the executable. There are no axioms and no skipped proofs. Run it yourself: it takes seconds.
 - **Tested too:** each structure is compared with a plain model on random inputs, to check that the contracts describe what really runs.
 - **Speed is measured, not proved.** The costs in the comments, such as "about log n steps", are ordinary claims.
 - **Memory can still run out.** A program that exhausts the heap or the stack stops.
