@@ -3372,6 +3372,104 @@ The numbers of all the servers, in the order that they came.
     ensures servers { result.now ≡ self.now }
     ensures distinct { Distinct self.now }
 
+## rattle_ds::moving_window
+
+The sum, the mean and the least of the latest readings: of response times, of a load, or of a price.
+
+`MovingWindow` keeps the last `size` readings. `TimeWindow` keeps those of the last `span` units of time, by
+a clock that you give it. Every question takes constant time, and so does adding a reading, on average: each
+one goes out just once. The sum is exact, with nothing lost to rounding however long it runs.
+
+```
+let mut last = MovingWindow::new(3);
+last.push(50);                 // None
+last.push(10);                 // None
+last.push(30);                 // None
+last.push(20);                 // Some(50), which goes out
+last.mean();                   // Some(20), of 10, 30 and 20
+last.min();                    // Some(10)
+
+let mut minute = TimeWindow::new(60_000);
+minute.push(now, 250);
+minute.advance(now + 60_000);  // now it is empty again
+```
+
+pub struct MovingWindow
+The last `size` readings, and their sum.
+
+MovingWindow: pub fn new(size: usize) -> MovingWindow
+No readings yet, and room for the last `size`. A size of 0 counts as 1.
+    ensures { result ≡ record { items = []; size = max size 1 } }
+
+MovingWindow: pub fn len(&self) -> usize
+How many readings there are, which is never more than the size.
+    ensures { result ≡ length self.now.items }
+    ensures fits { result ≤ self.now.size }
+
+MovingWindow: pub fn is_empty(&self) -> bool
+Whether there are none.
+    ensures { result ≡ eqb (length self.now.items) 0 }
+
+MovingWindow: pub fn push(&mut self, value: u64) -> Option<u64>
+Adds a reading. If there were `size` of them, the oldest goes out and is returned.
+    ensures items { self.new.items ≡ pushed self.old.size self.old.items value }
+    ensures out { result ≡ evicted self.old.size self.old.items value }
+    ensures size { self.new.size ≡ self.old.size }
+
+MovingWindow: pub fn sum(&self) -> u128
+The sum of the readings.
+    ensures { result ≡ sum_of self.now.items }
+
+MovingWindow: pub fn mean(&self) -> Option<u64>
+The mean of the readings, rounded down. It is `None` only if there are none.
+    ensures { result ≡ mean_of self.now.items }
+
+MovingWindow: pub fn min(&self) -> Option<u64>
+The least reading. It is `None` only if there are none.
+    ensures { LeastOf self.now.items result }
+
+pub struct TimeWindow
+The readings that are less than `span` old, and their sum.
+
+TimeWindow: pub fn new(span: u64) -> TimeWindow
+No readings yet. It will keep each one until it is `span` old. A span of 0 counts as 1.
+    ensures { result ≡ record { items = []; span = max span 1; time = 0 } }
+
+TimeWindow: pub fn len(&self) -> usize
+How many readings there are.
+    ensures { result ≡ length self.now.items }
+
+TimeWindow: pub fn is_empty(&self) -> bool
+Whether there are none.
+    ensures { result ≡ eqb (length self.now.items) 0 }
+
+TimeWindow: pub fn advance(&mut self, now: u64)
+Lets the time be `now`, and drops the readings that are `span` old by then or older, and only those. A clock that goes back counts as one that stands still.
+    ensures items { self.new.items ≡ fresh self.old.span (max self.old.time now) self.old.items }
+    ensures time { self.new.time ≡ max self.old.time now }
+    ensures span { self.new.span ≡ self.old.span }
+
+TimeWindow: pub fn push(&mut self, now: u64, value: u64)
+Lets the time be `now` as `advance` does, and adds a reading of that time.
+    ensures items {
+        self.new.items
+        ≡ fresh self.old.span (max self.old.time now) self.old.items ++ [ (value, max self.old.time now) ]
+    }
+    ensures time { self.new.time ≡ max self.old.time now }
+    ensures span { self.new.span ≡ self.old.span }
+
+TimeWindow: pub fn sum(&self) -> u128
+The sum of the readings.
+    ensures { result ≡ sum_of (values self.now.items) }
+
+TimeWindow: pub fn mean(&self) -> Option<u64>
+The mean of the readings, rounded down. It is `None` only if there are none.
+    ensures { result ≡ mean_of (values self.now.items) }
+
+TimeWindow: pub fn min(&self) -> Option<u64>
+The least reading. It is `None` only if there are none.
+    ensures { LeastOf (values self.now.items) result }
+
 # Encode and compress
 
 ## rattle_ds::hex

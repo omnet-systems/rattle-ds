@@ -1,0 +1,280 @@
+//! The sum, the mean and the least of the latest readings: of response times, of a load, or of a price.
+//!
+//! `MovingWindow` keeps the last `size` readings. `TimeWindow` keeps those of the last `span` units of time, by
+//! a clock that you give it. Every question takes constant time, and so does adding a reading, on average: each
+//! one goes out just once. The sum is exact, with nothing lost to rounding however long it runs.
+//!
+//! ```
+//! let mut last = MovingWindow::new(3);
+//! last.push(50);                 // None
+//! last.push(10);                 // None
+//! last.push(30);                 // None
+//! last.push(20);                 // Some(50), which goes out
+//! last.mean();                   // Some(20), of 10, 30 and 20
+//! last.min();                    // Some(10)
+//!
+//! let mut minute = TimeWindow::new(60_000);
+//! minute.push(now, 250);
+//! minute.advance(now + 60_000);  // now it is empty again
+//! ```
+
+use core::cmp::Ordering;
+use core::marker::Model;
+
+use crate::min_queue::MinQueue;
+
+ghost { from Rattle.rattle_ds.specs.MovingWindow use InOrder, LeastOf, Readings, Recent, Small, by_value, fresh, mean_of, stale_first, sum_of, value_total, values };
+ghost { from Rattle.rattle_ds.specs.RingBuffer use evicted, pushed };
+ghost { from RattleGenerated.Prelude use max };
+ghost { use Rattle.core.specs.Traits.Cmp as order };
+ghost { use Rattle.core.specs.Lemmas.Traits.Cmp as orders };
+ghost { use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial_orders };
+
+/// The last `size` readings, and their sum.
+#[derive(Drop)]
+pub struct MovingWindow {
+    items: MinQueue<u64>,
+    size: usize,
+    sum: u128,
+    ghost room: { length items ≤ size },
+    ghost some: { 0 < size },
+    ghost sums: { sum ≡ sum_of items },
+    ghost small: { Small items },
+}
+
+impl Model for MovingWindow {
+    ghost Value = { Readings };
+    ghost MovingWindow = { λ items size sum. record { items = items; size = size } };
+}
+
+impl MovingWindow {
+    /// No readings yet, and room for the last `size`. A size of 0 counts as 1.
+    pub fn new(size: usize) -> MovingWindow
+        ensures { result ≡ record { items = []; size = max size 1 } }
+    {
+        MovingWindow { items: MinQueue::new(), size: if size == 0 { 1 } else { size }, sum: 0 }
+    }
+
+    /// How many readings there are, which is never more than the size.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.items }
+        ensures fits { result ≤ self.now.size }
+    {
+        self.items.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.items) 0 }
+    {
+        self.items.is_empty()
+    }
+
+    /// Adds a reading. If there were `size` of them, the oldest goes out and is returned.
+    pub fn push(&mut self, value: u64) -> Option<u64>
+        ensures items { self.new.items ≡ pushed self.old.size self.old.items value }
+        ensures out { result ≡ evicted self.old.size self.old.items value }
+        ensures size { self.new.size ≡ self.old.size }
+    {
+        let mut out = None;
+        if self.items.len() >= self.size {
+            out = self.items.pop();
+            match out {
+                Some(oldest) => self.sum -= oldest as u128,
+                None => {}
+            }
+        }
+        self.items.push(value);
+        self.sum += value as u128;
+        out
+    }
+
+    /// The sum of the readings.
+    pub fn sum(&self) -> u128
+        ensures { result ≡ sum_of self.now.items }
+    {
+        self.sum
+    }
+
+    /// The mean of the readings, rounded down. It is `None` only if there are none.
+    pub fn mean(&self) -> Option<u64>
+        ensures { result ≡ mean_of self.now.items }
+    {
+        let count = self.items.len();
+        if count == 0 {
+            return None;
+        }
+        Some((self.sum / count as u128) as u64)
+    }
+
+    /// The least reading. It is `None` only if there are none.
+    pub fn min(&self) -> Option<u64>
+        ensures { LeastOf self.now.items result }
+    {
+        match self.items.min() {
+            Some(least) => Some(*least),
+            None => None,
+        }
+    }
+}
+
+/// A value and the time when it was read.
+#[derive(Clone, Copy, Drop)]
+struct Reading {
+    value: u64,
+    time: u64,
+}
+
+impl Model for Reading {
+    ghost Value = { ℕ × ℕ };
+    ghost Reading = { λ value time. (value, time) };
+}
+
+impl PartialEq for Reading {
+    ghost eq = { λ x y. order.is_eq (by_value x y) };
+    ghost laws = { partial_orders.of_ties value_total };
+
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value && self.time == other.time
+    }
+}
+
+impl Eq for Reading {
+    ghost laws = { orders.ties value_total };
+}
+
+impl PartialOrd for Reading {
+    ghost partial_cmp = { λ x y. Some (by_value x y) };
+    ghost laws = { partial_orders.of_total value_total };
+
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Reading {
+    ghost cmp = { by_value };
+    ghost total = { value_total };
+    ghost matches_partial_cmp = { λ _ _. refl };
+    ghost matches_eq = { λ _ _. refl };
+
+    fn cmp(&self, other: &Self) -> Ordering {
+        match self.value.cmp(&other.value) {
+            Ordering::Equal => self.time.cmp(&other.time),
+            other => other,
+        }
+    }
+}
+
+/// The readings that are less than `span` old, and their sum.
+#[derive(Drop)]
+pub struct TimeWindow {
+    items: MinQueue<Reading>,
+    span: u64,
+    time: u64,
+    sum: u128,
+    ghost some: { 0 < span },
+    ghost sums: { sum ≡ sum_of (values items) },
+    ghost small: { Small (values items) },
+    ghost in_order: { InOrder items time },
+    ghost recent: { fresh span time items ≡ items },
+}
+
+impl Model for TimeWindow {
+    ghost Value = { Recent };
+    ghost TimeWindow = { λ items span time sum. record { items = items; span = span; time = time } };
+}
+
+impl TimeWindow {
+    /// No readings yet. It will keep each one until it is `span` old. A span of 0 counts as 1.
+    pub fn new(span: u64) -> TimeWindow
+        ensures { result ≡ record { items = []; span = max span 1; time = 0 } }
+    {
+        TimeWindow { items: MinQueue::new(), span: if span == 0 { 1 } else { span }, time: 0, sum: 0 }
+    }
+
+    /// How many readings there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.items }
+    {
+        self.items.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.items) 0 }
+    {
+        self.items.is_empty()
+    }
+
+    /// Lets the time be `now`, and drops the readings that are `span` old by then or older, and only those. A
+    /// clock that goes back counts as one that stands still.
+    pub fn advance(&mut self, now: u64)
+        ensures items { self.new.items ≡ fresh self.old.span (max self.old.time now) self.old.items }
+        ensures time { self.new.time ≡ max self.old.time now }
+        ensures span { self.new.span ≡ self.old.span }
+    {
+        if now > self.time {
+            self.time = now;
+        }
+        while stale(&self.items, self.span, self.time) {
+            match self.items.pop() {
+                Some(oldest) => self.sum -= oldest.value as u128,
+                None => {}
+            }
+        }
+    }
+
+    /// Lets the time be `now` as `advance` does, and adds a reading of that time.
+    pub fn push(&mut self, now: u64, value: u64)
+        ensures items {
+            self.new.items
+                ≡ fresh self.old.span (max self.old.time now) self.old.items ++ [ (value, max self.old.time now) ]
+        }
+        ensures time { self.new.time ≡ max self.old.time now }
+        ensures span { self.new.span ≡ self.old.span }
+    {
+        self.advance(now);
+        self.items.len();
+        self.items.push(Reading { value, time: self.time });
+        self.sum += value as u128;
+    }
+
+    /// The sum of the readings.
+    pub fn sum(&self) -> u128
+        ensures { result ≡ sum_of (values self.now.items) }
+    {
+        self.sum
+    }
+
+    /// The mean of the readings, rounded down. It is `None` only if there are none.
+    pub fn mean(&self) -> Option<u64>
+        ensures { result ≡ mean_of (values self.now.items) }
+    {
+        let count = self.items.len();
+        if count == 0 {
+            return None;
+        }
+        Some((self.sum / count as u128) as u64)
+    }
+
+    /// The least reading. It is `None` only if there are none.
+    pub fn min(&self) -> Option<u64>
+        ensures { LeastOf (values self.now.items) result }
+    {
+        match self.items.min() {
+            Some(least) => Some(least.value),
+            None => None,
+        }
+    }
+}
+
+/// Whether the oldest reading is `span` old at `time`.
+fn stale(items: &MinQueue<Reading>, span: u64, time: u64) -> bool
+    ensures { result ≡ stale_first items.now span time }
+{
+    match items.oldest() {
+        Some(oldest) => oldest.time <= time && time - oldest.time >= span,
+        None => false,
+    }
+}

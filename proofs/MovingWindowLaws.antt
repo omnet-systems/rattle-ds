@@ -1,0 +1,188 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.rattle_ds.crate.proofs.LinkedOrderLaws use by_bool
+from Rattle.core.specs.Derive.Paths {0} use nat-greater
+from Rattle.core.specs.Traits.Cmp use Greater, Ordering, and_then, nat_cmp
+from Rattle.rattle_ds.crate.proofs.HeapLaws use has_at, somewhere
+from Rattle.rattle_ds.crate.proofs.SparseSetLaws use present
+from Rattle.rattle_ds.crate.proofs.SparseSetLaws use somewhere as place
+from Rattle.rattle_ds.specs.Heap use IsLeast
+from Rattle.rattle_ds.specs.SparseSet use among
+from Rattle.rattle_ds.specs.MovingWindow use InOrder, LeastOf, Small, by_value, fresh, mean_of, stale_first, sum_of, values
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, refl, true, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, lengths
+from native.Nat use div-lt_iff_lt-mul
+from std.List use Mem
+from std.Logic use ∥∥₁_elim
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- One more at the end
+
+at_push : {A : Type 0} (list : List A) (x : A) (i : ℕ) (y : A) → get_elem? (list ++ [ x ]) i ≡ Some y → ((i < length list) × (get_elem? list i ≡ Some y)) ⊎ ((i ≡ length list) × (x ≡ y))
+at_push [] x zero y at = inr (refl, grind_qf only (at))
+at_push [] x (suc i) y at = absurd (grind_qf only (at))
+at_push (z ∷ rest) x zero y at = inl (omega, at)
+at_push (z ∷ rest) x (suc i) y at = elim (at_push rest x i y at) [
+    inl it ↦ inl ((let a = it.0 in omega), it.1)
+  | inr it ↦ inr ((let a = it.0 in omega), it.1)
+  ]
+
+pub sum_push : (list : List ℕ) (x : ℕ) → sum_of (list ++ [ x ]) ≡ sum_of list + x
+sum_push [] x = omega
+sum_push (y ∷ rest) x = let more = sum_push rest x in omega
+
+pub small_push : (list : List ℕ) (x : ℕ) → x < 2 ^ 64 → Small list → Small (list ++ [ x ])
+small_push list x lt small i y at = elim (at_push list x i y at) [ inl it ↦ small i y it.1 | inr it ↦ subst (λ y. y < 2 ^ 64) it.1 lt ]
+
+pub small_rest : (list : List ℕ) → Small list → Small (drop 1 list)
+small_rest [] small i x at = small i x at
+small_rest (y ∷ rest) small i x at = small (suc i) x at
+
+pub sum_most : (list : List ℕ) → Small list → sum_of list ≤ length list * (2 ^ 64 - 1)
+sum_most [] small = omega
+sum_most (x ∷ rest) small = let more = sum_most rest (λ i. small (suc i)) in let one = small 0 x refl in omega
+
+pub sum_first : (list : List ℕ) (first : ℕ) → Some first ≡ get_elem? list 0 → sum_of list ≡ first + sum_of (drop 1 list)
+sum_first [] first at = absurd (grind_qf only (at))
+sum_first (x ∷ rest) first at = let e : x ≡ first = grind_qf only (at) in omega
+
+pub mean_small : (list : List ℕ) → Small list → 0 < length list → sum_of list / length list < 2 ^ 64
+mean_small list small some = (div-lt_iff_lt-mul some).1 (let most = sum_most list small in omega)
+
+-- ---- With times
+
+pub values_length : (list : List (ℕ × ℕ)) → length (values list) ≡ length list
+values_length [] = refl
+values_length (_ ∷ rest) = ap suc (values_length rest)
+
+pub values_push : (list : List (ℕ × ℕ)) (x : ℕ × ℕ) → values (list ++ [ x ]) ≡ values list ++ [ x.0 ]
+values_push [] x = refl
+values_push (y ∷ rest) x = ap (λ l. y.0 ∷ l) (values_push rest x)
+
+pub values_rest : (list : List (ℕ × ℕ)) → values (drop 1 list) ≡ drop 1 (values list)
+values_rest [] = refl
+values_rest (_ ∷ rest) = refl
+
+pub values_first : (list : List (ℕ × ℕ)) (first : ℕ × ℕ) → Some first ≡ get_elem? list 0 → Some first.0 ≡ get_elem? (values list) 0
+values_first [] first at = absurd (grind_qf only (at))
+values_first (x ∷ rest) first at = let e : first ≡ x = grind_qf only (at) in ap (λ (x : ℕ × ℕ). Some x.0) e
+
+pub values_at : (list : List (ℕ × ℕ)) (i v : ℕ) → get_elem? (values list) i ≡ Some v → (t : ℕ) × (get_elem? list i ≡ Some (v, t))
+values_at [] i v at = absurd (grind_qf only (at))
+values_at (x ∷ rest) zero v at = (x.1, (let e : x.0 ≡ v = grind_qf only (at) in ap (λ v. Some (v, x.1)) e))
+values_at (x ∷ rest) (suc i) v at = values_at rest i v at
+
+pub at_values : (list : List (ℕ × ℕ)) (i : ℕ) (x : ℕ × ℕ) → get_elem? list i ≡ Some x → get_elem? (values list) i ≡ Some x.0
+at_values [] i x at = absurd (grind_qf only (at))
+at_values (y ∷ rest) zero x at = let e : y ≡ x = grind_qf only (at) in ap (λ (x : ℕ × ℕ). Some x.0) e
+at_values (y ∷ rest) (suc i) x at = at_values rest i x at
+
+all_fresh : (span time : ℕ) (list : List (ℕ × ℕ)) → ((i : ℕ) (x : ℕ × ℕ) → get_elem? list i ≡ Some x → time < x.1 + span) → fresh span time list ≡ list
+all_fresh span time [] each = refl
+all_fresh span time (x ∷ rest) each =
+    let new : ltb time (x.1 + span) ≡ true = (let a = each 0 x refl in grind only (a)) in
+    ap (λ b. cond b (x ∷ fresh span time rest) (fresh span time rest)) new ∙ ap (λ l. x ∷ l) (all_fresh span time rest (λ i. each (suc i)))
+
+-- When the oldest isn't stale, none is.
+pub none_stale : (span time : ℕ) (list : List (ℕ × ℕ)) → InOrder list time → stale_first list span time ≡ false → fresh span time list ≡ list
+none_stale span time [] order is = refl
+none_stale span time (x ∷ rest) order is =
+    let first : time < x.1 + span = grind only (is) in
+    all_fresh span time (x ∷ rest) (λ i y at. let a = (order 0 i x y omega refl at).0 in omega)
+
+pub drop_stale : (span time : ℕ) (list : List (ℕ × ℕ)) → stale_first list span time ≡ true → (0 < length list) × (fresh span time (drop 1 list) ≡ fresh span time list)
+drop_stale span time [] is = absurd (grind_qf only (is))
+drop_stale span time (x ∷ rest) is =
+    let old : ltb time (x.1 + span) ≡ false = grind only (is) in (omega, sym (ap (λ b. cond b (x ∷ fresh span time rest) (fresh span time rest)) old))
+
+pub fresh_push : (span time : ℕ) (list : List (ℕ × ℕ)) (x : ℕ × ℕ) → time < x.1 + span → fresh span time (list ++ [ x ]) ≡ fresh span time list ++ [ x ]
+fresh_push span time [] x new = let b : ltb time (x.1 + span) ≡ true = grind only (new) in ap (λ b. cond b [ x ] []) b
+fresh_push span time (y ∷ rest) x new = way (ltb time (y.1 + span)) (fresh_push span time rest x new)
+  where
+    way : (b : Bool) → fresh span time (rest ++ [ x ]) ≡ fresh span time rest ++ [ x ]
+        → cond b (y ∷ fresh span time (rest ++ [ x ])) (fresh span time (rest ++ [ x ])) ≡ cond b (y ∷ fresh span time rest) (fresh span time rest) ++ [ x ]
+    way true more = ap (λ l. y ∷ l) more
+    way false more = more
+
+pub order_rest : (list : List (ℕ × ℕ)) (time : ℕ) → InOrder list time → InOrder (drop 1 list) time
+order_rest [] time order = order
+order_rest (_ ∷ rest) time order = λ i j x y le. order (suc i) (suc j) x y omega
+
+pub order_later : (list : List (ℕ × ℕ)) (time now : ℕ) → time ≤ now → InOrder list time → InOrder list now
+order_later list time now le order i j x y ij a b = let o = order i j x y ij a b in (o.0, omega (o.1))
+
+pub order_push : (list : List (ℕ × ℕ)) (time : ℕ) (x : ℕ × ℕ) → x.1 ≡ time → InOrder list time → InOrder (list ++ [ x ]) time
+order_push list time x is order i j y z le a b = elim (at_push list x j z b) [
+    inl old ↦ elim (at_push list x i y a) [
+      inl one ↦ order i j y z le one.1 old.1
+    | inr last ↦ (let p = last.0 in let q = old.0 in absurd omega)
+    ]
+  | inr new ↦ (let last : z.1 ≡ time = ap (λ (t : ℕ × ℕ). t.1) (sym new.1) ∙ is in elim (at_push list x i y a) [
+        inl one ↦ (let o = (order i i y y omega one.1 one.1).1 in (omega, omega))
+      | inr both ↦ (let same : y.1 ≡ time = ap (λ (t : ℕ × ℕ). t.1) (sym both.1) ∙ is in (omega, omega))
+      ])
+  ]
+
+-- ---- The least
+
+unless_not : (list : List ℕ) (x : ℕ) → (among list x ≡ false → ⊥) → among list x ≡ true
+unless_not list x no_ = elim (by_bool (among list x)) [ inl has ↦ has | inr hasnt ↦ absurd (no_ hasnt) ]
+
+not_more : (a b : ℕ) → (b < a → ⊥) → a ≤ b
+not_more a b no_ = let cases : (a ≤ b) ⊎ (b < a) = omega in elim cases [ inl le ↦ le | inr more ↦ absurd (no_ more) ]
+
+pub least_numbers : (cmp : ℕ → ℕ → Ordering) → ((a b : ℕ) → b < a → cmp a b ≡ Greater) → (list : List ℕ) (least : ℕ) → Mem least list → IsLeast cmp list least → LeastOf list (Some least)
+least_numbers cmp greater list least there below =
+    (unless_not list least (λ no_. ∥∥₁_elim (somewhere list there) (λ it. absurd it) (λ at. let has = present list at.0 least at.1 in absurd (grind_qf only (has, no_)))),
+     λ x member. not_more least x (λ more. let at = place list x member in below x (has_at list at.0 at.1) (greater least x more)))
+
+pub least_values : (list : List (ℕ × ℕ)) (least : ℕ × ℕ) → Mem least list → IsLeast by_value list least → LeastOf (values list) (Some least.0)
+least_values list least there below =
+    (unless_not (values list) least.0 (λ no_. ∥∥₁_elim (somewhere list there) (λ it. absurd it) (λ at.
+       let has = present (values list) at.0 least.0 (at_values list at.0 least at.1) in absurd (grind_qf only (has, no_)))),
+     λ x member. not_more least.0 x (λ more. let at = place (values list) x member in
+       let was = values_at list at.0 x at.1 in below (x, was.0) (has_at list at.0 was.1) (ap (λ o. and_then o (nat_cmp least.1 was.0)) (nat-greater more))))
+
+-- ---- What the methods need
+
+pub sum_room : (list : List ℕ) (count value : ℕ) → Small list → length list ≤ count → count < 2 ^ 64 → value < 2 ^ 64 → sum_of list + value < 2 ^ 128
+sum_room list count value small le lt one = let most = sum_most list small in omega
+
+pub length_rest : {A : Type 0} (list : List A) → length (drop 1 list) ≡ length list - 1
+length_rest [] = refl
+length_rest (_ ∷ rest) = omega
+
+pub length_push : {A : Type 0} (list : List A) (x : A) → length (list ++ [ x ]) ≡ length list + 1
+length_push [] x = refl
+length_push (_ ∷ rest) x = let more = length_push rest x in omega
+
+-- The sum when the first goes out.
+pub popped : (list : List ℕ) (out : Option ℕ) (sum left : ℕ) → out ≡ get_elem? list 0 → sum ≡ sum_of list
+    → ((f : ℕ) × (out ≡ Some f) × (left ≡ sum - f)) ⊎ ((out ≡ None) × (left ≡ sum)) → left ≡ sum_of (drop 1 list)
+popped list out sum left first is way = elim way [
+    inl it ↦ (let all = sum_first list it.0 (sym it.1 ∙ first) in let a = it.2 in omega)
+  | inr it ↦ none list (sym it.0 ∙ first) (it.1 ∙ is)
+  ]
+  where
+    none : (list : List ℕ) → None ≡ get_elem? list 0 → left ≡ sum_of list → left ≡ sum_of (drop 1 list)
+    none [] _ is = is
+    none (x ∷ rest) no_ is = absurd (grind_qf only (no_))
+
+pub popped_value : (list : List (ℕ × ℕ)) (out : Option (ℕ × ℕ)) (sum left : ℕ) → out ≡ get_elem? list 0 → sum ≡ sum_of (values list)
+    → ((f : ℕ × ℕ) × (out ≡ Some f) × (left ≡ sum - f.0)) ⊎ ((out ≡ None) × (left ≡ sum)) → left ≡ sum_of (values (drop 1 list))
+popped_value list out sum left first is way = elim way [
+    inl it ↦ (let all = sum_first (values list) it.0.0 (values_first list it.0 (sym it.1 ∙ first)) in let a = it.2 in let r = ap sum_of (values_rest list) in omega)
+  | inr it ↦ none list (sym it.0 ∙ first) (it.1 ∙ is)
+  ]
+  where
+    none : (list : List (ℕ × ℕ)) → None ≡ get_elem? list 0 → left ≡ sum_of (values list) → left ≡ sum_of (values (drop 1 list))
+    none [] _ is = is
+    none (x ∷ rest) no_ is = absurd (grind_qf only (no_))
+
+pub mean_is : (list : List ℕ) (sum count : ℕ) → sum ≡ sum_of list → count ≡ length list → (count ≡ 0 → ⊥) → Some (sum / count) ≡ mean_of list
+mean_is [] sum count is all some = absurd (some all)
+mean_is (x ∷ rest) sum count is all some = ap (λ a. Some (a / count)) is ∙ ap (λ b. Some (sum_of (x ∷ rest) / b)) all
+    ∙ sym (ap (λ b. cond b None (Some (sum_of (x ∷ rest) / length (x ∷ rest)))) more)
+  where
+    more : eqb (length (x ∷ rest)) 0 ≡ false
+    more = grind

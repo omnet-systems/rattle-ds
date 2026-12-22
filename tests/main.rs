@@ -58,6 +58,7 @@ mod merge_sort;
 mod min_queue;
 mod min_stack;
 mod mod_pow;
+mod moving_window;
 mod multiset;
 mod palindrome;
 mod percent;
@@ -152,6 +153,7 @@ fn main() {
     support::run("min_queue", &only, min_queue::test);
     support::run("min_stack", &only, min_stack::test);
     support::run("mod_pow", &only, mod_pow::test);
+    support::run("moving_window", &only, moving_window::test);
     support::run("multiset", &only, multiset::test);
     support::run("palindrome", &only, palindrome::test);
     support::run("percent", &only, percent::test);

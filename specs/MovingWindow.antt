@@ -1,0 +1,61 @@
+-- The last readings of a stream, the oldest first.
+from Rattle.core.specs.Traits.Cmp use IsTotalOrder, Ordering, and_then, nat_cmp
+from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total, then_total, total_on
+from Rattle.rattle_ds.specs.SparseSet use among
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, true, ℕ, ◌+◌, ◌/◌, ◌^◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+
+pub record Readings : Type 0 where
+  pub items : List ℕ
+  -- It keeps this many of the last ones.
+  pub size : ℕ
+
+abbrev pub sum_of : List ℕ → ℕ
+sum_of [] = 0
+sum_of (x ∷ rest) = x + sum_of rest
+
+-- The mean, rounded down.
+abbrev pub mean_of : List ℕ → Option ℕ
+mean_of items = cond (eqb (length items) 0) None (Some (sum_of items / length items))
+
+-- `least` is there, and nothing is less.
+abbrev pub LeastOf : List ℕ → Option ℕ → Type 0
+LeastOf items (Some least) = (among items least ≡ true) × ((x : ℕ) → among items x ≡ true → least ≤ x)
+LeastOf items None = items ≡ []
+
+abbrev pub Small : List ℕ → Type 0
+Small items = (i x : ℕ) → get_elem? items i ≡ Some x → x < 2 ^ 64
+
+-- ---- With times
+
+-- A reading is its value and its time.
+abbrev pub by_value : (x y : ℕ × ℕ) → Ordering
+by_value x y = and_then (nat_cmp x.0 y.0) (nat_cmp x.1 y.1)
+
+pub value_total : IsTotalOrder by_value
+value_total = then_total (total_on (λ (x : ℕ × ℕ). x.0) nat_total) (total_on (λ (x : ℕ × ℕ). x.1) nat_total)
+
+pub record Recent : Type 0 where
+  pub items : List (ℕ × ℕ)
+  -- It keeps those of the last `span` units of time.
+  pub span : ℕ
+  -- The latest time that was given.
+  pub time : ℕ
+
+abbrev pub values : List (ℕ × ℕ) → List ℕ
+values [] = []
+values (it ∷ rest) = it.0 ∷ values rest
+
+-- The readings that are less than `span` old at `time`.
+abbrev pub fresh : (span time : ℕ) → List (ℕ × ℕ) → List (ℕ × ℕ)
+fresh span time [] = []
+fresh span time (it ∷ rest) = cond (ltb time (it.1 + span)) (it ∷ fresh span time rest) (fresh span time rest)
+
+-- The times go up to `time`.
+abbrev pub InOrder : List (ℕ × ℕ) → (time : ℕ) → Type 0
+InOrder items time = (i j : ℕ) (x y : ℕ × ℕ) → i ≤ j → get_elem? items i ≡ Some x → get_elem? items j ≡ Some y → (x.1 ≤ y.1) × (y.1 ≤ time)
+
+-- Whether the first of these is too old at `time`.
+abbrev pub stale_first : List (ℕ × ℕ) → (span time : ℕ) → Bool
+stale_first [] _ _ = false
+stale_first (it ∷ _) span time = leb (it.1 + span) time
