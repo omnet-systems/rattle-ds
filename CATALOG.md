@@ -1,6 +1,6 @@
 # Catalog
 
-21 modules with 119 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+22 modules with 120 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -42,6 +42,7 @@
 |---|---|---|
 | [`kmp`](src/kmp.rt) | Finds a pattern in a text by the Knuth-Morris-Pratt algorithm, for any items that can be compared. | `find`, `find_all`, `borders` |
 | [`z_function`](src/z_function.rt) | The Z function: for each index, how many items from there on equal the first items of the list. | `z_function` |
+| [`edit_distance`](src/edit_distance.rt) | The edit distance of two lists: the fewest single items to change, remove or insert to get from one to the other. | `edit_distance` |
 
 ## Numbers
 

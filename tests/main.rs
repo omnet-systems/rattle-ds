@@ -3,6 +3,7 @@ mod support;
 mod bfs;
 mod bit_set;
 mod difference;
+mod edit_distance;
 mod fenwick;
 mod gcd;
 mod graph;
@@ -27,6 +28,7 @@ fn main() {
     support::run("bfs", &only, bfs::test);
     support::run("bit_set", &only, bit_set::test);
     support::run("difference", &only, difference::test);
+    support::run("edit_distance", &only, edit_distance::test);
     support::run("fenwick", &only, fenwick::test);
     support::run("gcd", &only, gcd::test);
     support::run("graph", &only, graph::test);

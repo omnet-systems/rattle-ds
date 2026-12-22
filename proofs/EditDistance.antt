@@ -1,0 +1,132 @@
+from RattleGenerated.Prelude use ThisTarget
+mod EditDistance ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, false, inl, inr, length, min, refl, true, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, drop_next
+from Rattle.rattle_ds.crate.proofs.EditDistanceLaws use bounded, is_distance, no_other
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or
+from Rattle.rattle_ds.specs.EditDistance use IsDistance, distance
+from RattleLanguage.Target use address_space
+from native.List use drop, drop-length, get_elem?, length-append, length-drop, length-set, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub edit_distance-edit_distance-loop-k-preserved {𝓁} : needs.edit_distance-edit_distance-loop-k-preserved-goal {𝓁}
+edit_distance-edit_distance-loop-k-preserved g known =
+  let old = known.loop-k.invariant in let k = known.loop-k.k in let row = known.loop-k.row in
+  let next : (k + 1) % address_space known.target ≡ k + 1 = grind_qf in
+  let v = known.len-width.result - k in let push = known.push.ensures.value in
+  (ap length push ∙ length-append row [ v ] ∙ ap (λ n. n + 1) old.0 ∙ sym next,
+   (λ x small. ap (λ l. get_elem? l x) push ∙ elim (below_or x k) [
+      inl less ↦ at_front row [ v ] x (omega only (less, old.0)) ∙ old.1 x less
+    | inr more ↦ let e : x ≡ k = omega only (small, more, next) in
+        ap (get_elem? (row ++ [ v ])) (e ∙ sym old.0) ∙ at_end row v
+          ∙ ap Some (let f : v ≡ length known.args.other.now - x = omega only (e, known.len-width.ensures.value) in f) ]))
+
+pub edit_distance-edit_distance-loop-i-init {𝓁} : needs.edit_distance-edit_distance-loop-i-init-goal {𝓁}
+edit_distance-edit_distance-loop-i-init g known =
+  let D = distance g.T-PartialEq.eq in let a = known.args.one.now in let b = known.args.other.now in
+  let old = known.loop-k.invariant in let k = known.loop-k.k in let row = known.loop-k.row in
+  let push = known.push-2.ensures.value in
+  let whole : k ≡ length b = omega only (known.loop-k-test.is, known.loop-k.is-between, known.len-width.ensures.value) in
+  let none : drop known.len-i.result a ≡ [] = ap (λ n. drop n a) known.len-i.ensures.value ∙ drop-length a in
+  (omega only (known.len-i.ensures.value),
+   ap length push ∙ length-append row [ 0 ] ∙ ap (λ n. n + 1) (old.0 ∙ whole),
+   (λ x small. ap (λ l. get_elem? l x) push ∙ elim (below_or x k) [
+      inl less ↦ at_front row [ 0 ] x (omega only (less, old.0)) ∙ old.1 x less
+    | inr more ↦ let e : x ≡ k = omega only (small, more, whole) in
+        ap (get_elem? (row ++ [ 0 ])) (e ∙ sym old.0) ∙ at_end row 0
+          ∙ ap Some (let f : 0 ≡ length b - x = omega only (e, whole) in f) ]
+      ∙ ap Some (sym (length-drop x b)) ∙ ap (λ l. Some (D l (drop x b))) (sym none)))
+
+pub edit_distance-edit_distance-loop-j-init {𝓁} : needs.edit_distance-edit_distance-loop-j-init-goal {𝓁}
+edit_distance-edit_distance-loop-j-init g known =
+  let eq = g.T-PartialEq.eq in let D = distance eq in let a = known.args.one.now in let b = known.args.other.now in
+  let old = known.loop-i.invariant in let i = known.i.result in let row = known.loop-i.row in
+  let w = known.len-width.result in let right = known.right.result in
+  let width : w ≡ length b = known.len-width.ensures.value in
+  let was : i + 1 ≡ known.loop-i.i = omega only (known.i.is, known.loop-i-test.is) in
+  let written : known.borrow-deref_mut.new ≡ set row w right =
+    grind_qf only (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+  let rest : drop w b ≡ [] = ap (λ n. drop n b) width ∙ drop-length b in
+  let value : right ≡ D (drop i a) (drop w b) =
+    known.right.is ∙ ap (λ n. n - i) known.len.ensures.value ∙ sym (length-drop i a) ∙ sym (no_other eq (drop i a)) ∙ ap (D (drop i a)) (sym rest) in
+  let all = (λ (k : ℕ) (le : k ≤ length b). old.2 k le ∙ ap (λ n. Some (D (drop n a) (drop k b))) (sym was)) in
+  (omega only (width),
+   ap length written ∙ length-set row w right ∙ old.1,
+   value,
+   (let e : Some known.element-value.value ≡ Some (D (drop (i + 1) a) (drop w b)) =
+      sym known.element-value.is ∙ ap (λ l. get_elem? l w) known.deref-diagonal.ensures.value ∙ all w (omega only (width)) in grind_qf only e),
+   (λ k less. ap (λ l. get_elem? l k) written ∙ at_set_other row w k right (omega only (less)) ∙ all k (omega only (less, width))),
+   (λ k more small. let e : k ≡ w = omega only (more, small, width) in
+      ap (λ l. get_elem? l k) written ∙ ap (get_elem? (set row w right)) e ∙ at_set_same row w right (omega only (width, old.1))
+        ∙ ap Some (value ∙ ap (λ n. D (drop i a) (drop n b)) (sym e))))
+
+pub edit_distance-edit_distance-overflow_add-best {𝓁} : needs.edit_distance-edit_distance-overflow_add-best-goal {𝓁}
+edit_distance-edit_distance-overflow_add-best g known =
+  let eq = g.T-PartialEq.eq in let a = known.args.one.now in let b = known.args.other.now in
+  let old = known.loop-j.invariant in let i = known.i.result in let j = known.loop-j.j in
+  let has = at_bound a i known.element-one.is in
+  let is_a = length-drop (i + 1) a in let is_b = length-drop j b in
+  let size : length known.deref-below.result.now ≡ length b + 1 = ap length known.deref-below.ensures.value ∙ old.1 in
+  let range = known.deref-below.range-length in
+  let whole = known.ranges.one-length in
+  let most : ℕ = address_space known.target - 2 in
+  let d = bounded eq most (drop (i + 1) a) (drop j b) (omega only (is_a, has, whole)) (omega only (is_b, size, range)) in
+  omega only (old.3, d, size, range)
+
+-- One entry, from the three it rests on.
+cell : (t : Bool) (diagonal below right first step best : ℕ)
+    → ((t ≡ false) × (first ≡ diagonal + 1)) ⊎ ((t ≡ true) × (first ≡ diagonal))
+    → ((below < right) × (step ≡ below)) ⊎ ((right ≤ below) × (step ≡ right))
+    → ((step < first) × (best ≡ step + 1)) ⊎ ((first ≤ step) × (best ≡ first))
+    → best ≡ min (cond t 0 1 + diagonal) (suc (min below right))
+cell true diagonal below right first step best one two three =
+  let e : first ≡ diagonal = elim one [ inl way ↦ absurd (grind_qf only (way.0)) | inr way ↦ way.1 ] in omega only (e, two, three)
+cell false diagonal below right first step best one two three =
+  let e : first ≡ diagonal + 1 = elim one [ inl way ↦ way.1 | inr way ↦ absurd (grind_qf only (way.0)) ] in omega only (e, two, three)
+
+pub edit_distance-edit_distance-loop-j-preserved {𝓁} : needs.edit_distance-edit_distance-loop-j-preserved-goal {𝓁}
+edit_distance-edit_distance-loop-j-preserved g known =
+  let eq = g.T-PartialEq.eq in let D = distance eq in let a = known.args.one.now in let b = known.args.other.now in
+  let old = known.loop-j.invariant in let i = known.i.result in let row = known.loop-j.row in
+  let j = known.j.result in let best = known.if-step-best.best in
+  let x = known.element-one.value in let y = known.element-other.value in
+  let was : known.loop-j.j ≡ j + 1 = omega only (known.j.is, known.loop-j-test.is) in
+  let written : known.borrow-deref_mut-2.new ≡ set row j best =
+    grind_qf only (known.deref_mut-2.ensures.before, known.deref_mut-2.ensures.after, known.end-value-2) in
+  let from_a : drop i a ≡ x ∷ drop (i + 1) a = drop_next a i known.element-one.is in
+  let from_b : drop j b ≡ y ∷ drop (j + 1) b = drop_next b j known.element-other.is in
+  let below : known.element-value-3.value ≡ D (drop (i + 1) a) (drop j b) =
+    let e : Some known.element-value-3.value ≡ Some (D (drop (i + 1) a) (drop j b)) =
+      sym known.element-value-3.is ∙ ap (λ l. get_elem? l j) known.deref-below.ensures.value ∙ old.4 j (omega only (was)) in grind_qf only e in
+  let diagonal : known.loop-j.diagonal ≡ D (drop (i + 1) a) (drop (j + 1) b) = old.3 ∙ ap (λ n. D (drop (i + 1) a) (drop n b)) was in
+  let right : known.loop-j.right ≡ D (drop i a) (drop (j + 1) b) = old.2 ∙ ap (λ n. D (drop i a) (drop n b)) was in
+  let made = cell (eq x y) known.loop-j.diagonal known.element-value-3.value known.loop-j.right known.if-not-eq.best known.if-below-right.step best
+    (elim known.if-not-eq.branch [
+        inl way ↦ inl (sym known.eq.ensures.value ∙ way.if-not-eq.is, way.best-is ∙ way.best.is)
+      | inr way ↦ inr (sym known.eq.ensures.value ∙ way.if-not-eq.is, way.best-is) ])
+    (elim known.if-below-right.branch [ inl way ↦ inl (way.if-below-right.is, way.step-is) | inr way ↦ inr (way.if-below-right.is, way.step-is) ])
+    (elim known.if-step-best.branch [ inl way ↦ inl (way.if-step-best.is, way.best-is ∙ way.best.is) | inr way ↦ inr (way.if-step-best.is, way.best-is) ]) in
+  let value : best ≡ D (drop i a) (drop j b) =
+    made ∙ ap (λ d. min (cond (eq x y) 0 1 + d) (suc (min known.element-value-3.value known.loop-j.right))) diagonal
+      ∙ ap (λ d. min (cond (eq x y) 0 1 + D (drop (i + 1) a) (drop (j + 1) b)) (suc (min d known.loop-j.right))) (below ∙ ap (D (drop (i + 1) a)) from_b)
+      ∙ ap (λ d. min (cond (eq x y) 0 1 + D (drop (i + 1) a) (drop (j + 1) b)) (suc (min (D (drop (i + 1) a) (y ∷ drop (j + 1) b)) d))) (right ∙ ap (λ l. D l (drop (j + 1) b)) from_a)
+      ∙ sym (ap (λ l. D l (drop j b)) from_a ∙ ap (D (x ∷ drop (i + 1) a)) from_b) in
+  (omega only (was, old.0), ap length written ∙ length-set row j best ∙ old.1, value, below,
+   (λ k less. ap (λ l. get_elem? l k) written ∙ at_set_other row j k best (omega only (less)) ∙ old.4 k (omega only (less, was))),
+   (λ k more small. let cases : (k ≡ j) ⊎ (j < k) = omega only (more) in elim cases [
+      inl e ↦ ap (λ l. get_elem? l k) written ∙ ap (get_elem? (set row j best)) e
+        ∙ at_set_same row j best (omega only (was, old.0, old.1)) ∙ ap Some (value ∙ ap (λ n. D (drop i a) (drop n b)) (sym e))
+    | inr after ↦ ap (λ l. get_elem? l k) written ∙ at_set_other row j k best (omega only (after)) ∙ old.5 k (omega only (after, was)) small ]))
+
+pub edit_distance-edit_distance-returns-clause-least {𝓁} : needs.edit_distance-edit_distance-returns-clause-least-goal {𝓁}
+edit_distance-edit_distance-returns-clause-least g known =
+  let eq = g.T-PartialEq.eq in let a = known.args.one.now in let b = known.args.other.now in
+  let old = known.loop-i.invariant in
+  let done : known.loop-i.i ≡ 0 = omega only (known.loop-i-test.is) in
+  let e : Some known.element-value.value ≡ Some (distance eq a b) =
+    sym known.element-value.is ∙ ap (λ l. get_elem? l 0) known.deref.ensures.value ∙ old.2 0 omega ∙ ap (λ n. Some (distance eq (drop n a) b)) done in
+  subst (IsDistance eq a b) (let f : distance eq a b ≡ known.element-value.value = grind_qf only e in f) (is_distance eq g.T-Eq.laws a b)

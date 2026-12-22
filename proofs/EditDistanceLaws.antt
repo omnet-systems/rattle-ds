@@ -1,0 +1,123 @@
+-- The recurrence is the distance: its number of edits is enough, and a single edit lowers it by 1 at most.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, false, inl, inr, length, min, refl, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Traits.Cmp use IsEquivalence
+from Rattle.rattle_ds.specs.EditDistance use AllEqual, Edits, IsDistance, IsEdit, distance
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub at_most_one : (test : Bool) → cond test 0 1 ≤ 1
+at_most_one true = omega
+at_most_one false = omega
+
+no_cost : (test : Bool) → test ≡ true → (n : ℕ) → cond test 0 1 + n ≡ n
+no_cost true _ n = omega
+no_cost false is n = absurd (grind_qf only is)
+
+mod _ {A : Type 0} (eq : A → A → Bool) where
+  pub no_other : (a : List A) → distance eq a [] ≡ length a
+  no_other [] = refl
+  no_other (x ∷ a) = refl
+
+  pub bounded : (n : ℕ) (a b : List A) → length a ≤ n → length b ≤ n → distance eq a b ≤ n
+  bounded n [] b _ small = small
+  bounded n (x ∷ a) [] small _ = small
+  bounded zero (x ∷ a) (y ∷ b) small _ = absurd omega
+  bounded (suc n) (x ∷ a) (y ∷ b) small_a small_b =
+    let rest = bounded n a b omega omega in let one = at_most_one (eq x y) in omega only (rest, one)
+
+  insert_right : (a : List A) (y : A) (b : List A) → distance eq a (y ∷ b) ≤ suc (distance eq a b)
+  insert_right [] y b = omega
+  insert_right (x ∷ a) y b = omega
+
+  -- One item more, one less or another one at the front.
+  removed : (x : A) (a b : List A) → distance eq (x ∷ a) b ≤ suc (distance eq a b)
+  removed x a [] = let e = no_other a in omega only (e)
+  removed x a (y ∷ b) = omega
+
+  inserted : (y : A) (a b : List A) → distance eq a b ≤ suc (distance eq (y ∷ a) b)
+  inserted y a [] = let e = no_other a in omega only (e)
+  inserted y a (z ∷ b) = let next = inserted y a b in let more = insert_right a z b in omega only (next, more)
+
+  changed : (x y : A) (a b : List A) → distance eq (x ∷ a) b ≤ suc (distance eq (y ∷ a) b)
+  changed x y a [] = omega
+  changed x y a (z ∷ b) = let next = changed x y a b in let one = at_most_one (eq x z) in omega only (next, one)
+
+  behind : (w : A) (a c : List A) → ((b : List A) → distance eq a b ≤ suc (distance eq c b))
+      → (b : List A) → distance eq (w ∷ a) b ≤ suc (distance eq (w ∷ c) b)
+  behind w a c less [] = let e = less [] in let l = no_other a in let r = no_other c in omega only (e, l, r)
+  behind w a c less (z ∷ b) =
+    let next = behind w a c less b in let same = less b in let long = less (z ∷ b) in omega only (next, same, long)
+
+  anywhere : (front a c : List A) → ((b : List A) → distance eq a b ≤ suc (distance eq c b))
+      → (b : List A) → distance eq (front ++ a) b ≤ suc (distance eq (front ++ c) b)
+  anywhere [] a c less = less
+  anywhere (w ∷ front) a c less = behind w (front ++ a) (front ++ c) (anywhere front a c less)
+
+  one_edit : (a c : List A) → IsEdit a c → (b : List A) → distance eq a b ≤ suc (distance eq c b)
+  one_edit a c (front, back, way) b = elim way [
+      inl (x, y, from, to) ↦ joined (x ∷ back) (y ∷ back) from to (changed x y back)
+    | inr rest ↦ elim rest [
+        inl (x, from, to) ↦ joined (x ∷ back) back from to (removed x back)
+      | inr (y, from, to) ↦ joined back (y ∷ back) from to (inserted y back) ] ]
+    where
+      joined : (one other : List A) → a ≡ front ++ one → c ≡ front ++ other
+          → ((b : List A) → distance eq one b ≤ suc (distance eq other b)) → distance eq a b ≤ suc (distance eq c b)
+      joined one other from to less =
+        let e = ap (λ l. distance eq l b) from in let f = ap (λ l. distance eq l b) to in
+        let g = anywhere front one other less b in omega only (e, f, g)
+
+  no_edit : (a b : List A) → AllEqual eq a b → distance eq a b ≤ 0
+  no_edit [] [] _ = omega
+  no_edit [] (y ∷ b) same = absurd same
+  no_edit (x ∷ a) [] same = absurd same
+  no_edit (x ∷ a) (y ∷ b) (is, same) =
+    let rest = no_edit a b same in let free = no_cost (eq x y) is (distance eq a b) in omega only (rest, free)
+
+  pub no_fewer : (n : ℕ) (a b : List A) → Edits eq n a b → distance eq a b ≤ n
+  no_fewer zero a b same = no_edit a b same
+  no_fewer (suc n) a b (c, edit, rest) = let one = one_edit a c edit b in let more = no_fewer n c b rest in omega only (one, more)
+
+  behind_edit : (x : A) (a c : List A) → IsEdit a c → IsEdit (x ∷ a) (x ∷ c)
+  behind_edit x a c (front, back, way) = (x ∷ front, back, elim way [
+      inl (p, q, from, to) ↦ inl (p, q, ap (λ l. x ∷ l) from, ap (λ l. x ∷ l) to)
+    | inr rest ↦ inr (elim rest [
+        inl (p, from, to) ↦ inl (p, ap (λ l. x ∷ l) from, ap (λ l. x ∷ l) to)
+      | inr (q, from, to) ↦ inr (q, ap (λ l. x ∷ l) from, ap (λ l. x ∷ l) to) ]) ])
+
+  keep : (x y : A) → eq x y ≡ true → (n : ℕ) (a b : List A) → Edits eq n a b → Edits eq n (x ∷ a) (y ∷ b)
+  keep x y is zero a b same = (is, same)
+  keep x y is (suc n) a b (c, edit, rest) = (x ∷ c, behind_edit x a c edit, keep x y is n c b rest)
+
+  mod _ (laws : IsEquivalence eq) where
+    all_new : (b : List A) → Edits eq (length b) [] b
+    all_new [] = tt
+    all_new (y ∷ b) = ([ y ], ([], [], inr (inr (y, refl, refl))), keep y y (laws.refl y) (length b) [] b (all_new b))
+
+    all_gone : (a : List A) → Edits eq (length a) a []
+    all_gone [] = tt
+    all_gone (x ∷ a) = (a, ([], a, inr (inl (x, refl, refl))), all_gone a)
+
+    pub enough : (a b : List A) → Edits eq (distance eq a b) a b
+    enough [] b = all_new b
+    enough (x ∷ a) [] = all_gone (x ∷ a)
+    enough (x ∷ a) (y ∷ b) =
+      let both = enough a b in let down = enough a (y ∷ b) in let right = enough (x ∷ a) b in
+      let n = distance eq (x ∷ a) (y ∷ b) in
+      let to : (k : ℕ) → Edits eq k (x ∷ a) (y ∷ b) → k ≡ n → Edits eq n (x ∷ a) (y ∷ b) =
+        λ k it is. subst (λ k. Edits eq k (x ∷ a) (y ∷ b)) is it in
+      let cases : (cond (eq x y) 0 1 + distance eq a b ≡ n) ⊎ ((suc (distance eq a (y ∷ b)) ≡ n) ⊎ (suc (distance eq (x ∷ a) b) ≡ n)) = omega in
+      elim cases [
+        inl is ↦ to _ (first (eq x y) refl both) is
+      | inr rest ↦ elim rest [
+          inl is ↦ to (suc (distance eq a (y ∷ b))) (a, ([], a, inr (inl (x, refl, refl))), down) is
+        | inr is ↦ to (suc (distance eq (x ∷ a) b))
+            (y ∷ x ∷ a, ([], x ∷ a, inr (inr (y, refl, refl))), keep y y (laws.refl y) (distance eq (x ∷ a) b) (x ∷ a) b right) is ] ]
+      where
+        first : (t : Bool) → t ≡ eq x y → Edits eq (distance eq a b) a b → Edits eq (cond t 0 1 + distance eq a b) (x ∷ a) (y ∷ b)
+        first true is both = subst (λ k. Edits eq k (x ∷ a) (y ∷ b)) omega (keep x y (sym is) (distance eq a b) a b both)
+        first false is both = subst (λ k. Edits eq k (x ∷ a) (y ∷ b)) (let e : suc (distance eq a b) ≡ 1 + distance eq a b = omega in e)
+          (y ∷ a, ([], a, inl (x, y, refl, refl)), keep y y (laws.refl y) (distance eq a b) a b both)
+
+    pub is_distance : (a b : List A) → IsDistance eq a b (distance eq a b)
+    is_distance a b = (enough a b, λ n edits. no_fewer n a b edits)
