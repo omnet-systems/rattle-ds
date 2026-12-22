@@ -1,6 +1,6 @@
 # Catalog
 
-55 modules with 255 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+56 modules with 265 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -45,6 +45,7 @@
 | [`segment_tree`](src/segment_tree.rt) | Combines any range of a list whose items change: the least of them, their sum, or whatever you define. | `new`, `len`, `is_empty`, `get`, `set`, `query`, `query_all` |
 | [`lazy_segment_tree`](src/lazy_segment_tree.rt) | Changes whole ranges of a list, and combines any range of it: add to a range, then ask for its least. | `new`, `len`, `is_empty`, `get`, `set`, `apply`, `query`, `query_all` |
 | [`sparse_table`](src/sparse_table.rt) | The least or the greatest of any range of a list that doesn't change, in constant time. | `new`, `len`, `is_empty`, `get`, `query` |
+| [`interval_set`](src/interval_set.rt) | A set of numbers kept as ranges: bookings, free memory, or lines that were covered. | `new`, `ranges`, `is_empty`, `contains`, `find`, `first_free`, `covers`, `overlaps`, `insert`, `remove` |
 
 ## Graphs
 

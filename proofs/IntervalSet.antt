@@ -1,0 +1,420 @@
+from RattleGenerated.Prelude use ThisTarget
+mod IntervalSet ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, length, Bool, true, false, cond, ltb, leb, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, inl, inr, Some, None, Option, ◌+◌, ◌-◌, ◌++◌, ◌∷◌, [], refl, ◌&&◌, ◌||◌, not
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.rattle_ds.specs.IntervalSet use Apart, has, nothing, range, within
+from Rattle.rattle_ds.crate.proofs.IntervalSetLaws use In, added_apart, added_has, at_place, closed_up, drop_changed, each, end_is_free, ends_before, ends_grow, found, inside, is_in, is_inside, miss, not_true, piece, regrouped, same_answer, starts_grow, take_changed, taken_apart, taken_has
+from Rattle.core.specs.Sequences.Slice.Bound use end_index, first_index
+from native.List use drop, get_elem?, set, take
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Finding the place
+
+pub interval_set-ending_after-loop-low-init {𝓁} : needs.interval_set-ending_after-loop-low-init-goal {𝓁}
+interval_set-ending_after-loop-low-init known =
+  let n = known.len-high.ensures.value in
+  (omega, omega only (n), (λ i r less at. absurd (omega only (less))),
+   (λ i r past at. absurd (let b = at_bound known.args.ranges.now i at in omega only (past, n, b))))
+
+pub interval_set-ending_after-loop-low-preserved {𝓁} : needs.interval_set-ending_after-loop-low-preserved-goal {𝓁}
+interval_set-ending_after-loop-low-preserved known =
+  let old = known.loop-low.invariant in let l = known.args.ranges.now in let m = known.middle.result in
+  let test = known.loop-low-test.is in let mid = known.middle.is in let o0 = old.0 in let o1 = old.1 in
+  elim known.if-ranges-key.branch [
+      inl way ↦ (let a = way.low-is ∙ way.low.is in let b = way.high-is in let is = way.if-ranges-key.is in
+        (omega only (a, b, test, mid), omega only (b, o1),
+         (λ i r less at. let k = ends_grow known.requires i m r known.element-ranges.value (omega only (less, a)) at known.element-ranges.is in omega only (k, is)),
+         (λ i r past at. old.3 i r (omega only (past, b)) at)))
+    | inr way ↦ (let a = way.low-is in let b = way.high-is in let is = way.if-ranges-key.is in
+        (omega only (a, b, test, mid), omega only (b, o1, test, mid),
+         (λ i r less at. old.2 i r (omega only (less, a)) at),
+         (λ i r past at. let k = ends_grow known.requires m i known.element-ranges.value r (omega only (past, b)) known.element-ranges.is at in omega only (k, is)))) ]
+
+pub interval_set-starting_after-loop-low-init {𝓁} : needs.interval_set-starting_after-loop-low-init-goal {𝓁}
+interval_set-starting_after-loop-low-init known =
+  let n = known.len-high.ensures.value in
+  (omega, omega only (n), (λ i r less at. absurd (omega only (less))),
+   (λ i r past at. absurd (let b = at_bound known.args.ranges.now i at in omega only (past, n, b))))
+
+pub interval_set-starting_after-loop-low-preserved {𝓁} : needs.interval_set-starting_after-loop-low-preserved-goal {𝓁}
+interval_set-starting_after-loop-low-preserved known =
+  let old = known.loop-low.invariant in let l = known.args.ranges.now in let m = known.middle.result in
+  let test = known.loop-low-test.is in let mid = known.middle.is in let o0 = old.0 in let o1 = old.1 in
+  elim known.if-ranges-key.branch [
+      inl way ↦ (let a = way.low-is ∙ way.low.is in let b = way.high-is in let is = way.if-ranges-key.is in
+        (omega only (a, b, test, mid), omega only (b, o1),
+         (λ i r less at. let k = starts_grow known.requires i m r known.element-ranges.value (omega only (less, a)) at known.element-ranges.is in omega only (k, is)),
+         (λ i r past at. old.3 i r (omega only (past, b)) at)))
+    | inr way ↦ (let a = way.low-is in let b = way.high-is in let is = way.if-ranges-key.is in
+        (omega only (a, b, test, mid), omega only (b, o1, test, mid),
+         (λ i r less at. old.2 i r (omega only (less, a)) at),
+         (λ i r past at. let k = starts_grow known.requires m i known.element-ranges.value r (omega only (past, b)) known.element-ranges.is at in omega only (k, is)))) ]
+
+-- ---- Moving ranges
+
+pub interval_set-close-returns {𝓁} : needs.interval_set-close-returns-goal {𝓁}
+interval_set-close-returns known =
+  let l = known.args.items.old in let low = known.args.low in let high = known.args.high in let count = known.len-count.result in
+  let n = known.len-count.ensures.value in
+  let moved = known.copy_within.ensures.value in let stop = end_index (length known.as_mut_slice.result.old) moved.1 in
+  known.truncate.ensures.keeps
+    ∙ ap (take (low + (count - high))) (known.as_mut_slice.ensures.after ∙ known.end-value ∙ moved.6.1
+        ∙ ap (λ s. take low known.as_mut_slice.result.old ++ (take (stop - s) (drop s known.as_mut_slice.result.old) ++ drop (low + (stop - s)) known.as_mut_slice.result.old)) (ap first_index moved.2)
+        ∙ ap (λ e. take low known.as_mut_slice.result.old ++ (take (e - high) (drop high known.as_mut_slice.result.old) ++ drop (low + (e - high)) known.as_mut_slice.result.old)) (ap (end_index (length known.as_mut_slice.result.old)) moved.3)
+        ∙ ap (λ l. take low l ++ (take (count - high) (drop high l) ++ drop (low + (count - high)) l)) known.as_mut_slice.ensures.before)
+    ∙ ap (λ c. take (low + (c - high)) (take low l ++ (take (c - high) (drop high l) ++ drop (low + (c - high)) l))) n
+    ∙ closed_up l low high known.requires.order known.requires.within
+
+pub interval_set-put-returns {𝓁} : needs.interval_set-put-returns-goal {𝓁}
+interval_set-put-returns known =
+  let l = known.args.items.old in let low = known.args.low in let high = known.args.high in let item = known.args.item in
+  elim known.if-low-high.branch [
+      inl way ↦ way.insert.ensures.value ∙ ap (λ h. take low l ++ (item ∷ drop h l)) way.if-low-high.is
+    | inr way ↦ (let not_same = way.if-low-high.is in let order = known.requires.order in let fits = known.requires.within in
+        let less : low < high = omega only (not_same, order) in
+        let new : way.borrow-deref_mut.new ≡ set l low item = sym way.deref_mut.ensures.after ∙ way.end-value ∙ ap (λ l. set l low item) way.deref_mut.ensures.before in
+        way.close.ensures.value
+          ∙ ap (λ t. take (low + 1) t ++ drop high t) new
+          ∙ ap (λ t. t ++ drop high (set l low item)) (take_changed l low item (omega only (less, fits)))
+          ∙ ap (λ t. (take low l ++ [ item ]) ++ t) (drop_changed l low high item less)
+          ∙ regrouped (take low l) [ item ] (drop high l)) ]
+
+-- ---- Asking
+
+pub interval_set-impl-IntervalSet-new-invariant_of-result {𝓁} : needs.interval_set-impl-IntervalSet-new-invariant_of-result-goal {𝓁}
+interval_set-impl-IntervalSet-new-invariant_of-result known =
+  record { apart = subst (Apart 0) (sym known.new.ensures.value) (nothing 0); }
+
+some_same : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+some_same {A} {x} {y} e = ap (λ o. or_else o x) e
+  where
+    or_else : Option A → A → A
+    or_else None d = d
+    or_else (Some z) d = z
+
+true_is_not : true ≡ false → ⊥
+true_is_not e = grind_qf only (e)
+
+-- What `insert` picks as the ends of the new range.
+record Ends (l : List (ℕ × ℕ)) (from to low high first last : ℕ) : Type 0 where
+  first_le : first ≤ from
+  last_le : to ≤ last
+  first_is : (first ≡ from) ⊎ ((r : ℕ × ℕ) × (low < high) × (get_elem? l low ≡ Some r) × (first ≡ r.0))
+  last_is : (last ≡ to) ⊎ ((r : ℕ × ℕ) × (low < high) × (get_elem? l (high - 1) ≡ Some r) × (last ≡ r.1))
+  first_least : (r : ℕ × ℕ) → low < high → get_elem? l low ≡ Some r → first ≤ r.0
+  last_most : (r : ℕ × ℕ) → low < high → get_elem? l (high - 1) ≡ Some r → r.1 ≤ last
+
+keep : (a b : Bool) → (b ≡ true → a ≡ false) → b ≡ (not a && b)
+keep true true away = absurd (true_is_not (away refl))
+keep true false away = refl
+keep false b away = refl
+
+piece_some : (a b : ℕ) → a < b → piece a b ≡ [ (a, b) ]
+piece_some a b less = let p : ltb a b ≡ true = grind only (less) in ap (λ c. cond c [ (a, b) ] []) p
+
+piece_none : (a b : ℕ) → b ≤ a → piece a b ≡ []
+piece_none a b not_less = let p : ltb a b ≡ false = grind only (not_less) in ap (λ c. cond c [ (a, b) ] []) p
+
+nothing_after : {A : Type 0} (l : List A) → l ++ [] ≡ l
+nothing_after [] = refl
+nothing_after (x ∷ l) = ap (λ t. x ∷ t) (nothing_after l)
+
+ap_has : {self l : List (ℕ × ℕ)} → self ≡ l → (x : ℕ) {b : Bool} → b ≡ has l x → b ≡ has self x
+ap_has is x answer = answer ∙ ap (λ l. has l x) (sym is)
+
+pub interval_set-impl-IntervalSet-contains-returns {𝓁} : needs.interval_set-impl-IntervalSet-contains-returns-goal {𝓁}
+interval_set-impl-IntervalSet-contains-returns known =
+  let l = known.fields_of-self.ranges in let at = known.ending_after-at.result in let same = known.as_slice.ensures.value in let apart = known.invariant_of-self.apart in
+  let x = known.args.number in
+  ap_has known.fields_of-self.is x (elim known.after-if-at-len.branch [
+      inl way ↦ way.value-is ∙ sym (is_in l x at way.element-value.value (sym (ap (λ l. get_elem? l at) way.deref.ensures.value) ∙ way.element-value.is) way.if-deref-number.is
+          (known.ending_after-at.ensures.after at way.element-value.value omega (ap (λ l. get_elem? l at) same ∙ (sym (ap (λ l. get_elem? l at) way.deref.ensures.value) ∙ way.element-value.is))))
+    | inr way ↦ way.value-is ∙ sym (elim way.not-then-at-len.branch [
+          inl deep ↦ miss apart at x (λ i r less at_i. known.ending_after-at.ensures.before i r less (ap (λ l. get_elem? l i) same ∙ at_i)) (λ r at_r. absurd (let b = at_bound l at at_r in let n = known.len.ensures.value in let o = deep.if-at-len.is in omega only (b, n, o)))
+        | inr deep ↦ miss apart at x (λ i r less at_i. known.ending_after-at.ensures.before i r less (ap (λ l. get_elem? l i) same ∙ at_i)) (λ r at_r. let e : deep.element-value.value ≡ r = some_same (sym (sym (ap (λ l. get_elem? l at) deep.deref.ensures.value) ∙ deep.element-value.is) ∙ at_r) in let o = deep.if-deref-number.is in omega only (ap (λ r. r.0) e, o)) ]) ])
+
+pub interval_set-impl-IntervalSet-find-returns-clause-none {𝓁} : needs.interval_set-impl-IntervalSet-find-returns-clause-none-goal {𝓁}
+interval_set-impl-IntervalSet-find-returns-clause-none known none =
+  let l = known.fields_of-self.ranges in let at = known.ending_after-at.result in let same = known.as_slice.ensures.value in let apart = known.invariant_of-self.apart in
+  let x = known.args.number in
+  ap (λ l. has l x) known.fields_of-self.is ∙ elim known.if-at-len.branch [
+      inl way ↦ miss apart at x (λ i r less at_i. known.ending_after-at.ensures.before i r less (ap (λ l. get_elem? l i) same ∙ at_i)) (λ r at_r. let e : way.element-value.value ≡ r = some_same (sym (sym (ap (λ l. get_elem? l at) way.deref-range.ensures.value) ∙ way.element-value.is) ∙ at_r) in let o = way.if-range-number.is in omega only (ap (λ r. r.0) e, o))
+    | inr way ↦ miss apart at x (λ i r less at_i. known.ending_after-at.ensures.before i r less (ap (λ l. get_elem? l i) same ∙ at_i)) (λ r at_r. absurd (let b = at_bound l at at_r in let n = known.len.ensures.value in let o = way.if-at-len.is in omega only (b, n, o))) ]
+
+pub interval_set-impl-IntervalSet-first_free-returns-then-range-from-clause-free {𝓁} : needs.interval_set-impl-IntervalSet-first_free-returns-then-range-from-clause-free-goal {𝓁}
+interval_set-impl-IntervalSet-first_free-returns-then-range-from-clause-free known =
+  let l = known.fields_of-self.ranges in let at = known.ending_after-at.result in let same = known.as_slice.ensures.value in let apart = known.invariant_of-self.apart in
+  ap (λ l. has l known.element-value.value.1) known.fields_of-self.is
+    ∙ end_is_free apart at known.element-value.value (sym (ap (λ l. get_elem? l at) known.deref-range.ensures.value) ∙ known.element-value.is)
+
+pub interval_set-impl-IntervalSet-first_free-returns-then-range-from-clause-first {𝓁} : needs.interval_set-impl-IntervalSet-first_free-returns-then-range-from-clause-first-goal {𝓁}
+interval_set-impl-IntervalSet-first_free-returns-then-range-from-clause-first known x from less =
+  let l = known.fields_of-self.ranges in let at = known.ending_after-at.result in let same = known.as_slice.ensures.value in let apart = known.invariant_of-self.apart in
+  let a = known.if-range-from.is in
+  ap (λ l. has l x) known.fields_of-self.is
+    ∙ is_in l x at known.element-value.value (sym (ap (λ l. get_elem? l at) known.deref-range.ensures.value) ∙ known.element-value.is) (omega only (a, from)) less
+
+pub interval_set-impl-IntervalSet-first_free-returns-clause-free {𝓁} : needs.interval_set-impl-IntervalSet-first_free-returns-clause-free-goal {𝓁}
+interval_set-impl-IntervalSet-first_free-returns-clause-free known =
+  let l = known.fields_of-self.ranges in let at = known.ending_after-at.result in let same = known.as_slice.ensures.value in let apart = known.invariant_of-self.apart in
+  let x = known.args.from in
+  ap (λ l. has l x) known.fields_of-self.is ∙ elim known.if-at-len.branch [
+      inl way ↦ miss apart at x (λ i r less at_i. known.ending_after-at.ensures.before i r less (ap (λ l. get_elem? l i) same ∙ at_i)) (λ r at_r. let e : way.element-value.value ≡ r = some_same (sym (sym (ap (λ l. get_elem? l at) way.deref-range.ensures.value) ∙ way.element-value.is) ∙ at_r) in let o = way.if-range-from.is in omega only (ap (λ r. r.0) e, o))
+    | inr way ↦ miss apart at x (λ i r less at_i. known.ending_after-at.ensures.before i r less (ap (λ l. get_elem? l i) same ∙ at_i)) (λ r at_r. absurd (let b = at_bound l at at_r in let n = known.len.ensures.value in let o = way.if-at-len.is in omega only (b, n, o))) ]
+
+pub interval_set-impl-IntervalSet-overlaps-returns-clause-yes {𝓁} : needs.interval_set-impl-IntervalSet-overlaps-returns-clause-yes-goal {𝓁}
+interval_set-impl-IntervalSet-overlaps-returns-clause-yes known held =
+  let l = known.fields_of-self.ranges in let at = known.ending_after-at.result in let same = known.as_slice.ensures.value in let apart = known.invariant_of-self.apart in
+  elim known.after-if-from-to.branch [
+      inl way ↦ (let r = way.element-value.value in let at_r = (sym (ap (λ l. get_elem? l at) way.deref.ensures.value) ∙ way.element-value.is) in
+        let past = known.ending_after-at.ensures.after at r omega (ap (λ l. get_elem? l at) same ∙ at_r) in
+        let some = way.if-from-to.is in let starts = way.if-deref-to.is in let real = (each apart at r at_r).1 in
+        elim (let c : (r.0 ≤ known.args.from) ⊎ (known.args.from < r.0) = omega in c) [
+            inl a ↦ (known.args.from, omega, some, ap (λ l. has l known.args.from) known.fields_of-self.is ∙ is_in l known.args.from at r at_r a past)
+          | inr b ↦ (r.0, omega only (b), starts, ap (λ l. has l r.0) known.fields_of-self.is ∙ is_in l r.0 at r at_r omega real) ])
+    | inr way ↦ absurd (true_is_not (sym held ∙ way.value-is)) ]
+
+pub interval_set-impl-IntervalSet-overlaps-returns-clause-no {𝓁} : needs.interval_set-impl-IntervalSet-overlaps-returns-clause-no-goal {𝓁}
+interval_set-impl-IntervalSet-overlaps-returns-clause-no known not_held x from less =
+  let l = known.fields_of-self.ranges in let at = known.ending_after-at.result in let same = known.as_slice.ensures.value in let apart = known.invariant_of-self.apart in
+  ap (λ l. has l x) known.fields_of-self.is ∙ elim known.after-if-from-to.branch [
+      inl way ↦ absurd (true_is_not (sym way.value-is ∙ not_held))
+    | inr way ↦ elim way.not-then-from-to.branch [
+          inl deep ↦ absurd (let a = deep.if-from-to.is in omega only (a, from, less))
+        | inr (inl deep) ↦ miss apart at x (λ i r before at_i. let k = known.ending_after-at.ensures.before i r before (ap (λ l. get_elem? l i) same ∙ at_i) in omega only (k, from))
+            (λ r at_r. absurd (let b = at_bound l at at_r in let n = deep.len.ensures.value in let o = deep.if-at-len.is in omega only (b, n, o)))
+        | inr (inr deep) ↦ miss apart at x (λ i r before at_i. let k = known.ending_after-at.ensures.before i r before (ap (λ l. get_elem? l i) same ∙ at_i) in omega only (k, from))
+            (λ r at_r. let e : deep.element-value.value ≡ r = some_same (sym (sym (ap (λ l. get_elem? l at) deep.deref.ensures.value) ∙ deep.element-value.is) ∙ at_r) in let o = deep.if-deref-to.is in omega only (ap (λ r. r.0) e, o, less)) ] ]
+
+-- ---- Changing
+
+pub interval_set-impl-IntervalSet-insert-put-requires-clause-order {𝓁} : needs.interval_set-impl-IntervalSet-insert-put-requires-clause-order-goal {𝓁}
+interval_set-impl-IntervalSet-insert-put-requires-clause-order known =
+  let l = known.fields_of-self.ranges in let low = known.ending_after-low.result in let high = known.starting_after-high.result in
+  let apart = known.invariant_of-self.apart in let from = known.args.from in let to = known.args.to in let order = known.if-from-to.is in
+  let ends_low = λ (i : ℕ) (r : ℕ × ℕ) (less : i < low) (at : get_elem? l i ≡ Some r).
+    known.ending_after-low.ensures.before i r less (ap (λ l. get_elem? l i) known.as_slice.ensures.value ∙ at) in
+  let ends_on = λ (i : ℕ) (r : ℕ × ℕ) (past : low ≤ i) (at : get_elem? l i ≡ Some r).
+    known.ending_after-low.ensures.after i r past (ap (λ l. get_elem? l i) known.as_slice.ensures.value ∙ at) in
+  let starts_low = λ (i : ℕ) (r : ℕ × ℕ) (less : i < high) (at : get_elem? l i ≡ Some r).
+    known.starting_after-high.ensures.before i r less (ap (λ l. get_elem? l i) known.as_slice-2.ensures.value ∙ at) in
+  let starts_on = λ (i : ℕ) (r : ℕ × ℕ) (past : high ≤ i) (at : get_elem? l i ≡ Some r).
+    known.starting_after-high.ensures.after i r past (ap (λ l. get_elem? l i) known.as_slice-2.ensures.value ∙ at) in
+  let high_in : high ≤ length l = let a = known.starting_after-high.ensures.within in let b = ap length known.as_slice-2.ensures.value in omega only (a, b) in
+  let one = known.saturating_sub.ensures.value in
+  elim (let c : (low ≤ high) ⊎ (high < low) = omega in c) [
+      inl a ↦ a
+    | inr b ↦ absurd (let a = known.ending_after-low.ensures.within in let e = ap length known.as_slice.ensures.value in
+        let p = at_place l high (omega only (a, b, e)) in
+        let x = ends_low high p.0 b p.1 in let y = starts_on high p.0 omega p.1 in let z = each apart high p.0 p.1 in omega only (x, y, z, one, order)) ]
+
+pub interval_set-impl-IntervalSet-insert-invariant_of-self {𝓁} : needs.interval_set-impl-IntervalSet-insert-invariant_of-self-goal {𝓁}
+interval_set-impl-IntervalSet-insert-invariant_of-self known =
+  let l = known.fields_of-self.ranges in let low = known.ending_after-low.result in let high = known.starting_after-high.result in
+  let apart = known.invariant_of-self.apart in let from = known.args.from in let to = known.args.to in let order = known.if-from-to.is in
+  let ends_low = λ (i : ℕ) (r : ℕ × ℕ) (less : i < low) (at : get_elem? l i ≡ Some r).
+    known.ending_after-low.ensures.before i r less (ap (λ l. get_elem? l i) known.as_slice.ensures.value ∙ at) in
+  let ends_on = λ (i : ℕ) (r : ℕ × ℕ) (past : low ≤ i) (at : get_elem? l i ≡ Some r).
+    known.ending_after-low.ensures.after i r past (ap (λ l. get_elem? l i) known.as_slice.ensures.value ∙ at) in
+  let starts_low = λ (i : ℕ) (r : ℕ × ℕ) (less : i < high) (at : get_elem? l i ≡ Some r).
+    known.starting_after-high.ensures.before i r less (ap (λ l. get_elem? l i) known.as_slice-2.ensures.value ∙ at) in
+  let starts_on = λ (i : ℕ) (r : ℕ × ℕ) (past : high ≤ i) (at : get_elem? l i ≡ Some r).
+    known.starting_after-high.ensures.after i r past (ap (λ l. get_elem? l i) known.as_slice-2.ensures.value ∙ at) in
+  let high_in : high ≤ length l = let a = known.starting_after-high.ensures.within in let b = ap length known.as_slice-2.ensures.value in omega only (a, b) in
+  let one = known.saturating_sub.ensures.value in
+  let first = known.if-low-high.first in let last = known.if-low-high.last in
+  let e : Ends l from to low high first last = elim known.if-low-high.branch [
+      inr way ↦ (let f = way.first-is in let t = way.last-is in let none = way.if-low-high.is in record {
+        first_le = omega only (f); last_le = omega only (t); first_is = inl f; last_is = inl t;
+        first_least = λ r some at. absurd (omega only (some, none)); last_most = λ r some at. absurd (omega only (some, none)); })
+    | inl way ↦ (let some = way.if-low-high.is in
+        let a = way.element-value.value in let at_a = sym (ap (λ l. get_elem? l low) way.deref.ensures.value) ∙ way.element-value.is in
+        let b = way.element-value-2.value in let at_b = sym (ap (λ l. get_elem? l (high - 1)) way.deref-then-low-high.ensures.value) ∙ way.element-value-2.is in
+        let f : (first ≤ from) × (first ≤ a.0) × ((first ≡ from) ⊎ (first ≡ a.0)) = elim way.if-deref-from.branch [
+            inl deep ↦ (let same : deep.element-value-2.value ≡ a =
+                some_same (sym deep.element-value-2.is ∙ ap (λ l. get_elem? l low) deep.deref-first.ensures.value ∙ at_a) in
+              let is : first ≡ a.0 = way.first-is ∙ deep.first-is ∙ ap (λ r. r.0) same in let k = deep.if-deref-from.is in
+              (omega only (is, k), omega only (is), inr is))
+          | inr deep ↦ (let is = way.first-is ∙ deep.first-is in let k = deep.if-deref-from.is in (omega only (is), omega only (is, k), inl is)) ] in
+        let t : (to ≤ last) × (b.1 ≤ last) × ((last ≡ to) ⊎ (last ≡ b.1)) = elim way.if-deref-to.branch [
+            inl deep ↦ (let same : deep.element-value-3.value ≡ b =
+                some_same (sym deep.element-value-3.is ∙ ap (λ l. get_elem? l (high - 1)) deep.deref-last.ensures.value ∙ at_b) in
+              let is : last ≡ b.1 = way.last-is ∙ deep.last-is ∙ ap (λ r. r.1) same in let k = deep.if-deref-to.is in
+              (omega only (is, k), omega only (is), inr is))
+          | inr deep ↦ (let is = way.last-is ∙ deep.last-is in let k = deep.if-deref-to.is in (omega only (is), omega only (is, k), inl is)) ] in
+        record {
+          first_le = f.0; last_le = t.0;
+          first_is = elim f.2 [ inl is ↦ inl is | inr is ↦ inr (a, some, at_a, is) ];
+          last_is = elim t.2 [ inl is ↦ inl is | inr is ↦ inr (b, some, at_b, is) ];
+          first_least = λ r s at. let k = ap (λ r. r.0) (some_same (sym at_a ∙ at)) in let u = f.1 in omega only (k, u);
+          last_most = λ r s at. let k = ap (λ r. r.1) (some_same (sym at_b ∙ at)) in let u = t.1 in omega only (k, u);
+        }) ] in
+  record { apart = subst (Apart 0) (sym known.put.ensures.value)
+    (added_apart apart low high first last (let a = e.first_le in let b = e.last_le in omega only (a, b, order))
+      (λ i r less at. elim e.first_is [
+          inl is ↦ (let k = ends_low i r less at in let z = each apart i r at in omega only (is, k, z, one))
+        | inr (s, some, at_s, is) ↦ (let k = ends_before apart i low r s less at at_s in omega only (k, is)) ])
+      (λ r at. elim e.last_is [
+          inl is ↦ (let k = starts_on high r omega at in omega only (k, is))
+        | inr (s, some, at_s, is) ↦ (let k = ends_before apart (high - 1) high s r (omega only (some)) at_s at in omega only (k, is)) ])); }
+
+pub interval_set-impl-IntervalSet-insert-returns {𝓁} : needs.interval_set-impl-IntervalSet-insert-returns-goal {𝓁}
+interval_set-impl-IntervalSet-insert-returns known x =
+  let l = known.fields_of-self.ranges in let low = known.ending_after-low.result in let high = known.starting_after-high.result in
+  let apart = known.invariant_of-self.apart in let from = known.args.from in let to = known.args.to in let order = known.if-from-to.is in
+  let ends_low = λ (i : ℕ) (r : ℕ × ℕ) (less : i < low) (at : get_elem? l i ≡ Some r).
+    known.ending_after-low.ensures.before i r less (ap (λ l. get_elem? l i) known.as_slice.ensures.value ∙ at) in
+  let ends_on = λ (i : ℕ) (r : ℕ × ℕ) (past : low ≤ i) (at : get_elem? l i ≡ Some r).
+    known.ending_after-low.ensures.after i r past (ap (λ l. get_elem? l i) known.as_slice.ensures.value ∙ at) in
+  let starts_low = λ (i : ℕ) (r : ℕ × ℕ) (less : i < high) (at : get_elem? l i ≡ Some r).
+    known.starting_after-high.ensures.before i r less (ap (λ l. get_elem? l i) known.as_slice-2.ensures.value ∙ at) in
+  let starts_on = λ (i : ℕ) (r : ℕ × ℕ) (past : high ≤ i) (at : get_elem? l i ≡ Some r).
+    known.starting_after-high.ensures.after i r past (ap (λ l. get_elem? l i) known.as_slice-2.ensures.value ∙ at) in
+  let high_in : high ≤ length l = let a = known.starting_after-high.ensures.within in let b = ap length known.as_slice-2.ensures.value in omega only (a, b) in
+  let one = known.saturating_sub.ensures.value in
+  let first = known.if-low-high.first in let last = known.if-low-high.last in
+  let e : Ends l from to low high first last = elim known.if-low-high.branch [
+      inr way ↦ (let f = way.first-is in let t = way.last-is in let none = way.if-low-high.is in record {
+        first_le = omega only (f); last_le = omega only (t); first_is = inl f; last_is = inl t;
+        first_least = λ r some at. absurd (omega only (some, none)); last_most = λ r some at. absurd (omega only (some, none)); })
+    | inl way ↦ (let some = way.if-low-high.is in
+        let a = way.element-value.value in let at_a = sym (ap (λ l. get_elem? l low) way.deref.ensures.value) ∙ way.element-value.is in
+        let b = way.element-value-2.value in let at_b = sym (ap (λ l. get_elem? l (high - 1)) way.deref-then-low-high.ensures.value) ∙ way.element-value-2.is in
+        let f : (first ≤ from) × (first ≤ a.0) × ((first ≡ from) ⊎ (first ≡ a.0)) = elim way.if-deref-from.branch [
+            inl deep ↦ (let same : deep.element-value-2.value ≡ a =
+                some_same (sym deep.element-value-2.is ∙ ap (λ l. get_elem? l low) deep.deref-first.ensures.value ∙ at_a) in
+              let is : first ≡ a.0 = way.first-is ∙ deep.first-is ∙ ap (λ r. r.0) same in let k = deep.if-deref-from.is in
+              (omega only (is, k), omega only (is), inr is))
+          | inr deep ↦ (let is = way.first-is ∙ deep.first-is in let k = deep.if-deref-from.is in (omega only (is), omega only (is, k), inl is)) ] in
+        let t : (to ≤ last) × (b.1 ≤ last) × ((last ≡ to) ⊎ (last ≡ b.1)) = elim way.if-deref-to.branch [
+            inl deep ↦ (let same : deep.element-value-3.value ≡ b =
+                some_same (sym deep.element-value-3.is ∙ ap (λ l. get_elem? l (high - 1)) deep.deref-last.ensures.value ∙ at_b) in
+              let is : last ≡ b.1 = way.last-is ∙ deep.last-is ∙ ap (λ r. r.1) same in let k = deep.if-deref-to.is in
+              (omega only (is, k), omega only (is), inr is))
+          | inr deep ↦ (let is = way.last-is ∙ deep.last-is in let k = deep.if-deref-to.is in (omega only (is), omega only (is, k), inl is)) ] in
+        record {
+          first_le = f.0; last_le = t.0;
+          first_is = elim f.2 [ inl is ↦ inl is | inr is ↦ inr (a, some, at_a, is) ];
+          last_is = elim t.2 [ inl is ↦ inl is | inr is ↦ inr (b, some, at_b, is) ];
+          first_least = λ r s at. let k = ap (λ r. r.0) (some_same (sym at_a ∙ at)) in let u = f.1 in omega only (k, u);
+          last_most = λ r s at. let k = ap (λ r. r.1) (some_same (sym at_b ∙ at)) in let u = t.1 in omega only (k, u);
+        }) ] in
+  ap (λ l. has l x) (known.end-self ∙ known.put.ensures.value)
+    ∙ added_has apart from to low high first last (elim (let c : (low ≤ high) ⊎ (high < low) = omega in c) [
+      inl a ↦ a
+    | inr b ↦ absurd (let a = known.ending_after-low.ensures.within in let e = ap length known.as_slice.ensures.value in
+        let p = at_place l high (omega only (a, b, e)) in
+        let x = ends_low high p.0 b p.1 in let y = starts_on high p.0 omega p.1 in let z = each apart high p.0 p.1 in omega only (x, y, z, one, order)) ]) high_in
+        (λ i r past at. let k = ends_on i r past at in omega only (k, one)) starts_low e.first_le e.last_le e.first_is e.last_is e.first_least e.last_most x
+    ∙ ap (λ l. within from to x || has l x) (sym known.fields_of-self.is)
+
+pub interval_set-impl-IntervalSet-remove-returns-then-low-high {𝓁} : needs.interval_set-impl-IntervalSet-remove-returns-then-low-high-goal {𝓁}
+interval_set-impl-IntervalSet-remove-returns-then-low-high known x =
+  let l = known.fields_of-self.ranges in let low = known.ending_after-low.result in let high = known.starting_after-high.result in
+  let apart = known.invariant_of-self.apart in let from = known.args.from in let to = known.args.to in let order = known.if-from-to.is in
+  let ends_low = λ (i : ℕ) (r : ℕ × ℕ) (less : i < low) (at : get_elem? l i ≡ Some r).
+    known.ending_after-low.ensures.before i r less (ap (λ l. get_elem? l i) known.as_slice.ensures.value ∙ at) in
+  let ends_on = λ (i : ℕ) (r : ℕ × ℕ) (past : low ≤ i) (at : get_elem? l i ≡ Some r).
+    known.ending_after-low.ensures.after i r past (ap (λ l. get_elem? l i) known.as_slice.ensures.value ∙ at) in
+  let starts_low = λ (i : ℕ) (r : ℕ × ℕ) (less : i < high) (at : get_elem? l i ≡ Some r).
+    known.starting_after-high.ensures.before i r less (ap (λ l. get_elem? l i) known.as_slice-2.ensures.value ∙ at) in
+  let starts_on = λ (i : ℕ) (r : ℕ × ℕ) (past : high ≤ i) (at : get_elem? l i ≡ Some r).
+    known.starting_after-high.ensures.after i r past (ap (λ l. get_elem? l i) known.as_slice-2.ensures.value ∙ at) in
+  let high_in : high ≤ length l = let a = known.starting_after-high.ensures.within in let b = ap length known.as_slice-2.ensures.value in omega only (a, b) in
+  let none = known.if-low-high.is in
+  let away : has l x ≡ true → within from to x ≡ false = λ is. not_true (within from to x) (λ in_it. let w = inside from to x in_it in let z = found l x is in
+    let f = z.from in let t = z.to in elim (let c : (z.i < low) ⊎ (low ≤ z.i) = omega in c) [
+        inl a ↦ (let k = ends_low z.i z.r a z.at in omega only (k, t, w))
+      | inr b ↦ (let k = starts_on z.i z.r (omega only (b, none)) z.at in omega only (k, f, w)) ]) in
+  ap (λ l. has l x) (known.end-self ∙ known.fields_of-self.is) ∙ keep (within from to x) (has l x) away
+    ∙ ap (λ l. not (within from to x) && has l x) (sym known.fields_of-self.is)
+
+pub interval_set-impl-IntervalSet-remove-invariant_of-self {𝓁} : needs.interval_set-impl-IntervalSet-remove-invariant_of-self-goal {𝓁}
+interval_set-impl-IntervalSet-remove-invariant_of-self known =
+  let l = known.fields_of-self.ranges in let low = known.ending_after-low.result in let high = known.starting_after-high.result in
+  let apart = known.invariant_of-self.apart in let from = known.args.from in let to = known.args.to in let order = known.if-from-to.is in
+  let ends_low = λ (i : ℕ) (r : ℕ × ℕ) (less : i < low) (at : get_elem? l i ≡ Some r).
+    known.ending_after-low.ensures.before i r less (ap (λ l. get_elem? l i) known.as_slice.ensures.value ∙ at) in
+  let ends_on = λ (i : ℕ) (r : ℕ × ℕ) (past : low ≤ i) (at : get_elem? l i ≡ Some r).
+    known.ending_after-low.ensures.after i r past (ap (λ l. get_elem? l i) known.as_slice.ensures.value ∙ at) in
+  let starts_low = λ (i : ℕ) (r : ℕ × ℕ) (less : i < high) (at : get_elem? l i ≡ Some r).
+    known.starting_after-high.ensures.before i r less (ap (λ l. get_elem? l i) known.as_slice-2.ensures.value ∙ at) in
+  let starts_on = λ (i : ℕ) (r : ℕ × ℕ) (past : high ≤ i) (at : get_elem? l i ≡ Some r).
+    known.starting_after-high.ensures.after i r past (ap (λ l. get_elem? l i) known.as_slice-2.ensures.value ∙ at) in
+  let high_in : high ≤ length l = let a = known.starting_after-high.ensures.within in let b = ap length known.as_slice-2.ensures.value in omega only (a, b) in
+  let some = known.if-low-high.is in
+  let a = known.element-value.value in let at_a = sym (ap (λ l. get_elem? l low) known.deref-start.ensures.value) ∙ known.element-value.is in
+  let b = known.element-value-2.value in let at_b = sym (ap (λ l. get_elem? l (high - 1)) known.deref-end.ensures.value) ∙ known.element-value-2.is in
+  let mid = known.if-start-from.self-ranges in let at = known.if-start-from.at in
+  let left : (take at mid ≡ take low l ++ piece a.0 from) × (drop high mid ≡ drop high l) = elim known.if-start-from.branch [
+      inl way ↦ (let less = way.if-start-from.is in let n = way.at-is ∙ way.at.is in
+        let new : mid ≡ set l low (a.0, from) = way.self-ranges-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+          ∙ ap (λ l. set l low (a.0, from)) way.deref_mut.ensures.before in
+        (ap (λ k. take k mid) n ∙ ap (take (low + 1)) new ∙ take_changed l low (a.0, from) (omega only (some, high_in))
+           ∙ ap (λ t. take low l ++ t) (sym (piece_some a.0 from less)),
+         ap (drop high) new ∙ drop_changed l low high (a.0, from) some))
+    | inr way ↦ (let not_less = way.if-start-from.is in
+        (ap (λ k. take k mid) way.at-is ∙ ap (take low) way.self-ranges-is ∙ sym (nothing_after (take low l))
+           ∙ ap (λ t. take low l ++ t) (sym (piece_none a.0 from not_less)),
+         ap (drop high) way.self-ranges-is)) ] in
+  let final : known.if-to-end.self-ranges ≡ take low l ++ (piece a.0 from ++ (piece to b.1 ++ drop high l)) = elim known.if-to-end.branch [
+      inl way ↦ way.self-ranges-is ∙ way.put.ensures.value ∙ ap (λ t. t ++ ((to, b.1) ∷ drop high mid)) left.0
+        ∙ ap (λ t. (take low l ++ piece a.0 from) ++ ((to, b.1) ∷ t)) left.1
+        ∙ ap (λ t. (take low l ++ piece a.0 from) ++ (t ++ drop high l)) (sym (piece_some to b.1 way.if-to-end.is))
+        ∙ regrouped (take low l) (piece a.0 from) (piece to b.1 ++ drop high l)
+    | inr way ↦ way.self-ranges-is ∙ way.close.ensures.value ∙ ap (λ t. t ++ drop high mid) left.0
+        ∙ ap (λ t. (take low l ++ piece a.0 from) ++ t) left.1
+        ∙ ap (λ t. (take low l ++ piece a.0 from) ++ (t ++ drop high l)) (sym (piece_none to b.1 way.if-to-end.is))
+        ∙ regrouped (take low l) (piece a.0 from) (piece to b.1 ++ drop high l) ] in
+  let at_from : from < a.1 = ends_on low a omega at_a in
+  let at_to : b.0 < to = let k = starts_low (high - 1) b (omega only (some)) at_b in omega only (k, order) in
+  let after = λ (i : ℕ) (r : ℕ × ℕ) (past : high ≤ i) (at : get_elem? l i ≡ Some r). (let k = starts_on i r past at in let e : to ≤ r.0 = omega only (k, order) in e) in
+  record { apart = subst (Apart 0) (sym final) (taken_apart apart from to low high some order a b at_a at_b ends_low at_from after at_to); }
+
+pub interval_set-impl-IntervalSet-remove-returns {𝓁} : needs.interval_set-impl-IntervalSet-remove-returns-goal {𝓁}
+interval_set-impl-IntervalSet-remove-returns known x =
+  let l = known.fields_of-self.ranges in let low = known.ending_after-low.result in let high = known.starting_after-high.result in
+  let apart = known.invariant_of-self.apart in let from = known.args.from in let to = known.args.to in let order = known.if-from-to.is in
+  let ends_low = λ (i : ℕ) (r : ℕ × ℕ) (less : i < low) (at : get_elem? l i ≡ Some r).
+    known.ending_after-low.ensures.before i r less (ap (λ l. get_elem? l i) known.as_slice.ensures.value ∙ at) in
+  let ends_on = λ (i : ℕ) (r : ℕ × ℕ) (past : low ≤ i) (at : get_elem? l i ≡ Some r).
+    known.ending_after-low.ensures.after i r past (ap (λ l. get_elem? l i) known.as_slice.ensures.value ∙ at) in
+  let starts_low = λ (i : ℕ) (r : ℕ × ℕ) (less : i < high) (at : get_elem? l i ≡ Some r).
+    known.starting_after-high.ensures.before i r less (ap (λ l. get_elem? l i) known.as_slice-2.ensures.value ∙ at) in
+  let starts_on = λ (i : ℕ) (r : ℕ × ℕ) (past : high ≤ i) (at : get_elem? l i ≡ Some r).
+    known.starting_after-high.ensures.after i r past (ap (λ l. get_elem? l i) known.as_slice-2.ensures.value ∙ at) in
+  let high_in : high ≤ length l = let a = known.starting_after-high.ensures.within in let b = ap length known.as_slice-2.ensures.value in omega only (a, b) in
+  let some = known.if-low-high.is in
+  let a = known.element-value.value in let at_a = sym (ap (λ l. get_elem? l low) known.deref-start.ensures.value) ∙ known.element-value.is in
+  let b = known.element-value-2.value in let at_b = sym (ap (λ l. get_elem? l (high - 1)) known.deref-end.ensures.value) ∙ known.element-value-2.is in
+  let mid = known.if-start-from.self-ranges in let at = known.if-start-from.at in
+  let left : (take at mid ≡ take low l ++ piece a.0 from) × (drop high mid ≡ drop high l) = elim known.if-start-from.branch [
+      inl way ↦ (let less = way.if-start-from.is in let n = way.at-is ∙ way.at.is in
+        let new : mid ≡ set l low (a.0, from) = way.self-ranges-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+          ∙ ap (λ l. set l low (a.0, from)) way.deref_mut.ensures.before in
+        (ap (λ k. take k mid) n ∙ ap (take (low + 1)) new ∙ take_changed l low (a.0, from) (omega only (some, high_in))
+           ∙ ap (λ t. take low l ++ t) (sym (piece_some a.0 from less)),
+         ap (drop high) new ∙ drop_changed l low high (a.0, from) some))
+    | inr way ↦ (let not_less = way.if-start-from.is in
+        (ap (λ k. take k mid) way.at-is ∙ ap (take low) way.self-ranges-is ∙ sym (nothing_after (take low l))
+           ∙ ap (λ t. take low l ++ t) (sym (piece_none a.0 from not_less)),
+         ap (drop high) way.self-ranges-is)) ] in
+  let final : known.if-to-end.self-ranges ≡ take low l ++ (piece a.0 from ++ (piece to b.1 ++ drop high l)) = elim known.if-to-end.branch [
+      inl way ↦ way.self-ranges-is ∙ way.put.ensures.value ∙ ap (λ t. t ++ ((to, b.1) ∷ drop high mid)) left.0
+        ∙ ap (λ t. (take low l ++ piece a.0 from) ++ ((to, b.1) ∷ t)) left.1
+        ∙ ap (λ t. (take low l ++ piece a.0 from) ++ (t ++ drop high l)) (sym (piece_some to b.1 way.if-to-end.is))
+        ∙ regrouped (take low l) (piece a.0 from) (piece to b.1 ++ drop high l)
+    | inr way ↦ way.self-ranges-is ∙ way.close.ensures.value ∙ ap (λ t. t ++ drop high mid) left.0
+        ∙ ap (λ t. (take low l ++ piece a.0 from) ++ t) left.1
+        ∙ ap (λ t. (take low l ++ piece a.0 from) ++ (t ++ drop high l)) (sym (piece_none to b.1 way.if-to-end.is))
+        ∙ regrouped (take low l) (piece a.0 from) (piece to b.1 ++ drop high l) ] in
+  let at_from : from < a.1 = ends_on low a omega at_a in
+  let at_to : b.0 < to = let k = starts_low (high - 1) b (omega only (some)) at_b in omega only (k, order) in
+  let after = λ (i : ℕ) (r : ℕ × ℕ) (past : high ≤ i) (at : get_elem? l i ≡ Some r). (let k = starts_on i r past at in let e : to ≤ r.0 = omega only (k, order) in e) in
+  ap (λ l. has l x) (known.end-self ∙ final)
+    ∙ taken_has apart from to low high some order a b at_a at_b ends_low at_from after at_to x
+    ∙ ap (λ l. not (within from to x) && has l x) (sym known.fields_of-self.is)
+

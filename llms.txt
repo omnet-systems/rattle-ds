@@ -1614,6 +1614,75 @@ The items at `from` and after it but before `to`, combined in their order. It is
     ensures inside { from ≤ to → to ≤ length self.now → result ≡ joined T-Combine.join (part self.now from to) }
     ensures outside { (to < from) ⊎ (length self.now < to) → result ≡ None }
 
+## rattle_ds::interval_set
+
+A set of numbers kept as ranges: bookings, free memory, or lines that were covered.
+
+Adding a range or taking one away costs O(log n) to find the place, where n is how many ranges there
+are, and then moves the ranges after it. Ranges that overlap or touch are joined, so there are never
+more than needed, however many numbers they hold. Asking takes O(log n).
+
+```
+let mut busy = IntervalSet::new();
+busy.insert(9, 11);
+busy.insert(14, 15);
+busy.insert(11, 12);    // the ranges are now 9 to 12, and 14 to 15
+busy.overlaps(12, 14);  // false
+busy.first_free(10);    // 12
+busy.remove(10, 11);    // the ranges are now 9 to 10, 11 to 12, and 14 to 15
+```
+
+Each range holds its first number but not its last. So no range holds the greatest `u64`.
+
+pub struct IntervalSet
+Contracts see it as the list of its ranges, and `has` says whether a number is in one of them.
+
+IntervalSet: pub fn new() -> IntervalSet
+A set of nothing.
+    ensures { result ≡ [] }
+
+IntervalSet: pub fn ranges(&self) -> &[(u64, u64)]
+The ranges in order. Each one is proved to have numbers in it, and to end before the next one starts.
+    ensures value { result.now ≡ self.now }
+    ensures apart { Apart 0 self.now }
+
+IntervalSet: pub fn is_empty(&self) -> bool
+Whether there are no numbers.
+    ensures { result ≡ eqb (length self.now) 0 }
+
+IntervalSet: pub fn contains(&self, number: u64) -> bool
+Whether `number` is in the set.
+    ensures { result ≡ has self.now number }
+
+IntervalSet: pub fn find(&self, number: u64) -> Option<(u64, u64)>
+The range that `number` is in.
+    ensures some { (r : ℕ × ℕ) → result ≡ Some r → (within r.0 r.1 number ≡ true) × ((i : ℕ) × (get_elem? self.now i ≡ Some r)) }
+    ensures none { result ≡ None → has self.now number ≡ false }
+
+IntervalSet: pub fn first_free(&self, from: u64) -> u64
+The least number from `from` on that isn't in the set.
+    ensures after { from ≤ result }
+    ensures free { has self.now result ≡ false }
+    ensures first { (x : ℕ) → from ≤ x → x < result → has self.now x ≡ true }
+
+IntervalSet: pub fn covers(&self, from: u64, to: u64) -> bool
+Whether the set has every number at `from` and after it but before `to`.
+    ensures yes { result ≡ true → (x : ℕ) → from ≤ x → x < to → has self.now x ≡ true }
+    ensures no { result ≡ false → (x : ℕ) × (from ≤ x) × (x < to) × (has self.now x ≡ false) }
+
+IntervalSet: pub fn overlaps(&self, from: u64, to: u64) -> bool
+Whether the set has any number at `from` or after it but before `to`.
+    ensures yes { result ≡ true → (x : ℕ) × (from ≤ x) × (x < to) × (has self.now x ≡ true) }
+    ensures no { result ≡ false → (x : ℕ) → from ≤ x → x < to → has self.now x ≡ false }
+
+IntervalSet: pub fn insert(&mut self, from: u64, to: u64)
+Adds every number at `from` and after it but before `to`.
+    ensures { (x : ℕ) → has self.new x ≡ (within from to x || has self.old x) }
+
+IntervalSet: pub fn remove(&mut self, from: u64, to: u64)
+Takes away every number at `from` and after it but before `to`.
+    ensures { (x : ℕ) → has self.new x ≡ (not (within from to x) && has self.old x) }
+
 # Graphs
 
 ## rattle_ds::graph

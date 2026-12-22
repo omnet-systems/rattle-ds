@@ -1,0 +1,329 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, Bool, true, false, cond, leb, ltb, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, inl, inr, ◌+◌, ◌-◌, refl, Some, None, Option, ◌&&◌, ◌||◌, not
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.rattle_ds.specs.IntervalSet use Apart, has, nothing, range, within
+from native.List use drop, get_elem?, length-append, length-take, set, take, take-append_of_le, take_of_length-le
+from Rattle.rattle_ds.crate.proofs.LazySegmentTreeLaws use length_drop
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- True and false
+
+pub same_answer : (a b : Bool) → (a ≡ true → b ≡ true) → (b ≡ true → a ≡ true) → a ≡ b
+same_answer true b to back = sym (to refl)
+same_answer false true to back = back refl
+same_answer false false to back = refl
+
+pub or_true : (a b : Bool) → (a || b) ≡ true → (a ≡ true) ⊎ (b ≡ true)
+or_true true b is = inl refl
+or_true false b is = inr is
+
+pub or_left : (a b : Bool) → a ≡ true → (a || b) ≡ true
+or_left true b is = refl
+or_left false b is = absurd (grind_qf only (is))
+
+pub or_right : (a b : Bool) → b ≡ true → (a || b) ≡ true
+or_right true b is = refl
+or_right false b is = is
+
+pub not_true : (a : Bool) → (a ≡ true → ⊥) → a ≡ false
+not_true true never = absurd (never refl)
+not_true false _ = refl
+
+pub inside : (from to x : ℕ) → within from to x ≡ true → (from ≤ x) × (x < to)
+inside from to x is = elim (let c : (from ≤ x) ⊎ (x < from) = omega in c) [
+    inl a ↦ elim (let c : (x < to) ⊎ (to ≤ x) = omega in c) [
+        inl b ↦ (a, b)
+      | inr b ↦ absurd (let p : ltb x to ≡ false = grind only (b) in let q : leb from x ≡ true = grind only (a) in grind_qf only (p, q, is)) ]
+  | inr a ↦ absurd (let p : leb from x ≡ false = grind only (a) in grind_qf only (p, is)) ]
+
+pub is_inside : (from to x : ℕ) → from ≤ x → x < to → within from to x ≡ true
+is_inside from to x a b = let p : ltb x to ≡ true = grind only (b) in let q : leb from x ≡ true = grind only (a) in grind_qf only (p, q)
+
+-- ---- Being in a range of a list
+
+-- Where a number is.
+pub record In (l : List (ℕ × ℕ)) (x : ℕ) : Type 0 where
+  pub i : ℕ
+  pub r : ℕ × ℕ
+  pub at : get_elem? l i ≡ Some r
+  pub from : r.0 ≤ x
+  pub to : x < r.1
+
+pub found : (l : List (ℕ × ℕ)) (x : ℕ) → has l x ≡ true → In l x
+found [] x is = absurd (grind_qf only (is))
+found (r ∷ l) x is = elim (or_true (within r.0 r.1 x) (has l x) is) [
+    inl here ↦ (let z = inside r.0 r.1 x here in record { i = 0; r = r; at = refl; from = z.0; to = z.1; })
+  | inr later ↦ (let z = found l x later in record { i = suc z.i; r = z.r; at = z.at; from = z.from; to = z.to; }) ]
+
+pub is_in : (l : List (ℕ × ℕ)) (x i : ℕ) (r : ℕ × ℕ) → get_elem? l i ≡ Some r → r.0 ≤ x → x < r.1 → has l x ≡ true
+is_in [] x i r at a b = absurd (grind_qf only (at))
+is_in (q ∷ l) x zero r at a b = or_left (within q.0 q.1 x) (has l x)
+  (let e : q ≡ r = grind_qf only (at) in is_inside q.0 q.1 x (omega only (ap (λ q. q.0) e, a)) (omega only (ap (λ q. q.1) e, b)))
+is_in (q ∷ l) x (suc i) r at a b = or_right (within q.0 q.1 x) (has l x) (is_in l x i r at a b)
+
+pub has_both : (l r : List (ℕ × ℕ)) (x : ℕ) → has (l ++ r) x ≡ (has l x || has r x)
+has_both [] r x = refl
+has_both (q ∷ l) r x = ap (λ b. within q.0 q.1 x || b) (has_both l r x) ∙ group (within q.0 q.1 x) (has l x) (has r x)
+  where
+    group : (a b c : Bool) → (a || (b || c)) ≡ ((a || b) || c)
+    group true b c = refl
+    group false b c = refl
+
+-- ---- Ranges that are apart
+
+pub each : {least : ℕ} {l : List (ℕ × ℕ)} → Apart least l → (i : ℕ) (r : ℕ × ℕ) → get_elem? l i ≡ Some r → (least ≤ r.0) × (r.0 < r.1)
+each (nothing least) i r at = absurd (grind_qf only (at))
+each (range least q rest a b more) zero r at = let e : q ≡ r = grind_qf only (at) in
+  (omega only (ap (λ q. q.0) e, a), omega only (ap (λ q. q.0) e, ap (λ q. q.1) e, b))
+each (range least q rest a b more) (suc i) r at = let z = each more i r at in (omega only (z.0, a, b), z.1)
+
+-- One that comes before another ends before it.
+pub ends_before : {least : ℕ} {l : List (ℕ × ℕ)} → Apart least l → (i j : ℕ) (r s : ℕ × ℕ) → i < j
+    → get_elem? l i ≡ Some r → get_elem? l j ≡ Some s → r.1 < s.0
+ends_before (nothing least) i j r s less at_r at_s = absurd (grind_qf only (at_r))
+ends_before (range least q rest a b more) i zero r s less at_r at_s = absurd (omega only (less))
+ends_before (range least q rest a b more) zero (suc j) r s less at_r at_s =
+  let e : q ≡ r = grind_qf only (at_r) in let z = each more j s at_s in omega only (ap (λ q. q.1) e, z.0)
+ends_before (range least q rest a b more) (suc i) (suc j) r s less at_r at_s = ends_before more i j r s (omega only (less)) at_r at_s
+
+pub starts_grow : {least : ℕ} {l : List (ℕ × ℕ)} → Apart least l → (i j : ℕ) (r s : ℕ × ℕ) → i ≤ j
+    → get_elem? l i ≡ Some r → get_elem? l j ≡ Some s → r.0 ≤ s.0
+starts_grow {l = l} apart i j r s le at_r at_s = elim (let c : (i < j) ⊎ (i ≡ j) = omega only (le) in c) [
+    inl less ↦ (let a = ends_before apart i j r s less at_r at_s in let b = each apart i r at_r in omega only (a, b.1))
+  | inr same ↦ (let e : r ≡ s = one_at (sym at_r ∙ ap (get_elem? l) same ∙ at_s) in omega only (ap (λ q. q.0) e)) ]
+  where
+    one_at : {r s : ℕ × ℕ} → Some r ≡ Some s → r ≡ s
+    one_at e = grind_qf only (e)
+
+pub ends_grow : {least : ℕ} {l : List (ℕ × ℕ)} → Apart least l → (i j : ℕ) (r s : ℕ × ℕ) → i ≤ j
+    → get_elem? l i ≡ Some r → get_elem? l j ≡ Some s → r.1 ≤ s.1
+ends_grow {l = l} apart i j r s le at_r at_s = elim (let c : (i < j) ⊎ (i ≡ j) = omega only (le) in c) [
+    inl less ↦ (let a = ends_before apart i j r s less at_r at_s in let b = each apart j s at_s in omega only (a, b.1))
+  | inr same ↦ (let e : r ≡ s = one_at (sym at_r ∙ ap (get_elem? l) same ∙ at_s) in omega only (ap (λ q. q.1) e)) ]
+  where
+    one_at : {r s : ℕ × ℕ} → Some r ≡ Some s → r ≡ s
+    one_at e = grind_qf only (e)
+
+pub lower : {least : ℕ} {l : List (ℕ × ℕ)} → Apart least l → (k : ℕ) → k ≤ least → Apart k l
+lower (nothing least) k le = nothing k
+lower (range least q rest a b more) k le = range k q rest (omega only (le, a)) b more
+
+pub apart_both : {least m : ℕ} {l r : List (ℕ × ℕ)} → Apart least l → Apart m r → least ≤ m
+    → ((i : ℕ) (q : ℕ × ℕ) → get_elem? l i ≡ Some q → q.1 < m) → Apart least (l ++ r)
+apart_both {least} (nothing least') after le ends = lower after least le
+apart_both (range least q rest a b more) after le ends = range least q (rest ++ _) a b (apart_both more after (ends 0 q refl) (λ i r at. ends (suc i) r at))
+
+pub apart_take : {least : ℕ} {l : List (ℕ × ℕ)} → Apart least l → (n : ℕ) → Apart least (take n l)
+apart_take {least} apart zero = nothing least
+apart_take (nothing least) (suc n) = nothing least
+apart_take (range least q rest a b more) (suc n) = range least q (take n rest) a b (apart_take more n)
+
+pub apart_drop : {least : ℕ} {l : List (ℕ × ℕ)} → Apart least l → (n m : ℕ)
+    → ((r : ℕ × ℕ) → get_elem? l n ≡ Some r → m ≤ r.0) → Apart m (drop n l)
+apart_drop (nothing least) zero m starts = nothing m
+apart_drop (nothing least) (suc n) m starts = nothing m
+apart_drop (range least q rest a b more) zero m starts = range m q rest (starts q refl) b more
+apart_drop (range least q rest a b more) (suc n) m starts = apart_drop more n m starts
+
+-- ---- Parts of a list
+
+pub of_take : {A : Type 0} (l : List A) (n i : ℕ) (r : A) → get_elem? (take n l) i ≡ Some r → (i < n) × (get_elem? l i ≡ Some r)
+of_take l zero i r at = absurd (grind_qf only (at))
+of_take [] (suc n) i r at = absurd (grind_qf only (at))
+of_take (x ∷ l) (suc n) zero r at = (omega, at)
+of_take (x ∷ l) (suc n) (suc i) r at = let z = of_take l n i r at in (omega only (z.0), z.1)
+
+pub to_take : {A : Type 0} (l : List A) (n i : ℕ) → i < n → get_elem? (take n l) i ≡ get_elem? l i
+to_take l zero i less = absurd omega
+to_take [] (suc n) i less = refl
+to_take (x ∷ l) (suc n) zero less = refl
+to_take (x ∷ l) (suc n) (suc i) less = to_take l n i omega
+
+pub of_drop : {A : Type 0} (l : List A) (n i : ℕ) → get_elem? (drop n l) i ≡ get_elem? l (n + i)
+of_drop l zero i = ap (get_elem? l) (let e : i ≡ 0 + i = omega in e)
+of_drop [] (suc n) i = refl
+of_drop (x ∷ l) (suc n) i = of_drop l n i ∙ ap (get_elem? (x ∷ l)) (let e : suc (n + i) ≡ suc n + i = omega in e)
+
+pub to_drop : {A : Type 0} (l : List A) (n i : ℕ) → n ≤ i → get_elem? (drop n l) (i - n) ≡ get_elem? l i
+to_drop l n i le = of_drop l n (i - n) ∙ ap (get_elem? l) (let e : n + (i - n) ≡ i = omega in e)
+
+pub at_place : {A : Type 0} (l : List A) (i : ℕ) → i < length l → (x : A) × (get_elem? l i ≡ Some x)
+at_place [] i less = absurd omega
+at_place (x ∷ l) zero less = (x, refl)
+at_place (x ∷ l) (suc i) less = at_place l i omega
+
+pub take_changed : {A : Type 0} (l : List A) (n : ℕ) (v : A) → n < length l → take (n + 1) (set l n v) ≡ take n l ++ [ v ]
+take_changed [] n v less = absurd omega
+take_changed (x ∷ l) zero v less = refl
+take_changed (x ∷ l) (suc n) v less = ap (λ k. take k (x ∷ set l n v)) (let e : suc n + 1 ≡ suc (n + 1) = omega in e)
+  ∙ ap (λ t. x ∷ t) (take_changed l n v omega)
+
+pub drop_changed : {A : Type 0} (l : List A) (n k : ℕ) (v : A) → n < k → drop k (set l n v) ≡ drop k l
+drop_changed l n zero v less = absurd omega
+drop_changed [] n (suc k) v less = refl
+drop_changed (x ∷ l) zero (suc k) v less = refl
+drop_changed (x ∷ l) (suc n) (suc k) v less = drop_changed l n k v omega
+
+-- ---- Adding
+
+pub added_has : {l : List (ℕ × ℕ)} → Apart 0 l → (from to low high first last : ℕ) → low ≤ high → high ≤ length l
+    → ((i : ℕ) (r : ℕ × ℕ) → low ≤ i → get_elem? l i ≡ Some r → from ≤ r.1)
+    → ((i : ℕ) (r : ℕ × ℕ) → i < high → get_elem? l i ≡ Some r → r.0 ≤ to)
+    → first ≤ from → to ≤ last
+    → (first ≡ from) ⊎ ((r : ℕ × ℕ) × (low < high) × (get_elem? l low ≡ Some r) × (first ≡ r.0))
+    → (last ≡ to) ⊎ ((r : ℕ × ℕ) × (low < high) × (get_elem? l (high - 1) ≡ Some r) × (last ≡ r.1))
+    → ((r : ℕ × ℕ) → low < high → get_elem? l low ≡ Some r → first ≤ r.0)
+    → ((r : ℕ × ℕ) → low < high → get_elem? l (high - 1) ≡ Some r → r.1 ≤ last)
+    → (x : ℕ) → has (take low l ++ ((first, last) ∷ drop high l)) x ≡ (within from to x || has l x)
+added_has {l} apart from to low high first last order within_l ends starts first_le last_le first_is last_is first_least last_most x =
+    has_both (take low l) ((first, last) ∷ drop high l) x ∙ same_answer _ _ forward back
+  where
+    forward : (has (take low l) x || (within first last x || has (drop high l) x)) ≡ true → (within from to x || has l x) ≡ true
+    forward is = elim (or_true _ _ is) [
+        inl a ↦ (let z = found (take low l) x a in or_right _ _ (is_in l x z.i z.r (of_take l low z.i z.r z.at).1 z.from z.to))
+      | inr b ↦ elim (or_true _ _ b) [
+          inl c ↦ (let z = inside first last x c in elim (let c : (x < from) ⊎ ((to ≤ x) ⊎ ((from ≤ x) × (x < to))) = omega in c) [
+              inl before ↦ or_right _ _ (elim first_is [
+                  inl e ↦ absurd (omega only (e, z.0, before))
+                | inr (r, some, at, e) ↦ is_in l x low r at (omega only (e, z.0)) (let k = ends low r omega at in omega only (k, before)) ])
+            | inr (inl after) ↦ or_right _ _ (elim last_is [
+                  inl e ↦ absurd (omega only (e, z.1, after))
+                | inr (r, some, at, e) ↦ is_in l x (high - 1) r at (let k = starts (high - 1) r (omega only (some)) at in omega only (k, after)) (omega only (e, z.1)) ])
+            | inr (inr both) ↦ or_left _ _ (is_inside from to x both.0 both.1) ])
+        | inr c ↦ (let z = found (drop high l) x c in or_right _ _ (is_in l x (high + z.i) z.r (sym (of_drop l high z.i) ∙ z.at) z.from z.to)) ] ]
+    middle : (z : In l x) → low ≤ z.i → z.i < high → within first last x ≡ true
+    middle z a b =
+      let lo = at_place l low (omega only (a, b, within_l)) in let hi = at_place l (high - 1) (omega only (a, b, within_l)) in
+      let some : low < high = omega only (a, b) in
+      let u = starts_grow apart low z.i lo.0 z.r a lo.1 z.at in let v = ends_grow apart z.i (high - 1) z.r hi.0 (omega only (b)) z.at hi.1 in
+      is_inside first last x (let k = first_least lo.0 some lo.1 in let f = z.from in omega only (k, u, f))
+        (let k = last_most hi.0 some hi.1 in let t = z.to in omega only (k, v, t))
+    back : (within from to x || has l x) ≡ true → (has (take low l) x || (within first last x || has (drop high l) x)) ≡ true
+    back is = elim (or_true _ _ is) [
+        inl a ↦ (let z = inside from to x a in or_right _ _ (or_left _ _ (is_inside first last x (omega only (z.0, first_le)) (omega only (z.1, last_le)))))
+      | inr b ↦ (let z = found l x b in elim (let c : (z.i < low) ⊎ ((high ≤ z.i) ⊎ ((low ≤ z.i) × (z.i < high))) = omega in c) [
+            inl before ↦ or_left _ _ (is_in (take low l) x z.i z.r (to_take l low z.i before ∙ z.at) z.from z.to)
+          | inr (inl after) ↦ or_right _ _ (or_right _ _ (is_in (drop high l) x (z.i - high) z.r (to_drop l high z.i after ∙ z.at) z.from z.to))
+          | inr (inr both) ↦ or_right _ _ (or_left _ _ (middle z both.0 both.1)) ]) ]
+
+-- ---- Taking away
+
+-- The range from `a` on but before `b`, if there is anything in it.
+abbrev pub piece : (a b : ℕ) → List (ℕ × ℕ)
+piece a b = cond (ltb a b) [ (a, b) ] []
+
+pub piece_has : (a b x : ℕ) → has (piece a b) x ≡ within a b x
+piece_has a b x = elim (let c : (a < b) ⊎ (b ≤ a) = omega in c) [
+    inl some ↦ (let p : ltb a b ≡ true = grind only (some) in ap (λ c. has (cond c [ (a, b) ] []) x) p ∙ or_false (within a b x))
+  | inr none ↦ (let p : ltb a b ≡ false = grind only (none) in ap (λ c. has (cond c [ (a, b) ] []) x) p
+      ∙ sym (not_true (within a b x) (λ is. let z = inside a b x is in omega only (z.0, z.1, none)))) ]
+  where
+    or_false : (b : Bool) → (b || false) ≡ b
+    or_false true = refl
+    or_false false = refl
+
+pub piece_apart : (k a b : ℕ) {m : ℕ} {l : List (ℕ × ℕ)} → k ≤ a → (a < b → b < m) → k ≤ m → Apart m l → Apart k (piece a b ++ l)
+piece_apart k a b {m} {l} le next after apart = elim (let c : (a < b) ⊎ (b ≤ a) = omega in c) [
+    inl some ↦ (let p : ltb a b ≡ true = grind only (some) in subst (λ c. Apart k (cond c [ (a, b) ] [] ++ l)) (sym p)
+      (range k (a, b) l le some (lower apart (suc b) (next some))))
+  | inr none ↦ (let p : ltb a b ≡ false = grind only (none) in subst (λ c. Apart k (cond c [ (a, b) ] [] ++ l)) (sym p) (lower apart k after)) ]
+
+mod _ {l : List (ℕ × ℕ)} (apart : Apart 0 l) (from to low high : ℕ) (some : low < high) (order : from < to) (first last : ℕ × ℕ)
+    (at_first : get_elem? l low ≡ Some first) (at_last : get_elem? l (high - 1) ≡ Some last)
+    (before : (i : ℕ) (r : ℕ × ℕ) → i < low → get_elem? l i ≡ Some r → r.1 ≤ from) (at_from : from < first.1)
+    (after : (i : ℕ) (r : ℕ × ℕ) → high ≤ i → get_elem? l i ≡ Some r → to ≤ r.0) (at_to : last.0 < to) where
+
+  pub taken_has : (x : ℕ) → has (take low l ++ (piece first.0 from ++ (piece to last.1 ++ drop high l))) x ≡ (not (within from to x) && has l x)
+  taken_has x = has_both (take low l) _ x ∙ ap (λ b. has (take low l) x || b) (has_both (piece first.0 from) _ x
+        ∙ ap (λ b. b || has (piece to last.1 ++ drop high l) x) (piece_has first.0 from x)
+        ∙ ap (λ b. within first.0 from x || b) (has_both (piece to last.1) (drop high l) x ∙ ap (λ b. b || has (drop high l) x) (piece_has to last.1 x)))
+      ∙ same_answer _ _ forward back
+    where
+      apart_from : (x < from) ⊎ (to ≤ x) → within from to x ≡ false
+      apart_from away = not_true (within from to x) (λ is. let z = inside from to x is in elim away [ inl a ↦ omega only (a, z.0) | inr b ↦ omega only (b, z.1) ])
+      both : (x < from) ⊎ (to ≤ x) → has l x ≡ true → (not (within from to x) && has l x) ≡ true
+      both away is = let a = apart_from away in grind_qf only (a, is)
+      split : (a b : Bool) → (not a && b) ≡ true → (a ≡ false) × (b ≡ true)
+      split true b is = absurd (grind_qf only (is))
+      split false b is = (refl, is)
+      forward : (has (take low l) x || (within first.0 from x || (within to last.1 x || has (drop high l) x))) ≡ true → (not (within from to x) && has l x) ≡ true
+      forward is = elim (or_true _ _ is) [
+          inl a ↦ (let z = found (take low l) x a in let o = of_take l low z.i z.r z.at in let k = before z.i z.r o.0 o.1 in let t = z.to in
+            both (inl (omega only (k, t))) (is_in l x z.i z.r o.1 z.from z.to))
+        | inr b ↦ elim (or_true _ _ b) [
+            inl c ↦ (let z = inside first.0 from x c in both (inl z.1) (is_in l x low first at_first z.0 (omega only (z.1, at_from))))
+          | inr c ↦ elim (or_true _ _ c) [
+              inl d ↦ (let z = inside to last.1 x d in both (inr z.0) (is_in l x (high - 1) last at_last (omega only (z.0, at_to)) z.1))
+            | inr d ↦ (let z = found (drop high l) x d in let o = sym (of_drop l high z.i) ∙ z.at in
+                let k = after (high + z.i) z.r omega o in let f = z.from in
+                both (inr (omega only (k, f))) (is_in l x (high + z.i) z.r o z.from z.to)) ] ] ]
+      back : (not (within from to x) && has l x) ≡ true → (has (take low l) x || (within first.0 from x || (within to last.1 x || has (drop high l) x))) ≡ true
+      back is = let A = has (take low l) x in let F = within first.0 from x in let T = within to last.1 x in let D = has (drop high l) x in
+        let s = split (within from to x) (has l x) is in let z = found l x s.1 in let f = z.from in let t = z.to in
+        elim (let c : (z.i < low) ⊎ ((high ≤ z.i) ⊎ ((low ≤ z.i) × (z.i < high))) = omega in c) [
+            inl b ↦ or_left A (F || (T || D)) (is_in (take low l) x z.i z.r (to_take l low z.i b ∙ z.at) f t)
+          | inr (inl a) ↦ or_right A (F || (T || D)) (or_right F (T || D) (or_right T D (is_in (drop high l) x (z.i - high) z.r (to_drop l high z.i a ∙ z.at) f t)))
+          | inr (inr m) ↦ (let u = starts_grow apart low z.i first z.r m.0 at_first z.at in let k = m.1 in
+              let v = ends_grow apart z.i (high - 1) z.r last (omega only (k)) z.at at_last in
+              or_right A (F || (T || D)) (elim (let c : (x < from) ⊎ ((to ≤ x) ⊎ ((from ≤ x) × (x < to))) = omega in c) [
+                  inl b ↦ or_left F (T || D) (is_inside first.0 from x (omega only (u, f)) b)
+                | inr (inl a) ↦ or_right F (T || D) (or_left T D (is_inside to last.1 x a (omega only (v, t))))
+                | inr (inr n) ↦ absurd (let w = is_inside from to x n.0 n.1 in let e = s.0 in grind_qf only (w, e)) ])) ]
+
+  pub taken_apart : Apart 0 (take low l ++ (piece first.0 from ++ (piece to last.1 ++ drop high l)))
+  taken_apart = apart_both (apart_take apart low)
+      (piece_apart first.0 first.0 from {m = to} omega (λ s. order)
+        (let b = starts_grow apart low (high - 1) first last (omega only (some)) at_first at_last in omega only (b, at_to)) rest)
+      omega
+      (λ i q at. let o = of_take l low i q at in ends_before apart i low q first o.0 o.1 at_first)
+    where
+      rest : Apart to (piece to last.1 ++ drop high l)
+      rest = elim (let c : (to < last.1) ⊎ (last.1 ≤ to) = omega in c) [
+          inl less ↦ piece_apart to to last.1 {m = suc last.1} omega (λ s. omega) (omega only (less))
+            (apart_drop apart high (suc last.1) (λ r at. ends_before apart (high - 1) high last r (omega only (some)) at_last at))
+        | inr not ↦ piece_apart to to last.1 {m = to} omega (λ s. absurd (omega only (s, not))) omega
+            (apart_drop apart high to (λ r at. after high r omega at)) ]
+
+pub added_apart : {l : List (ℕ × ℕ)} → Apart 0 l → (low high first last : ℕ) → first < last
+    → ((i : ℕ) (r : ℕ × ℕ) → i < low → get_elem? l i ≡ Some r → r.1 < first)
+    → ((r : ℕ × ℕ) → get_elem? l high ≡ Some r → last < r.0)
+    → Apart 0 (take low l ++ ((first, last) ∷ drop high l))
+added_apart {l} apart low high first last some before after =
+  apart_both (apart_take apart low) (range first (first, last) (drop high l) omega some (apart_drop apart high (suc last) after)) omega
+    (λ i q at. let o = of_take l low i q at in before i q o.0 o.1)
+
+-- ---- Looking
+
+pub miss : {l : List (ℕ × ℕ)} → Apart 0 l → (n x : ℕ)
+    → ((i : ℕ) (r : ℕ × ℕ) → i < n → get_elem? l i ≡ Some r → r.1 ≤ x)
+    → ((r : ℕ × ℕ) → get_elem? l n ≡ Some r → x < r.0) → has l x ≡ false
+miss {l} apart n x before after = not_true (has l x) (λ is. let z = found l x is in let f = z.from in let t = z.to in
+  elim (let c : (z.i < n) ⊎ (n ≤ z.i) = omega in c) [
+      inl a ↦ (let k = before z.i z.r a z.at in omega only (k, t))
+    | inr b ↦ (let size = at_bound l z.i z.at in let p = at_place l n (omega only (b, size)) in
+        let k = after p.0 p.1 in let m = starts_grow apart n z.i p.0 z.r b p.1 z.at in omega only (k, m, f)) ])
+
+-- Where a range ends, there is nothing.
+pub end_is_free : {l : List (ℕ × ℕ)} → Apart 0 l → (n : ℕ) (r : ℕ × ℕ) → get_elem? l n ≡ Some r → has l r.1 ≡ false
+end_is_free {l} apart n r at = not_true (has l r.1) (λ is. let z = found l r.1 is in let f = z.from in let t = z.to in
+  elim (let c : (z.i ≤ n) ⊎ (n < z.i) = omega in c) [
+      inl a ↦ (let k = ends_grow apart z.i n z.r r a z.at at in omega only (k, t))
+    | inr b ↦ (let k = ends_before apart n z.i r z.r b at z.at in omega only (k, f)) ])
+
+pub regrouped : {A : Type 0} (a b c : List A) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+regrouped [] b c = refl
+regrouped (x ∷ a) b c = ap (λ t. x ∷ t) (regrouped a b c)
+
+-- The first `length a + length b` items of the three lists together.
+pub first_two : {A : Type 0} (a b c : List A) (n : ℕ) → n ≡ length a + length b → take n (a ++ (b ++ c)) ≡ a ++ b
+first_two a b c n is = ap (take n) (sym (regrouped a b c)) ∙ take-append_of_le n (a ++ b) c (omega only (is, length-append a b))
+  ∙ take_of_length-le (a ++ b) {i = n} (omega only (is, length-append a b))
+
+pub closed_up : {A : Type 0} (l : List A) (low high : ℕ) → low ≤ high → high ≤ length l
+    → take (low + (length l - high)) (take low l ++ (take (length l - high) (drop high l) ++ drop (low + (length l - high)) l)) ≡ take low l ++ drop high l
+closed_up l low high order within_l =
+  let n = length l - high in let d = length_drop high l in
+  let whole : take n (drop high l) ≡ drop high l = take_of_length-le (drop high l) {i = n} (omega only (d)) in
+  first_two (take low l) (take n (drop high l)) (drop (low + n) l) (low + n)
+      (let a = length-take low l in let b = ap length whole in omega only (a, b, d, order, within_l))
+    ∙ ap (λ t. take low l ++ t) whole
