@@ -3470,6 +3470,62 @@ TimeWindow: pub fn min(&self) -> Option<u64>
 The least reading. It is `None` only if there are none.
     ensures { LeastOf (values self.now.items) result }
 
+## rattle_ds::top_k
+
+The k greatest of a stream: the slowest requests, the best scores, or the largest files.
+
+`add` takes O(log k) comparisons at most, and just one for a value that isn't among the k greatest so far,
+which is most of a long stream. Only k values are kept, however many come.
+
+It is proved that what is kept is exactly the k greatest of everything that was added, for every stream:
+no value that was left out is greater than one that was kept. Of values that are equal, any may be kept.
+For the k least, order the values the other way round.
+
+```
+let mut slowest = TopK::new(2);
+slowest.add(30u64);            // None
+slowest.add(90);               // None
+slowest.add(10);               // Some(10), which is not among the 2 greatest
+slowest.add(50);               // Some(30), which was, and isn't any more
+slowest.least();               // Some(&50): anything less has no chance
+slowest.into_sorted_vec();     // [90, 50]
+```
+
+pub struct TopK<T: Ord>
+The greatest values so far, up to `size` of them. Contracts see them as a list in some order.
+
+TopK: pub fn new(size: usize) -> TopK<T>
+Nothing yet, and room for the `size` greatest. With a size of 0 nothing is ever kept.
+    ensures { result ≡ record { items = []; size = size } }
+    ensures top { Top T-Ord.cmp size [] result.items }
+
+TopK: pub fn len(&self) -> usize
+How many values are kept, which is never more than the size.
+    ensures { result ≡ length self.now.items }
+    ensures fits { result ≤ self.now.size }
+
+TopK: pub fn is_empty(&self) -> bool
+Whether none are.
+    ensures { result ≡ eqb (length self.now.items) 0 }
+
+TopK: pub fn add(&mut self, value: T) -> Option<T>
+Adds a value of the stream. If there is no more room, it returns the least of the kept values and the new one, which is left out from now on. It returns `None` only if there was room.  `top` says that if the values are the greatest of a stream, they are so again when `value` is added. So they are the greatest of all that were ever added, since `new` starts with those of no stream.
+    ensures items { Adds T-Ord.cmp self.old.size value self.old.items result self.new.items }
+    ensures size { self.new.size ≡ self.old.size }
+    ensures top {
+        (stream : List T) → Top T-Ord.cmp self.old.size stream self.old.items
+        → Top T-Ord.cmp self.new.size (value ∷ stream) self.new.items
+    }
+
+TopK: pub fn least(&self) -> Option<&T>
+The least of the values that are kept. When there is no more room, a value that is less would be left out. It is `None` only if none are kept.
+    ensures { Peeks T-Ord.cmp self.now.items result }
+
+TopK: pub fn into_sorted_vec(self) -> Vec<T>
+The values that are kept, the greatest first, in O(k log k) comparisons.
+    ensures contents { specs.Perm result self.items }
+    ensures sorted { Descends T-Ord.cmp result }
+
 # Encode and compress
 
 ## rattle_ds::hex

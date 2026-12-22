@@ -1,0 +1,105 @@
+//! The k greatest of a stream: the slowest requests, the best scores, or the largest files.
+//!
+//! `add` takes O(log k) comparisons at most, and just one for a value that isn't among the k greatest so far,
+//! which is most of a long stream. Only k values are kept, however many come.
+//!
+//! It is proved that what is kept is exactly the k greatest of everything that was added, for every stream:
+//! no value that was left out is greater than one that was kept. Of values that are equal, any may be kept.
+//! For the k least, order the values the other way round.
+//!
+//! ```
+//! let mut slowest = TopK::new(2);
+//! slowest.add(30u64);            // None
+//! slowest.add(90);               // None
+//! slowest.add(10);               // Some(10), which is not among the 2 greatest
+//! slowest.add(50);               // Some(30), which was, and isn't any more
+//! slowest.least();               // Some(&50): anything less has no chance
+//! slowest.into_sorted_vec();     // [90, 50]
+//! ```
+
+use core::cmp::Ord;
+use core::marker::Model;
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+
+use crate::heap::MinHeap;
+
+ghost { from Rattle.rattle_ds.specs.Heap use Peeks };
+ghost { from Rattle.rattle_ds.specs.TopK use Adds, Best, Descends, Top };
+
+/// The greatest values so far, up to `size` of them. Contracts see them as a list in some order.
+#[keyed_by(Ord)]
+#[derive(Drop)]
+pub struct TopK<T: Ord> {
+    items: MinHeap<T>,
+    size: usize,
+    ghost fits: { length items ≤ size },
+}
+
+impl<T: Ord> Model for TopK<T> {
+    ghost Value = { Best T };
+    ghost TopK = { λ items size. record { items = items; size = size } };
+}
+
+impl<T: Ord> TopK<T> {
+    /// Nothing yet, and room for the `size` greatest. With a size of 0 nothing is ever kept.
+    pub fn new(size: usize) -> TopK<T>
+        ensures { result ≡ record { items = []; size = size } }
+        ensures top { Top T-Ord.cmp size [] result.items }
+    {
+        TopK { items: MinHeap::new(), size }
+    }
+
+    /// How many values are kept, which is never more than the size.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.items }
+        ensures fits { result ≤ self.now.size }
+    {
+        self.items.len()
+    }
+
+    /// Whether none are.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.items) 0 }
+    {
+        self.items.is_empty()
+    }
+
+    /// Adds a value of the stream. If there is no more room, it returns the least of the kept values and the
+    /// new one, which is left out from now on. It returns `None` only if there was room.
+    ///
+    /// `top` says that if the values are the greatest of a stream, they are so again when `value` is added.
+    /// So they are the greatest of all that were ever added, since `new` starts with those of no stream.
+    pub fn add(&mut self, value: T) -> Option<T>
+        ensures items { Adds T-Ord.cmp self.old.size value self.old.items result self.new.items }
+        ensures size { self.new.size ≡ self.old.size }
+        ensures top {
+            (stream : List T) → Top T-Ord.cmp self.old.size stream self.old.items
+                → Top T-Ord.cmp self.new.size (value ∷ stream) self.new.items
+        }
+    {
+        if self.items.len() >= self.size {
+            return Some(self.items.push_pop(value));
+        }
+        self.items.push(value);
+        None
+    }
+
+    /// The least of the values that are kept. When there is no more room, a value that is less would be left
+    /// out. It is `None` only if none are kept.
+    pub fn least(&self) -> Option<&T>
+        ensures { Peeks T-Ord.cmp self.now.items result }
+    {
+        self.items.peek()
+    }
+
+    /// The values that are kept, the greatest first, in O(k log k) comparisons.
+    pub fn into_sorted_vec(self) -> Vec<T>
+        ensures contents { specs.Perm result self.items }
+        ensures sorted { Descends T-Ord.cmp result }
+    {
+        let mut items = self.items.into_sorted_vec();
+        items.as_mut_slice().reverse();
+        items
+    }
+}

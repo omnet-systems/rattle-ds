@@ -87,6 +87,7 @@ mod sparse_table;
 mod strong_components;
 mod suffix_array;
 mod timer_queue;
+mod top_k;
 mod topological_sort;
 mod tree_list;
 mod tree_map;
@@ -184,6 +185,7 @@ fn main() {
     support::run("strong_components", &only, strong_components::test);
     support::run("suffix_array", &only, suffix_array::test);
     support::run("timer_queue", &only, timer_queue::test);
+    support::run("top_k", &only, top_k::test);
     support::run("topological_sort", &only, topological_sort::test);
     support::run("tree_list", &only, tree_list::test);
     support::run("tree_map", &only, tree_map::test);

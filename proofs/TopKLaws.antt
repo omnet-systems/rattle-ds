@@ -1,0 +1,62 @@
+-- The greatest of a stream are still the greatest when a value comes in and the least goes out.
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_trans
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_reverse
+from Rattle.core.specs.Traits.Cmp use IsAtMost, IsSorted, Greater, IsTotalOrder, Ordering, Perm
+from Rattle.rattle_ds.crate.proofs.HeapLaws use last_first
+from Rattle.rattle_ds.specs.Heap use IsLeast
+from Rattle.rattle_ds.specs.TopK use Descends, Top
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, min, refl, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use Perm-length-eq, get_elem?, length-reverse, lengths
+from std.HLevel use ⊥_prop
+from std.List use Mem, eq-or-mem_of_mem-cons, mem-cons_of_mem, mem-cons_self, not-mem-nil, reverse
+from std.Path use ap, subst, sym, ◌∙◌
+use std.List.Perm
+use std.Logic.Or
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} (total : IsTotalOrder cmp) where
+  pub none_yet : (size : ℕ) → Top cmp size [] []
+  none_yet size = record { rest = []; all = Perm.refl _; above = λ x y in_none _. absurd (not-mem-nil in_none); count = omega; }
+
+  -- `out` may stand behind what is kept instead of in front.
+  pub behind : (out : A) (new rest : List A) → Perm (new ++ (out ∷ rest)) (out ∷ (new ++ rest))
+  behind out [] rest = Perm.refl _
+  behind out (x ∷ new) rest = Perm.trans (Perm.cons x (behind out new rest)) (Perm.swap out x (new ++ rest))
+
+  pub with_room : (size : ℕ) (value : A) (old new stream : List A) → length old < size → Perm new (value ∷ old) → Top cmp size stream old → Top cmp size (value ∷ stream) new
+  with_room size value old new stream room moved top =
+      let count = top.count in let lengths_new = Perm-length-eq moved in let lengths_all = Perm-length-eq top.all in
+      let both = length_both old top.rest in
+      let none : length top.rest ≡ 0 = omega in
+      record {
+        rest = top.rest;
+        all = Perm.trans (Perm.append moved (Perm.refl top.rest)) (Perm.cons value top.all);
+        above = λ x y _ in_rest. absurd (empty top.rest none y in_rest);
+        count = omega;
+      }
+    where
+      length_both : (a b : List A) → length (a ++ b) ≡ length a + length b
+      length_both [] b = omega
+      length_both (_ ∷ a) b = let more = length_both a b in omega
+      empty : (list : List A) → length list ≡ 0 → (y : A) → Mem y list → ⊥
+      empty [] _ y member = not-mem-nil member
+      empty (_ ∷ _) no_ _ _ = omega
+
+  pub when_full : (size : ℕ) (value out : A) (old new stream : List A) → size ≤ length old → Perm (out ∷ new) (value ∷ old) → IsLeast cmp (value ∷ old) out
+      → Top cmp size stream old → Top cmp size (value ∷ stream) new
+  when_full size value out old new stream full moved least top = record {
+      rest = out ∷ top.rest;
+      all = Perm.trans (behind out new top.rest) (Perm.trans (Perm.append moved (Perm.refl top.rest)) (Perm.cons value top.all));
+      above = λ x y in_new in_rest greater. let x_all = Perm.subset moved _ (mem-cons_of_mem out in_new) in
+        Or.elim ⊥_prop (eq-or-mem_of_mem-cons in_rest)
+          (λ is. least x x_all (subst (λ y. cmp y x ≡ Greater) is greater))
+          (λ behind_it. Or.elim ⊥_prop (eq-or-mem_of_mem-cons (Perm.subset moved _ mem-cons_self))
+            (λ out_is. let same : Perm new old = Perm.cons_inv (subst (λ o. Perm (o ∷ new) (value ∷ old)) out_is moved) in
+              top.above x y (Perm.subset same _ in_new) behind_it greater)
+            (λ out_old. at_most_trans total y out x (top.above out y out_old behind_it) (least x x_all) greater));
+      count = (let a = Perm-length-eq moved in let b = top.count in omega);
+    }
+
+pub turned : {A : Type 0} (cmp : A → A → Ordering) (list : List A) → IsSorted cmp list → Descends cmp (reverse list)
+turned cmp list sorted i j x y lt at_x at_y =
+    let b = at_bound (reverse list) j at_y in let count = length-reverse list in
+    sorted (length list - 1 - j) (length list - 1 - i) y x omega (sym (at_reverse list j (length list - 1 - j) omega) ∙ at_y) (sym (at_reverse list i (length list - 1 - i) omega) ∙ at_x)

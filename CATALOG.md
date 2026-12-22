@@ -1,6 +1,6 @@
 # Catalog
 
-97 modules with 482 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+98 modules with 488 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -105,6 +105,7 @@
 | [`timer_queue`](src/timer_queue.rt) | Things to do at some time: timeouts of connections, retries, or reminders. | `due`, `new`, `len`, `is_empty`, `insert`, `cancel`, `next_due`, `pop_due`, `clear` |
 | [`consistent_hash`](src/consistent_hash.rt) | Shares out keys among servers so that few of them move when a server comes or goes: for caches, shards or sessions that live on many machines. | `new`, `len`, `is_empty`, `contains`, `add`, `remove`, `pick`, `as_slice` |
 | [`moving_window`](src/moving_window.rt) | The sum, the mean and the least of the latest readings: of response times, of a load, or of a price. | `new`, `len`, `is_empty`, `push`, `sum`, `mean`, `min`, `advance` |
+| [`top_k`](src/top_k.rt) | The k greatest of a stream: the slowest requests, the best scores, or the largest files. | `new`, `len`, `is_empty`, `add`, `least`, `into_sorted_vec` |
 
 ## Encode and compress
 
