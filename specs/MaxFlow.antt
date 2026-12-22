@@ -1,0 +1,104 @@
+-- Flows through a network, and cuts that part it. An edge is `(from, to, capacity)`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, eqb, false, length, ltb, not, true, ℕ, ◌&&◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Dijkstra use Done
+from Rattle.rattle_ds.specs.Graph use Joins, Net
+from Rattle.rattle_ds.specs.SpanningTree use Edges
+from native.List use get_elem?, get_or
+
+-- What an edge can carry: nothing if one of its ends isn't a node.
+abbrev pub capacity : (len : ℕ) → (ℕ × ℕ × ℕ) → ℕ
+capacity len e = cond (ltb e.0 len && ltb e.1 len) e.2 0
+
+abbrev pub capacities : (len : ℕ) → Edges → List ℕ
+capacities len [] = []
+capacities len (e ∷ rest) = capacity len e ∷ capacities len rest
+
+-- The sum of the amounts of those edges that pass a test.
+abbrev pub load : (test : ℕ × ℕ × ℕ → Bool) → Edges → (amounts : List ℕ) → ℕ
+load test [] _ = 0
+load test (_ ∷ _) [] = 0
+load test (e ∷ rest) (amount ∷ more) = cond (test e) amount 0 + load test rest more
+
+abbrev pub leaves : ℕ → (ℕ × ℕ × ℕ) → Bool
+leaves x e = eqb e.0 x
+
+abbrev pub enters : ℕ → (ℕ × ℕ × ℕ) → Bool
+enters x e = eqb e.1 x
+
+-- `flows` has an amount for each edge, no more than it can carry. As much leaves each node as enters it, but for
+-- `source`, which `total` more leaves, and `sink`.
+pub record IsFlow (len : ℕ) (edges : Edges) (source sink : ℕ) (flows : List ℕ) (total : ℕ) : Type 0 where
+  pub long : length flows ≡ length edges
+  pub within : (i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → get_elem? edges i ≡ Some e → get_elem? flows i ≡ Some f → f ≤ capacity len e
+  pub net : load (leaves source) edges flows ≡ load (enters source) edges flows + total
+  pub kept : (x : ℕ) → x ≢ source → x ≢ sink → load (leaves x) edges flows ≡ load (enters x) edges flows
+
+abbrev pub on : List Bool → ℕ → Bool
+on sides x = get_or sides x false
+
+-- An edge leads from a node inside to one that isn't.
+abbrev pub crosses : (inside : ℕ → Bool) → (ℕ × ℕ × ℕ) → Bool
+crosses inside e = inside e.0 && not (inside e.1)
+
+-- `sides` is true for `source`, and false for `sink`.
+pub record IsCut (len source sink : ℕ) (sides : List Bool) : Type 0 where
+  pub long : length sides ≡ len
+  pub near : get_elem? sides source ≡ Some true
+  pub far : get_elem? sides sink ≡ Some false
+
+-- What the edges from the true side to the false one can carry.
+abbrev pub cut_cost : (len : ℕ) → Edges → List Bool → ℕ
+cut_cost len edges sides = load (crosses (on sides)) edges (capacities len edges)
+
+-- ---- The search for a way with room left. A step of the queue is a node, the place of the one before it, the edge
+-- between, and the most that the whole way there has room for.
+
+abbrev pub Step : Type 0
+Step = ℕ × ℕ × ℕ × ℕ
+
+-- Edge number `i` has room for `r` more from `u` to `v`. Taking some of its flow back counts as well.
+abbrev pub Room : (len : ℕ) → Edges → (flows : List ℕ) → (i u v r : ℕ) → Type 0
+Room len edges flows i u v r = (e : ℕ × ℕ × ℕ) × ((f : ℕ) × ((get_elem? edges i ≡ Some e) × ((get_elem? flows i ≡ Some f)
+  × (((e.0 ≡ u) × ((e.1 ≡ v) × (r + f ≡ capacity len e))) ⊎ ((e.0 ≡ v) × ((e.1 ≡ u) × (r ≡ f)))))))
+
+-- The step `x`, at place `k`, comes from an earlier one.
+abbrev pub Comes : (len : ℕ) → Edges → (flows : List ℕ) → (queue : List Step) → (k : ℕ) → Step → Type 0
+Comes len edges flows queue k x = (y : Step) × ((get_elem? queue x.1 ≡ Some y) × ((x.1 < k) × ((0 < x.3) × ((x.3 ≤ y.3)
+  × ((r : ℕ) × (Room len edges flows x.2 y.0 x.0 r × (x.3 ≤ r)))))))
+
+pub record Trail (len : ℕ) (edges : Edges) (flows : List ℕ) (source : ℕ) (queue : List Step) : Type 0 where
+  pub begins : (x : Step) × ((get_elem? queue 0 ≡ Some x) × ((x.0 ≡ source) × (0 < x.3)))
+  pub comes : (k : ℕ) (x : Step) → 0 < k → get_elem? queue k ≡ Some x → Comes len edges flows queue k x
+  pub once : (j k : ℕ) (x y : Step) → get_elem? queue j ≡ Some x → get_elem? queue k ≡ Some y → x.0 ≡ y.0 → j ≡ k
+
+-- The arcs of the steps before `head` have been followed, and the first `upto` of the one there.
+pub record Hunting (len : ℕ) (edges : Edges) (net : Net) (flows : List ℕ) (source : ℕ) (queue : List Step) (seen : List Bool) (head upto : ℕ) : Type 0 where
+  pub trail : Trail len edges flows source queue
+  pub long : length seen ≡ len
+  pub there : (v : ℕ) → Done seen v → (k : ℕ) × ((x : Step) × ((get_elem? queue k ≡ Some x) × (x.0 ≡ v)))
+  pub marked : (k : ℕ) (x : Step) → get_elem? queue k ≡ Some x → Done seen x.0
+  pub done : (k : ℕ) (x : Step) (i v r j : ℕ) → k < head → get_elem? queue k ≡ Some x → get_elem? (net.row x.0) j ≡ Some (v, i)
+      → Room len edges flows i x.0 v r → 0 < r → Done seen v
+  pub part : (x : Step) (i v r j : ℕ) → j < upto → get_elem? queue head ≡ Some x → get_elem? (net.row x.0) j ≡ Some (v, i)
+      → Room len edges flows i x.0 v r → 0 < r → Done seen v
+
+-- What was seen is closed: no room is left on the ways out of it.
+abbrev pub Shut : (len : ℕ) → Edges → Net → (flows : List ℕ) → (source : ℕ) → (seen : List Bool) → Type 0
+Shut len edges net flows source seen = Done seen source × ((length seen ≡ len)
+  × ((u i v r j : ℕ) → Done seen u → get_elem? (net.row u) j ≡ Some (v, i) → Room len edges flows i u v r → 0 < r → Done seen v))
+
+abbrev pub given : (x y amount : ℕ) → ℕ
+given x y amount = cond (eqb y x) amount 0
+
+-- While `amount` more is sent along the way, from its end: it has come as far back as `node`.
+pub record Sending (len : ℕ) (edges : Edges) (source sink : ℕ) (flows : List ℕ) (total amount node : ℕ) : Type 0 where
+  pub long : length flows ≡ length edges
+  pub within : (i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → get_elem? edges i ≡ Some e → get_elem? flows i ≡ Some f → f ≤ capacity len e
+  pub even : (x : ℕ) → x ≢ sink → load (leaves x) edges flows ≡ load (enters x) edges flows + given x source total + given x node amount
+
+-- `now` comes from `flows` by sending `amount` along the way back to the step at `at`, whose steps find their edges as they were.
+abbrev pub Walking : (len : ℕ) → Edges → (source sink total amount : ℕ) → (queue : List Step) → (flows now : List ℕ) → (at : ℕ) → Type 0
+Walking len edges source sink total amount queue flows now at = (x : Step) × ((get_elem? queue at ≡ Some x) × ((amount ≤ x.3)
+  × (((k : ℕ) (y : Step) → 0 < k → k ≤ at → get_elem? queue k ≡ Some y → get_elem? now y.2 ≡ get_elem? flows y.2)
+  × Sending len edges source sink now total amount x.0)))

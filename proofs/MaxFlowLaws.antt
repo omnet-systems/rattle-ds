@@ -1,0 +1,586 @@
+-- Why no flow carries more than a cut costs, and why the search and the sending do what they should.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, not, refl, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, has_some
+from Rattle.rattle_ds.crate.proofs.DijkstraLaws use done_or, none_done, undone_set
+from Rattle.rattle_ds.crate.proofs.GraphLaws use tested
+from Rattle.rattle_ds.crate.proofs.GraphPaths use at_copies
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, same_or
+from Rattle.rattle_ds.specs.Bridges use Doubled, Named
+from Rattle.rattle_ds.specs.Dijkstra use Done, undone
+from Rattle.rattle_ds.specs.Graph use Net, sum_to
+from Rattle.rattle_ds.specs.MaxFlow use Comes, Hunting, IsCut, IsFlow, Room, Sending, Shut, Step, Trail, Walking, capacities, capacity, crosses, cut_cost, enters, given, leaves, load, on
+from Rattle.rattle_ds.specs.SpanningTree use Edges
+from native.List use get_elem?, get_or, get_elem?-eq-get_or, get_or-eq_default, length-append, length-replicate, length-set, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Sums
+
+nothing : (b : Bool) → cond {A = ℕ} b 0 0 ≡ 0
+nothing true = refl
+nothing false = refl
+
+apart : (b : Bool) (x y : ℕ) → cond b (x + y) 0 ≡ cond b x 0 + cond b y 0
+apart true x y = refl
+apart false x y = refl
+
+sum_none : (f : ℕ → ℕ) (n : ℕ) → ((x : ℕ) → x < n → f x ≡ 0) → sum_to f n ≡ 0
+sum_none f zero all = refl
+sum_none f (suc n) all = omega only (sum_none f n (λ x lt. all x (omega only (lt))), all n omega)
+
+sum_both : (f g h : ℕ → ℕ) (n : ℕ) → ((x : ℕ) → x < n → f x ≡ g x + h x) → sum_to f n ≡ sum_to g n + sum_to h n
+sum_both f g h zero all = omega
+sum_both f g h (suc n) all = omega only (sum_both f g h n (λ x lt. all x (omega only (lt))), all n omega)
+
+eqb_other : (a x : ℕ) → a ≢ x → eqb a x ≡ false
+eqb_other a x other = elim (tested (eqb a x)) [ inr un ↦ un | inl so ↦ absurd (other (grind_qf only (so))) ]
+
+eqb_same : (a x : ℕ) → a ≡ x → eqb a x ≡ true
+eqb_same a x is = grind
+
+pub given_other : (x y amount : ℕ) → x ≢ y → given x y amount ≡ 0
+given_other x y amount other = ap (λ b. cond b amount 0) (eqb_other y x (λ e. other (sym e)))
+
+pub given_same : (x y amount : ℕ) → x ≡ y → given x y amount ≡ amount
+given_same x y amount is = ap (λ b. cond b amount 0) (eqb_same y x (sym is))
+
+mod _ (inside : ℕ → Bool) (a f : ℕ) where
+  abbrev spot : ℕ → ℕ
+  spot x = cond (inside x) (given x a f) 0
+
+  spot_other : (x : ℕ) → x ≢ a → spot x ≡ 0
+  spot_other x other = ap (λ n. cond (inside x) n 0) (given_other x a f other) ∙ nothing (inside x)
+
+  spot_here : (x : ℕ) → x ≡ a → spot x ≡ cond (inside a) f 0
+  spot_here x is = ap (λ n. cond (inside x) n 0) (given_same x a f is) ∙ ap (λ x. cond (inside x) f 0) is
+
+  spot_sum : (n : ℕ) → a < n → sum_to spot n ≡ cond (inside a) f 0
+  spot_sum zero lt = absurd (omega only (lt))
+  spot_sum (suc n) lt = elim (same_or n a) [
+      inl is ↦ omega only (sum_none spot n (λ x small. spot_other x (λ e. omega only (e, is, small))), spot_here n is)
+    | inr other ↦ omega only (spot_sum n (omega only (lt, other)), spot_other n other)
+    ]
+
+  spot_all : (n : ℕ) → ((a < n) ⊎ (f ≡ 0)) → sum_to spot n ≡ cond (inside a) f 0
+  spot_all n why = elim why [
+      inl lt ↦ spot_sum n lt
+    | inr none ↦ sum_none spot n (λ x _. ap (λ m. cond (inside x) m 0) (ap (given x a) none ∙ nothing (eqb a x)) ∙ nothing (inside x))
+        ∙ sym (ap (λ m. cond (inside a) m 0) none ∙ nothing (inside a))
+    ]
+
+-- What the edges at the nodes inside carry, node by node.
+gather : (inside : ℕ → Bool) (side : ℕ × ℕ × ℕ → ℕ) (n : ℕ) (es : Edges) (fs : List ℕ)
+    → ((i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → get_elem? es i ≡ Some e → get_elem? fs i ≡ Some f → (side e < n) ⊎ (f ≡ 0))
+    → sum_to (λ x. cond (inside x) (load (λ e. eqb (side e) x) es fs) 0) n ≡ load (λ e. inside (side e)) es fs
+gather inside side n [] fs all = sum_none _ n (λ x _. nothing (inside x))
+gather inside side n (e ∷ es) [] all = sum_none _ n (λ x _. nothing (inside x))
+gather inside side n (e ∷ es) (f ∷ fs) all =
+  sum_both (λ x. cond (inside x) (load (λ e. eqb (side e) x) (e ∷ es) (f ∷ fs)) 0) (spot inside (side e) f) (λ x. cond (inside x) (load (λ e. eqb (side e) x) es fs) 0) n
+      (λ x _. apart (inside x) (given x (side e) f) (load (λ e. eqb (side e) x) es fs))
+    ∙ (let a = spot_all inside (side e) f n (all 0 e f refl refl) in let b = gather inside side n es fs (λ i. all (suc i)) in omega only (a, b))
+
+abbrev backs : (inside : ℕ → Bool) → (ℕ × ℕ × ℕ) → Bool
+backs inside e = inside e.1 && not (inside e.0)
+
+four : (p q : Bool) (f : ℕ) → cond p f 0 + cond (q && not p) f 0 ≡ cond q f 0 + cond (p && not q) f 0
+four true true f = refl
+four true false f = omega
+four false true f = omega
+four false false f = refl
+
+balance : (inside : ℕ → Bool) (es : Edges) (fs : List ℕ)
+    → load (λ e. inside e.0) es fs + load (backs inside) es fs ≡ load (λ e. inside e.1) es fs + load (crosses inside) es fs
+balance inside [] fs = refl
+balance inside (e ∷ es) [] = refl
+balance inside (e ∷ es) (f ∷ fs) = let a : cond (inside e.0) f 0 + cond (backs inside e) f 0 ≡ cond (inside e.1) f 0 + cond (crosses inside e) f 0 = four (inside e.0) (inside e.1) f in
+  omega only (a, balance inside es fs)
+
+load_none : (test : ℕ × ℕ × ℕ → Bool) (es : Edges) (fs : List ℕ)
+    → ((i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → get_elem? es i ≡ Some e → get_elem? fs i ≡ Some f → test e ≡ true → f ≡ 0) → load test es fs ≡ 0
+load_none test [] fs all = refl
+load_none test (e ∷ es) [] all = refl
+load_none test (e ∷ es) (f ∷ fs) all =
+  let a : cond (test e) f 0 ≡ 0 = elim (tested (test e)) [ inl so ↦ ap (λ b. cond b f 0) so ∙ all 0 e f refl refl so | inr un ↦ ap (λ b. cond b f 0) un ] in
+  omega only (a, load_none test es fs (λ i. all (suc i)))
+
+load_le : (test : ℕ × ℕ × ℕ → Bool) (es : Edges) (fs gs : List ℕ)
+    → ((i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → get_elem? es i ≡ Some e → get_elem? fs i ≡ Some f → test e ≡ true → (g : ℕ) × ((get_elem? gs i ≡ Some g) × (f ≤ g)))
+    → load test es fs ≤ load test es gs
+load_le test [] fs gs all = omega
+load_le test (e ∷ es) [] gs all = omega
+load_le test (e ∷ es) (f ∷ fs) [] all =
+  let a = load_none test (e ∷ es) (f ∷ fs) (λ i e f at_e at_f so. absurd (let (g, (at, _)) = all i e f at_e at_f so in grind_qf only (at))) in omega only (a)
+load_le test (e ∷ es) (f ∷ fs) (g ∷ gs) all =
+  let a : cond (test e) f 0 ≤ cond (test e) g 0 = elim (tested (test e)) [
+      inl so ↦ let (g', (at, le)) = all 0 e f refl refl so in let same : g ≡ g' = grind_qf only (at) in
+        omega only (ap (λ b. cond b f 0) so, ap (λ b. cond b g 0) so, le, same)
+    | inr un ↦ omega only (ap (λ b. cond b f 0) un, ap (λ b. cond b g 0) un) ] in
+  omega only (a, load_le test es fs gs (λ i. all (suc i)))
+
+load_set : (test : ℕ × ℕ × ℕ → Bool) (es : Edges) (fs : List ℕ) (i g : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → get_elem? es i ≡ Some e → get_elem? fs i ≡ Some f
+    → load test es (set fs i g) + cond (test e) f 0 ≡ load test es fs + cond (test e) g 0
+load_set test [] fs i g e f at_e at_f = absurd (grind_qf only (at_e))
+load_set test (d ∷ es) [] i g e f at_e at_f = absurd (grind_qf only (at_f))
+load_set test (d ∷ es) (h ∷ fs) zero g e f at_e at_f =
+  let a : d ≡ e = grind_qf only (at_e) in let b : h ≡ f = grind_qf only (at_f) in
+  let c = ap (λ e. cond (test e) f 0) a in let c' = ap (λ e. cond (test e) g 0) a in let c'' = ap (λ h. cond (test d) h 0) b in omega only (c, c', c'')
+load_set test (d ∷ es) (h ∷ fs) (suc i) g e f at_e at_f = let a = load_set test es fs i g e f at_e at_f in omega only (a)
+
+pub load_most : (test : ℕ × ℕ × ℕ → Bool) (es : Edges) (fs : List ℕ) (m : ℕ) → ((i f : ℕ) → get_elem? fs i ≡ Some f → f ≤ m) → load test es fs ≤ length es * m
+load_most test [] fs m all = omega
+load_most test (e ∷ es) [] m all = omega
+load_most test (e ∷ es) (f ∷ fs) m all =
+  let a : cond (test e) f 0 ≤ f = elim (tested (test e)) [ inl so ↦ omega only (ap (λ b. cond b f 0) so) | inr un ↦ omega only (ap (λ b. cond b f 0) un) ] in
+  let b = load_most test es fs m (λ i. all (suc i)) in let c : length (e ∷ es) * m ≡ length es * m + m = omega in
+  omega only (a, b, c, all 0 f refl)
+
+-- ---- Capacities
+
+pub capacity_le : (len : ℕ) (e : ℕ × ℕ × ℕ) → capacity len e ≤ e.2
+capacity_le len e = elim (tested (ltb e.0 len && ltb e.1 len)) [
+    inl so ↦ omega only (ap (λ b. cond b e.2 0) so) | inr un ↦ omega only (ap (λ b. cond b e.2 0) un) ]
+
+pub capacity_is : (len : ℕ) (e : ℕ × ℕ × ℕ) → e.0 < len → e.1 < len → capacity len e ≡ e.2
+capacity_is len e a b = let so : (ltb e.0 len && ltb e.1 len) ≡ true = grind in ap (λ b. cond b e.2 0) so
+
+capacity_none : (len : ℕ) (e : ℕ × ℕ × ℕ) → ((e.0 < len) × (e.1 < len)) ⊎ (capacity len e ≡ 0)
+capacity_none len e = elim (tested (ltb e.0 len && ltb e.1 len)) [
+    inl so ↦ inl (grind) | inr un ↦ inr (ap (λ b. cond b e.2 0) un) ]
+
+capacities_at : (len : ℕ) (es : Edges) (i : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? es i ≡ Some e → get_elem? (capacities len es) i ≡ Some (capacity len e)
+capacities_at len [] i e at = absurd (grind_qf only (at))
+capacities_at len (d ∷ es) zero e at = let is : d ≡ e = grind_qf only (at) in ap (λ e. Some (capacity len e)) is
+capacities_at len (d ∷ es) (suc i) e at = capacities_at len es i e at
+
+capacities_from : (len : ℕ) (es : Edges) (i : ℕ) (e : ℕ × ℕ × ℕ) (c : ℕ) → get_elem? es i ≡ Some e → get_elem? (capacities len es) i ≡ Some c → c ≡ capacity len e
+capacities_from len es i e c at_e at = let is = capacities_at len es i e at_e in grind_qf only (is, at)
+
+-- ---- Flows and cuts
+
+mod _ (len : ℕ) (es : Edges) (source sink : ℕ) (fs : List ℕ) (total : ℕ) (it : IsFlow len es source sink fs total) where
+  idle : (i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → get_elem? es i ≡ Some e → get_elem? fs i ≡ Some f → ((e.0 < len) × (e.1 < len)) ⊎ (f ≡ 0)
+  idle i e f at_e at_f = elim (capacity_none len e) [ inl ok ↦ inl ok | inr none ↦ inr (omega only (it.within i e f at_e at_f, none)) ]
+
+  evenly : (x : ℕ) → (x ≢ sink) ⊎ (source ≡ sink) → load (leaves x) es fs ≡ load (enters x) es fs + given x source total
+  evenly x why = elim (same_or x source) [
+      inl is ↦ omega only (subst (λ x. load (leaves x) es fs ≡ load (enters x) es fs + total) (sym is) it.net, given_same x source total is)
+    | inr other ↦ omega only (it.kept x other (elim why [ inl far ↦ far | inr same ↦ λ e. other (e ∙ sym same) ]), given_other x source total other)
+    ]
+
+  -- What crosses to the outside, less what comes back, is the total.
+  crossing : (inside : ℕ → Bool) → source < len → inside source ≡ true → ((x : ℕ) → x < len → inside x ≡ true → (x ≢ sink) ⊎ (source ≡ sink))
+      → load (crosses inside) es fs ≡ load (backs inside) es fs + total
+  crossing inside small here far =
+    let outs = gather inside (λ e. e.0) len es fs (λ i e f at_e at_f. elim (idle i e f at_e at_f) [ inl ok ↦ inl ok.0 | inr none ↦ inr none ]) in
+    let ins = gather inside (λ e. e.1) len es fs (λ i e f at_e at_f. elim (idle i e f at_e at_f) [ inl ok ↦ inl ok.1 | inr none ↦ inr none ]) in
+    let both = sum_both (λ x. cond (inside x) (load (leaves x) es fs) 0) (λ x. cond (inside x) (load (enters x) es fs) 0) (spot inside source total) len each in
+    let one = spot_sum inside source total len small in let e = ap (λ b. cond b total 0) here in
+    omega only (outs, ins, both, one, e, balance inside es fs)
+    where
+      each : (x : ℕ) → x < len → cond (inside x) (load (leaves x) es fs) 0 ≡ cond (inside x) (load (enters x) es fs) 0 + spot inside source total x
+      each x lt = elim (tested (inside x)) [
+          inl so ↦ let a = ap (λ b. cond b (load (leaves x) es fs) 0) so in let b = ap (λ b. cond b (load (enters x) es fs) 0) so in
+            let c = ap (λ b. cond b (given x source total) 0) so in omega only (a, b, c, evenly x (far x lt so))
+        | inr un ↦ let a = ap (λ b. cond b (load (leaves x) es fs) 0) un in let b = ap (λ b. cond b (load (enters x) es fs) 0) un in
+            let c = ap (λ b. cond b (given x source total) 0) un in omega only (a, b, c)
+        ]
+
+  -- If the ends are the same, or one isn't a node, nothing flows.
+  pub total_none : (source ≡ sink) ⊎ ((len ≤ source) ⊎ (len ≤ sink)) → total ≡ 0
+  total_none why = elim cases [
+      inr far ↦
+        let out = load_none (leaves source) es fs (λ i e f at_e at_f so. elim (idle i e f at_e at_f) [
+            inr none ↦ none | inl ok ↦ absurd (let is : e.0 ≡ source = grind_qf only (so) in omega only (is, ok.0, far)) ]) in
+        omega only (out, it.net)
+    | inl small ↦
+        let all : ℕ → Bool = λ _. true in
+        let c = crossing all small refl (λ x lt _. elim why [ inl same ↦ inr same | inr r ↦ elim r [ inl a ↦ absurd (omega only (a, small)) | inr b ↦ inl (λ e. omega only (e, lt, b)) ] ]) in
+        let none = load_none (crosses all) es fs (λ i e f _ _ so. absurd (grind_qf only (so))) in
+        omega only (c, none)
+    ]
+    where
+      cases : (source < len) ⊎ (len ≤ source)
+      cases = omega
+
+  on_get : (sides : List Bool) (x : ℕ) (b : Bool) → get_elem? sides x ≡ Some b → on sides x ≡ b
+  on_get sides x b at = grind_qf only (at, get_elem?-eq-get_or sides false (at_bound sides x at))
+
+  outside : (sides : List Bool) → IsCut len source sink sides → (x : ℕ) → on sides x ≡ true → x ≢ sink
+  outside sides cut x so is = let a = on_get sides sink false cut.far in let b = ap (on sides) is in grind_qf only (a, b, so)
+
+  -- No flow carries more than a cut costs.
+  pub under_cut : (sides : List Bool) → IsCut len source sink sides → total ≤ cut_cost len es sides
+  under_cut sides cut =
+    let c = crossing (on sides) (omega only (at_bound sides source cut.near, cut.long)) (on_get sides source true cut.near) (λ x _ so. inl (outside sides cut x so)) in
+    let le = load_le (crosses (on sides)) es fs (capacities len es) (λ i e f at_e at_f _. (capacity len e, (capacities_at len es i e at_e, it.within i e f at_e at_f))) in
+    omega only (c, le)
+
+  on_done : (sides : List Bool) (x : ℕ) → on sides x ≡ true → Done sides x
+  on_done sides x so = let cases : (x < length sides) ⊎ (length sides ≤ x) = omega in elim cases [
+      inl lt ↦ grind_qf only (so, get_elem?-eq-get_or sides false lt)
+    | inr far ↦ absurd (grind_qf only (so, get_or-eq_default sides false far))
+    ]
+
+  -- Once nothing more can be sent, what was seen is a cut that costs what flows.
+  pub full_cut : (net : Net) → Doubled es net → net.size ≡ len → (seen : List Bool) → Shut len es net fs source seen → sink < len → ¬ (Done seen sink)
+      → IsCut len source sink seen × (cut_cost len es seen ≡ total)
+  full_cut net both size seen (near, (long, shut)) small far = (cut, (omega only (c, back, le, under_cut seen cut)))
+    where
+      cut : IsCut len source sink seen
+      cut = record { long = long; near = near; far = elim (done_or seen sink (omega only (small, long))) [ inl d ↦ absurd (far d) | inr un ↦ un ] }
+      c : load (crosses (on seen)) es fs ≡ load (backs (on seen)) es fs + total
+      c = crossing (on seen) (omega only (at_bound seen source near, long)) (on_get seen source true near) (λ x _ so. inl (outside seen cut x so))
+      split : (p q : Bool) → (p && not q) ≡ true → (p ≡ true) × (q ≡ false)
+      split true false _ = (refl, refl)
+      split true true so = absurd (grind_qf only (so))
+      split false q so = absurd (grind_qf only (so))
+      -- An edge with room from `u`, that was seen, to `v`, that wasn't, has none.
+      stuck : (u v i r : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? es i ≡ Some e → ((e.0 ≡ u) × (e.1 ≡ v)) ⊎ ((e.0 ≡ v) × (e.1 ≡ u)) → u < len → v < len
+          → on seen u ≡ true → on seen v ≡ false → Room len es fs i u v r → r ≡ 0
+      stuck u v i r e at ends u_lt v_lt so un room = let cases : (r ≡ 0) ⊎ (0 < r) = omega in elim cases [
+          inl is ↦ is
+        | inr some ↦
+            let (j, arc) = both.there i u v (e, (at, ends)) (omega only (u_lt, size)) (omega only (v_lt, size)) in
+            absurd (let d = shut u i v r j (on_done seen u so) arc room some in let t = on_get seen v true d in grind_qf only (t, un))
+        ]
+      back : load (backs (on seen)) es fs ≡ 0
+      back = load_none (backs (on seen)) es fs (λ i e f at_e at_f so.
+        let (one, two) = split (on seen e.1) (on seen e.0) so in
+        elim (idle i e f at_e at_f) [
+          inr none ↦ none
+        | inl ok ↦ stuck e.1 e.0 i f e at_e (inr (refl, refl)) ok.1 ok.0 one two (e, (f, (at_e, (at_f, inr (refl, (refl, refl))))))
+        ])
+      le : cut_cost len es seen ≤ load (crosses (on seen)) es fs
+      le = load_le (crosses (on seen)) es (capacities len es) fs (λ i e c at_e at_c so.
+        let (one, two) = split (on seen e.0) (on seen e.1) so in
+        let (f, at_f) = has_some fs i (omega only (at_bound es i at_e, it.long)) in
+        let is = capacities_from len es i e c at_e at_c in
+        (f, (at_f, elim (capacity_none len e) [
+            inr none ↦ omega only (is, none)
+          | inl ok ↦
+              let fits = it.within i e f at_e at_f in
+              let none = stuck e.0 e.1 i (capacity len e - f) e at_e (inl (refl, refl)) ok.0 ok.1 one two
+                (e, (f, (at_e, (at_f, inl (refl, (refl, omega only (fits))))))) in
+              omega only (is, none, fits)
+          ])))
+
+  pub total_most : (m : ℕ) → ((i f : ℕ) → get_elem? fs i ≡ Some f → f ≤ m) → total ≤ length es * m
+  total_most m all = omega only (load_most (leaves source) es fs m all, it.net)
+
+pub flow_starts : (len : ℕ) (es : Edges) (source sink : ℕ) → IsFlow len es source sink (replicate (length es) 0) 0
+flow_starts len es source sink = record {
+    long = length-replicate (length es) 0;
+    within = λ i e f _ at. omega only (at_copies (length es) 0 i f at);
+    net = omega only (none (leaves source), none (enters source));
+    kept = λ x _ _. omega only (none (leaves x), none (enters x));
+  }
+  where
+    none : (test : ℕ × ℕ × ℕ → Bool) → load test es (replicate (length es) 0) ≡ 0
+    none test = load_none test es (replicate (length es) 0) (λ i e f _ at _. at_copies (length es) 0 i f at)
+
+-- ---- Sending more
+
+mod _ (len : ℕ) (es : Edges) (source sink : ℕ) (total amount : ℕ) where
+  pub sending_starts : (fs : List ℕ) → IsFlow len es source sink fs total → Sending len es source sink fs total amount sink
+  sending_starts fs it = record {
+    long = it.long; within = it.within;
+    even = λ x other. omega only (evenly len es source sink fs total it x (inl other), given_other x sink amount other);
+  }
+
+  pub sending_ends : (fs : List ℕ) → source ≢ sink → Sending len es source sink fs total amount source → IsFlow len es source sink fs (total + amount)
+  sending_ends fs other it = record {
+    long = it.long; within = it.within;
+    net = omega only (it.even source other, given_same source source total refl, given_same source source amount refl);
+    kept = λ x far off. omega only (it.even x off, given_other x source total far, given_other x source amount far);
+  }
+
+  mod _ (fs : List ℕ) (u v : ℕ) (it : Sending len es source sink fs total amount v) (i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ)
+      (at_e : get_elem? es i ≡ Some e) (at_f : get_elem? fs i ≡ Some f) where
+    within_set : (g : ℕ) → g ≤ capacity len e
+        → (j : ℕ) (d : ℕ × ℕ × ℕ) (h : ℕ) → get_elem? es j ≡ Some d → get_elem? (set fs i g) j ≡ Some h → h ≤ capacity len d
+    within_set g le j d h at_d at_h = elim (same_or j i) [
+        inr other ↦ it.within j d h at_d (sym (at_set_other fs i j g other) ∙ at_h)
+      | inl is ↦
+          let a = ap (get_elem? es) is in let same : d ≡ e = grind_qf only (a, at_d, at_e) in
+          let b = ap (get_elem? (set fs i g)) is in let c = at_set_same fs i g (at_bound fs i at_f) in let new : h ≡ g = grind_qf only (b, c, at_h) in
+          omega only (new, le, ap (capacity len) same)
+      ]
+
+    pub sending_there : e.0 ≡ u → e.1 ≡ v → f + amount ≤ capacity len e → Sending len es source sink (set fs i (f + amount)) total amount u
+    sending_there from to fits = record {
+      long = length-set fs i (f + amount) ∙ it.long; within = within_set (f + amount) fits;
+      even = λ x off.
+        let a = load_set (leaves x) es fs i (f + amount) e f at_e at_f in let b = load_set (enters x) es fs i (f + amount) e f at_e at_f in
+        let c = apart (eqb e.0 x) f amount in let d = apart (eqb e.1 x) f amount in
+        let p = ap (λ y. given x y amount) from in let q = ap (λ y. given x y amount) to in
+        omega only (a, b, c, d, p, q, it.even x off);
+    }
+
+    pub sending_back : e.0 ≡ v → e.1 ≡ u → amount ≤ f → Sending len es source sink (set fs i (f - amount)) total amount u
+    sending_back to from fits = record {
+      long = length-set fs i (f - amount) ∙ it.long; within = within_set (f - amount) (omega only (it.within i e f at_e at_f));
+      even = λ x off.
+        let a = load_set (leaves x) es fs i (f - amount) e f at_e at_f in let b = load_set (enters x) es fs i (f - amount) e f at_e at_f in
+        let whole : f ≡ (f - amount) + amount = omega only (fits) in
+        let c = ap (λ f. cond (eqb e.0 x) f 0) whole ∙ apart (eqb e.0 x) (f - amount) amount in
+        let d = ap (λ f. cond (eqb e.1 x) f 0) whole ∙ apart (eqb e.1 x) (f - amount) amount in
+        let p = ap (λ y. given x y amount) from in let q = ap (λ y. given x y amount) to in
+        omega only (a, b, c, d, p, q, it.even x off);
+    }
+
+-- ---- The way back
+
+mod _ (len : ℕ) (es : Edges) (fs : List ℕ) (source : ℕ) (queue : List Step) (it : Trail len es fs source queue) where
+  -- The steps on the way back from a step take other edges than it does.
+  pub other_edge : (at : ℕ) (x : Step) → 0 < at → get_elem? queue at ≡ Some x → (k : ℕ) (y : Step) → 0 < k → k ≤ x.1 → get_elem? queue k ≡ Some y → y.2 ≢ x.2
+  other_edge at x some at_x k y k_some le at_y is =
+    let (p, (at_p, (p_lt, (_, (_, (r, (room, _))))))) = it.comes at x some at_x in
+    let (q, (at_q, (q_lt, (_, (_, (s, (room', _))))))) = it.comes k y k_some at_y in
+    let (e, (f, (at_e, (_, ends)))) = room in let (e', (f', (at_e', (_, ends')))) = room' in
+    let same : e' ≡ e = (let a = ap (get_elem? es) is in grind_qf only (a, at_e, at_e')) in
+    let zero' = ap (λ (e : ℕ × ℕ × ℕ). e.0) same in let one' = ap (λ (e : ℕ × ℕ × ℕ). e.1) same in
+    let node : y.0 ≢ x.0 = λ e. omega only (it.once k at y x at_y at_x e, le, p_lt) in
+    let turn : y.0 ≡ p.0 → q.0 ≡ x.0 → ⊥ = λ a b.
+      omega only (it.once k x.1 y p at_y at_p a, it.once y.1 at q x at_q at_x b, q_lt, p_lt) in
+    elim ends [
+      inl w ↦ elim ends' [
+          inl w' ↦ node (omega only (w.1.0, w'.1.0, one'))
+        | inr w' ↦ turn (omega only (w.0, w'.0, zero')) (omega only (w.1.0, w'.1.0, one'))
+        ]
+    | inr w ↦ elim ends' [
+          inl w' ↦ turn (omega only (w.1.0, w'.1.0, one')) (omega only (w.0, w'.0, zero'))
+        | inr w' ↦ node (omega only (w.0, w'.0, zero'))
+        ]
+    ]
+
+  -- What a step came by has the room in one of two ways, and never both.
+  pub not_loop : (at : ℕ) (x p : Step) → 0 < at → get_elem? queue at ≡ Some x → get_elem? queue x.1 ≡ Some p → x.1 < at → p.0 ≢ x.0
+  not_loop at x p some at_x at_p lt is = omega only (it.once x.1 at p x at_p at_x is, lt)
+
+  pub some_room : (k : ℕ) (x : Step) → get_elem? queue k ≡ Some x → 0 < x.3
+  some_room k x at = let cases : (k ≡ 0) ⊎ (0 < k) = omega in elim cases [
+      inl is ↦ let (y, (at_y, (_, some))) = it.begins in let a = ap (get_elem? queue) is in let same : x ≡ y = grind_qf only (a, at, at_y) in
+        omega only (some, ap (λ (x : Step). x.3) same)
+    | inr past ↦ let (_, (_, (_, (some, _)))) = it.comes k x past at in some
+    ]
+
+-- What was sent so far on the way back. The steps up to `at` find their edges as they were.
+pub walking_starts : (len : ℕ) (es : Edges) (source sink total : ℕ) (fs : List ℕ) (queue : List Step) (at : ℕ) (x : Step) → IsFlow len es source sink fs total
+    → get_elem? queue at ≡ Some x → x.0 ≡ sink → Walking len es source sink total x.3 queue fs fs at
+walking_starts len es source sink total fs queue at x flow at_x is =
+  (x, (at_x, (omega, ((λ k y past le at_y. refl),
+    subst (Sending len es source sink fs total x.3) (sym is) (sending_starts len es source sink total x.3 fs flow)))))
+
+mod _ (len : ℕ) (es : Edges) (source sink total amount : ℕ) (queue : List Step) (fs now : List ℕ) (at : ℕ) (trail : Trail len es fs source queue)
+    (it : Walking len es source sink total amount queue fs now at) where
+  pub walking_ends : at ≡ 0 → source ≢ sink → IsFlow len es source sink now (total + amount)
+  walking_ends is other =
+    let (x, (at_x, (_, (_, sending)))) = it in let (y, (at_y, (here, _))) = trail.begins in
+    let a = ap (get_elem? queue) is in let same : x ≡ y = grind_qf only (a, at_x, at_y) in
+    sending_ends len es source sink total amount now other
+      (subst (Sending len es source sink now total amount) (ap (λ (x : Step). x.0) same ∙ here) sending)
+
+  mod _ (past : 0 < at) (x : Step) (at_x : get_elem? queue at ≡ Some x) where
+    -- The step before, and the room between.
+    pub before : (y : Step) × ((get_elem? queue x.1 ≡ Some y) × ((x.1 < at) × ((amount ≤ y.3) × ((r : ℕ) × ((amount ≤ r) × (Room len es now x.2 y.0 x.0 r × (y.0 ≢ x.0)))))))
+    before =
+      let (z, (at_z, (le, (same, _)))) = it in let is : z ≡ x = grind_qf only (at_z, at_x) in let le' : amount ≤ x.3 = omega only (le, ap (λ (x : Step). x.3) is) in
+      let (y, (at_y, (lt, (some, (most, (r, (room, fits))))))) = trail.comes at x past at_x in
+      let (e, (f, (at_e, (at_f, ends)))) = room in
+      (y, (at_y, (lt, (omega only (le', most), (r, (omega only (le', fits), ((e, (f, (at_e, (same at x past omega at_x ∙ at_f, ends)))),
+        not_loop len es fs source queue trail at x y past at_x at_y lt)))))))
+
+    pub walking_step : (y : Step) (new : List ℕ) → get_elem? queue x.1 ≡ Some y
+        → ((e : ℕ × ℕ × ℕ) (f : ℕ) → get_elem? es x.2 ≡ Some e → get_elem? now x.2 ≡ Some f
+            → ((e.0 ≡ y.0) × (new ≡ set now x.2 (f + amount))) ⊎ ((e.0 ≢ y.0) × (new ≡ set now x.2 (f - amount))))
+        → Walking len es source sink total amount queue fs new x.1
+    walking_step y new at_y change =
+      let (z, (at_z, (_, (same, sending)))) = it in let is : z ≡ x = grind_qf only (at_z, at_x) in
+      let sending' = subst (Sending len es source sink now total amount) (ap (λ (x : Step). x.0) is) sending in
+      let (y', (at_y', (lt, (most, (r, (fits, ((e, (f, (at_e, (at_f, ends)))), other))))))) = before in
+      let to : y' ≡ y = grind_qf only (at_y, at_y') in let zero' = ap (λ (x : Step). x.0) to in
+      let stay : (g : ℕ) → new ≡ set now x.2 g → (k : ℕ) (w : Step) → 0 < k → k ≤ x.1 → get_elem? queue k ≡ Some w → get_elem? new w.2 ≡ get_elem? fs w.2 =
+        (λ g set_is k w some le at_w. ap (λ l. get_elem? l w.2) set_is
+          ∙ at_set_other now x.2 w.2 g (other_edge len es fs source queue trail at x past at_x k w some le at_w) ∙ same k w some (omega only (le, lt)) at_w) in
+      let give : (g : ℕ) → new ≡ set now x.2 g → Sending len es source sink (set now x.2 g) total amount y'.0 → Walking len es source sink total amount queue fs new x.1 =
+        (λ g set_is s. (y, (at_y, (omega only (most, ap (λ (x : Step). x.3) to), (stay g set_is,
+          subst (λ l. Sending len es source sink l total amount y.0) (sym set_is) (subst (Sending len es source sink (set now x.2 g) total amount) zero' s)))))) in
+      elim ends [
+        inl w ↦ elim (change e f at_e at_f) [
+            inl c ↦ give (f + amount) c.1 (sending_there len es source sink total amount now y'.0 x.0 sending' x.2 e f at_e at_f w.0 w.1.0 (omega only (w.1.1, fits)))
+          | inr c ↦ absurd (c.0 (w.0 ∙ zero'))
+          ]
+      | inr w ↦ elim (change e f at_e at_f) [
+            inl c ↦ absurd (other (zero' ∙ sym c.0 ∙ w.0))
+          | inr c ↦ give (f - amount) c.1 (sending_back len es source sink total amount now y'.0 x.0 sending' x.2 e f at_e at_f w.0 w.1.0 (omega only (w.1.1, fits)))
+          ]
+      ]
+
+-- ---- The search
+
+pub hunting_starts : (es : Edges) (net : Net) (fs : List ℕ) (source amount : ℕ) → source < net.size → 0 < amount
+    → Hunting net.size es net fs source [ (source, 0, 0, amount) ] (set (replicate net.size false) source true) 0 0
+hunting_starts es net fs source amount small some = record {
+    trail = record {
+      begins = ((source, 0, 0, amount), (refl, (refl, some)));
+      comes = λ k x past at. absurd (omega only (at_bound first k at, past));
+      once = λ j k x y a b _. omega only (at_bound first j a, at_bound first k b);
+    };
+    long = length-set blank source true ∙ length-replicate net.size false;
+    there = λ v done. (0, ((source, 0, 0, amount), (refl, elim (same_or v source) [
+        inl is ↦ sym is | inr other ↦ absurd (none_done net.size v (sym (at_set_other blank source v true other) ∙ done)) ])));
+    marked = λ k x at.
+      let is : k ≡ 0 = omega only (at_bound first k at) in let a = ap (get_elem? first) is in let same : (source, 0, 0, amount) ≡ x = grind_qf only (a, at) in
+      subst (λ (x : Step). Done (set blank source true) x.0) same (at_set_same blank source true (omega only (small, length-replicate net.size false)));
+    done = λ k x i v r j lt. absurd (omega only (lt));
+    part = λ x i v r j lt. absurd (omega only (lt));
+  }
+  where
+    blank : List Bool
+    blank = replicate net.size false
+    first : List Step
+    first = [ (source, 0, 0, amount) ]
+
+mod _ (es : Edges) (net : Net) (fs : List ℕ) (source : ℕ) (queue : List Step) (seen : List Bool) (head : ℕ) where
+  pub hunting_next : (upto : ℕ) (x : Step) → Hunting net.size es net fs source queue seen head upto → get_elem? queue head ≡ Some x → length (net.row x.0) ≤ upto
+      → Hunting net.size es net fs source queue seen (head + 1) 0
+  hunting_next upto x it at all = record {
+    trail = it.trail; long = it.long; there = it.there; marked = it.marked;
+    done = λ k y i v r j lt at_y arc room some. elim (same_or k head) [
+        inr other ↦ it.done k y i v r j (omega only (lt, other)) at_y arc room some
+      | inl is ↦
+          let here = ap (get_elem? queue) (sym is) ∙ at_y in let same : y ≡ x = grind_qf only (here, at) in
+          it.part y i v r j (omega only (at_bound (net.row y.0) j arc, all, ap (λ (x : Step). length (net.row x.0)) same)) here arc room some
+      ];
+    part = λ x i v r j lt. absurd (omega only (lt));
+  }
+
+  pub hunting_shut : Hunting net.size es net fs source queue seen head 0 → length queue ≤ head → Shut net.size es net fs source seen
+  hunting_shut it all =
+    let (first, (at_first, (is, _))) = it.trail.begins in
+    (subst (Done seen) is (it.marked 0 first at_first), (it.long, (λ u i v r j done arc room some.
+      let (k, (x, (at, here))) = it.there u done in
+      it.done k x i v r j (omega only (at_bound queue k at, all)) at (ap (λ u. get_elem? (net.row u) j) here ∙ arc)
+        (subst (λ u. Room net.size es fs i u v r) (sym here) room) some)))
+
+  mod _ (upto : ℕ) (it : Hunting net.size es net fs source queue seen head upto) (x : Step) (at : get_elem? queue head ≡ Some x) (next i : ℕ)
+      (arc : get_elem? (net.row x.0) upto ≡ Some (next, i)) where
+    -- Nothing is gained by the next arc: it leads to a node that was seen, or has no room.
+    pub hunting_skip : ((r : ℕ) → Room net.size es fs i x.0 next r → 0 < r → Done seen next) → Hunting net.size es net fs source queue seen head (upto + 1)
+    hunting_skip why = record {
+      trail = it.trail; long = it.long; there = it.there; marked = it.marked; done = it.done;
+      part = λ y i' v r j lt at_y arc' room some. elim (same_or j upto) [
+          inr other ↦ it.part y i' v r j (omega only (lt, other)) at_y arc' room some
+        | inl is ↦
+            let same : y ≡ x = grind_qf only (at, at_y) in
+            let a = ap (λ (x : Step). get_elem? (net.row x.0) j) same in let b = ap (get_elem? (net.row x.0)) is in
+            let pair : (v, i') ≡ (next, i) = grind_qf only (a, b, arc, arc') in
+            let to = ap (λ (p : ℕ × ℕ). p.0) pair in let by = ap (λ (p : ℕ × ℕ). p.1) pair in
+            subst (Done seen) (sym to) (why r (subst (λ u. Room net.size es fs i u next r) (ap (λ (x : Step). x.0) same)
+              (subst (λ v. Room net.size es fs i y.0 v r) to (subst (λ i. Room net.size es fs i y.0 v r) by room))) some)
+        ];
+    }
+
+    mod _ (small : next < net.size) (un : get_elem? seen next ≡ Some false) (left amount : ℕ) (room : Room net.size es fs i x.0 next left)
+        (some : 0 < amount) (le : amount ≤ left) (most : amount ≤ x.3) where
+      abbrev pub new : Step
+      new = (next, head, i, amount)
+
+      wide : next < length seen
+      wide = omega only (small, it.long)
+
+      grown : (v : ℕ) → Done seen v → Done (set seen next true) v
+      grown v done = elim (same_or v next) [
+          inl is ↦ ap (get_elem? (set seen next true)) is ∙ at_set_same seen next true wide
+        | inr other ↦ at_set_other seen next v true other ∙ done
+        ]
+
+      older : (k : ℕ) (y : Step) → get_elem? queue k ≡ Some y → get_elem? (queue ++ [ new ]) k ≡ Some y
+      older k y at_y = at_front queue [ new ] k (at_bound queue k at_y) ∙ at_y
+
+      fresh : (k : ℕ) (y : Step) → get_elem? queue k ≡ Some y → y.0 ≢ next
+      fresh k y at_y is = let a = ap (get_elem? seen) is in let b = it.marked k y at_y in grind_qf only (a, b, un)
+
+      pub trail_more : Trail net.size es fs source (queue ++ [ new ])
+      trail_more = record {
+          begins = let (y, (at_y, is)) = it.trail.begins in (y, (older 0 y at_y, is));
+          comes = λ k y past at_y. elim (at_pushed queue new k y at_y) [
+              inl old ↦ let (p, (at_p, rest)) = it.trail.comes k y past old.1 in (p, (older y.1 p at_p, rest))
+            | inr is ↦ subst (Comes net.size es fs (queue ++ [ new ]) k) (sym is.1)
+                (x, (older head x at, (omega only (is.0, at_bound queue head at), (some, (most, (left, (room, le)))))))
+            ];
+          once = λ j k y z a b same. elim (at_pushed queue new j y a) [
+              inl one ↦ elim (at_pushed queue new k z b) [
+                  inl two ↦ it.trail.once j k y z one.1 two.1 same
+                | inr two ↦ absurd (fresh j y one.1 (same ∙ ap (λ (x : Step). x.0) two.1))
+                ]
+            | inr one ↦ elim (at_pushed queue new k z b) [
+                  inl two ↦ absurd (fresh k z two.1 (sym same ∙ ap (λ (x : Step). x.0) one.1))
+                | inr two ↦ omega only (one.0, two.0)
+                ]
+            ];
+        }
+
+      pub done_new : Done (set seen next true) next
+      done_new = at_set_same seen next true wide
+
+      pub hunting_more : Hunting net.size es net fs source (queue ++ [ new ]) (set seen next true) head (upto + 1)
+      hunting_more = record {
+          trail = trail_more; long = length-set seen next true ∙ it.long;
+          there = λ v done. elim (same_or v next) [
+              inl is ↦ (length queue, (new, (at_end queue new, sym is)))
+            | inr other ↦ let (k, (y, (at_y, is))) = it.there v (sym (at_set_other seen next v true other) ∙ done) in (k, (y, (older k y at_y, is)))
+            ];
+          marked = λ k y at_y. elim (at_pushed queue new k y at_y) [
+              inl old ↦ grown y.0 (it.marked k y old.1)
+            | inr is ↦ subst (λ (y : Step). Done (set seen next true) y.0) (sym is.1) done_new
+            ];
+          done = λ k y i' v r j lt at_y arc' room' some'. elim (at_pushed queue new k y at_y) [
+              inl old ↦ grown v (it.done k y i' v r j lt old.1 arc' room' some')
+            | inr is ↦ absurd (omega only (is.0, lt, at_bound queue head at))
+            ];
+          part = λ y i' v r j lt at_y arc' room' some'. elim (at_pushed queue new head y at_y) [
+              inr is ↦ absurd (omega only (is.0, at_bound queue head at))
+            | inl old ↦ elim (same_or j upto) [
+                  inr other ↦ grown v (it.part y i' v r j (omega only (lt, other)) old.1 arc' room' some')
+                | inl is ↦
+                    let same : y ≡ x = grind_qf only (at, old.1) in
+                    let a = ap (λ (x : Step). get_elem? (net.row x.0) j) same in let b = ap (get_elem? (net.row x.0)) is in
+                    let to : v ≡ next = grind_qf only (a, b, arc, arc') in
+                    subst (Done (set seen next true)) (sym to) done_new
+                ]
+            ];
+        }
+
+      pub hunting_count : undone (set seen next true) + length (queue ++ [ new ]) ≡ undone seen + length queue
+      hunting_count = omega only (undone_set seen next un, length-append queue [ new ])
+
+-- What `room` finds, for an arc of the graph.
+mod _ (len : ℕ) (es : Edges) (fs : List ℕ) (i u v found : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) (at_e : get_elem? es i ≡ Some e) (at_f : get_elem? fs i ≡ Some f)
+    (it : ((e.0 ≡ u) × (found + f ≡ e.2)) ⊎ ((e.0 ≢ u) × (found ≡ f))) where
+  pub room_there : Named es i u v → u < len → v < len → Room len es fs i u v found
+  room_there (d, (at_d, ends)) u_lt v_lt = (e, (f, (at_e, (at_f, elim it [
+      inl w ↦ inl (w.0, (to w.0, omega only (w.1, capacity_is len e (omega only (w.0, u_lt)) (omega only (to w.0, v_lt)))))
+    | inr w ↦ inr (elim ends [
+          inl x ↦ absurd (w.0 (omega only (x.0, zero')))
+        | inr x ↦ (omega only (x.0, zero'), (omega only (x.1, one'), w.1))
+        ])
+    ]))))
+    where
+      same : d ≡ e
+      same = grind_qf only (at_e, at_d)
+      zero' : d.0 ≡ e.0
+      zero' = ap (λ (e : ℕ × ℕ × ℕ). e.0) same
+      one' : d.1 ≡ e.1
+      one' = ap (λ (e : ℕ × ℕ × ℕ). e.1) same
+      to : e.0 ≡ u → e.1 ≡ v
+      to is = elim ends [ inl x ↦ omega only (x.1, one') | inr x ↦ omega only (is, zero', one', x.0, x.1) ]
+
+  pub room_none : found ≡ 0 → u ≢ v → (r : ℕ) → Room len es fs i u v r → r ≡ 0
+  room_none none other r (d, (g, (at_d, (at_g, ends)))) =
+    let same : d ≡ e = grind_qf only (at_e, at_d) in let g_is : g ≡ f = grind_qf only (at_f, at_g) in
+    let zero' = ap (λ (e : ℕ × ℕ × ℕ). e.0) same in let two' = ap (capacity len) same in
+    elim ends [
+      inl x ↦ elim it [ inl w ↦ omega only (x.1.1, two', w.1, none, g_is, capacity_le len e) | inr w ↦ absurd (w.0 (omega only (x.0, zero'))) ]
+    | inr x ↦ elim it [ inl w ↦ absurd (other (omega only (x.0, zero', w.0))) | inr w ↦ omega only (x.1.1, g_is, w.1, none) ]
+    ]

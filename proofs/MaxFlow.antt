@@ -1,0 +1,264 @@
+from RattleGenerated.Prelude use ThisTarget
+mod MaxFlow ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, has_some
+from Rattle.rattle_ds.crate.proofs.DijkstraLaws use none_done
+from Rattle.rattle_ds.crate.proofs.MaxFlowLaws use
+    before, done_new, flow_starts, full_cut, hunting_count, hunting_more, hunting_next, hunting_shut, hunting_skip, hunting_starts, room_none, room_there, some_room, total_most, total_none, trail_more,
+    under_cut, walking_step
+from Rattle.rattle_ds.specs.Bridges use Named
+from Rattle.rattle_ds.specs.Dijkstra use Done, undone
+from Rattle.rattle_ds.specs.Graph use Net
+from Rattle.rattle_ds.specs.MaxFlow use Hunting, IsCut, IsFlow, Room, Shut, Step, Trail, Walking
+from Rattle.rattle_ds.specs.SpanningTree use Edges
+from native.List use get_elem?, length-append, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- max_flow
+
+pub max_flow-max_flow-returns-then-source-sink-clause-flow {𝓁} : needs.max_flow-max_flow-returns-then-source-sink-clause-flow-goal {𝓁}
+max_flow-max_flow-returns-then-source-sink-clause-flow known =
+  let a = known.args in
+  subst (λ l. IsFlow a.len a.edges.now a.source a.sink l 0) (sym (known.zeros.ensures.value ∙ ap (λ n. replicate n 0) known.len.ensures.value))
+    (flow_starts a.len a.edges.now a.source a.sink)
+
+pub max_flow-max_flow-returns-then-source-sink-clause-greatest {𝓁} : needs.max_flow-max_flow-returns-then-source-sink-clause-greatest-goal {𝓁}
+max_flow-max_flow-returns-then-source-sink-clause-greatest known flows total it =
+  let a = known.args in
+  omega only (total_none a.len a.edges.now a.source a.sink flows total it (elim known.after-if-source-len-2.branch [
+      inl way ↦ elim way.after-if-source-len-3.branch [ inl w ↦ inr (inl w.if-source-len.is) | inr w ↦ inr (inr w.if-sink-len.is) ]
+    | inr way ↦ inl way.if-source-sink.is
+    ]))
+
+pub max_flow-max_flow-returns-clause-greatest {𝓁} : needs.max_flow-max_flow-returns-clause-greatest-goal {𝓁}
+max_flow-max_flow-returns-clause-greatest known flows total it =
+  let a = known.args in let r = known.run-total in
+  omega only (under_cut a.len a.edges.now a.source a.sink flows total it r.result.2 r.ensures.cut, r.ensures.same)
+
+-- ---- min_cut
+
+pair_is : (x y : ℕ × List Bool) → Some x ≡ Some y → x ≡ y
+pair_is x y is = grind_qf only (is)
+
+pub max_flow-min_cut-returns-clause-cheapest {𝓁} : needs.max_flow-min_cut-returns-clause-cheapest-goal {𝓁}
+max_flow-min_cut-returns-clause-cheapest known cost sides other is cut =
+  let a = known.args in let r = known.run-total in
+  let same = ap (λ (p : ℕ × List Bool). p.0) (pair_is (r.result.0, r.result.2) (cost, sides) is) in
+  omega only (under_cut a.len a.edges.now a.source a.sink r.result.1 r.result.0 r.ensures.flow other cut, same)
+
+pub max_flow-min_cut-returns-clause-flow {𝓁} : needs.max_flow-min_cut-returns-clause-flow-goal {𝓁}
+max_flow-min_cut-returns-clause-flow known cost sides is =
+  let a = known.args in let r = known.run-total in
+  let same = ap (λ (p : ℕ × List Bool). p.0) (pair_is (r.result.0, r.result.2) (cost, sides) is) in
+  ((r.result.1, subst (IsFlow a.len a.edges.now a.source a.sink r.result.1) same r.ensures.flow),
+    (λ flows total it. omega only (under_cut a.len a.edges.now a.source a.sink flows total it r.result.2 r.ensures.cut, r.ensures.same, same)))
+
+-- ---- run
+
+pub max_flow-run-loop-seen-init {𝓁} : needs.max_flow-run-loop-seen-init-goal {𝓁}
+max_flow-run-loop-seen-init known =
+  let a = known.args in
+  subst (λ l. IsFlow a.len a.edges.now a.source a.sink l 0) (sym (known.zeros-flows.ensures.value ∙ ap (λ n. replicate n 0) known.len.ensures.value))
+    (flow_starts a.len a.edges.now a.source a.sink)
+
+pub max_flow-run-returns-then-not-deref-clause-same {𝓁} : needs.max_flow-run-returns-then-not-deref-clause-same-goal {𝓁}
+max_flow-run-returns-then-not-deref-clause-same known =
+  let a = known.args in let g = known.doubled-graph in let seen = known.borrow-as_mut_slice.new in
+  let same : known.borrow.new ≡ seen = sym known.end-value ∙ sym known.as_mut_slice.ensures.after in
+  let un : get_elem? seen a.sink ≡ Some false =
+    ap (λ l. get_elem? l a.sink) (sym known.deref.ensures.value) ∙ known.element-value.is ∙ ap Some known.if-not-deref.is in
+  let far : ¬ (Done seen a.sink) = λ d. grind_qf only (d, un) in
+  let shut = known.hunt-queue.ensures.shut (λ d. far (subst (λ l. Done l a.sink) same d)) in
+  let shut' = subst (λ l. Shut g.result.size a.edges.now g.result l a.source seen) known.as_slice.ensures.value
+    (subst (Shut g.result.size a.edges.now g.result known.as_slice.result.now a.source) same shut) in
+  let shut'' = subst (λ n. Shut n a.edges.now g.result known.loop-seen.flows a.source seen) g.ensures.size shut' in
+  (full_cut a.len a.edges.now a.source a.sink known.loop-seen.flows known.loop-seen.total known.loop-seen.invariant g.result g.ensures.doubled g.ensures.size
+    seen shut'' known.requires.sink far).1
+
+pub max_flow-run-overflow_add-total {𝓁} : needs.max_flow-run-overflow_add-total-goal {𝓁}
+max_flow-run-overflow_add-total known =
+  let a = known.args in
+  let most = total_most a.len a.edges.now a.source a.sink known.borrow-2.new (known.loop-seen.total + known.send-amount.result) known.send-amount.ensures.flow (2 ^ 64)
+    (λ i f at. omega only (known.ranges-returned-value-2.value-items i f at)) in
+  omega only (most, known.ranges.edges-length, known.wide_words.address_space)
+
+pub max_flow-run-loop-seen-smaller {𝓁} : needs.max_flow-run-loop-seen-smaller-goal {𝓁}
+max_flow-run-loop-seen-smaller known =
+  let a = known.args in
+  let most = total_most a.len a.edges.now a.source a.sink known.borrow-2.new (known.loop-seen.total + known.send-amount.result) known.send-amount.ensures.flow (2 ^ 64)
+    (λ i f at. omega only (known.ranges-returned-value-2.value-items i f at)) in
+  omega only (most, known.send-amount.ensures.some, known.total.is)
+
+-- ---- hunt
+
+pub max_flow-hunt-loop-head-init {𝓁} : needs.max_flow-hunt-loop-head-init-goal {𝓁}
+max_flow-hunt-loop-head-init known =
+  let a = known.args in let net = a.graph.now in let r = known.requires in
+  let queue : known.borrow-push.new ≡ [ (a.source, 0, 0, 18446744073709551615) ] =
+    known.push.ensures.value ∙ ap (λ l. l ++ [ (a.source, 0, 0, 18446744073709551615) ]) known.new-queue.ensures.value in
+  let seen : set a.seen.old a.source true ≡ set (replicate net.size false) a.source true = ap (λ l. set l a.source true) r.blank in
+  let it = hunting_starts a.edges.now net a.flows.now a.source 18446744073709551615 r.source omega in
+  (subst (λ q. Hunting net.size a.edges.now net a.flows.now a.source q (set a.seen.old a.source true) 0 0) (sym queue)
+      (subst (λ s. Hunting net.size a.edges.now net a.flows.now a.source [ (a.source, 0, 0, 18446744073709551615) ] s 0 0) (sym seen) it),
+    (λ done. let (k, (x, (at, is))) = it.there a.sink (subst (λ s. Done s a.sink) seen done) in
+      let first = at_bound [ (a.source, 0, 0, 18446744073709551615) ] k at in
+      let zero : k ≡ 0 = omega only (first) in
+      let here = ap (get_elem? {A = Step} [ (a.source, 0, 0, 18446744073709551615) ]) zero in
+      let same : x ≡ (a.source, 0, 0, 18446744073709551615) = grind_qf only (here, at) in
+      r.apart (sym (ap (λ (x : Step). x.0) same) ∙ is)))
+
+pub max_flow-hunt-returns-clause-shut {𝓁} : needs.max_flow-hunt-returns-clause-shut-goal {𝓁}
+max_flow-hunt-returns-clause-shut known _ =
+  let a = known.args in
+  subst (Shut a.graph.now.size a.edges.now a.graph.now a.flows.now a.source) (sym known.end-seen)
+    (hunting_shut a.edges.now a.graph.now a.flows.now a.source known.loop-head.queue known.loop-head.seen known.loop-head.head known.loop-head.invariant.0
+      (omega only (known.loop-head-test.is, known.len.ensures.value)))
+
+-- ---- look
+
+pub max_flow-look-room-left-requires-clause-edge {𝓁} : needs.max_flow-look-room-left-requires-clause-edge-goal {𝓁}
+max_flow-look-room-left-requires-clause-edge known =
+  let at = ap (λ r. get_elem? r known.loop-upto.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let (e, (at_e, _)) = known.requires.doubled.real known.element-value.value.0 known.element-arcs.value.0 known.element-arcs.value.1 (known.loop-upto.upto, at) in
+  at_bound known.args.edges.now known.element-arcs.value.1 at_e
+
+pub max_flow-look-room-left-requires-clause-flow {𝓁} : needs.max_flow-look-room-left-requires-clause-flow-goal {𝓁}
+max_flow-look-room-left-requires-clause-flow known =
+  let at = ap (λ r. get_elem? r known.loop-upto.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let (e, (at_e, _)) = known.requires.doubled.real known.element-value.value.0 known.element-arcs.value.0 known.element-arcs.value.1 (known.loop-upto.upto, at) in
+  omega only (at_bound known.args.edges.now known.element-arcs.value.1 at_e, known.requires.long)
+
+positive : (a b c : ℕ) → ¬ (a ≡ 0) → 0 < b → (c ≡ a) ⊎ (c ≡ b) → 0 < c
+positive a b c non some it = elim it [ inl e ↦ omega only (e, non) | inr e ↦ omega only (e, some) ]
+
+-- What `look` knows of the step at `head` and of the arc at `upto`, once `room` has answered.
+mod _ (es : Edges) (net : Net) (fs : List ℕ) (source : ℕ) (queue : List Step) (seen : List Bool) (head upto : ℕ) (it : Hunting net.size es net fs source queue seen head upto)
+    (x : Step) (at : get_elem? queue head ≡ Some x) (next i : ℕ) (arc : get_elem? (net.row x.0) upto ≡ Some (next, i))
+    (named : Named es i x.0 next) (long : length fs ≡ length es) (un : get_elem? seen next ≡ Some false) (left : ℕ)
+    (found : (e : ℕ × ℕ × ℕ) (f : ℕ) → get_elem? es i ≡ Some e → get_elem? fs i ≡ Some f → ((e.0 ≡ x.0) × (left + f ≡ e.2)) ⊎ ((e.0 ≢ x.0) × (left ≡ f))) where
+  no_room : left ≡ 0 → Hunting net.size es net fs source queue seen head (upto + 1)
+  no_room none =
+    let (e, (at_e, _)) = named in let (f, at_f) = has_some fs i (omega only (at_bound es i at_e, long)) in
+    hunting_skip es net fs source queue seen head upto it x at next i arc (λ r room some.
+      absurd (omega only (some, room_none net.size es fs i x.0 next left e f at_e at_f (found e f at_e at_f) none
+        (λ is. let a = ap (get_elem? seen) is in let b = it.marked head x at in grind_qf only (a, b, un)) r room)))
+
+  has_room : next < net.size → Room net.size es fs i x.0 next left
+  has_room small =
+    let (e, (at_e, _)) = named in let (f, at_f) = has_some fs i (omega only (at_bound es i at_e, long)) in
+    room_there net.size es fs i x.0 next left e f at_e at_f (found e f at_e at_f) named (omega only (at_bound seen x.0 (it.marked head x at), it.long)) small
+
+pub max_flow-look-loop-upto-preserved-2 {𝓁} : needs.max_flow-look-loop-upto-preserved-2-goal {𝓁}
+max_flow-look-loop-upto-preserved-2 known =
+  let a = known.args in let net = a.graph.now in let l = known.loop-upto in let x = known.element-value.value in let arc = known.element-arcs.value in
+  let (it, (away, (stays, more))) = l.invariant in
+  let at_x : get_elem? l.queue a.head ≡ Some x = stays ∙ ap (λ l. get_elem? l a.head) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let at = ap (λ r. get_elem? r l.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let named = known.requires.doubled.real x.0 arc.0 arc.1 (l.upto, at) in
+  let un = known.element-seen.is ∙ ap Some known.if-seen.is in
+  (subst (Hunting net.size a.edges.now net a.flows.now a.source l.queue l.seen a.head) (sym known.upto.is)
+      (no_room a.edges.now net a.flows.now a.source l.queue l.seen a.head l.upto it x at_x arc.0 arc.1 at named known.requires.long un known.room-left.result
+        known.room-left.ensures.value known.if-left-eq0.is),
+    (away, (stays, more)))
+
+pub max_flow-look-returns-then-next-sink-clause-found {𝓁} : needs.max_flow-look-returns-then-next-sink-clause-found-goal {𝓁}
+max_flow-look-returns-then-next-sink-clause-found known _ =
+  let a = known.args in let net = a.graph.now in let l = known.loop-upto in let x = known.element-value.value in let arc = known.element-arcs.value in
+  let (it, (away, (stays, more))) = l.invariant in let new : Step = (arc.0, a.head, arc.1, known.lesser.result) in
+  let at_x : get_elem? l.queue a.head ≡ Some x = stays ∙ ap (λ l. get_elem? l a.head) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let at = ap (λ r. get_elem? r l.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let named = known.requires.doubled.real x.0 arc.0 arc.1 (l.upto, at) in
+  let un = known.element-seen.is ∙ ap Some known.if-seen.is in
+  let small = known.arcs-arcs.ensures.inside l.upto arc at in
+  let room = has_room a.edges.now net a.flows.now a.source l.queue l.seen a.head l.upto it x at_x arc.0 arc.1 at named known.requires.long un known.room-left.result
+    known.room-left.ensures.value small in
+  let least = known.lesser.ensures.value in
+  let some : 0 < known.lesser.result = positive known.room-left.result x.3 known.lesser.result known.if-left-eq0.is
+    (some_room net.size a.edges.now a.flows.now a.source l.queue it.trail a.head x at_x) least.1.1 in
+  let queue : a.queue.new ≡ l.queue ++ [ new ] = known.end-queue ∙ known.push.ensures.value in
+  (subst (Trail net.size a.edges.now a.flows.now a.source) (sym queue)
+      (trail_more a.edges.now net a.flows.now a.source l.queue l.seen a.head l.upto it x at_x arc.0 arc.1 at small un known.room-left.result known.lesser.result room some least.0 least.1.0),
+    (subst (λ s. Done s a.sink) (sym known.end-seen) (subst (Done (set l.seen arc.0 true)) known.if-next-sink.is
+        (done_new a.edges.now net a.flows.now a.source l.queue l.seen a.head l.upto it x at_x arc.0 arc.1 at small un known.room-left.result known.lesser.result room some least.0 least.1.0)),
+      (new, (subst (λ (q : List Step). get_elem? q (length q - 1) ≡ Some new) (sym queue)
+        (ap (get_elem? (l.queue ++ [ new ])) (let e : length (l.queue ++ [ new ]) - 1 ≡ length l.queue = omega only (length-append l.queue [ new ]) in e) ∙ at_end l.queue new),
+        known.if-next-sink.is))))
+
+pub max_flow-look-returns-then-next-sink-clause-left {𝓁} : needs.max_flow-look-returns-then-next-sink-clause-left-goal {𝓁}
+max_flow-look-returns-then-next-sink-clause-left known =
+  let a = known.args in let net = a.graph.now in let l = known.loop-upto in let x = known.element-value.value in let arc = known.element-arcs.value in
+  let (it, (away, (stays, more))) = l.invariant in let new : Step = (arc.0, a.head, arc.1, known.lesser.result) in
+  let at_x : get_elem? l.queue a.head ≡ Some x = stays ∙ ap (λ l. get_elem? l a.head) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let at = ap (λ r. get_elem? r l.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let named = known.requires.doubled.real x.0 arc.0 arc.1 (l.upto, at) in
+  let un = known.element-seen.is ∙ ap Some known.if-seen.is in
+  let small = known.arcs-arcs.ensures.inside l.upto arc at in
+  let room = has_room a.edges.now net a.flows.now a.source l.queue l.seen a.head l.upto it x at_x arc.0 arc.1 at named known.requires.long un known.room-left.result
+    known.room-left.ensures.value small in
+  let least = known.lesser.ensures.value in
+  let some : 0 < known.lesser.result = positive known.room-left.result x.3 known.lesser.result known.if-left-eq0.is
+    (some_room net.size a.edges.now a.flows.now a.source l.queue it.trail a.head x at_x) least.1.1 in
+  omega only (ap undone known.end-seen, ap length (known.end-queue ∙ known.push.ensures.value), hunting_count a.edges.now net a.flows.now a.source l.queue l.seen a.head l.upto it x at_x arc.0 arc.1 at small un known.room-left.result known.lesser.result room some least.0 least.1.0, more.1)
+
+pub max_flow-look-loop-upto-preserved-3 {𝓁} : needs.max_flow-look-loop-upto-preserved-3-goal {𝓁}
+max_flow-look-loop-upto-preserved-3 known =
+  let a = known.args in let net = a.graph.now in let l = known.loop-upto in let x = known.element-value.value in let arc = known.element-arcs.value in
+  let (it, (away, (stays, more))) = l.invariant in let new : Step = (arc.0, a.head, arc.1, known.lesser.result) in
+  let at_x : get_elem? l.queue a.head ≡ Some x = stays ∙ ap (λ l. get_elem? l a.head) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  let at = ap (λ r. get_elem? r l.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let named = known.requires.doubled.real x.0 arc.0 arc.1 (l.upto, at) in
+  let un = known.element-seen.is ∙ ap Some known.if-seen.is in
+  let small = known.arcs-arcs.ensures.inside l.upto arc at in
+  let room = has_room a.edges.now net a.flows.now a.source l.queue l.seen a.head l.upto it x at_x arc.0 arc.1 at named known.requires.long un known.room-left.result
+    known.room-left.ensures.value small in
+  let least = known.lesser.ensures.value in
+  let some : 0 < known.lesser.result = positive known.room-left.result x.3 known.lesser.result known.if-left-eq0.is
+    (some_room net.size a.edges.now a.flows.now a.source l.queue it.trail a.head x at_x) least.1.1 in
+  let P : List Step → ℕ → Type 0 = λ q n. Hunting net.size a.edges.now net a.flows.now a.source q (set l.seen arc.0 true) a.head n
+        × ((¬ (Done (set l.seen arc.0 true) a.sink)) × ((get_elem? q a.head ≡ get_elem? a.queue.old a.head)
+        × ((a.head < length q) × (undone (set l.seen arc.0 true) + length q ≡ undone a.seen.old + length a.queue.old)))) in
+  let count = hunting_count a.edges.now net a.flows.now a.source l.queue l.seen a.head l.upto it x at_x arc.0 arc.1 at small un known.room-left.result known.lesser.result room some least.0 least.1.0 in
+  subst (λ q. P q known.upto.result) (sym known.push.ensures.value) (subst (P (l.queue ++ [ new ])) (sym known.upto.is)
+    (hunting_more a.edges.now net a.flows.now a.source l.queue l.seen a.head l.upto it x at_x arc.0 arc.1 at small un known.room-left.result known.lesser.result room some least.0 least.1.0,
+      ((λ d. away (sym (at_set_other l.seen arc.0 a.sink true (λ e. known.if-next-sink.is (sym e))) ∙ d)),
+        (at_front l.queue [ new ] a.head more.0 ∙ stays, (omega only (more.0, length-append l.queue [ new ]), count ∙ more.1)))))
+
+pub max_flow-look-returns-clause-on {𝓁} : needs.max_flow-look-returns-clause-on-goal {𝓁}
+max_flow-look-returns-clause-on known _ =
+  let a = known.args in let net = a.graph.now in let l = known.loop-upto in let x = known.element-value.value in
+  let (it, (away, (stays, more))) = l.invariant in
+  let at_x : get_elem? l.queue a.head ≡ Some x = stays ∙ ap (λ l. get_elem? l a.head) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+  subst (λ q. Hunting net.size a.edges.now net a.flows.now a.source q a.seen.new (a.head + 1) 0 × (¬ (Done a.seen.new a.sink))) (sym known.end-queue)
+    (subst (λ s. Hunting net.size a.edges.now net a.flows.now a.source l.queue s (a.head + 1) 0 × (¬ (Done s a.sink))) (sym known.end-seen)
+      (hunting_next a.edges.now net a.flows.now a.source l.queue l.seen a.head l.upto x it at_x
+        (omega only (known.loop-upto-test.is, known.len.ensures.value, ap length known.arcs-arcs.ensures.value)), away))
+
+-- ---- send
+
+-- The step at `at`, and the one before.
+mod _ (len : ℕ) (es : Edges) (source sink sum amount : ℕ) (queue : List Step) (fs now : List ℕ) (at : ℕ) (trail : Trail len es fs source queue)
+    (it : Walking len es source sink sum amount queue fs now at) (past : 0 < at) (x : Step) (at_x : get_elem? queue at ≡ Some x) where
+  back_bound : x.1 < length queue
+  back_bound = let (y, (at_y, _)) = before len es source sink sum amount queue fs now at trail it past x at_x in at_bound queue x.1 at_y
+
+  edge_bound : (x.2 < length es) × (x.2 < length now)
+  edge_bound = let (_, (_, (_, (_, (_, (_, ((_, (_, (at_e, (at_f, _)))), _))))))) = before len es source sink sum amount queue fs now at trail it past x at_x in
+    (at_bound es x.2 at_e, at_bound now x.2 at_f)
+
+pub max_flow-send-in_bounds-queue-2 {𝓁} : needs.max_flow-send-in_bounds-queue-2-goal {𝓁}
+max_flow-send-in_bounds-queue-2 known = let (x, (at, _)) = known.loop-at.invariant in at_bound known.args.queue.now known.loop-at.at at
+
+pub max_flow-send-in_bounds-queue-3 {𝓁} : needs.max_flow-send-in_bounds-queue-3-goal {𝓁}
+max_flow-send-in_bounds-queue-3 known = let a = known.args in back_bound a.len a.edges.now a.source a.sink a.total known.element-queue.value.3 a.queue.now a.flows.old known.loop-at.flows known.loop-at.at known.requires.trail known.loop-at.invariant known.loop-at-test.is known.element-queue-2.value known.element-queue-2.is
+
+pub max_flow-send-shift-requires-clause-edge {𝓁} : needs.max_flow-send-shift-requires-clause-edge-goal {𝓁}
+max_flow-send-shift-requires-clause-edge known = let a = known.args in (edge_bound a.len a.edges.now a.source a.sink a.total known.element-queue.value.3 a.queue.now a.flows.old known.loop-at.flows known.loop-at.at known.requires.trail known.loop-at.invariant known.loop-at-test.is known.element-queue-2.value known.element-queue-2.is).0
+
+pub max_flow-send-shift-requires-clause-flow {𝓁} : needs.max_flow-send-shift-requires-clause-flow-goal {𝓁}
+max_flow-send-shift-requires-clause-flow known = let a = known.args in (edge_bound a.len a.edges.now a.source a.sink a.total known.element-queue.value.3 a.queue.now a.flows.old known.loop-at.flows known.loop-at.at known.requires.trail known.loop-at.invariant known.loop-at-test.is known.element-queue-2.value known.element-queue-2.is).1
+
+pub max_flow-send-loop-at-preserved {𝓁} : needs.max_flow-send-loop-at-preserved-goal {𝓁}
+max_flow-send-loop-at-preserved known =
+  let a = known.args in walking_step a.len a.edges.now a.source a.sink a.total known.element-queue.value.3 a.queue.now a.flows.old known.loop-at.flows known.loop-at.at known.requires.trail known.loop-at.invariant known.loop-at-test.is known.element-queue-2.value known.element-queue-2.is known.element-queue-3.value known.borrow-shift.new known.element-queue-3.is known.shift.ensures.value

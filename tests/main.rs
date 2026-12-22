@@ -45,6 +45,7 @@ mod lcs;
 mod linked_order;
 mod lru_cache;
 mod matching;
+mod max_flow;
 mod max_subarray;
 mod merge;
 mod merge_sort;
@@ -132,6 +133,7 @@ fn main() {
     support::run("linked_order", &only, linked_order::test);
     support::run("lru_cache", &only, lru_cache::test);
     support::run("matching", &only, matching::test);
+    support::run("max_flow", &only, max_flow::test);
     support::run("max_subarray", &only, max_subarray::test);
     support::run("merge", &only, merge::test);
     support::run("merge_sort", &only, merge_sort::test);

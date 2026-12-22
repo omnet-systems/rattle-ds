@@ -1,6 +1,6 @@
 # Catalog
 
-86 modules with 406 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+87 modules with 408 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -81,6 +81,7 @@
 | [`floyd_warshall`](src/floyd_warshall.rt) | Shortest paths by weight between every two nodes, by the algorithm of Floyd and Warshall. | `all_distances` |
 | [`union_find`](src/union_find.rt) | Disjoint sets of the numbers `0..n`, which can be joined but not split. | `new`, `len`, `find`, `union`, `same` |
 | [`spanning_tree`](src/spanning_tree.rt) | The lightest set of edges that keeps everything connected that can be, by Kruskal's algorithm. | `spanning_tree` |
+| [`max_flow`](src/max_flow.rt) | The most that can flow through a network from one node to another, and the cheapest way to cut the two apart. | `max_flow`, `min_cut` |
 | [`matching`](src/matching.rt) | The largest set of pairs between two groups, as for workers and tasks: a maximum matching in a bipartite graph. | `maximum_matching` |
 
 ## Text

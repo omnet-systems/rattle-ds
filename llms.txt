@@ -2843,6 +2843,45 @@ Edges `(a, b, weight)` that join all the nodes `0..len` that `edges` joins, ligh
     ensures least { Least len result edges.now }
     ensures narrow { Narrow len result edges.now }
 
+## rattle_ds::max_flow
+
+The most that can flow through a network from one node to another, and the cheapest way to cut the two apart.
+
+Use it for traffic, supply and capacity problems, for finding bottlenecks, and for assignments with limits.
+
+```text
+let pipes = [(0, 1, 3), (0, 2, 2), (1, 2, 5), (1, 3, 2), (2, 3, 3)];
+max_flow(4, &pipes, 0, 3)    // (5, [3, 2, 1, 2, 3])
+min_cut(4, &pipes, 0, 3)     // Some((5, [true, false, false, false]))
+```
+
+An edge is `(from, to, capacity)`. It finds shortest ways with room left, one after the other, as Edmonds and Karp
+do. With `n` nodes and `m` edges that takes time proportional to `n * m * (n + m)` at worst, and usually far
+less. The running time is not part of what is proved.
+
+pub fn max_flow(len: usize, edges: &[(usize, usize, u64)], source: usize, sink: usize) -> (u128, Vec<u64>)
+The greatest flow from `source` to `sink`: its total, and how much each edge carries. Proved: no edge carries more than its capacity; as much leaves each node as enters it, but for the two ends; the total is what leaves `source` beyond what enters it; and no flow has a greater total. An edge with an end that isn't a node of `0..len` carries nothing. If `source` and `sink` are the same, or one isn't a node, the total is 0.
+    ensures flow { IsFlow len edges.now source sink result.1 result.0 }
+    ensures greatest { (flows : List ℕ) (total : ℕ) → IsFlow len edges.now source sink flows total → total ≤ result.0 }
+    ensures none { (source ≡ sink) ⊎ ((len ≤ source) ⊎ (len ≤ sink)) → result.0 ≡ 0 }
+
+pub fn min_cut(len: usize, edges: &[(usize, usize, u64)], source: usize, sink: usize) -> Option<(u128, Vec<bool>)>
+The cheapest cut: its cost, and for each node whether it is on the side of `source`. The cost is the sum of the capacities of the edges that lead from that side to the other. Proved: `source` is on its side and `sink` isn't, no other such cut costs less, and the cost is the total of the greatest flow. It is `None` just if `source` and `sink` are the same, or one isn't a node of `0..len`.
+    ensures cut {
+        (cost : ℕ) (sides : List Bool) → result ≡ Some (cost, sides)
+        → IsCut len source sink sides × (cut_cost len edges.now sides ≡ cost)
+    }
+    ensures cheapest {
+        (cost : ℕ) (sides other : List Bool) → result ≡ Some (cost, sides) → IsCut len source sink other
+        → cost ≤ cut_cost len edges.now other
+    }
+    ensures flow {
+        (cost : ℕ) (sides : List Bool) → result ≡ Some (cost, sides) → ((flows : List ℕ) × IsFlow len edges.now source sink flows cost)
+        × ((flows : List ℕ) (total : ℕ) → IsFlow len edges.now source sink flows total → total ≤ cost)
+    }
+    ensures none { result ≡ None → (source ≡ sink) ⊎ ((len ≤ source) ⊎ (len ≤ sink)) }
+    ensures some { (source ≡ sink) ⊎ ((len ≤ source) ⊎ (len ≤ sink)) → result ≡ None }
+
 ## rattle_ds::matching
 
 The largest set of pairs between two groups, as for workers and tasks: a maximum matching in a bipartite graph.

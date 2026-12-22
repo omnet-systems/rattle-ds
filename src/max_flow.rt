@@ -1,0 +1,237 @@
+//! The most that can flow through a network from one node to another, and the cheapest way to cut the two apart.
+//!
+//! Use it for traffic, supply and capacity problems, for finding bottlenecks, and for assignments with limits.
+//!
+//! ```text
+//! let pipes = [(0, 1, 3), (0, 2, 2), (1, 2, 5), (1, 3, 2), (2, 3, 3)];
+//! max_flow(4, &pipes, 0, 3)    // (5, [3, 2, 1, 2, 3])
+//! min_cut(4, &pipes, 0, 3)     // Some((5, [true, false, false, false]))
+//! ```
+//!
+//! An edge is `(from, to, capacity)`. It finds shortest ways with room left, one after the other, as Edmonds and Karp
+//! do. With `n` nodes and `m` edges that takes time proportional to `n * m * (n + m)` at worst, and usually far
+//! less. The running time is not part of what is proved.
+
+use crate::bridges::doubled;
+use crate::graph::Graph;
+use std::vec::Vec;
+
+ghost { from native.List use get_elem? as item_at, replicate, set };
+ghost { from Rattle.rattle_ds.specs.Bridges use Doubled };
+ghost { from Rattle.rattle_ds.specs.Dijkstra use Done, undone };
+ghost { from Rattle.rattle_ds.specs.MaxFlow use Hunting, IsCut, IsFlow, Shut, Step, Trail, capacity, cut_cost };
+
+/// The greatest flow from `source` to `sink`: its total, and how much each edge carries. Proved: no edge carries more
+/// than its capacity; as much leaves each node as enters it, but for the two ends; the total is what leaves `source`
+/// beyond what enters it; and no flow has a greater total. An edge with an end that isn't a node of `0..len` carries
+/// nothing. If `source` and `sink` are the same, or one isn't a node, the total is 0.
+pub fn max_flow(len: usize, edges: &[(usize, usize, u64)], source: usize, sink: usize) -> (u128, Vec<u64>)
+    ensures flow { IsFlow len edges.now source sink result.1 result.0 }
+    ensures greatest { (flows : List ℕ) (total : ℕ) → IsFlow len edges.now source sink flows total → total ≤ result.0 }
+    ensures none { (source ≡ sink) ⊎ ((len ≤ source) ⊎ (len ≤ sink)) → result.0 ≡ 0 }
+{
+    if source >= len || sink >= len || source == sink {
+        return (0, zeros(edges.len()));
+    }
+    let (total, flows, _) = run(len, edges, source, sink);
+    (total, flows)
+}
+
+/// The cheapest cut: its cost, and for each node whether it is on the side of `source`. The cost is the sum of the
+/// capacities of the edges that lead from that side to the other. Proved: `source` is on its side and `sink` isn't, no
+/// other such cut costs less, and the cost is the total of the greatest flow. It is `None` just if `source` and `sink`
+/// are the same, or one isn't a node of `0..len`.
+pub fn min_cut(len: usize, edges: &[(usize, usize, u64)], source: usize, sink: usize) -> Option<(u128, Vec<bool>)>
+    ensures cut {
+        (cost : ℕ) (sides : List Bool) → result ≡ Some (cost, sides)
+        → IsCut len source sink sides × (cut_cost len edges.now sides ≡ cost)
+    }
+    ensures cheapest {
+        (cost : ℕ) (sides other : List Bool) → result ≡ Some (cost, sides) → IsCut len source sink other
+        → cost ≤ cut_cost len edges.now other
+    }
+    ensures flow {
+        (cost : ℕ) (sides : List Bool) → result ≡ Some (cost, sides) → ((flows : List ℕ) × IsFlow len edges.now source sink flows cost)
+          × ((flows : List ℕ) (total : ℕ) → IsFlow len edges.now source sink flows total → total ≤ cost)
+    }
+    ensures none { result ≡ None → (source ≡ sink) ⊎ ((len ≤ source) ⊎ (len ≤ sink)) }
+    ensures some { (source ≡ sink) ⊎ ((len ≤ source) ⊎ (len ≤ sink)) → result ≡ None }
+{
+    if source >= len || sink >= len || source == sink {
+        return None;
+    }
+    let (total, _, sides) = run(len, edges, source, sink);
+    Some((total, sides))
+}
+
+/// A flow and a cut with the same total.
+fn run(len: usize, edges: &[(usize, usize, u64)], source: usize, sink: usize) -> (u128, Vec<u64>, Vec<bool>)
+    requires source { source < len }
+    requires sink { sink < len }
+    requires apart { source ≢ sink }
+    ensures flow { IsFlow len edges.now source sink result.1 result.0 }
+    ensures cut { IsCut len source sink result.2 }
+    ensures same { cut_cost len edges.now result.2 ≡ result.0 }
+{
+    let graph = doubled(len, edges);
+    let mut flows = zeros(edges.len());
+    let mut total: u128 = 0;
+    loop {
+        let mut seen = unseen(len);
+        let queue = hunt(&graph, edges, flows.as_slice(), source, sink, seen.as_mut_slice());
+        if !seen[sink] {
+            return (total, flows, seen);
+        }
+        let amount = send(len, edges, queue.as_slice(), source, sink, total, flows.as_mut_slice());
+        total += amount as u128;
+    }
+}
+
+/// `count` times 0.
+fn zeros(count: usize) -> Vec<u64>
+    ensures { result ≡ replicate count 0 }
+{
+    vec![0; count]
+}
+
+/// `count` times false.
+fn unseen(count: usize) -> Vec<bool>
+    ensures { result ≡ replicate count false }
+{
+    vec![false; count]
+}
+
+/// Looks for a way from `source` to `sink` with room left. If there is one, it ends with the last step.
+fn hunt(graph: &Graph, edges: &[(usize, usize, u64)], flows: &[u64], source: usize, sink: usize, seen: &mut [bool]) -> Vec<(usize, usize, usize, u64)>
+    requires doubled { Doubled edges.now graph.now }
+    requires long { length flows.now ≡ length edges.now }
+    requires within { (i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → item_at edges.now i ≡ Some e → item_at flows.now i ≡ Some f → f ≤ capacity graph.now.size e }
+    requires source { source < graph.now.size }
+    requires apart { source ≢ sink }
+    requires blank { seen.old ≡ replicate graph.now.size false }
+    ensures shut { ¬ (Done seen.new sink) → Shut graph.now.size edges.now graph.now flows.now source seen.new }
+    ensures trail { Done seen.new sink → Trail graph.now.size edges.now flows.now source result }
+    ensures last { Done seen.new sink → (x : Step) × ((item_at result (length result - 1) ≡ Some x) × (x.0 ≡ sink)) }
+{
+    seen[source] = true;
+    let mut queue = Vec::new();
+    queue.push((source, 0, 0, u64::MAX));
+    let mut head = 0;
+    while head < queue.len() {
+        if look(graph, edges, flows, source, sink, head, seen, &mut queue) {
+            return queue;
+        }
+        head += 1;
+    }
+    queue
+}
+
+/// Follows the arcs of the step at `head`, and tells whether one leads to `sink`.
+fn look(
+    graph: &Graph,
+    edges: &[(usize, usize, u64)],
+    flows: &[u64],
+    source: usize,
+    sink: usize,
+    head: usize,
+    seen: &mut [bool],
+    queue: &mut Vec<(usize, usize, usize, u64)>,
+) -> bool
+    requires doubled { Doubled edges.now graph.now }
+    requires long { length flows.now ≡ length edges.now }
+    requires within { (i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → item_at edges.now i ≡ Some e → item_at flows.now i ≡ Some f → f ≤ capacity graph.now.size e }
+    requires head { head < length queue.old }
+    requires hunting { Hunting graph.now.size edges.now graph.now flows.now source queue.old seen.old head 0 }
+    requires away { ¬ (Done seen.old sink) }
+    ensures found {
+        result ≡ true → Trail graph.now.size edges.now flows.now source queue.new
+          × (Done seen.new sink × ((x : Step) × ((item_at queue.new (length queue.new - 1) ≡ Some x) × (x.0 ≡ sink))))
+    }
+    ensures on { result ≡ false → Hunting graph.now.size edges.now graph.now flows.now source queue.new seen.new (head + 1) 0 × (¬ (Done seen.new sink)) }
+    ensures left { undone seen.new + length queue.new ≡ undone seen.old + length queue.old }
+{
+    let (node, _, _, most) = queue[head];
+    let arcs = graph.arcs(node);
+    let mut upto = 0;
+    while upto < arcs.len() {
+        let (next, edge) = arcs[upto];
+        upto += 1;
+        if seen[next] {
+            continue;
+        }
+        let left = room(edges, flows, edge as usize, node);
+        if left == 0 {
+            continue;
+        }
+        seen[next] = true;
+        queue.push((next, head, edge as usize, lesser(left, most)));
+        if next == sink {
+            return true;
+        }
+    }
+    false
+}
+
+#[inline]
+fn lesser(a: u64, b: u64) -> u64
+    ensures { (result ≤ a) × ((result ≤ b) × ((result ≡ a) ⊎ (result ≡ b))) }
+{
+    if a < b { a } else { b }
+}
+
+/// How much more edge `i` can carry from `node`: what it has left, or its flow if it leads to `node`.
+#[inline]
+fn room(edges: &[(usize, usize, u64)], flows: &[u64], i: usize, node: usize) -> u64
+    requires edge { i < length edges.now }
+    requires flow { i < length flows.now }
+    requires within { (e : ℕ × ℕ × ℕ) (f : ℕ) → item_at edges.now i ≡ Some e → item_at flows.now i ≡ Some f → f ≤ e.2 }
+    ensures {
+        (e : ℕ × ℕ × ℕ) (f : ℕ) → item_at edges.now i ≡ Some e → item_at flows.now i ≡ Some f
+        → ((e.0 ≡ node) × (result + f ≡ e.2)) ⊎ ((e.0 ≢ node) × (result ≡ f))
+    }
+{
+    if edges[i].0 == node {
+        return edges[i].2 - flows[i];
+    }
+    flows[i]
+}
+
+/// Sends as much as there is room for along the way that ends with the last step.
+fn send(len: usize, edges: &[(usize, usize, u64)], queue: &[(usize, usize, usize, u64)], source: usize, sink: usize, total: u128, flows: &mut [u64]) -> u64
+    requires trail { Trail len edges.now flows.old source queue.now }
+    requires last { (x : Step) × ((item_at queue.now (length queue.now - 1) ≡ Some x) × (x.0 ≡ sink)) }
+    requires apart { source ≢ sink }
+    requires flow { IsFlow len edges.now source sink flows.old total }
+    ensures some { 0 < result }
+    ensures flow { IsFlow len edges.now source sink flows.new (total + result) }
+{
+    let mut at = queue.len() - 1;
+    let amount = queue[at].3;
+    while at > 0 {
+        let (_, before, edge, _) = queue[at];
+        shift(edges, flows, edge, queue[before].0, amount);
+        at = before;
+    }
+    amount
+}
+
+/// Lets edge `i` carry `amount` more from `node`.
+#[inline]
+fn shift(edges: &[(usize, usize, u64)], flows: &mut [u64], i: usize, node: usize, amount: u64)
+    requires edge { i < length edges.now }
+    requires flow { i < length flows.old }
+    requires fits {
+        (e : ℕ × ℕ × ℕ) (f : ℕ) → item_at edges.now i ≡ Some e → item_at flows.old i ≡ Some f
+        → (e.0 ≡ node → amount + f ≤ e.2) × (e.0 ≢ node → amount ≤ f)
+    }
+    ensures {
+        (e : ℕ × ℕ × ℕ) (f : ℕ) → item_at edges.now i ≡ Some e → item_at flows.old i ≡ Some f
+        → ((e.0 ≡ node) × (flows.new ≡ set flows.old i (f + amount))) ⊎ ((e.0 ≢ node) × (flows.new ≡ set flows.old i (f - amount)))
+    }
+{
+    if edges[i].0 == node {
+        flows[i] += amount;
+        return;
+    }
+    flows[i] -= amount;
+}
