@@ -1293,6 +1293,67 @@ SegmentTree: pub fn query_all(&self) -> Option<T>
 All the items combined in their order, or `None` if there are none.
     ensures { result ≡ joined T-Combine.join self.now }
 
+## rattle_ds::lazy_segment_tree
+
+Changes whole ranges of a list, and combines any range of it: add to a range, then ask for its least.
+
+Changing a range and asking about one each take a number of steps that grows with the logarithm of the
+length, however long the range is. Building a tree takes time in proportion to the length. If only
+single items change, `segment_tree` is faster. If all the changes come first, use `difference`.
+
+The items are of a type that implements `Combine`, and the changes of one that implements `Act`. Ready
+to use are `Add` and `Assign`, on `Min`, `Max` and `Total`:
+
+```text
+use rattle_ds::combine::Min;
+use rattle_ds::act::Add;
+use rattle_ds::lazy_segment_tree::LazySegmentTree;
+
+let mut free = LazySegmentTree::new(&[Min(5), Min(3), Min(8), Min(6)]);
+free.apply(1, 4, Add(2));  // true, and the items are now 5, 5, 10, 8
+free.query(1, 3)           // Some(Min(5))
+free.query(2, 2)           // None, since there is nothing in it
+```
+
+pub struct LazySegmentTree<V: Combine, A: Act<V>>
+Contracts see it as the list of its items.
+
+pub fn new(items: &[V]) -> LazySegmentTree<V, A>
+Proved to hold just these items.
+    ensures { result ≡ items.now }
+
+pub fn len(&self) -> usize
+How many items there are.
+    ensures { result ≡ length self.now }
+
+pub fn is_empty(&self) -> bool
+Whether there are no items.
+    ensures { result ≡ eqb (length self.now) 0 }
+
+pub fn get(&self, index: usize) -> Option<V>
+The item at `index`, or `None` past the end. It takes as long as asking about a range.
+    ensures { result ≡ get_elem? self.now index }
+
+pub fn set(&mut self, index: usize, value: V) -> bool
+Replaces the item at `index`. Past the end it is false, and nothing changes.
+    ensures value { result ≡ ltb index (length self.old) }
+    ensures changes { self.new ≡ set self.old index value }
+
+pub fn apply(&mut self, from: usize, to: usize, action: A) -> bool
+Applies `action` to each item at `from` and after it but before `to`. If `from` is past `to`, or `to` past the end, it is false and nothing changes.
+    ensures value { result ≡ (leb from to && leb to (length self.old)) }
+    ensures inside { from ≤ to → to ≤ length self.old → self.new ≡ mapped (A-Act.act action) from to self.old }
+    ensures outside { (to < from) ⊎ (length self.old < to) → self.new ≡ self.old }
+
+pub fn query(&self, from: usize, to: usize) -> Option<V>
+The items at `from` and after it but before `to`, combined in their order. It is `None` if there are none, if `from` is past `to`, or if `to` is past the end.
+    ensures inside { from ≤ to → to ≤ length self.now → result ≡ joined V-Combine.join (part self.now from to) }
+    ensures outside { (to < from) ⊎ (length self.now < to) → result ≡ None }
+
+pub fn query_all(&self) -> Option<V>
+All the items combined in their order, or `None` if there are none. It takes constant time.
+    ensures { result ≡ joined V-Combine.join self.now }
+
 ## rattle_ds::sparse_table
 
 The least or the greatest of any range of a list that doesn't change, in constant time.
@@ -1846,12 +1907,29 @@ The indices of the most intervals, each a start and an end, of which none starts
 
 # More
 
+## rattle_ds::act
+
+Changes that apply to a whole range at once, for `lazy_segment_tree`.
+
+`Add` and `Assign` are ready to use. On `Total` they are `Add(5)` and `Assign(5)`. On `Min` and `Max`
+they are `Add(5)` and `Assign(Min(5))`. To make your own, say what a change does to a value and which
+change does the work of two, and prove the two laws below.
+
+pub trait Act<V: Combine>: Copy
+A change to values of type `V`.
+
+pub struct Add
+Adds to each item.
+
+pub struct Assign<T>
+Replaces each item.
+
 ## rattle_ds::combine
 
 Ways to combine two values into one, for the structures that answer questions about ranges.
 
 `segment_tree`, `lazy_segment_tree` and `sparse_table` work for any type that implements `Combine`.
-`Sum`, `Min` and `Max` are ready to use. To make your own, say what combining two values gives, and prove
+`Sum`, `Min`, `Max` and `Total` are ready to use. To make your own, say what combining two values gives, and prove
 that grouping makes no difference:
 
 ```text
@@ -1884,3 +1962,11 @@ Combines by taking the least, and the first of those that are equal. So `Min<(u6
 
 pub struct Max<T>
 Combines by taking the greatest, and the last of those that are equal.
+
+pub struct Total
+Combines by adding, modulo 2^64, and keeps how many items there are, also modulo 2^64. With that, `lazy_segment_tree` can add to a whole range of items, or replace them all. Start from `Total::one`.
+
+Total: pub fn one(value: u64) -> Total
+The total of a single item.
+    ensures sum { result.sum ≡ value }
+    ensures count { result.count ≡ 1 }

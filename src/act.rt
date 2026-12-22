@@ -1,0 +1,127 @@
+//! Changes that apply to a whole range at once, for `lazy_segment_tree`.
+//!
+//! `Add` and `Assign` are ready to use. On `Total` they are `Add(5)` and `Assign(5)`. On `Min` and `Max`
+//! they are `Add(5)` and `Assign(Min(5))`. To make your own, say what a change does to a value and which
+//! change does the work of two, and prove the two laws below.
+
+use crate::combine::{Combine, Max, Min, Repeats, Total};
+
+ghost { from Rattle.rattle_ds.specs.Act use capped, scaled };
+ghost { from Rattle.rattle_ds.specs.ActLaws use add_spreads, add_twice, capped_greatest, capped_least, capped_twice, scaled_plus };
+ghost { from Rattle.rattle_ds.specs.Sums use plus };
+ghost { from std.Path use ap, sym };
+
+/// A change to values of type `V`.
+pub trait Act<V: Combine>: Copy {
+    ghost act: { Self → V → V };
+    ghost after: { Self → Self → Self };
+    /// Changing what two values make together is the same as changing both first.
+    ghost spreads: { (f : Self) (a b : V) → act f (V-Combine.join a b) ≡ V-Combine.join (act f a) (act f b) };
+    /// `after f g` is `f` and then `g`.
+    ghost follows: { (f g : Self) (a : V) → act (after f g) a ≡ act g (act f a) };
+
+    /// The changed value.
+    fn act(&self, value: &V) -> V
+        ensures { result ≡ act self.now value.now };
+
+    /// The change that does this one and then `later`.
+    fn then(&self, later: &Self) -> Self
+        ensures { result ≡ after self.now later.now };
+}
+
+/// Adds to each item.
+#[derive(Clone, Copy)]
+pub struct Add(pub u64);
+
+/// Replaces each item.
+#[derive(Clone, Copy)]
+pub struct Assign<T>(pub T);
+
+/// Stops at the greatest `u64`.
+impl Act<Min<u64>> for Add {
+    ghost act = { λ f a. record { field-0 = capped f.field-0 a.field-0 } };
+    ghost after = { λ f g. record { field-0 = capped g.field-0 f.field-0 } };
+    ghost spreads = { λ f a b. ap (λ x. record { field-0 = x }) (capped_least f.field-0 a.field-0 b.field-0) };
+    ghost follows = { λ f g a. ap (λ x. record { field-0 = x }) (capped_twice f.field-0 g.field-0 a.field-0) };
+
+    #[inline]
+    fn act(&self, value: &Min<u64>) -> Min<u64> {
+        Min(value.0.saturating_add(self.0))
+    }
+
+    #[inline]
+    fn then(&self, later: &Add) -> Add {
+        Add(self.0.saturating_add(later.0))
+    }
+}
+
+/// Stops at the greatest `u64`.
+impl Act<Max<u64>> for Add {
+    ghost act = { λ f a. record { field-0 = capped f.field-0 a.field-0 } };
+    ghost after = { λ f g. record { field-0 = capped g.field-0 f.field-0 } };
+    ghost spreads = { λ f a b. ap (λ x. record { field-0 = x }) (capped_greatest f.field-0 a.field-0 b.field-0) };
+    ghost follows = { λ f g a. ap (λ x. record { field-0 = x }) (capped_twice f.field-0 g.field-0 a.field-0) };
+
+    #[inline]
+    fn act(&self, value: &Max<u64>) -> Max<u64> {
+        Max(value.0.saturating_add(self.0))
+    }
+
+    #[inline]
+    fn then(&self, later: &Add) -> Add {
+        Add(self.0.saturating_add(later.0))
+    }
+}
+
+/// Modulo 2^64, like the total itself.
+impl Act<Total> for Add {
+    ghost act = { λ f a. record { sum = plus a.sum (scaled f.field-0 a.count); count = a.count } };
+    ghost after = { λ f g. record { field-0 = plus f.field-0 g.field-0 } };
+    ghost spreads = { λ f a b. ap (λ x. record { sum = x; count = plus a.count b.count }) (add_spreads f.field-0 a.sum a.count b.sum b.count) };
+    ghost follows = { λ f g a. ap (λ x. record { sum = x; count = a.count }) (add_twice f.field-0 g.field-0 a.sum a.count) };
+
+    #[inline]
+    fn act(&self, value: &Total) -> Total {
+        Total { sum: value.sum.wrapping_add(self.0.wrapping_mul(value.count)), count: value.count }
+    }
+
+    #[inline]
+    fn then(&self, later: &Add) -> Add {
+        Add(self.0.wrapping_add(later.0))
+    }
+}
+
+impl Act<Total> for Assign<u64> {
+    ghost act = { λ f a. record { sum = scaled f.field-0 a.count; count = a.count } };
+    ghost after = { λ f g. g };
+    ghost spreads = { λ f a b. ap (λ x. record { sum = x; count = plus a.count b.count }) (scaled_plus f.field-0 a.count b.count) };
+    ghost follows = { λ f g a. refl };
+
+    #[inline]
+    fn act(&self, value: &Total) -> Total {
+        Total { sum: self.0.wrapping_mul(value.count), count: value.count }
+    }
+
+    #[inline]
+    fn then(&self, later: &Assign<u64>) -> Assign<u64> {
+        *later
+    }
+}
+
+/// For `Min` and `Max`, and whatever else gives the same when it is combined with itself.
+impl<V: Repeats> Act<V> for Assign<V> {
+    ghost act = { λ f a. f.field-0 };
+    ghost after = { λ f g. g };
+    ghost spreads = { λ f a b. sym (V-Repeats.again f.field-0) };
+    ghost follows = { λ f g a. refl };
+
+    #[inline]
+    fn act(&self, value: &V) -> V {
+        self.0
+    }
+
+    #[inline]
+    fn then(&self, later: &Assign<V>) -> Assign<V> {
+        *later
+    }
+}

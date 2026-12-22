@@ -1,6 +1,6 @@
 # Catalog
 
-44 modules with 210 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+46 modules with 219 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -39,6 +39,7 @@
 | [`difference`](src/difference.rt) | A list to whose ranges you add numbers, before you read it. | `new`, `zeros`, `len`, `is_empty`, `add`, `finish` |
 | [`fenwick`](src/fenwick.rt) | Sums of any range of a list whose items change. | `new`, `len`, `is_empty`, `add`, `set`, `get`, `sum` |
 | [`segment_tree`](src/segment_tree.rt) | Combines any range of a list whose items change: the least of them, their sum, or whatever you define. | `new`, `len`, `is_empty`, `get`, `set`, `query`, `query_all` |
+| [`lazy_segment_tree`](src/lazy_segment_tree.rt) | Changes whole ranges of a list, and combines any range of it: add to a range, then ask for its least. | `new`, `len`, `is_empty`, `get`, `set`, `apply`, `query`, `query_all` |
 | [`sparse_table`](src/sparse_table.rt) | The least or the greatest of any range of a list that doesn't change, in constant time. | `new`, `len`, `is_empty`, `get`, `query` |
 
 ## Graphs
@@ -84,4 +85,5 @@
 
 | Module | What it does | Functions |
 |---|---|---|
-| [`combine`](src/combine.rt) | Ways to combine two values into one, for the structures that answer questions about ranges. |  |
+| [`act`](src/act.rt) | Changes that apply to a whole range at once, for `lazy_segment_tree`. |  |
+| [`combine`](src/combine.rt) | Ways to combine two values into one, for the structures that answer questions about ranges. | `one` |

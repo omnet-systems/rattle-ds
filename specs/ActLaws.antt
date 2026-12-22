@@ -1,0 +1,60 @@
+-- Why the ready changes are lawful.
+from RattleGenerated.Prelude use ℕ, ◌≡◌, ◌≢◌, ◌≤◌, ◌<◌, ◌⊎◌, inl, inr, refl, cond, ltb, true, false, ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌^◌, max, min
+from Rattle.core.specs.Traits.Cmp use greatest, least, nat_cmp
+from Rattle.rattle_ds.specs.Act use capped, scaled
+from Rattle.rattle_ds.specs.Sums use plus
+from native.Nat use mod-mul-mod, mul-add, add-mul, mul-mod-mod
+from std.Path use ap, sym, ◌∙◌
+
+least_is : (a b : ℕ) → least nat_cmp a b ≡ min a b
+least_is a b = elim (let c : (b < a) ⊎ (a ≤ b) = omega in c) [
+    inl less ↦ (let p : ltb b a ≡ true = grind only (less) in let q : min a b ≡ b = omega in grind_qf only (p, q))
+  | inr not ↦ (let p : ltb b a ≡ false = grind only (not) in let q : min a b ≡ a = omega in elim (let c : (a < b) ⊎ (a ≡ b) = omega in c) [
+        inl l ↦ (let r : ltb a b ≡ true = grind only (l) in grind_qf only (p, q, r))
+      | inr e ↦ (let r : ltb a b ≡ false = grind only (e) in grind_qf only (p, q, r)) ]) ]
+
+greatest_is : (a b : ℕ) → greatest nat_cmp a b ≡ max a b
+greatest_is a b = elim (let c : (b < a) ⊎ (a ≤ b) = omega in c) [
+    inl less ↦ (let p : ltb b a ≡ true = grind only (less) in let q : max a b ≡ a = omega in grind_qf only (p, q))
+  | inr not ↦ (let p : ltb b a ≡ false = grind only (not) in let q : max a b ≡ b = omega in elim (let c : (a < b) ⊎ (a ≡ b) = omega in c) [
+        inl l ↦ (let r : ltb a b ≡ true = grind only (l) in grind_qf only (p, q, r))
+      | inr e ↦ (let r : ltb a b ≡ false = grind only (e) in grind_qf only (p, q, r)) ]) ]
+
+pub capped_least : (by a b : ℕ) → capped by (least nat_cmp a b) ≡ least nat_cmp (capped by a) (capped by b)
+capped_least by a b = ap (capped by) (least_is a b)
+  ∙ (let e : min (min a b + by) (2 ^ 64 - 1) ≡ min (min (a + by) (2 ^ 64 - 1)) (min (b + by) (2 ^ 64 - 1)) = omega in e)
+  ∙ sym (least_is (capped by a) (capped by b))
+
+pub capped_greatest : (by a b : ℕ) → capped by (greatest nat_cmp a b) ≡ greatest nat_cmp (capped by a) (capped by b)
+capped_greatest by a b = ap (capped by) (greatest_is a b)
+  ∙ (let e : min (max a b + by) (2 ^ 64 - 1) ≡ max (min (a + by) (2 ^ 64 - 1)) (min (b + by) (2 ^ 64 - 1)) = omega in e)
+  ∙ sym (greatest_is (capped by a) (capped by b))
+
+pub capped_twice : (f g a : ℕ) → capped (capped g f) a ≡ capped g (capped f a)
+capped_twice f g a = let e : min (a + min (f + g) (2 ^ 64 - 1)) (2 ^ 64 - 1) ≡ min (min (a + f) (2 ^ 64 - 1) + g) (2 ^ 64 - 1) = omega in e
+
+pub scaled_plus : (by c d : ℕ) → scaled by (plus c d) ≡ plus (scaled by c) (scaled by d)
+scaled_plus by c d = let a = mul-mod-mod by (c + d) (2 ^ 64) in let b = mul-add by c d in
+  a ∙ ap (λ x. x % 2 ^ 64) b ∙ halves (by * c) (by * d)
+  where
+    halves : (x y : ℕ) → (x + y) % 2 ^ 64 ≡ (x % 2 ^ 64 + y % 2 ^ 64) % 2 ^ 64
+    halves x y = omega
+
+plus_scaled : (f g c : ℕ) → scaled (plus f g) c ≡ plus (scaled f c) (scaled g c)
+plus_scaled f g c = mod-mul-mod (f + g) c (2 ^ 64) ∙ ap (λ x. x % 2 ^ 64) (add-mul f g c) ∙ halves (f * c) (g * c)
+  where
+    halves : (x y : ℕ) → (x + y) % 2 ^ 64 ≡ (x % 2 ^ 64 + y % 2 ^ 64) % 2 ^ 64
+    halves x y = omega
+
+-- Adding `by` to each of the items of two totals adds it to each of all of them.
+pub add_spreads : (by a c b d : ℕ) → plus (plus a b) (scaled by (plus c d)) ≡ plus (plus a (scaled by c)) (plus b (scaled by d))
+add_spreads by a c b d = ap (plus (plus a b)) (scaled_plus by c d) ∙ mix a b (scaled by c) (scaled by d)
+  where
+    mix : (a b x y : ℕ) → plus (plus a b) (plus x y) ≡ plus (plus a x) (plus b y)
+    mix a b x y = omega
+
+pub add_twice : (f g a c : ℕ) → plus a (scaled (plus f g) c) ≡ plus (plus a (scaled f c)) (scaled g c)
+add_twice f g a c = ap (plus a) (plus_scaled f g c) ∙ mix a (scaled f c) (scaled g c)
+  where
+    mix : (a x y : ℕ) → plus a (plus x y) ≡ plus (plus a x) y
+    mix a x y = omega

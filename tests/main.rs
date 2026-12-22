@@ -21,6 +21,7 @@ mod indexed_heap;
 mod insertion_sort;
 mod kmp;
 mod knapsack;
+mod lazy_segment_tree;
 mod lcs;
 mod max_subarray;
 mod merge;
@@ -67,6 +68,7 @@ fn main() {
     support::run("insertion_sort", &only, insertion_sort::test);
     support::run("kmp", &only, kmp::test);
     support::run("knapsack", &only, knapsack::test);
+    support::run("lazy_segment_tree", &only, lazy_segment_tree::test);
     support::run("lcs", &only, lcs::test);
     support::run("max_subarray", &only, max_subarray::test);
     support::run("merge", &only, merge::test);

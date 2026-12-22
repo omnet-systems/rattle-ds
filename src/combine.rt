@@ -1,7 +1,7 @@
 //! Ways to combine two values into one, for the structures that answer questions about ranges.
 //!
 //! `segment_tree`, `lazy_segment_tree` and `sparse_table` work for any type that implements `Combine`.
-//! `Sum`, `Min` and `Max` are ready to use. To make your own, say what combining two values gives, and prove
+//! `Sum`, `Min`, `Max` and `Total` are ready to use. To make your own, say what combining two values gives, and prove
 //! that grouping makes no difference:
 //!
 //! ```text
@@ -23,7 +23,7 @@
 use core::cmp::{Ord, Ordering};
 
 ghost { from Rattle.rattle_ds.specs.Sums use plus };
-ghost { from std.Path use ap };
+ghost { from std.Path use ap, ◌∙◌ };
 ghost { from Rattle.core.specs.Traits.Cmp use greatest, least };
 ghost { from Rattle.rattle_ds.specs.CombineLaws use greatest_again, greatest_regroup, least_again, least_regroup, sum_regroup };
 
@@ -55,6 +55,38 @@ pub struct Min<T>(pub T);
 /// Combines by taking the greatest, and the last of those that are equal.
 #[derive(Clone, Copy)]
 pub struct Max<T>(pub T);
+
+/// Combines by adding, modulo 2^64, and keeps how many items there are, also modulo 2^64. With that,
+/// `lazy_segment_tree` can add to a whole range of items, or replace them all. Start from `Total::one`.
+#[derive(Clone, Copy)]
+pub struct Total {
+    pub sum: u64,
+    pub count: u64,
+}
+
+impl Total {
+    /// The total of a single item.
+    #[inline]
+    pub fn one(value: u64) -> Total
+        ensures sum { result.sum ≡ value }
+        ensures count { result.count ≡ 1 }
+    {
+        Total { sum: value, count: 1 }
+    }
+}
+
+impl Combine for Total {
+    ghost join = { λ a b. record { sum = plus a.sum b.sum; count = plus a.count b.count } };
+    ghost regroup = {
+        λ a b c. ap (λ x. record { sum = x; count = plus (plus a.count b.count) c.count }) (sum_regroup a.sum b.sum c.sum)
+            ∙ ap (λ x. record { sum = plus a.sum (plus b.sum c.sum); count = x }) (sum_regroup a.count b.count c.count)
+    };
+
+    #[inline]
+    fn combine(&self, other: &Total) -> Total {
+        Total { sum: self.sum.wrapping_add(other.sum), count: self.count.wrapping_add(other.count) }
+    }
+}
 
 impl Combine for Sum {
     ghost join = { λ a b. record { field-0 = plus a.field-0 b.field-0 } };

@@ -1,0 +1,40 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, None, Option, Some, length, ℕ, ◌≡◌, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌
+from native.List use drop, take
+from std.List use map
+from Rattle.rattle_ds.specs.Combine use joined
+
+-- The list with `f` applied to the items from `from` on but before `to`.
+abbrev pub mapped : {A : Type 0} (f : A → A) (from to : ℕ) → List A → List A
+mapped f from to [] = []
+mapped f from zero (x ∷ l) = x ∷ l
+mapped f zero (suc to) (x ∷ l) = f x ∷ mapped f zero to l
+mapped f (suc from) (suc to) (x ∷ l) = x ∷ mapped f from to l
+
+-- The change that may still wait at a node.
+abbrev pub spread : {V A : Type 0} (act : A → V → V) → Option A → V → V
+spread act None v = v
+spread act (Some a) v = act a v
+
+-- The items below the first of `nodes`, which has `n` of them. Its nodes are itself, then those of the first
+-- half, and then those of the second. `fuel` is at least `n`.
+abbrev pub reads : {V A : Type 0} (act : A → V → V) (fuel n : ℕ) → List (V × Option A) → List V
+reads act zero n nodes = []
+reads act (suc fuel) n [] = []
+reads act (suc fuel) zero (node ∷ rest) = []
+reads act (suc fuel) (suc zero) (node ∷ rest) = [ node.0 ]
+reads act (suc fuel) (suc (suc k)) (node ∷ rest) =
+  let half = suc (suc k) / 2 in
+  map (spread act node.1) (reads act fuel half (take (2 * half - 1) rest) ++ reads act fuel (suc (suc k) - half) (drop (2 * half - 1) rest))
+
+-- That `nodes` are the nodes of `n` items, that those are `items`, and that each node has its items combined.
+pub data Holds {V A : Type 0} (join : V → V → V) (act : A → V → V) : ℕ → List (V × Option A) → List V → Type 0 where
+  leaf : (v : V) (p : Option A) → Holds join act 1 [ (v, p) ] [ v ]
+  fork : (n : ℕ) (v : V) (p : Option A) (left right : List (V × Option A)) (first second items : List V)
+      → 2 ≤ n → Holds join act (n / 2) left first → Holds join act (n - n / 2) right second
+      → items ≡ map (spread act p) (first ++ second) → Some v ≡ joined join items
+      → Holds join act n ((v, p) ∷ (left ++ right)) items
+
+pub record IsLazy {V A : Type 0} (join : V → V → V) (act : A → V → V) (nodes : List (V × Option A)) (count : ℕ) : Type 0 where
+  pub none : count ≡ 0 → nodes ≡ []
+  pub some : 0 < count → Holds join act count nodes (reads act count count nodes)

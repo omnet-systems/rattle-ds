@@ -1,0 +1,532 @@
+from RattleGenerated.Prelude use ThisTarget
+mod LazySegmentTree ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, Some, None, Option, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌++◌, ◌∷◌, [], refl, leb, ltb, true, false, ◌&&◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_front
+from Rattle.rattle_ds.specs.Combine use both, joined
+from Rattle.rattle_ds.specs.LazySegmentTree use Holds, IsLazy, leaf, mapped, reads, spread
+from Rattle.rattle_ds.specs.Sums use part
+from Rattle.rattle_ds.crate.proofs.LazySegmentTreeLaws use Halves, cut, halves, Open, all_applied, answered, at_past, closed, cut_fits, length_drop, lift, map_plain, mapped_all, mapped_both, mapped_none, one, opened, part_one, read_back, rebuilt, regrouped, set_back, set_front, sizes, top_value, tree_of, tree_size, written
+from Rattle.rattle_ds.crate.proofs.SumsLaws use set_past
+from native.List use drop, drop_of_length-le, get_elem?, get_elem?-eq-none, length-append, set, take, take-append-drop, take_of_length-le
+from std.List use map
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- The nodes
+
+pub lazy_segment_tree-apply_all-returns {𝓁} : needs.lazy_segment_tree-apply_all-returns-goal {𝓁}
+lazy_segment_tree-apply_all-returns g known n l whole =
+  let join = g.V-Combine.join in let act = g.A-Act.act in let f = known.args.action in
+  let v = known.fields_of-node.value in let p = known.fields_of-node.pending in let q = known.match-pending.pending in
+  let then : (x : g.V.Value) → act q x ≡ act f (spread act p x) = λ x. elim known.match-pending.branch [
+      inl way ↦ ap (λ q. act q x) way.pending-is ∙ ap (λ p. act f (spread act p x)) (sym way.in-None.is)
+    | inr way ↦ ap (λ q. act q x) (way.pending-is ∙ way.then-pending.ensures.value) ∙ g.A-Act.follows way.in-Some.field-0 f x
+        ∙ ap (λ p. act f (spread act p x)) (sym way.in-Some.is) ] in
+  subst (λ t. Holds join act n t (map (act f) l))
+    (sym (known.end-nodes ∙ ap (λ v. set known.args.nodes.old 0 (v, Some q)) known.act.ensures.value))
+    (all_applied g.A-Act.spreads whole f v p (Some q) (known.element-nodes.is ∙ ap Some known.fields_of-node.is) then)
+
+pub lazy_segment_tree-push_down-returns-clause-left {𝓁} : needs.lazy_segment_tree-push_down-returns-clause-left-goal {𝓁}
+lazy_segment_tree-push_down-returns-clause-left g known n l whole =
+  let join = g.V-Combine.join in let act = g.A-Act.act in
+  elim known.after-match-pending.branch [
+      inl way ↦ subst (λ t. Holds join act n t (map (spread act known.args.pending) l)) (sym (known.end-left ∙ way.left-is))
+        (subst (λ p. Holds join act n way.borrow-apply_all.new (map (spread act p) l)) (sym way.in-Some.is) (way.apply_all.ensures.value n l whole))
+    | inr way ↦ subst (λ t. Holds join act n t (map (spread act known.args.pending) l)) (sym (known.end-left ∙ way.left-is))
+        (subst (Holds join act n known.args.left.old) (sym (ap (λ p. map (spread act p) l) way.in-None.is ∙ map_plain {join = join} {act = act} l)) whole) ]
+
+pub lazy_segment_tree-push_down-returns-clause-right {𝓁} : needs.lazy_segment_tree-push_down-returns-clause-right-goal {𝓁}
+lazy_segment_tree-push_down-returns-clause-right g known n l whole =
+  let join = g.V-Combine.join in let act = g.A-Act.act in
+  elim known.after-match-pending.branch [
+      inl way ↦ subst (λ t. Holds join act n t (map (spread act known.args.pending) l)) (sym (known.end-right ∙ way.right-is))
+        (subst (λ p. Holds join act n way.borrow-apply_all-in-Some.new (map (spread act p) l)) (sym way.in-Some.is) (way.apply_all-in-Some.ensures.value n l whole))
+    | inr way ↦ subst (λ t. Holds join act n t (map (spread act known.args.pending) l)) (sym (known.end-right ∙ way.right-is))
+        (subst (Holds join act n known.args.right.old) (sym (ap (λ p. map (spread act p) l) way.in-None.is ∙ map_plain {join = join} {act = act} l)) whole) ]
+
+-- ---- Building
+
+single : {A : Type 0} (v : A) (l : List A) → length l ≡ 1 → get_elem? l 0 ≡ Some v → l ≡ [ v ]
+single v [] size at = absurd (omega only (size))
+single v (x ∷ []) size at = ap (λ o. elim o [ None ↦ [] | Some y ↦ [ y ] ]) at
+single v (x ∷ (y ∷ l)) size at = absurd (omega only (size))
+
+pub lazy_segment_tree-build-returns-then-width-eq1 {𝓁} : needs.lazy_segment_tree-build-returns-then-width-eq1-goal {𝓁}
+lazy_segment_tree-build-returns-then-width-eq1 g known =
+  let join = g.V-Combine.join in let act = g.A-Act.act in let v = known.element-items.value in
+  ([ (v, None) ], known.end-nodes ∙ known.push.ensures.value,
+   subst (λ n. Holds join act n [ (v, None) ] known.args.items.now) (sym known.if-width-eq1.is)
+     (subst (Holds join act 1 [ (v, None) ])
+       (sym (single v known.args.items.now (sym known.requires.width ∙ known.if-width-eq1.is) known.element-items.is)) (leaf v None)))
+
+pub lazy_segment_tree-build-returns {𝓁} : needs.lazy_segment_tree-build-returns-goal {𝓁}
+lazy_segment_tree-build-returns g known =
+  let join = g.V-Combine.join in let act = g.A-Act.act in
+  let old = known.args.nodes.old in let e : g.V.Value × Option g.A.Value = (known.element-items.value, None) in
+  let a1 = known.build.ensures.value.0 in let a2 = known.build-2.ensures.value.0 in
+  let hold1 = known.build.ensures.value.2 in let hold2 = known.build-2.ensures.value.2 in
+  let first : known.borrow-build.new ≡ old ++ (e ∷ a1) =
+    known.build.ensures.value.1 ∙ ap (λ t. t ++ a1) known.push.ensures.value ∙ regrouped old [ e ] a1 in
+  let second : known.borrow-build-2.new ≡ old ++ (e ∷ (a1 ++ a2)) =
+    known.build-2.ensures.value.1 ∙ ap (λ t. t ++ a2) first ∙ regrouped old (e ∷ a1) a2 in
+  let at = known.len-at.ensures.value in
+  let some = (sizes hold1) in
+  let x_at : get_elem? a1 0 ≡ Some (known.fields_of-value.value, known.fields_of-value.pending) =
+    sym (at_front a1 a2 0 (let a = some.0 in let b = some.2 in omega only (a, b))) ∙ sym (at_past old (e ∷ (a1 ++ a2)) 1)
+      ∙ ap (λ i. get_elem? (old ++ (e ∷ (a1 ++ a2))) i) (let q : length old + 1 ≡ known.len-at.result + 1 = omega only (at) in q)
+      ∙ ap (λ l. get_elem? l (known.len-at.result + 1)) (sym second ∙ sym known.deref.ensures.value)
+      ∙ known.element-value.is ∙ ap Some known.fields_of-value.is in
+  let middle : known.len-middle.result ≡ length old + suc (length a1) =
+    known.len-middle.ensures.value ∙ ap length first ∙ length-append old (e ∷ a1) in
+  let y_at : get_elem? a2 0 ≡ Some (known.fields_of-value-2.value, known.fields_of-value-2.pending) =
+    sym (at_past a1 a2 0) ∙ ap (get_elem? (a1 ++ a2)) (let q : length a1 + 0 ≡ length a1 = omega in q)
+      ∙ sym (at_past old (e ∷ (a1 ++ a2)) (suc (length a1)))
+      ∙ ap (λ i. get_elem? (old ++ (e ∷ (a1 ++ a2))) i) (sym middle)
+      ∙ ap (λ l. get_elem? l known.len-middle.result) (sym second ∙ sym known.deref-2.ensures.value)
+      ∙ known.element-value-2.is ∙ ap Some known.fields_of-value-2.is in
+  let new : g.V.Value × Option g.A.Value = (join known.fields_of-value.value known.fields_of-value-2.value, None) in
+  let more : 2 ≤ known.args.width = let a = known.if-width-eq1.is in let b = known.requires.some in omega only (a, b) in
+  let half = known.half.is in
+  let done : known.args.nodes.new ≡ old ++ (new ∷ (a1 ++ a2)) =
+    sym known.deref_mut.ensures.after ∙ known.end-value
+      ∙ ap (λ v. set known.deref_mut.result.old known.len-at.result (v, None)) known.combine-value.ensures.value
+      ∙ ap (λ t. set t known.len-at.result new) (known.deref_mut.ensures.before ∙ second)
+      ∙ set_back old (e ∷ (a1 ++ a2)) known.len-at.result new (omega only (at))
+      ∙ ap (λ i. old ++ set (e ∷ (a1 ++ a2)) i new) (let q : known.len-at.result - length old ≡ 0 = omega only (at) in q) in
+  (new ∷ (a1 ++ a2), done,
+   subst (Holds join act known.args.width (new ∷ (a1 ++ a2)))
+     (ap (λ t. t ++ known.split_at-first.result.1.now) known.split_at-first.ensures.front
+       ∙ ap (λ t. take known.half.result known.args.items.now ++ t) known.split_at-first.ensures.rest
+       ∙ take-append-drop known.half.result known.args.items.now)
+     (rebuilt g.V-Combine.regroup more (subst (λ k. Holds join act k a1 known.split_at-first.result.0.now) half hold1)
+       (subst (λ k. Holds join act (known.args.width - k) a2 known.split_at-first.result.1.now) half hold2)
+       (known.fields_of-value.value, known.fields_of-value.pending) (known.fields_of-value-2.value, known.fields_of-value-2.pending) x_at y_at))
+
+-- ---- Asking
+
+abbrev none_of : (A : Type 0) → List A
+none_of A = []
+
+nothing : {A : Type 0} (l : List A) (from to : ℕ) → (to ≤ from) ⊎ (length l ≤ from) → part l from to ≡ []
+nothing l from to (inl none) = ap (λ n. take n (drop from l)) (let e : to - from ≡ 0 = omega only (none) in e)
+nothing l from to (inr past) = ap (take (to - from)) (drop_of_length-le l past) ∙ empty (to - from)
+  where
+    empty : {A : Type 0} (n : ℕ) → take n (none_of A) ≡ []
+    empty zero = refl
+    empty (suc n) = refl
+
+lift_plain : {A : Type 0} (o : Option A) → lift (λ (x : A). x) o ≡ o
+lift_plain None = refl
+lift_plain (Some x) = refl
+
+pub lazy_segment_tree-combine_between-returns-then-from-width {𝓁} : needs.lazy_segment_tree-combine_between-returns-then-from-width-goal {𝓁}
+lazy_segment_tree-combine_between-returns-then-from-width g known l whole =
+  let join = g.V-Combine.join in let size = (sizes whole).1 in
+  ap (joined join) (sym (nothing l known.args.from known.args.to (elim known.after-if-from-to-2.branch [
+      inl way ↦ inl way.if-from-to.is
+    | inr way ↦ inr (let a = way.if-from-width.is in omega only (a, size)) ])))
+
+pub lazy_segment_tree-combine_between-returns-then-to-width {𝓁} : needs.lazy_segment_tree-combine_between-returns-then-to-width-goal {𝓁}
+lazy_segment_tree-combine_between-returns-then-to-width g known l whole =
+  let join = g.V-Combine.join in let size = (sizes whole).1 in
+  top_value whole (known.fields_of-nodes.value, known.fields_of-nodes.pending) (known.element-nodes.is ∙ ap Some known.fields_of-nodes.is)
+    ∙ ap (joined join) (sym (ap (λ i. part l i known.args.to) known.if-from-eq0.is
+      ∙ take_of_length-le l {i = known.args.to - 0} (let a = known.if-to-width.is in omega only (a, size))))
+
+pub lazy_segment_tree-combine_between-split_at-left-requires {𝓁} : needs.lazy_segment_tree-combine_between-split_at-left-requires-goal {𝓁}
+lazy_segment_tree-combine_between-split_at-left-requires g known =
+  let more : 2 ≤ known.args.width = elim known.not-then-from-eq0.branch [
+      inl way ↦ (let a = way.if-from-eq0.is in let b = known.if-from-width.is in omega only (a, b))
+    | inr way ↦ (let a = way.if-from-eq0.is in let b = way.if-to-width.is in let c = known.if-from-to.is in omega only (a, b, c)) ] in
+  let f = cut_fits known.requires.1 more known.half.result known.half.is known.split_at.ensures.rest in omega only (f)
+
+pub lazy_segment_tree-combine_between-combine_between-first-requires {𝓁} : needs.lazy_segment_tree-combine_between-combine_between-first-requires-goal {𝓁}
+lazy_segment_tree-combine_between-combine_between-first-requires g known =
+  let more : 2 ≤ known.args.width = elim known.not-then-from-eq0.branch [
+      inl way ↦ (let a = way.if-from-eq0.is in let b = known.if-from-width.is in omega only (a, b))
+    | inr way ↦ (let a = way.if-from-eq0.is in let b = way.if-to-width.is in let c = known.if-from-to.is in omega only (a, b, c)) ] in
+  let h = halves known.requires.1 more in
+  let c = cut h known.half.result known.half.is known.split_at.ensures.rest known.split_at-left.ensures.front known.split_at-left.ensures.rest in
+  (h.first, subst (λ t. Holds g.V-Combine.join g.A-Act.act known.half.result t h.first) (sym c.0)
+    (subst (λ k. Holds g.V-Combine.join g.A-Act.act k h.left h.first) (sym known.half.is) h.on_left))
+
+pub lazy_segment_tree-combine_between-combine_between-second-requires {𝓁} : needs.lazy_segment_tree-combine_between-combine_between-second-requires-goal {𝓁}
+lazy_segment_tree-combine_between-combine_between-second-requires g known =
+  let more : 2 ≤ known.args.width = elim known.not-then-from-eq0.branch [
+      inl way ↦ (let a = way.if-from-eq0.is in let b = known.if-from-width.is in omega only (a, b))
+    | inr way ↦ (let a = way.if-from-eq0.is in let b = way.if-to-width.is in let c = known.if-from-to.is in omega only (a, b, c)) ] in
+  let h = halves known.requires.1 more in
+  let c = cut h known.half.result known.half.is known.split_at.ensures.rest known.split_at-left.ensures.front known.split_at-left.ensures.rest in
+  (h.second, subst (λ t. Holds g.V-Combine.join g.A-Act.act (known.args.width - known.half.result) t h.second) (sym c.1)
+    (subst (λ k. Holds g.V-Combine.join g.A-Act.act (known.args.width - k) h.right h.second) (sym known.half.is) h.on_right))
+
+pub lazy_segment_tree-combine_between-returns {𝓁} : needs.lazy_segment_tree-combine_between-returns-goal {𝓁}
+lazy_segment_tree-combine_between-returns g known l whole =
+  let more : 2 ≤ known.args.width = elim known.not-then-from-eq0.branch [
+      inl way ↦ (let a = way.if-from-eq0.is in let b = known.if-from-width.is in omega only (a, b))
+    | inr way ↦ (let a = way.if-from-eq0.is in let b = way.if-to-width.is in let c = known.if-from-to.is in omega only (a, b, c)) ] in
+  let join = g.V-Combine.join in let act = g.A-Act.act in let half = known.half.result in
+  let a = known.combine_between-first.result in let b = known.combine_between-second.result in
+  let shift : (l : List g.V.Value) → part l known.saturating_sub.result known.saturating_sub-2.result ≡ part l (known.args.from - half) (known.args.to - half) =
+    λ l. ap (λ i. part l i known.saturating_sub-2.result) known.saturating_sub.ensures.value
+      ∙ ap (part l (known.args.from - half)) known.saturating_sub-2.ensures.value in
+  let value : known.match-pending.value ≡ lift (spread act known.fields_of-nodes.pending) known.join-value.result = elim known.match-pending.branch [
+      inl way ↦ way.value-is ∙ sym (lift_plain known.join-value.result) ∙ ap (λ p. lift (spread act p) known.join-value.result) (sym way.in-None.is)
+    | inr way ↦ way.value-is ∙ elim way.match-value.branch [
+          inl deep ↦ deep.value-is ∙ ap (lift (spread act known.fields_of-nodes.pending)) (sym deep.in-None-value.is)
+        | inr deep ↦ deep.value-is ∙ ap Some deep.act.ensures.value ∙ ap (λ p. Some (spread act p deep.in-Some-value.field-0)) (sym way.in-Some.is)
+            ∙ ap (lift (spread act known.fields_of-nodes.pending)) (sym deep.in-Some-value.is) ] ] in
+  value ∙ ap (lift (spread act known.fields_of-nodes.pending)) known.join-value.ensures.value
+    ∙ answered g.V-Combine.regroup g.A-Act.spreads whole more half known.half.is known.split_at.ensures.rest known.split_at-left.ensures.front
+        known.split_at-left.ensures.rest known.fields_of-nodes.value known.fields_of-nodes.pending (known.element-nodes.is ∙ ap Some known.fields_of-nodes.is) known.args.from known.args.to a b
+        known.combine_between-first.ensures.value
+        (λ l holds. known.combine_between-second.ensures.value l holds ∙ ap (joined join) (shift l))
+
+-- ---- Changing a range
+
+pub lazy_segment_tree-apply_between-returns-then-from-width {𝓁} : needs.lazy_segment_tree-apply_between-returns-then-from-width-goal {𝓁}
+lazy_segment_tree-apply_between-returns-then-from-width g known l whole =
+  let join = g.V-Combine.join in let act = g.A-Act.act in let size = (sizes whole).1 in let n = known.args.width in
+  subst (λ t. Holds join act n t (mapped (act known.args.action) known.args.from known.args.to l)) (sym known.end-nodes)
+    (subst (Holds join act n known.args.nodes.old) (sym (mapped_none (act known.args.action) known.args.from known.args.to l
+      (elim known.after-if-from-to-2.branch [
+          inl way ↦ inl way.if-from-to.is
+        | inr way ↦ inr (let a = way.if-from-width.is in omega only (a, size)) ]))) whole)
+
+pub lazy_segment_tree-apply_between-returns-then-to-width {𝓁} : needs.lazy_segment_tree-apply_between-returns-then-to-width-goal {𝓁}
+lazy_segment_tree-apply_between-returns-then-to-width g known l whole =
+  let join = g.V-Combine.join in let act = g.A-Act.act in let size = (sizes whole).1 in let n = known.args.width in let f = act known.args.action in
+  subst (λ t. Holds join act n t (mapped f known.args.from known.args.to l)) (sym known.end-nodes)
+    (subst (Holds join act n known.borrow-apply_all.new)
+      (sym (ap (λ i. mapped f i known.args.to l) known.if-from-eq0.is ∙ mapped_all f known.args.to l (let a = known.if-to-width.is in omega only (a, size))))
+      (known.apply_all.ensures.value n l whole))
+
+pub lazy_segment_tree-apply_between-split_at_mut-left-requires {𝓁} : needs.lazy_segment_tree-apply_between-split_at_mut-left-requires-goal {𝓁}
+lazy_segment_tree-apply_between-split_at_mut-left-requires g known =
+  let more : 2 ≤ known.args.width = elim known.not-then-from-eq0.branch [
+      inl way ↦ (let a = way.if-from-eq0.is in let b = known.if-from-width.is in omega only (a, b))
+    | inr way ↦ (let a = way.if-from-eq0.is in let b = way.if-to-width.is in let c = known.if-from-to.is in omega only (a, b, c)) ] in
+  let f = cut_fits known.requires.1 more known.half.result known.half.is known.split_at_mut-top.ensures.rest in omega only (f)
+
+pub lazy_segment_tree-apply_between-push_down-requires-clause-right {𝓁} : needs.lazy_segment_tree-apply_between-push_down-requires-clause-right-goal {𝓁}
+lazy_segment_tree-apply_between-push_down-requires-clause-right g known =
+  let more : 2 ≤ known.args.width = elim known.not-then-from-eq0.branch [
+      inl way ↦ (let a = way.if-from-eq0.is in let b = known.if-from-width.is in omega only (a, b))
+    | inr way ↦ (let a = way.if-from-eq0.is in let b = way.if-to-width.is in let c = known.if-from-to.is in omega only (a, b, c)) ] in
+  let f = cut_fits known.requires.1 more known.half.result known.half.is known.split_at_mut-top.ensures.rest in
+  let s = 2 * known.half.result - 1 in
+  let n = ap length known.split_at_mut-left.ensures.rest ∙ length_drop s known.split_at_mut-top.result.1.old in omega only (f, n)
+
+pub lazy_segment_tree-apply_between-apply_between-requires {𝓁} : needs.lazy_segment_tree-apply_between-apply_between-requires-goal {𝓁}
+lazy_segment_tree-apply_between-apply_between-requires g known =
+  let more : 2 ≤ known.args.width = elim known.not-then-from-eq0.branch [
+      inl way ↦ (let a = way.if-from-eq0.is in let b = known.if-from-width.is in omega only (a, b))
+    | inr way ↦ (let a = way.if-from-eq0.is in let b = way.if-to-width.is in let c = known.if-from-to.is in omega only (a, b, c)) ] in
+  let o = opened known.requires.1 more known.half.result known.half.is known.split_at_mut-top.ensures.rest
+      known.split_at_mut-left.ensures.front known.split_at_mut-left.ensures.rest known.borrow-push_down-2.new known.borrow-push_down.new
+      known.fields_of-nodes.value known.fields_of-nodes.pending (known.element-nodes.is ∙ ap Some known.fields_of-nodes.is) known.push_down.ensures.left known.push_down.ensures.right in
+  (o.first, o.on_left)
+
+pub lazy_segment_tree-apply_between-apply_between-2-requires {𝓁} : needs.lazy_segment_tree-apply_between-apply_between-2-requires-goal {𝓁}
+lazy_segment_tree-apply_between-apply_between-2-requires g known =
+  let more : 2 ≤ known.args.width = elim known.not-then-from-eq0.branch [
+      inl way ↦ (let a = way.if-from-eq0.is in let b = known.if-from-width.is in omega only (a, b))
+    | inr way ↦ (let a = way.if-from-eq0.is in let b = way.if-to-width.is in let c = known.if-from-to.is in omega only (a, b, c)) ] in
+  let o = opened known.requires.1 more known.half.result known.half.is known.split_at_mut-top.ensures.rest
+      known.split_at_mut-left.ensures.front known.split_at_mut-left.ensures.rest known.borrow-push_down-2.new known.borrow-push_down.new
+      known.fields_of-nodes.value known.fields_of-nodes.pending (known.element-nodes.is ∙ ap Some known.fields_of-nodes.is) known.push_down.ensures.left known.push_down.ensures.right in
+  (o.second, o.on_right)
+
+pub lazy_segment_tree-apply_between-in_bounds-left {𝓁} : needs.lazy_segment_tree-apply_between-in_bounds-left-goal {𝓁}
+lazy_segment_tree-apply_between-in_bounds-left g known =
+  let more : 2 ≤ known.args.width = elim known.not-then-from-eq0.branch [
+      inl way ↦ (let a = way.if-from-eq0.is in let b = known.if-from-width.is in omega only (a, b))
+    | inr way ↦ (let a = way.if-from-eq0.is in let b = way.if-to-width.is in let c = known.if-from-to.is in omega only (a, b, c)) ] in
+  let o = opened known.requires.1 more known.half.result known.half.is known.split_at_mut-top.ensures.rest
+      known.split_at_mut-left.ensures.front known.split_at_mut-left.ensures.rest known.borrow-push_down-2.new known.borrow-push_down.new
+      known.fields_of-nodes.value known.fields_of-nodes.pending (known.element-nodes.is ∙ ap Some known.fields_of-nodes.is) known.push_down.ensures.left known.push_down.ensures.right in
+  let z = sizes o.on_left in let a = z.0 in let b = z.2 in let c = known.borrow-apply_between.length in omega only (a, b, c)
+
+pub lazy_segment_tree-apply_between-in_bounds-right {𝓁} : needs.lazy_segment_tree-apply_between-in_bounds-right-goal {𝓁}
+lazy_segment_tree-apply_between-in_bounds-right g known =
+  let more : 2 ≤ known.args.width = elim known.not-then-from-eq0.branch [
+      inl way ↦ (let a = way.if-from-eq0.is in let b = known.if-from-width.is in omega only (a, b))
+    | inr way ↦ (let a = way.if-from-eq0.is in let b = way.if-to-width.is in let c = known.if-from-to.is in omega only (a, b, c)) ] in
+  let o = opened known.requires.1 more known.half.result known.half.is known.split_at_mut-top.ensures.rest
+      known.split_at_mut-left.ensures.front known.split_at_mut-left.ensures.rest known.borrow-push_down-2.new known.borrow-push_down.new
+      known.fields_of-nodes.value known.fields_of-nodes.pending (known.element-nodes.is ∙ ap Some known.fields_of-nodes.is) known.push_down.ensures.left known.push_down.ensures.right in
+  let z = sizes o.on_right in let a = z.0 in let b = z.2 in let c = known.borrow-apply_between-2.length in omega only (a, b, c)
+
+pub lazy_segment_tree-apply_between-returns {𝓁} : needs.lazy_segment_tree-apply_between-returns-goal {𝓁}
+lazy_segment_tree-apply_between-returns g known l whole =
+  let more : 2 ≤ known.args.width = elim known.not-then-from-eq0.branch [
+      inl way ↦ (let a = way.if-from-eq0.is in let b = known.if-from-width.is in omega only (a, b))
+    | inr way ↦ (let a = way.if-from-eq0.is in let b = way.if-to-width.is in let c = known.if-from-to.is in omega only (a, b, c)) ] in
+  let o = opened whole more known.half.result known.half.is known.split_at_mut-top.ensures.rest
+      known.split_at_mut-left.ensures.front known.split_at_mut-left.ensures.rest known.borrow-push_down-2.new known.borrow-push_down.new
+      known.fields_of-nodes.value known.fields_of-nodes.pending (known.element-nodes.is ∙ ap Some known.fields_of-nodes.is) known.push_down.ensures.left known.push_down.ensures.right in
+  let f = g.A-Act.act known.args.action in let half = known.half.result in let from = known.args.from in let to = known.args.to in
+  let size = (sizes o.on_left).1 in
+  let split : mapped f from to l ≡ mapped f from to o.first ++ mapped f known.saturating_sub.result known.saturating_sub-2.result o.second =
+    ap (mapped f from to) o.items_are ∙ mapped_both f from to o.first o.second
+      ∙ ap (λ i. mapped f from to o.first ++ mapped f i (to - length o.first) o.second)
+          (ap (λ k. from - k) size ∙ sym known.saturating_sub.ensures.value)
+      ∙ ap (λ i. mapped f from to o.first ++ mapped f known.saturating_sub.result i o.second)
+          (ap (λ k. to - k) size ∙ sym known.saturating_sub-2.ensures.value) in
+  closed g.V-Combine.regroup {top = known.args.nodes.old} more known.half.is (known.apply_between.ensures.value o.first o.on_left)
+    (known.apply_between-2.ensures.value o.second o.on_right)
+    (known.fields_of-left.value, known.fields_of-left.pending) (known.fields_of-right.value, known.fields_of-right.pending)
+      (known.element-left.is ∙ ap Some known.fields_of-left.is) (known.element-right.is ∙ ap Some known.fields_of-right.is)
+    known.combine.result known.combine.ensures.value split (let a = (sizes whole).0 in omega only (a, more))
+      (written known.end-nodes known.split_at_mut-top.ensures.writes_back known.end-top known.split_at_mut-top.ensures.front known.end-rest
+        known.split_at_mut-left.ensures.writes_back known.end-left known.end-right)
+
+-- ---- Replacing an item
+
+pub lazy_segment_tree-replace-returns-then-width-eq1 {𝓁} : needs.lazy_segment_tree-replace-returns-then-width-eq1-goal {𝓁}
+lazy_segment_tree-replace-returns-then-width-eq1 g known l whole =
+  subst (λ t. Holds g.V-Combine.join g.A-Act.act known.args.width t (set l known.args.index known.args.value)) (sym known.end-nodes)
+    (one whole known.if-width-eq1.is known.args.value None known.args.index known.requires.inside)
+
+pub lazy_segment_tree-replace-split_at_mut-left-requires {𝓁} : needs.lazy_segment_tree-replace-split_at_mut-left-requires-goal {𝓁}
+lazy_segment_tree-replace-split_at_mut-left-requires g known =
+  let more : 2 ≤ known.args.width = let a = known.if-width-eq1.is in let b = known.requires.inside in omega only (a, b) in
+  let f = cut_fits known.requires.some.1 more known.half.result known.half.is known.split_at_mut-top.ensures.rest in omega only (f)
+
+pub lazy_segment_tree-replace-push_down-requires-clause-right {𝓁} : needs.lazy_segment_tree-replace-push_down-requires-clause-right-goal {𝓁}
+lazy_segment_tree-replace-push_down-requires-clause-right g known =
+  let more : 2 ≤ known.args.width = let a = known.if-width-eq1.is in let b = known.requires.inside in omega only (a, b) in
+  let f = cut_fits known.requires.some.1 more known.half.result known.half.is known.split_at_mut-top.ensures.rest in
+  let s = 2 * known.half.result - 1 in
+  let n = ap length known.split_at_mut-left.ensures.rest ∙ length_drop s known.split_at_mut-top.result.1.old in omega only (f, n)
+
+pub lazy_segment_tree-replace-replace-requires-clause-some {𝓁} : needs.lazy_segment_tree-replace-replace-requires-clause-some-goal {𝓁}
+lazy_segment_tree-replace-replace-requires-clause-some g known =
+  let more : 2 ≤ known.args.width = let a = known.if-width-eq1.is in let b = known.requires.inside in omega only (a, b) in
+  let o = opened known.requires.some.1 more known.half.result known.half.is known.split_at_mut-top.ensures.rest
+      known.split_at_mut-left.ensures.front known.split_at_mut-left.ensures.rest known.borrow-push_down-2.new known.borrow-push_down.new
+      known.fields_of-nodes.value known.fields_of-nodes.pending (known.element-nodes.is ∙ ap Some known.fields_of-nodes.is) known.push_down.ensures.left known.push_down.ensures.right in
+  (o.first, o.on_left)
+
+pub lazy_segment_tree-replace-replace-else-index-half-requires-clause-some {𝓁} : needs.lazy_segment_tree-replace-replace-else-index-half-requires-clause-some-goal {𝓁}
+lazy_segment_tree-replace-replace-else-index-half-requires-clause-some g known =
+  let more : 2 ≤ known.args.width = let a = known.if-width-eq1.is in let b = known.requires.inside in omega only (a, b) in
+  let o = opened known.requires.some.1 more known.half.result known.half.is known.split_at_mut-top.ensures.rest
+      known.split_at_mut-left.ensures.front known.split_at_mut-left.ensures.rest known.borrow-push_down-2.new known.borrow-push_down.new
+      known.fields_of-nodes.value known.fields_of-nodes.pending (known.element-nodes.is ∙ ap Some known.fields_of-nodes.is) known.push_down.ensures.left known.push_down.ensures.right in
+  (o.second, o.on_right)
+
+pub lazy_segment_tree-replace-in_bounds-left {𝓁} : needs.lazy_segment_tree-replace-in_bounds-left-goal {𝓁}
+lazy_segment_tree-replace-in_bounds-left g known =
+  let more : 2 ≤ known.args.width = let a = known.if-width-eq1.is in let b = known.requires.inside in omega only (a, b) in
+  let o = opened known.requires.some.1 more known.half.result known.half.is known.split_at_mut-top.ensures.rest
+      known.split_at_mut-left.ensures.front known.split_at_mut-left.ensures.rest known.borrow-push_down-2.new known.borrow-push_down.new
+      known.fields_of-nodes.value known.fields_of-nodes.pending (known.element-nodes.is ∙ ap Some known.fields_of-nodes.is) known.push_down.ensures.left known.push_down.ensures.right in
+  let z = sizes o.on_left in let a = z.0 in let b = z.2 in let c = known.if-index-half.left-keeps_length in omega only (a, b, c)
+
+pub lazy_segment_tree-replace-in_bounds-right {𝓁} : needs.lazy_segment_tree-replace-in_bounds-right-goal {𝓁}
+lazy_segment_tree-replace-in_bounds-right g known =
+  let more : 2 ≤ known.args.width = let a = known.if-width-eq1.is in let b = known.requires.inside in omega only (a, b) in
+  let o = opened known.requires.some.1 more known.half.result known.half.is known.split_at_mut-top.ensures.rest
+      known.split_at_mut-left.ensures.front known.split_at_mut-left.ensures.rest known.borrow-push_down-2.new known.borrow-push_down.new
+      known.fields_of-nodes.value known.fields_of-nodes.pending (known.element-nodes.is ∙ ap Some known.fields_of-nodes.is) known.push_down.ensures.left known.push_down.ensures.right in
+  let z = sizes o.on_right in let a = z.0 in let b = z.2 in let c = known.if-index-half.right-keeps_length in omega only (a, b, c)
+
+pub lazy_segment_tree-replace-returns {𝓁} : needs.lazy_segment_tree-replace-returns-goal {𝓁}
+lazy_segment_tree-replace-returns g known l whole =
+  let more : 2 ≤ known.args.width = let a = known.if-width-eq1.is in let b = known.requires.inside in omega only (a, b) in
+  let o = opened whole more known.half.result known.half.is known.split_at_mut-top.ensures.rest
+      known.split_at_mut-left.ensures.front known.split_at_mut-left.ensures.rest known.borrow-push_down-2.new known.borrow-push_down.new
+      known.fields_of-nodes.value known.fields_of-nodes.pending (known.element-nodes.is ∙ ap Some known.fields_of-nodes.is) known.push_down.ensures.left known.push_down.ensures.right in
+  let join = g.V-Combine.join in let act = g.A-Act.act in let half = known.half.result in let n = known.args.width in
+  let i = known.args.index in let v = known.args.value in let size = (sizes o.on_left).1 in
+  let some : 0 < length known.args.nodes.old = let a = (sizes whole).0 in omega only (a, more) in
+  elim known.if-index-half.branch [
+      inl way ↦ (let less = way.if-index-half.is in
+        closed g.V-Combine.regroup {top = known.args.nodes.old} more known.half.is
+          (subst (λ t. Holds join act half t (set o.first i v)) (sym way.left-is) (way.replace.ensures.value o.first o.on_left))
+          (subst (λ t. Holds join act (n - half) t o.second) (sym way.right-is) o.on_right)
+          (known.fields_of-left.value, known.fields_of-left.pending) (known.fields_of-right.value, known.fields_of-right.pending)
+      (known.element-left.is ∙ ap Some known.fields_of-left.is) (known.element-right.is ∙ ap Some known.fields_of-right.is)
+          known.combine.result known.combine.ensures.value (ap (λ l. set l i v) o.items_are ∙ set_front o.first o.second i v (omega only (less, size))) some
+          (written known.end-nodes known.split_at_mut-top.ensures.writes_back known.end-top known.split_at_mut-top.ensures.front known.end-rest
+        known.split_at_mut-left.ensures.writes_back known.end-left known.end-right))
+    | inr way ↦ (let past = way.if-index-half.is in
+        closed g.V-Combine.regroup {top = known.args.nodes.old} more known.half.is
+          (subst (λ t. Holds join act half t o.first) (sym way.left-is) o.on_left)
+          (subst (λ t. Holds join act (n - half) t (set o.second (i - half) v)) (sym way.right-is) (way.replace-else-index-half.ensures.value o.second o.on_right))
+          (known.fields_of-left.value, known.fields_of-left.pending) (known.fields_of-right.value, known.fields_of-right.pending)
+      (known.element-left.is ∙ ap Some known.fields_of-left.is) (known.element-right.is ∙ ap Some known.fields_of-right.is)
+          known.combine.result known.combine.ensures.value (ap (λ l. set l i v) o.items_are ∙ set_back o.first o.second i v (omega only (past, size)) ∙ ap (λ k. o.first ++ set o.second (i - k) v) size) some
+          (written known.end-nodes known.split_at_mut-top.ensures.writes_back known.end-top known.split_at_mut-top.ensures.front known.end-rest
+        known.split_at_mut-left.ensures.writes_back known.end-left known.end-right)) ]
+
+-- ---- The tree
+
+empty_tree : {V A : Type 0} (act : A → V → V) (nodes : List (V × Option A)) (count : ℕ) (l : List V)
+    → count ≡ 0 → length l ≡ 0 → reads act count count nodes ≡ l
+empty_tree act nodes zero [] is none = refl
+empty_tree act nodes zero (x ∷ l) is none = absurd omega
+empty_tree act nodes (suc count) l is none = absurd omega
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-new-invariant_of-result {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-new-invariant_of-result-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-new-invariant_of-result g known =
+  let n = known.len-2.ensures.value in
+  elim known.if-len-gt0.branch [
+      inl way ↦ (let b = way.build.ensures.value in
+        let whole : Holds g.V-Combine.join g.A-Act.act known.len-2.result known.if-len-gt0.nodes known.args.items.now =
+          subst (λ k. Holds g.V-Combine.join g.A-Act.act k known.if-len-gt0.nodes known.args.items.now) (way.len-then-len-gt0.ensures.value ∙ sym n)
+            (subst (λ t. Holds g.V-Combine.join g.A-Act.act way.len-then-len-gt0.result t known.args.items.now)
+              (sym (way.nodes-is ∙ b.1 ∙ ap (λ t. t ++ b.0) known.new-nodes.ensures.value)) b.2) in
+        record { valid = tree_of whole; })
+    | inr way ↦ (let z = way.if-len-gt0.is in let a = known.len.ensures.value in record { valid = record {
+        none = λ zero_items. way.nodes-is ∙ known.new-nodes.ensures.value;
+        some = λ some. absurd (omega only (z, a, n, some));
+      }; }) ]
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-new-returns {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-new-returns-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-new-returns g known =
+  let n = known.len-2.ensures.value in
+  elim known.if-len-gt0.branch [
+      inl way ↦ (let b = way.build.ensures.value in
+        let whole : Holds g.V-Combine.join g.A-Act.act known.len-2.result known.if-len-gt0.nodes known.args.items.now =
+          subst (λ k. Holds g.V-Combine.join g.A-Act.act k known.if-len-gt0.nodes known.args.items.now) (way.len-then-len-gt0.ensures.value ∙ sym n)
+            (subst (λ t. Holds g.V-Combine.join g.A-Act.act way.len-then-len-gt0.result t known.args.items.now)
+              (sym (way.nodes-is ∙ b.1 ∙ ap (λ t. t ++ b.0) known.new-nodes.ensures.value)) b.2) in
+        read_back whole known.len-2.result omega)
+    | inr way ↦ (let z = way.if-len-gt0.is in let a = known.len.ensures.value in
+        empty_tree g.A-Act.act known.if-len-gt0.nodes known.len-2.result known.args.items.now (omega only (z, a, n)) (omega only (z, a))) ]
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-len-returns {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-len-returns-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-len-returns g known =
+  let size = ap length known.fields_of-self.is ∙ tree_size {join = g.V-Combine.join} known.invariant_of-self.valid in
+  sym size
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-get-returns-then-index-count {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-get-returns-then-index-count-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-get-returns-then-index-count g known =
+  let size = ap length known.fields_of-self.is ∙ tree_size {join = g.V-Combine.join} known.invariant_of-self.valid in
+  let a = known.if-index-count.is in sym (get_elem?-eq-none known.args.self.now (omega only (a, size)))
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-get-returns {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-get-returns-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-get-returns g known =
+  let some : 0 < known.fields_of-self.count = let a = known.if-index-count.is in omega only (a) in
+  let l = reads g.A-Act.act known.fields_of-self.count known.fields_of-self.count known.fields_of-self.nodes in
+  known.combine_between.ensures.value l (subst (λ t. Holds g.V-Combine.join g.A-Act.act known.fields_of-self.count t (reads g.A-Act.act known.fields_of-self.count known.fields_of-self.count known.fields_of-self.nodes)) (sym known.as_slice.ensures.value) (known.invariant_of-self.valid.some some))
+    ∙ part_one g.V-Combine.join l known.args.index ∙ ap (λ l. get_elem? l known.args.index) (sym known.fields_of-self.is)
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-query-returns-then-to-count-clause-inside {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-query-returns-then-to-count-clause-inside-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-query-returns-then-to-count-clause-inside g known order inside =
+  let size = ap length known.fields_of-self.is ∙ tree_size {join = g.V-Combine.join} known.invariant_of-self.valid in
+  ap (joined g.V-Combine.join) (sym (nothing known.args.self.now known.args.from known.args.to (inl (elim known.after-if-from-to-2.branch [
+      inl way ↦ way.if-from-to.is
+    | inr way ↦ absurd (let a = way.if-to-count.is in omega only (a, size, inside)) ]))))
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-query-returns-clause-outside {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-query-returns-clause-outside-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-query-returns-clause-outside g known bad =
+  let size = ap length known.fields_of-self.is ∙ tree_size {join = g.V-Combine.join} known.invariant_of-self.valid in
+  let a = known.if-from-to.is in let b = known.if-to-count.is in
+  absurd (elim bad [ inl x ↦ omega only (a, x) | inr x ↦ omega only (b, x, size) ])
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-query-returns-clause-inside {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-query-returns-clause-inside-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-query-returns-clause-inside g known order inside =
+  let some : 0 < known.fields_of-self.count = let a = known.if-from-to.is in let b = known.if-to-count.is in omega only (a, b) in
+  let l = reads g.A-Act.act known.fields_of-self.count known.fields_of-self.count known.fields_of-self.nodes in
+  known.combine_between.ensures.value l (subst (λ t. Holds g.V-Combine.join g.A-Act.act known.fields_of-self.count t (reads g.A-Act.act known.fields_of-self.count known.fields_of-self.count known.fields_of-self.nodes)) (sym known.as_slice.ensures.value) (known.invariant_of-self.valid.some some))
+    ∙ ap (λ l. joined g.V-Combine.join (part l known.args.from known.args.to)) (sym known.fields_of-self.is)
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-set-returns-then-index-count {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-set-returns-then-index-count-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-set-returns-then-index-count g known =
+  let size = ap length known.fields_of-self.is ∙ tree_size {join = g.V-Combine.join} known.invariant_of-self.valid in
+  let a = known.if-index-count.is in let b : length known.args.self.old ≤ known.args.index = omega only (a, size) in grind only (b)
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-set-returns-then-index-count-clause-changes {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-set-returns-then-index-count-clause-changes-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-set-returns-then-index-count-clause-changes g known =
+  let size = ap length known.fields_of-self.is ∙ tree_size {join = g.V-Combine.join} known.invariant_of-self.valid in
+  let a = known.if-index-count.is in known.end-self ∙ sym (set_past known.args.self.old known.args.index known.args.value (omega only (a, size)))
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-set-returns {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-set-returns-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-set-returns g known =
+  let size = ap length known.fields_of-self.is ∙ tree_size {join = g.V-Combine.join} known.invariant_of-self.valid in
+  let a = known.if-index-count.is in let b : known.args.index < length known.args.self.old = omega only (a, size) in grind only (b)
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-set-invariant_of-self {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-set-invariant_of-self-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-set-invariant_of-self g known =
+  let some : 0 < known.fields_of-self.count = let a = known.if-index-count.is in omega only (a) in
+  let l = reads g.A-Act.act known.fields_of-self.count known.fields_of-self.count known.fields_of-self.nodes in
+  let whole : Holds g.V-Combine.join g.A-Act.act known.fields_of-self.count known.borrow-as_mut_slice.new (set l known.args.index known.args.value) =
+    subst (λ t. Holds g.V-Combine.join g.A-Act.act known.fields_of-self.count t (set l known.args.index known.args.value)) (sym (known.as_mut_slice.ensures.after ∙ known.end-value))
+      (known.replace.ensures.value l (subst (λ t. Holds g.V-Combine.join g.A-Act.act known.fields_of-self.count t l) (sym known.as_mut_slice.ensures.before)
+        (known.invariant_of-self.valid.some some))) in
+  record { valid = tree_of whole; }
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-set-returns-clause-changes {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-set-returns-clause-changes-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-set-returns-clause-changes g known =
+  let some : 0 < known.fields_of-self.count = let a = known.if-index-count.is in omega only (a) in
+  let l = reads g.A-Act.act known.fields_of-self.count known.fields_of-self.count known.fields_of-self.nodes in
+  let whole : Holds g.V-Combine.join g.A-Act.act known.fields_of-self.count known.borrow-as_mut_slice.new (set l known.args.index known.args.value) =
+    subst (λ t. Holds g.V-Combine.join g.A-Act.act known.fields_of-self.count t (set l known.args.index known.args.value)) (sym (known.as_mut_slice.ensures.after ∙ known.end-value))
+      (known.replace.ensures.value l (subst (λ t. Holds g.V-Combine.join g.A-Act.act known.fields_of-self.count t l) (sym known.as_mut_slice.ensures.before)
+        (known.invariant_of-self.valid.some some))) in
+  known.end-self ∙ read_back whole known.fields_of-self.count omega ∙ ap (λ l. set l known.args.index known.args.value) (sym known.fields_of-self.is)
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-apply-returns-then-to-count {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-apply-returns-then-to-count-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-apply-returns-then-to-count g known =
+  let size = ap length known.fields_of-self.is ∙ tree_size {join = g.V-Combine.join} known.invariant_of-self.valid in
+  let no : (known.args.to < known.args.from) ⊎ (length known.args.self.old < known.args.to) = elim known.after-if-from-to-2.branch [
+      inl way ↦ inl way.if-from-to.is
+    | inr way ↦ inr (let a = way.if-to-count.is in omega only (a, size)) ] in
+  elim no [ inl a ↦ (let p : leb known.args.from known.args.to ≡ false = grind only (a) in grind_qf only (p))
+    | inr a ↦ (let p : leb known.args.to (length known.args.self.old) ≡ false = grind only (a) in grind_qf only (p)) ]
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-apply-returns-then-to-count-clause-inside {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-apply-returns-then-to-count-clause-inside-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-apply-returns-then-to-count-clause-inside g known order inside =
+  let size = ap length known.fields_of-self.is ∙ tree_size {join = g.V-Combine.join} known.invariant_of-self.valid in
+  let no : (known.args.to < known.args.from) ⊎ (length known.args.self.old < known.args.to) = elim known.after-if-from-to-2.branch [
+      inl way ↦ inl way.if-from-to.is
+    | inr way ↦ inr (let a = way.if-to-count.is in omega only (a, size)) ] in
+  absurd (elim no [ inl a ↦ omega only (a, order) | inr a ↦ omega only (a, inside) ])
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-apply-returns {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-apply-returns-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-apply-returns g known =
+  let size = ap length known.fields_of-self.is ∙ tree_size {join = g.V-Combine.join} known.invariant_of-self.valid in
+  let a = known.if-from-to.is in let b0 = known.if-to-count.is in let b : known.args.to ≤ length known.args.self.old = omega only (b0, size) in
+  let p : leb known.args.from known.args.to ≡ true = grind only (a) in
+  let q : leb known.args.to (length known.args.self.old) ≡ true = grind only (b) in grind_qf only (p, q)
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-apply-returns-clause-outside {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-apply-returns-clause-outside-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-apply-returns-clause-outside g known bad =
+  let size = ap length known.fields_of-self.is ∙ tree_size {join = g.V-Combine.join} known.invariant_of-self.valid in
+  let a = known.if-from-to.is in let b = known.if-to-count.is in
+  absurd (elim bad [ inl x ↦ omega only (a, x) | inr x ↦ omega only (b, x, size) ])
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-apply-invariant_of-self {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-apply-invariant_of-self-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-apply-invariant_of-self g known =
+  elim known.if-count-gt0.branch [
+      inl way ↦ (let some = way.if-count-gt0.is in
+        let l = reads g.A-Act.act known.fields_of-self.count known.fields_of-self.count known.fields_of-self.nodes in
+        let whole : Holds g.V-Combine.join g.A-Act.act known.fields_of-self.count way.borrow-as_mut_slice.new (mapped (g.A-Act.act known.args.action) known.args.from known.args.to l) =
+          subst (λ t. Holds g.V-Combine.join g.A-Act.act known.fields_of-self.count t (mapped (g.A-Act.act known.args.action) known.args.from known.args.to l)) (sym (way.as_mut_slice.ensures.after ∙ way.end-value))
+            (way.apply_between.ensures.value l (subst (λ t. Holds g.V-Combine.join g.A-Act.act known.fields_of-self.count t l) (sym way.as_mut_slice.ensures.before)
+              (known.invariant_of-self.valid.some some))) in
+        record { valid = subst (λ t. IsLazy g.V-Combine.join g.A-Act.act t known.fields_of-self.count) (sym way.self-nodes-is) (tree_of whole); })
+    | inr way ↦ record { valid = subst (λ t. IsLazy g.V-Combine.join g.A-Act.act t known.fields_of-self.count) (sym way.self-nodes-is) known.invariant_of-self.valid; } ]
+
+pub lazy_segment_tree-impl-LazySegmentTree-V-A-apply-returns-clause-inside {𝓁} : needs.lazy_segment_tree-impl-LazySegmentTree-V-A-apply-returns-clause-inside-goal {𝓁}
+lazy_segment_tree-impl-LazySegmentTree-V-A-apply-returns-clause-inside g known order inside =
+  known.end-self ∙ elim known.if-count-gt0.branch [
+      inl way ↦ (let some = way.if-count-gt0.is in
+        let l = reads g.A-Act.act known.fields_of-self.count known.fields_of-self.count known.fields_of-self.nodes in
+        let whole : Holds g.V-Combine.join g.A-Act.act known.fields_of-self.count way.borrow-as_mut_slice.new (mapped (g.A-Act.act known.args.action) known.args.from known.args.to l) =
+          subst (λ t. Holds g.V-Combine.join g.A-Act.act known.fields_of-self.count t (mapped (g.A-Act.act known.args.action) known.args.from known.args.to l)) (sym (way.as_mut_slice.ensures.after ∙ way.end-value))
+            (way.apply_between.ensures.value l (subst (λ t. Holds g.V-Combine.join g.A-Act.act known.fields_of-self.count t l) (sym way.as_mut_slice.ensures.before)
+              (known.invariant_of-self.valid.some some))) in
+        ap (reads g.A-Act.act known.fields_of-self.count known.fields_of-self.count) way.self-nodes-is
+          ∙ read_back whole known.fields_of-self.count omega
+          ∙ ap (mapped (g.A-Act.act known.args.action) known.args.from known.args.to) (sym known.fields_of-self.is))
+    | inr way ↦ (let none = way.if-count-gt0.is in
+        ap (reads g.A-Act.act known.fields_of-self.count known.fields_of-self.count) way.self-nodes-is ∙ sym known.fields_of-self.is
+          ∙ sym (mapped_none (g.A-Act.act known.args.action) known.args.from known.args.to known.args.self.old
+              (inl (let a = known.if-to-count.is in omega only (none, a))))) ]
+

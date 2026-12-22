@@ -1,0 +1,358 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, refl, Some, None, Option
+from Rattle.rattle_ds.specs.Combine use both, joined
+from Rattle.rattle_ds.specs.LazySegmentTree use Holds, IsLazy, fork, leaf, mapped, reads, spread
+from Rattle.rattle_ds.specs.Sums use part
+from Rattle.rattle_ds.crate.proofs.SegmentTreeLaws use both_none, both_regroup
+from native.List use drop, drop-append, drop_of_length-le, get_elem?, length-append, length-map, set, take, take-append, take-append_of_le, take_of_length-le
+from std.List use map
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Lists
+
+pub map_both : {A B : Type 0} (f : A → B) (l r : List A) → map f (l ++ r) ≡ map f l ++ map f r
+map_both f [] r = refl
+map_both f (x ∷ l) r = ap (λ t. f x ∷ t) (map_both f l r)
+
+pub map_twice : {A : Type 0} (f g h : A → A) → ((x : A) → h x ≡ g (f x)) → (l : List A) → map h l ≡ map g (map f l)
+map_twice f g h same [] = refl
+map_twice f g h same (x ∷ l) = ap (λ y. y ∷ map h l) (same x) ∙ ap (λ t. g (f x) ∷ t) (map_twice f g h same l)
+
+pub map_nothing : {A : Type 0} (l : List A) → map (λ (x : A). x) l ≡ l
+map_nothing [] = refl
+map_nothing (x ∷ l) = ap (λ t. x ∷ t) (map_nothing l)
+
+pub mapped_all : {A : Type 0} (f : A → A) (to : ℕ) (l : List A) → length l ≤ to → mapped f 0 to l ≡ map f l
+mapped_all f to [] all = refl
+mapped_all f zero (x ∷ l) all = absurd omega
+mapped_all f (suc to) (x ∷ l) all = ap (λ t. f x ∷ t) (mapped_all f to l omega)
+
+pub mapped_none : {A : Type 0} (f : A → A) (from to : ℕ) (l : List A) → (to ≤ from) ⊎ (length l ≤ from) → mapped f from to l ≡ l
+mapped_none f from to [] none = refl
+mapped_none f from zero (x ∷ l) none = refl
+mapped_none f zero (suc to) (x ∷ l) none = absurd (elim none [ inl a ↦ omega only (a) | inr b ↦ omega only (b) ])
+mapped_none f (suc from) (suc to) (x ∷ l) none =
+  ap (λ t. x ∷ t) (mapped_none f from to l (elim none [ inl a ↦ inl omega | inr b ↦ inr omega ]))
+
+pub length_mapped : {A : Type 0} (f : A → A) (from to : ℕ) (l : List A) → length (mapped f from to l) ≡ length l
+length_mapped f from to [] = refl
+length_mapped f from zero (x ∷ l) = refl
+length_mapped f zero (suc to) (x ∷ l) = ap suc (length_mapped f zero to l)
+length_mapped f (suc from) (suc to) (x ∷ l) = ap suc (length_mapped f from to l)
+
+pub mapped_both : {A : Type 0} (f : A → A) (from to : ℕ) (l r : List A)
+    → mapped f from to (l ++ r) ≡ mapped f from to l ++ mapped f (from - length l) (to - length l) r
+mapped_both f from to [] r = ap (λ a. mapped f a to r) (let e : from ≡ from - 0 = omega in e) ∙ ap (λ b. mapped f (from - 0) b r) (let e : to ≡ to - 0 = omega in e)
+mapped_both f from zero (x ∷ l) r =
+  ap (λ t. x ∷ (l ++ t)) (sym (mapped_none f (from - length (x ∷ l)) (0 - length (x ∷ l)) r (inl omega)))
+mapped_both f zero (suc to) (x ∷ l) r = ap (λ t. f x ∷ t) (mapped_both f zero to l r
+  ∙ ap (λ a. mapped f zero to l ++ mapped f a (to - length l) r) (let e : 0 - length l ≡ 0 - length (x ∷ l) = omega in e)
+  ∙ ap (λ b. mapped f zero to l ++ mapped f (0 - length (x ∷ l)) b r) (let e : to - length l ≡ suc to - length (x ∷ l) = omega in e))
+mapped_both f (suc from) (suc to) (x ∷ l) r = ap (λ t. x ∷ t) (mapped_both f from to l r
+  ∙ ap (λ a. mapped f from to l ++ mapped f a (to - length l) r) (let e : from - length l ≡ suc from - length (x ∷ l) = omega in e)
+  ∙ ap (λ b. mapped f from to l ++ mapped f (suc from - length (x ∷ l)) b r) (let e : to - length l ≡ suc to - length (x ∷ l) = omega in e))
+
+pub set_front : {A : Type 0} (l r : List A) (i : ℕ) (v : A) → i < length l → set (l ++ r) i v ≡ set l i v ++ r
+set_front [] r i v inside = absurd omega
+set_front (x ∷ l) r zero v inside = refl
+set_front (x ∷ l) r (suc i) v inside = ap (λ t. x ∷ t) (set_front l r i v omega)
+
+pub set_back : {A : Type 0} (l r : List A) (i : ℕ) (v : A) → length l ≤ i → set (l ++ r) i v ≡ l ++ set r (i - length l) v
+set_back [] r i v past = ap (λ i. set r i v) (let e : i ≡ i - 0 = omega in e)
+set_back (x ∷ l) r zero v past = absurd omega
+set_back (x ∷ l) r (suc i) v past = ap (λ t. x ∷ t) (set_back l r i v omega
+  ∙ ap (λ i. l ++ set r i v) (let e : i - length l ≡ suc i - length (x ∷ l) = omega in e))
+
+drops : {A B : Type 0} (f : A → B) (n : ℕ) (l : List A) → drop n (map f l) ≡ map f (drop n l)
+drops f zero l = refl
+drops f (suc n) [] = refl
+drops f (suc n) (x ∷ l) = drops f n l
+
+takes : {A B : Type 0} (f : A → B) (n : ℕ) (l : List A) → take n (map f l) ≡ map f (take n l)
+takes f zero l = refl
+takes f (suc n) [] = refl
+takes f (suc n) (x ∷ l) = ap (λ t. f x ∷ t) (takes f n l)
+
+pub length_drop : {A : Type 0} (n : ℕ) (l : List A) → length (drop n l) ≡ length l - n
+length_drop zero l = omega
+length_drop (suc n) [] = omega
+length_drop (suc n) (x ∷ l) = omega (length_drop n l)
+
+pub part_map : {A B : Type 0} (f : A → B) (from to : ℕ) (l : List A) → part (map f l) from to ≡ map f (part l from to)
+part_map f from to l = ap (take (to - from)) (drops f from l) ∙ takes f (to - from) (drop from l)
+
+pub part_both : {A : Type 0} (l r : List A) (from to : ℕ)
+    → part (l ++ r) from to ≡ part l from to ++ part r (from - length l) (to - length l)
+part_both l r from to =
+  ap (take (to - from)) (drop-append from l r) ∙ take-append (to - from) (drop from l) (drop (from - length l) r)
+    ∙ ap (λ n. part l from to ++ take n (drop (from - length l) r))
+        (let n = length_drop from l in let e : to - from - length (drop from l) ≡ to - length l - (from - length l) = omega only (n) in e)
+
+-- ---- Combining
+
+abbrev pub lift : {A B : Type 0} → (A → B) → Option A → Option B
+lift f None = None
+lift f (Some x) = Some (f x)
+
+abbrev some_first : {A B : Type 0} → Option (A × B) → Option A
+some_first None = None
+some_first (Some x) = Some x.0
+
+abbrev or_else : {A : Type 0} → Option A → A → A
+or_else None d = d
+or_else (Some x) d = x
+
+mod _ {A B : Type 0} where
+  same_pair : (x y : A × B) → Some x ≡ Some y → x ≡ y
+  same_pair x y e = ap (λ o. or_else o x) e
+
+  first_is : {a c : A} {b d : B} → ◌≡◌ {A = Option (A × B)} (Some (a, b)) (Some (c, d)) → a ≡ c
+  first_is {a} {c} {b} {d} e = ap (λ x. x.0) (same_pair (a, b) (c, d) e)
+
+  second_is : {a c : A} {b d : B} → ◌≡◌ {A = Option (A × B)} (Some (a, b)) (Some (c, d)) → b ≡ d
+  second_is {a} {c} {b} {d} e = ap (λ x. x.1) (same_pair (a, b) (c, d) e)
+
+mod _ {V A : Type 0} {join : V → V → V} {act : A → V → V} where
+  pub joined_both : ((a b c : V) → join (join a b) c ≡ join a (join b c))
+      → (l r : List V) → joined join (l ++ r) ≡ both join (joined join l) (joined join r)
+  joined_both law [] r = refl
+  joined_both law (x ∷ l) r = ap (both join (Some x)) (joined_both law l r)
+    ∙ sym (both_regroup law (Some x) (joined join l) (joined join r))
+
+  pub joined_map : (f : V → V) → ((a b : V) → f (join a b) ≡ join (f a) (f b)) → (l : List V) → joined join (map f l) ≡ lift f (joined join l)
+  joined_map f law [] = refl
+  joined_map f law (x ∷ l) = ap (both join (Some (f x))) (joined_map f law l) ∙ through (joined join l)
+    where
+      through : (r : Option V) → both join (Some (f x)) (lift f r) ≡ lift f (both join (Some x) r)
+      through None = refl
+      through (Some y) = ap Some (sym (law x y))
+
+  -- ---- Nodes
+
+  pub sizes : {n : ℕ} {nodes : List (V × Option A)} {l : List V} → Holds join act n nodes l
+      → (length nodes ≡ 2 * n - 1) × (length l ≡ n) × (0 < n)
+  sizes (leaf v p) = (refl, refl, omega)
+  sizes (fork n v p left right first second items two a b is value) =
+    let x = sizes a in let y = sizes b in
+    (omega (length-append left right, x.0, y.0, x.2, y.2),
+     omega (ap length is, length-map (first ++ second) (spread act p), length-append first second, x.1, y.1),
+     omega)
+
+  -- What the first node says.
+  pub top_value : {n : ℕ} {nodes : List (V × Option A)} {l : List V} → Holds join act n nodes l
+      → (node : V × Option A) → get_elem? nodes 0 ≡ Some node → Some node.0 ≡ joined join l
+  top_value (leaf v p) node is = ap (λ x. some_first x) (sym is)
+  top_value (fork n v p left right first second items two a b is value) node at = ap (λ x. some_first x) (sym at) ∙ value
+
+  -- The node of one item.
+  pub one : {n : ℕ} {nodes : List (V × Option A)} {l : List V} → Holds join act n nodes l → n ≡ 1
+      → (v : V) (p : Option A) (i : ℕ) → i < n → Holds join act n (set nodes 0 (v, p)) (set l i v)
+  one (leaf w q) is v p zero inside = leaf v p
+  one (leaf w q) is v p (suc i) inside = absurd omega
+  one (fork n w q left right first second items two a b items_are value) is v p i inside = absurd (omega only (two, is))
+
+  -- The two halves of a node of more items.
+  pub record Halves (n : ℕ) (nodes : List (V × Option A)) (l : List V) : Type 0 where
+    pub v : V
+    pub p : Option A
+    pub left : List (V × Option A)
+    pub right : List (V × Option A)
+    pub first : List V
+    pub second : List V
+    pub nodes_are : nodes ≡ (v, p) ∷ (left ++ right)
+    pub on_left : Holds join act (n / 2) left first
+    pub on_right : Holds join act (n - n / 2) right second
+    pub items_are : l ≡ map (spread act p) (first ++ second)
+
+  pub halves : {n : ℕ} {nodes : List (V × Option A)} {l : List V} → Holds join act n nodes l → 2 ≤ n → Halves n nodes l
+  halves (leaf v p) two = absurd omega
+  halves (fork n v p left right first second items two a b is value) more = record {
+    v = v; p = p; left = left; right = right; first = first; second = second;
+    nodes_are = refl; on_left = a; on_right = b; items_are = is;
+  }
+
+  pub all_applied : ((f : A) (a b : V) → act f (join a b) ≡ join (act f a) (act f b))
+      → {n : ℕ} {nodes : List (V × Option A)} {l : List V} → Holds join act n nodes l
+      → (f : A) (v : V) (p q : Option A) → get_elem? nodes 0 ≡ Some (v, p) → ((x : V) → spread act q x ≡ act f (spread act p x))
+      → Holds join act n (set nodes 0 (act f v, q)) (map (act f) l)
+  all_applied spreads (leaf w r) f v p q at then =
+    subst (λ w. Holds join act 1 [ (act f v, q) ] [ act f w ]) (sym (first_is at)) (leaf (act f v) q)
+  all_applied spreads (fork n w r left right first second items two a b is value) f v p q at then =
+    fork n (act f v) q left right first second (map (act f) items) two a b
+      (ap (map (act f)) (is ∙ ap (λ r. map (spread act r) (first ++ second)) (second_is at))
+        ∙ sym (map_twice (spread act p) (act f) (spread act q) then (first ++ second)))
+      (ap (λ v. Some (act f v)) (sym (first_is at)) ∙ ap (lift (act f)) value ∙ sym (joined_map (act f) (spreads f) items))
+
+  pub map_plain : (l : List V) → map (spread act None) l ≡ l
+  map_plain [] = refl
+  map_plain (x ∷ l) = ap (λ t. x ∷ t) (map_plain l)
+
+  -- A node made anew from the two below it.
+  pub rebuilt : ((a b c : V) → join (join a b) c ≡ join a (join b c))
+      → {n : ℕ} {left right : List (V × Option A)} {a b : List V} → 2 ≤ n
+      → Holds join act (n / 2) left a → Holds join act (n - n / 2) right b
+      → (x y : V × Option A) → get_elem? left 0 ≡ Some x → get_elem? right 0 ≡ Some y
+      → Holds join act n ((join x.0 y.0, None) ∷ (left ++ right)) (a ++ b)
+  rebuilt law {n} {left} {right} {a} {b} two on_left on_right x y at_x at_y =
+    fork n (join x.0 y.0) None left right a b (a ++ b) two on_left on_right (sym (map_plain (a ++ b)))
+      (ap (λ v. both join v (Some y.0)) (top_value on_left x at_x) ∙ ap (both join (joined join a)) (top_value on_right y at_y)
+        ∙ sym (joined_both law a b))
+
+  -- A node of more items once its two halves are apart and nothing waits at it.
+  pub record Open (n half : ℕ) (l : List V) (left right : List (V × Option A)) : Type 0 where
+    pub first : List V
+    pub second : List V
+    pub items_are : l ≡ first ++ second
+    pub on_left : Holds join act half left first
+    pub on_right : Holds join act (n - half) right second
+
+  -- Where the two halves are.
+  pub cut : {n : ℕ} {nodes rest left right : List (V × Option A)} {l : List V} → (h : Halves n nodes l)
+      → (half : ℕ) → half ≡ n / 2 → rest ≡ drop 1 nodes → left ≡ take (2 * half - 1) rest → right ≡ drop (2 * half - 1) rest
+      → (left ≡ h.left) × (right ≡ h.right)
+  cut {n} {nodes} {rest} {left} {right} h half half_is rest_is left_are right_are =
+      (left_are ∙ ap (take s) rest_are ∙ take-append_of_le s h.left h.right (omega only (left_size))
+         ∙ take_of_length-le h.left {i = s} (omega only (left_size)),
+       right_are ∙ ap (drop s) rest_are ∙ drop-append s h.left h.right
+         ∙ ap (λ t. t ++ drop (s - length h.left) h.right) (drop_of_length-le h.left (omega only (left_size)))
+         ∙ ap (λ k. drop k h.right) (let e : s - length h.left ≡ 0 = omega only (left_size) in e))
+    where
+      s : ℕ
+      s = 2 * half - 1
+      left_size : length h.left ≡ s
+      left_size = let z = (sizes h.on_left).0 in omega only (z, half_is)
+      rest_are : rest ≡ h.left ++ h.right
+      rest_are = rest_is ∙ ap (drop 1) h.nodes_are
+
+  pub cut_fits : {n : ℕ} {nodes rest : List (V × Option A)} {l : List V} → Holds join act n nodes l → 2 ≤ n
+      → (half : ℕ) → half ≡ n / 2 → rest ≡ drop 1 nodes → 2 * half - 1 < length rest
+  cut_fits {n} {nodes} whole more half half_is rest_is =
+    let a = (sizes whole).0 in let b = ap length rest_is ∙ length_drop 1 nodes in omega only (a, b, half_is, more)
+
+  pub same_node : {n : ℕ} {nodes : List (V × Option A)} {l : List V} → (h : Halves n nodes l)
+      → (v : V) (p : Option A) → get_elem? nodes 0 ≡ Some (v, p) → h.p ≡ p
+  same_node h v p at = second_is (sym (ap (λ t. get_elem? t 0) h.nodes_are) ∙ at)
+
+  pub opened : {n : ℕ} {nodes rest left right : List (V × Option A)} {l : List V} → Holds join act n nodes l → 2 ≤ n
+      → (half : ℕ) → half ≡ n / 2 → rest ≡ drop 1 nodes → left ≡ take (2 * half - 1) rest → right ≡ drop (2 * half - 1) rest
+      → (new_left new_right : List (V × Option A)) (v : V) (p : Option A) → get_elem? nodes 0 ≡ Some (v, p)
+      → ((k : ℕ) (l : List V) → Holds join act k left l → Holds join act k new_left (map (spread act p) l))
+      → ((k : ℕ) (l : List V) → Holds join act k right l → Holds join act k new_right (map (spread act p) l))
+      → Open n half l new_left new_right
+  opened {n} whole more half half_is rest_is left_are right_are new_left new_right v p at push_left push_right =
+    let h = halves whole more in let c = cut h half half_is rest_is left_are right_are in record {
+      first = map (spread act p) h.first;
+      second = map (spread act p) h.second;
+      items_are = h.items_are ∙ ap (λ p. map (spread act p) (h.first ++ h.second)) (same_node h v p at) ∙ map_both (spread act p) h.first h.second;
+      on_left = push_left half h.first (subst (λ t. Holds join act half t h.first) (sym c.0) (subst (λ k. Holds join act k h.left h.first) (sym half_is) h.on_left));
+      on_right = push_right (n - half) h.second (subst (λ t. Holds join act (n - half) t h.second) (sym c.1)
+        (subst (λ k. Holds join act (n - k) h.right h.second) (sym half_is) h.on_right));
+    }
+
+  -- A node after both halves have changed.
+  pub closed : ((a b c : V) → join (join a b) c ≡ join a (join b c))
+      → {n half : ℕ} {left right top nodes : List (V × Option A)} {a b l : List V} → 2 ≤ n → half ≡ n / 2
+      → Holds join act half left a → Holds join act (n - half) right b
+      → (x y : V × Option A) → get_elem? left 0 ≡ Some x → get_elem? right 0 ≡ Some y
+      → (v : V) → v ≡ join x.0 y.0 → l ≡ a ++ b → 0 < length top → nodes ≡ set (take 1 top) 0 (v, None) ++ (left ++ right)
+      → Holds join act n nodes l
+  closed law {n} {half} {left} {right} {top} {nodes} {a} {b} {l} two half_is on_left on_right x y at_x at_y v v_is l_is some nodes_are =
+    subst (λ l. Holds join act n nodes l) (sym l_is) (subst (λ t. Holds join act n t (a ++ b))
+      (sym (nodes_are ∙ ap (λ t. t ++ (left ++ right)) (front top some)))
+      (rebuilt law two (subst (λ k. Holds join act k left a) half_is on_left) (subst (λ k. Holds join act (n - k) right b) half_is on_right) x y at_x at_y))
+    where
+      as_list : V × Option A → List (V × Option A)
+      as_list x = [ x ]
+      front : (top : List (V × Option A)) → 0 < length top → set (take 1 top) 0 (v, None) ≡ [ (join x.0 y.0, None) ]
+      front [] some = absurd omega
+      front (z ∷ top) some = ap (λ v. as_list (v, None)) v_is
+
+  -- What a node answers from what its halves do.
+  pub answered : ((a b c : V) → join (join a b) c ≡ join a (join b c))
+      → ((f : A) (a b : V) → act f (join a b) ≡ join (act f a) (act f b))
+      → {n : ℕ} {nodes rest left right : List (V × Option A)} {l : List V} → Holds join act n nodes l → 2 ≤ n
+      → (half : ℕ) → half ≡ n / 2 → rest ≡ drop 1 nodes → left ≡ take (2 * half - 1) rest → right ≡ drop (2 * half - 1) rest
+      → (v : V) (p : Option A) → get_elem? nodes 0 ≡ Some (v, p) → (from to : ℕ) (a b : Option V)
+      → ((l : List V) → Holds join act half left l → a ≡ joined join (part l from to))
+      → ((l : List V) → Holds join act (n - half) right l → b ≡ joined join (part l (from - half) (to - half)))
+      → lift (spread act p) (both join a b) ≡ joined join (part l from to)
+  answered law spreads {n} {nodes} {rest} {left} {right} {l} whole more half half_is rest_is left_are right_are v p at from to a b on_a on_b =
+      ap (lift (spread act p)) (ap (λ a. both join a b) a_is ∙ ap (both join (joined join (part h.first from to))) b_is
+          ∙ sym (joined_both law (part h.first from to) (part h.second (from - half) (to - half)))
+          ∙ ap (joined join) (sym parts))
+        ∙ sym (joined_map (spread act p) (even p) (part (h.first ++ h.second) from to))
+        ∙ ap (joined join) (sym (part_map (spread act p) from to (h.first ++ h.second)))
+        ∙ ap (λ p. joined join (part (map (spread act p) (h.first ++ h.second)) from to)) (sym (same_node h v p at))
+        ∙ ap (λ l. joined join (part l from to)) (sym h.items_are)
+    where
+      h : Halves n nodes l
+      h = halves whole more
+      c : (left ≡ h.left) × (right ≡ h.right)
+      c = cut h half half_is rest_is left_are right_are
+      a_is : a ≡ joined join (part h.first from to)
+      a_is = on_a h.first (subst (λ t. Holds join act half t h.first) (sym c.0) (subst (λ k. Holds join act k h.left h.first) (sym half_is) h.on_left))
+      b_is : b ≡ joined join (part h.second (from - half) (to - half))
+      b_is = on_b h.second (subst (λ t. Holds join act (n - half) t h.second) (sym c.1)
+        (subst (λ k. Holds join act (n - k) h.right h.second) (sym half_is) h.on_right))
+      size : length h.first ≡ half
+      size = (sizes h.on_left).1 ∙ sym half_is
+      parts : part (h.first ++ h.second) from to ≡ part h.first from to ++ part h.second (from - half) (to - half)
+      parts = part_both h.first h.second from to ∙ ap (λ k. part h.first from to ++ part h.second (from - k) (to - k)) size
+      even : (p : Option A) (a b : V) → spread act p (join a b) ≡ join (spread act p a) (spread act p b)
+      even None a b = refl
+      even (Some f) a b = spreads f a b
+
+  -- The items can be read off the nodes.
+  pub read_back : {n : ℕ} {nodes : List (V × Option A)} {l : List V} → Holds join act n nodes l
+      → (fuel : ℕ) → n ≤ fuel → reads act fuel n nodes ≡ l
+  read_back (leaf v p) zero enough = absurd omega
+  read_back (leaf v p) (suc fuel) enough = refl
+  read_back (fork zero v p left right first second items two a b is value) fuel enough = absurd omega
+  read_back (fork (suc zero) v p left right first second items two a b is value) fuel enough = absurd omega
+  read_back (fork (suc (suc k)) v p left right first second items two a b is value) zero enough = absurd omega
+  read_back (fork (suc (suc k)) v p left right first second items two a b is value) (suc fuel) enough =
+    let half = suc (suc k) / 2 in let s = 2 * half - 1 in let size = (sizes a).0 in
+    let l_is : take s (left ++ right) ≡ left = take-append_of_le s left right (omega only (size)) ∙ take_of_length-le left {i = s} (omega only (size)) in
+    let r_is : drop s (left ++ right) ≡ right = drop-append s left right
+         ∙ ap (λ t. t ++ drop (s - length left) right) (drop_of_length-le left (omega only (size)))
+         ∙ ap (λ k. drop k right) (let e : s - length left ≡ 0 = omega only (size) in e) in
+    ap (λ t. map (spread act p) (reads act fuel half t ++ reads act fuel (suc (suc k) - half) (drop s (left ++ right)))) l_is
+      ∙ ap (λ t. map (spread act p) (reads act fuel half left ++ reads act fuel (suc (suc k) - half) t)) r_is
+      ∙ ap (λ t. map (spread act p) (t ++ reads act fuel (suc (suc k) - half) right)) (read_back a fuel (omega only (enough)))
+      ∙ ap (λ t. map (spread act p) (first ++ t)) (read_back b fuel (omega only (enough)))
+      ∙ sym is
+
+  -- What is so of the whole tree.
+  pub tree_size : {nodes : List (V × Option A)} {count : ℕ} → IsLazy join act nodes count → length (reads act count count nodes) ≡ count
+  tree_size {nodes} {count = zero} valid = refl
+  tree_size {nodes} {count = suc count} valid = (sizes (valid.some omega)).1
+
+  pub tree_of : {nodes : List (V × Option A)} {count : ℕ} {l : List V} → Holds join act count nodes l → IsLazy join act nodes count
+  tree_of {nodes} {count} whole = record {
+    none = λ is. absurd (let z = (sizes whole).2 in omega only (is, z));
+    some = λ some. subst (Holds join act count nodes) (sym (read_back whole count omega)) whole;
+  }
+
+pub regrouped : {A : Type 0} (a b c : List A) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+regrouped [] b c = refl
+regrouped (x ∷ a) b c = ap (λ t. x ∷ t) (regrouped a b c)
+
+pub at_past : {A : Type 0} (l r : List A) (i : ℕ) → get_elem? (l ++ r) (length l + i) ≡ get_elem? r i
+at_past [] r i = ap (get_elem? r) (let e : 0 + i ≡ i = omega in e)
+at_past (x ∷ l) r i = ap (get_elem? (x ∷ (l ++ r))) (let e : length (x ∷ l) + i ≡ suc (length l + i) = omega in e) ∙ at_past l r i
+
+pub part_one : {A : Type 0} (join : A → A → A) (l : List A) (i : ℕ) → joined join (part l i (i + 1)) ≡ get_elem? l i
+part_one join [] zero = refl
+part_one join (x ∷ []) zero = refl
+part_one join (x ∷ (y ∷ l)) zero = refl
+part_one join [] (suc i) = ap (λ n. joined join (take n [])) (let e : suc i + 1 - suc i ≡ 1 = omega in e)
+part_one join (x ∷ l) (suc i) =
+  ap (λ n. joined join (take n (drop i l))) (let e : suc i + 1 - suc i ≡ i + 1 - i = omega in e) ∙ part_one join l i
+
+-- What the borrows of the parts of a node write back.
+pub written : {A : Type 0} {old new whole front front_old rest middle a b left right : List A} {x : A}
+    → new ≡ whole → whole ≡ front ++ rest → front ≡ set front_old 0 x → front_old ≡ take 1 old → rest ≡ middle → middle ≡ a ++ b
+    → a ≡ left → b ≡ right → new ≡ set (take 1 old) 0 x ++ (left ++ right)
+written {A} {old} {new} {whole} {front} {front_old} {rest} {middle} {a} {b} {left} {right} {x} e1 e2 e3 e4 e5 e6 e7 e8 =
+  e1 ∙ e2 ∙ ap (λ t. t ++ rest) (e3 ∙ ap (λ t. set t 0 x) e4)
+    ∙ ap (λ t. set (take 1 old) 0 x ++ t) (e5 ∙ e6 ∙ ap (λ t. t ++ b) e7 ∙ ap (λ t. left ++ t) e8)

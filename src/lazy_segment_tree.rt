@@ -1,0 +1,283 @@
+//! Changes whole ranges of a list, and combines any range of it: add to a range, then ask for its least.
+//!
+//! Changing a range and asking about one each take a number of steps that grows with the logarithm of the
+//! length, however long the range is. Building a tree takes time in proportion to the length. If only
+//! single items change, `segment_tree` is faster. If all the changes come first, use `difference`.
+//!
+//! The items are of a type that implements `Combine`, and the changes of one that implements `Act`. Ready
+//! to use are `Add` and `Assign`, on `Min`, `Max` and `Total`:
+//!
+//! ```text
+//! use rattle_ds::combine::Min;
+//! use rattle_ds::act::Add;
+//! use rattle_ds::lazy_segment_tree::LazySegmentTree;
+//!
+//! let mut free = LazySegmentTree::new(&[Min(5), Min(3), Min(8), Min(6)]);
+//! free.apply(1, 4, Add(2));  // true, and the items are now 5, 5, 10, 8
+//! free.query(1, 3)           // Some(Min(5))
+//! free.query(2, 2)           // None, since there is nothing in it
+//! ```
+
+use core::marker::Model;
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+use crate::act::Act;
+use crate::combine::Combine;
+use crate::segment_tree::join;
+
+ghost { from native.List use get_elem?, take, drop, set };
+ghost { from std.List use map };
+ghost { from Rattle.rattle_ds.specs.Sums use part };
+ghost { from Rattle.rattle_ds.specs.Combine use both, joined };
+ghost { from Rattle.rattle_ds.specs.LazySegmentTree use Holds, IsLazy, mapped, reads, spread };
+
+/// What a range of items makes together. `pending` was applied to `value`, but not yet to the nodes below.
+#[derive(Clone, Copy)]
+struct Node<V, A> {
+    value: V,
+    pending: Option<A>,
+}
+
+impl<V, A> Model for Node<V, A> {
+    ghost Value = { V × Option A };
+    ghost Node = { λ value pending. (value, pending) };
+}
+
+/// Contracts see it as the list of its items.
+#[derive(Drop)]
+#[keyed_by(Combine, Act)]
+pub struct LazySegmentTree<V: Combine, A: Act<V>> {
+    // A node for all the items, then the nodes of the first half, and then those of the second half.
+    nodes: Vec<Node<V, A>>,
+    count: usize,
+    ghost valid: { IsLazy V-Combine.join A-Act.act nodes count },
+}
+
+impl<V: Combine, A: Act<V>> Model for LazySegmentTree<V, A> {
+    ghost Value = { List V };
+    ghost given: { A → V → V } = { A-Act.act };
+    ghost LazySegmentTree = { λ nodes count act. reads act count count nodes };
+}
+
+impl<V: Combine, A: Act<V>> LazySegmentTree<V, A> {
+    /// Proved to hold just these items.
+    pub fn new(items: &[V]) -> LazySegmentTree<V, A>
+        ensures { result ≡ items.now }
+    {
+        let mut nodes = Vec::new();
+        if items.len() > 0 {
+            build(items, items.len(), &mut nodes);
+        }
+        LazySegmentTree { nodes, count: items.len() }
+    }
+
+    /// How many items there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.count
+    }
+
+    /// Whether there are no items.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.count == 0
+    }
+
+    /// The item at `index`, or `None` past the end. It takes as long as asking about a range.
+    pub fn get(&self, index: usize) -> Option<V>
+        ensures { result ≡ get_elem? self.now index }
+    {
+        if index >= self.count {
+            return None;
+        }
+        combine_between(self.nodes.as_slice(), self.count, index, index + 1)
+    }
+
+    /// Replaces the item at `index`. Past the end it is false, and nothing changes.
+    pub fn set(&mut self, index: usize, value: V) -> bool
+        ensures value { result ≡ ltb index (length self.old) }
+        ensures changes { self.new ≡ set self.old index value }
+    {
+        if index >= self.count {
+            return false;
+        }
+        replace(self.nodes.as_mut_slice(), self.count, index, value);
+        true
+    }
+
+    /// Applies `action` to each item at `from` and after it but before `to`. If `from` is past `to`, or `to`
+    /// past the end, it is false and nothing changes.
+    pub fn apply(&mut self, from: usize, to: usize, action: A) -> bool
+        ensures value { result ≡ (leb from to && leb to (length self.old)) }
+        ensures inside { from ≤ to → to ≤ length self.old → self.new ≡ mapped (A-Act.act action) from to self.old }
+        ensures outside { (to < from) ⊎ (length self.old < to) → self.new ≡ self.old }
+    {
+        if from > to || to > self.count {
+            return false;
+        }
+        if self.count > 0 {
+            apply_between(self.nodes.as_mut_slice(), self.count, from, to, action);
+        }
+        true
+    }
+
+    /// The items at `from` and after it but before `to`, combined in their order. It is `None` if there are
+    /// none, if `from` is past `to`, or if `to` is past the end.
+    pub fn query(&self, from: usize, to: usize) -> Option<V>
+        ensures inside { from ≤ to → to ≤ length self.now → result ≡ joined V-Combine.join (part self.now from to) }
+        ensures outside { (to < from) ⊎ (length self.now < to) → result ≡ None }
+    {
+        if from >= to || to > self.count {
+            return None;
+        }
+        combine_between(self.nodes.as_slice(), self.count, from, to)
+    }
+
+    /// All the items combined in their order, or `None` if there are none. It takes constant time.
+    pub fn query_all(&self) -> Option<V>
+        ensures { result ≡ joined V-Combine.join self.now }
+    {
+        if self.count == 0 {
+            return None;
+        }
+        Some(self.nodes[0].value)
+    }
+}
+
+/// Adds the nodes of `items`, of which there are `width`, at the end.
+fn build<V: Combine, A: Act<V>>(items: &[V], width: usize, nodes: &mut Vec<Node<V, A>>)
+    requires some { 0 < width }
+    requires width { width ≡ length items.now }
+    ensures {
+        (added : List (V × Option A)) × (nodes.new ≡ nodes.old ++ added)
+        × Holds V-Combine.join A-Act.act width added items.now
+    }
+{
+    let at = nodes.len();
+    nodes.push(Node { value: items[0], pending: None });
+    if width == 1 {
+        return;
+    }
+    let half = width / 2;
+    let (first, second) = items.split_at(half);
+    build(first, half, nodes);
+    let middle = nodes.len();
+    build(second, width - half, nodes);
+    let value = nodes[at + 1].value.combine(&nodes[middle].value);
+    nodes[at] = Node { value, pending: None };
+}
+
+/// The items of this node from `from` on but before `to`, combined.
+fn combine_between<V: Combine, A: Act<V>>(nodes: &[Node<V, A>], width: usize, from: usize, to: usize) -> Option<V>
+    requires { (l : List V) × Holds V-Combine.join A-Act.act width nodes.now l }
+    ensures { (l : List V) → Holds V-Combine.join A-Act.act width nodes.now l → result ≡ joined V-Combine.join (part l from to) }
+{
+    if from >= to || from >= width {
+        return None;
+    }
+    if from == 0 && to >= width {
+        return Some(nodes[0].value);
+    }
+    let half = width / 2;
+    let (left, right) = nodes.split_at(1).1.split_at(2 * half - 1);
+    let first = combine_between(left, half, from, to);
+    let second = combine_between(right, width - half, from.saturating_sub(half), to.saturating_sub(half));
+    let value = join(first, second);
+    match nodes[0].pending {
+        None => value,
+        Some(action) => match value {
+            None => None,
+            Some(value) => Some(action.act(&value)),
+        },
+    }
+}
+
+/// Applies `action` to all the items of a node.
+#[inline]
+fn apply_all<V: Combine, A: Act<V>>(nodes: &mut [Node<V, A>], action: A)
+    requires { 0 < length nodes.old }
+    ensures {
+        (n : ℕ) (l : List V) → Holds V-Combine.join A-Act.act n nodes.old l
+        → Holds V-Combine.join A-Act.act n nodes.new (map (A-Act.act action) l)
+    }
+{
+    let node = nodes[0];
+    let pending = match node.pending {
+        None => action,
+        Some(first) => first.then(&action),
+    };
+    nodes[0] = Node { value: action.act(&node.value), pending: Some(pending) };
+}
+
+/// Applies what waits at a node to the two below it.
+#[inline]
+fn push_down<V: Combine, A: Act<V>>(left: &mut [Node<V, A>], right: &mut [Node<V, A>], pending: Option<A>)
+    requires left { 0 < length left.old }
+    requires right { 0 < length right.old }
+    ensures left {
+        (n : ℕ) (l : List V) → Holds V-Combine.join A-Act.act n left.old l
+        → Holds V-Combine.join A-Act.act n left.new (map (spread A-Act.act pending) l)
+    }
+    ensures right {
+        (n : ℕ) (l : List V) → Holds V-Combine.join A-Act.act n right.old l
+        → Holds V-Combine.join A-Act.act n right.new (map (spread A-Act.act pending) l)
+    }
+{
+    if let Some(action) = pending {
+        apply_all(left, action);
+        apply_all(right, action);
+    }
+}
+
+/// Applies `action` to the items of this node from `from` on but before `to`.
+fn apply_between<V: Combine, A: Act<V>>(nodes: &mut [Node<V, A>], width: usize, from: usize, to: usize, action: A)
+    requires { (l : List V) × Holds V-Combine.join A-Act.act width nodes.old l }
+    ensures {
+        (l : List V) → Holds V-Combine.join A-Act.act width nodes.old l
+        → Holds V-Combine.join A-Act.act width nodes.new (mapped (A-Act.act action) from to l)
+    }
+{
+    if from >= to || from >= width {
+        return;
+    }
+    if from == 0 && to >= width {
+        apply_all(nodes, action);
+        return;
+    }
+    let half = width / 2;
+    let pending = nodes[0].pending;
+    let (top, rest) = nodes.split_at_mut(1);
+    let (left, right) = rest.split_at_mut(2 * half - 1);
+    push_down(left, right, pending);
+    apply_between(left, half, from, to, action);
+    apply_between(right, width - half, from.saturating_sub(half), to.saturating_sub(half), action);
+    top[0] = Node { value: left[0].value.combine(&right[0].value), pending: None };
+}
+
+/// Replaces the item at `index` of this node.
+fn replace<V: Combine, A: Act<V>>(nodes: &mut [Node<V, A>], width: usize, index: usize, value: V)
+    requires some { (l : List V) × Holds V-Combine.join A-Act.act width nodes.old l }
+    requires inside { index < width }
+    ensures {
+        (l : List V) → Holds V-Combine.join A-Act.act width nodes.old l
+        → Holds V-Combine.join A-Act.act width nodes.new (set l index value)
+    }
+{
+    if width == 1 {
+        nodes[0] = Node { value, pending: None };
+        return;
+    }
+    let half = width / 2;
+    let pending = nodes[0].pending;
+    let (top, rest) = nodes.split_at_mut(1);
+    let (left, right) = rest.split_at_mut(2 * half - 1);
+    push_down(left, right, pending);
+    if index < half {
+        replace(left, half, index, value);
+    } else {
+        replace(right, width - half, index - half, value);
+    }
+    top[0] = Node { value: left[0].value.combine(&right[0].value), pending: None };
+}
