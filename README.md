@@ -22,7 +22,7 @@ fn main() {
 }
 ```
 
-There are more than 110 modules so far:
+There are more than 120 modules so far:
 
 | | |
 |---|---|
@@ -35,6 +35,8 @@ There are more than 110 modules so far:
 | **Run a service** | rate limiter, timers, consistent hashing, caches that expire, top k |
 | **Be exact** | big numbers, fractions, convex hull, closest pair |
 | **Choose and count** | knapsack, scheduling, coin change, primes, modular powers |
+
+The basic structures are in Rattle's own standard library, proved, with the names that they have in Rust: `Vec` (also a stack), `VecDeque` (a queue with two ends), `LinkedList` (doubly linked), `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet` and `BinaryHeap`. This library adds to them and works with them: see [`examples/basics`](examples/basics/src/main.rs).
 
 **[See everything that is in it →](CATALOG.md)** What is planned is in the [roadmap](ROADMAP.md).
 

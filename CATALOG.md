@@ -2,11 +2,15 @@
 
 123 modules with 612 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
+The basic structures are in `std`, proved: `Vec`, `VecDeque`, `LinkedList`, `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet` and `BinaryHeap`.
+
 ## Hold things
 
 | Module | What it does | Functions |
 |---|---|---|
 | [`ring_buffer`](src/ring_buffer.rt) | A queue of fixed size. | `new`, `capacity`, `len`, `is_empty`, `is_full`, `push`, `pop`, `get`, `oldest`, `newest`, `as_slices`, `clear` |
+| [`interner`](src/interner.rt) | Gives names the numbers 0, 1, 2 and so on, and gets the names back: so that what has names, such as cities, tasks or users, can go into a graph, a grid, or a table, which want numbers. | `new`, `len`, `is_empty`, `number_of`, `find`, `name_of`, `as_slice` |
+| [`history`](src/history.rt) | Undo and redo: for a text field, a drawing, a form, or the moves of a game. | `new`, `current`, `change`, `undo`, `redo`, `undo_count`, `redo_count` |
 | [`bit_set`](src/bit_set.rt) | A set of numbers below a fixed size, with one bit for each. | `new`, `size`, `contains`, `insert`, `remove`, `clear`, `count`, `next`, `union_with`, `intersect_with`, `subtract` |
 | [`slab`](src/slab.rt) | Storage that gives each value a small number as its key: for nodes that point to one another, open connections, or anything that needs a stable handle. | `new`, `len`, `is_empty`, `slots`, `get`, `get_mut`, `contains`, `insert`, `remove`, `clear` |
 | [`sparse_set`](src/sparse_set.rt) | A set of numbers below a fixed limit that is fast to clear and to walk through. | `new`, `limit`, `len`, `is_empty`, `contains`, `insert`, `remove`, `clear`, `as_slice` |
@@ -19,9 +23,11 @@
 | [`gap_buffer`](src/gap_buffer.rt) | A sequence with a cursor, where changes at the cursor are fast: the text of an editor or of an input line, or an undo and redo history. | `new`, `from_vec`, `cursor`, `remaining`, `is_empty`, `get`, `insert`, `delete_back`, `delete_forward`, `move_left`, `move_right`, `move_to`, `into_vec` |
 | [`min_stack`](src/min_stack.rt) | A stack that always knows its least item. | `new`, `len`, `is_empty`, `push`, `pop`, `top`, `get`, `min` |
 | [`min_queue`](src/min_queue.rt) | A queue that always knows its least item, such as for the least of the last hundred readings. | `new`, `len`, `is_empty`, `push`, `pop`, `oldest`, `newest`, `min` |
+| [`scored`](src/scored.rt) | A value with a score to order it by, where the value itself needs no order: a request with its time, or a word with its count. | `new` |
 | [`grid`](src/grid.rt) | A table of rows and columns in one block of memory: for boards, images, matrices and the tables of dynamic programming. | `new`, `from_vec`, `height`, `width`, `get`, `get_mut`, `set`, `row`, `as_slice` |
 | [`persistent_stack`](src/persistent_stack.rt) | Stacks that never change: a push or a pop gives a new version, and every older one is still there. | `new`, `newest`, `push`, `top`, `pop`, `len`, `clear` |
 | [`persistent_vector`](src/persistent_vector.rt) | Lists that never change: a change anywhere gives a new version, and every older one is still there. | `new`, `newest`, `len`, `get`, `set`, `push`, `insert`, `remove`, `clear` |
+| [`persistent_map`](src/persistent_map.rt) | Sorted maps that never change: a change gives a new version, and every older one is still there. | `new`, `newest`, `len`, `get`, `contains_key`, `insert`, `remove`, `rank`, `at`, `clear` |
 | [`bloom_filter`](src/bloom_filter.rt) | A set in very little memory that may be wrong in one direction: `contains` is always true for what was put in, and sometimes true for something that wasn't. | `new`, `insert`, `contains`, `merge`, `clear` |
 | [`count_min`](src/count_min.rt) | How often each thing came by, in a fixed and small amount of memory, however many different things there are: the busiest addresses, the commonest words, or a limit on each user's requests. | `new`, `add`, `estimate` |
 | [`hyper_log_log`](src/hyper_log_log.rt) | Counts different items in a stream, in a few kilobytes however long the stream is: the visitors of a site, or the values of a column. | `new`, `bits`, `add`, `merge`, `estimate` |
@@ -114,6 +120,7 @@
 | [`timer_queue`](src/timer_queue.rt) | Things to do at some time: timeouts of connections, retries, or reminders. | `due`, `new`, `len`, `is_empty`, `insert`, `cancel`, `next_due`, `pop_due`, `clear` |
 | [`consistent_hash`](src/consistent_hash.rt) | Shares out keys among servers so that few of them move when a server comes or goes: for caches, shards or sessions that live on many machines. | `new`, `len`, `is_empty`, `contains`, `add`, `remove`, `pick`, `as_slice` |
 | [`moving_window`](src/moving_window.rt) | The sum, the mean and the least of the latest readings: of response times, of a load, or of a price. | `new`, `len`, `is_empty`, `push`, `sum`, `mean`, `min`, `advance` |
+| [`percentile`](src/percentile.rt) | Percentiles: the time that 95 of 100 requests stay within, or the median of some prices. | `percentile`, `new`, `len`, `is_empty`, `push`, `median` |
 | [`top_k`](src/top_k.rt) | The k greatest of a stream: the slowest requests, the best scores, or the largest files. | `new`, `len`, `is_empty`, `add`, `least`, `into_sorted_vec` |
 | [`cache_ttl`](src/cache_ttl.rt) | A cache whose entries expire: for sessions, for answers of another service, or for names that were looked up, which are good for some time only. | `new`, `len`, `is_empty`, `capacity`, `contains_key`, `peek`, `get`, `insert`, `remove` |
 
@@ -179,13 +186,3 @@
 | [`knapsack`](src/knapsack.rt) | The 0/1 knapsack: which items, each a weight and a value, are worth the most within a total weight. | `best_value`, `best_items` |
 | [`coin_change`](src/coin_change.rt) | Pays an amount in the fewest coins, when there are as many of each coin as needed. | `fewest_coins` |
 | [`scheduling`](src/scheduling.rt) | Interval scheduling: the most intervals that don't overlap, such as the most talks that one can hear. | `most_intervals` |
-
-## More
-
-| Module | What it does | Functions |
-|---|---|---|
-| [`history`](src/history.rt) | Undo and redo: for a text field, a drawing, a form, or the moves of a game. | `new`, `current`, `change`, `undo`, `redo`, `undo_count`, `redo_count` |
-| [`interner`](src/interner.rt) | Gives names the numbers 0, 1, 2 and so on, and gets the names back: so that what has names, such as cities, tasks or users, can go into a graph, a grid, or a table, which want numbers. | `new`, `len`, `is_empty`, `number_of`, `find`, `name_of`, `as_slice` |
-| [`percentile`](src/percentile.rt) | Percentiles: the time that 95 of 100 requests stay within, or the median of some prices. | `percentile`, `new`, `len`, `is_empty`, `push`, `median` |
-| [`persistent_map`](src/persistent_map.rt) | Sorted maps that never change: a change gives a new version, and every older one is still there. | `new`, `newest`, `len`, `get`, `contains_key`, `insert`, `remove`, `rank`, `at`, `clear` |
-| [`scored`](src/scored.rt) | A value with a score to order it by, where the value itself needs no order: a request with its time, or a word with its count. | `new` |

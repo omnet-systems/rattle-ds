@@ -2,7 +2,7 @@
 
 Everyday problems, each solved in a few steps with modules of this library. Look for the words of your problem:
 
-- [Autocomplete, with the most popular first](#autocomplete-with-the-most-popular-first): `search`, `top_k`
+- [Autocomplete, with the most popular first](#autocomplete-with-the-most-popular-first): `top_k`, `trie`
 - [Average, and an alarm when it gets too high](#average-and-an-alarm-when-it-gets-too-high): `moving_window`
 - [Bookings that must not overlap, and the next free time](#bookings-that-must-not-overlap-and-the-next-free-time): `interval_set`
 - [Budget: the best choice that fits](#budget-the-best-choice-that-fits): `knapsack`
@@ -13,24 +13,24 @@ Everyday problems, each solved in a few steps with modules of this library. Look
 - [Deduplicate events that arrive twice](#deduplicate-events-that-arrive-twice): `cache_ttl`
 - [Did you mean? Correct a typing error](#did-you-mean-correct-a-typing-error): `edit_distance`, `select`
 - [Diff of two texts](#diff-of-two-texts): `lcs`
-- [Find groups: accounts that belong to one person](#find-groups-accounts-that-belong-to-one-person): `bi_map`, `union_find`
+- [Find groups: accounts that belong to one person](#find-groups-accounts-that-belong-to-one-person): `interner`, `union_find`
 - [Free hour that suits everyone](#free-hour-that-suits-everyone): `interval_set`
 - [Highlight several words in a text](#highlight-several-words-in-a-text): `aho_corasick`, `interval_set`
 - [Leaderboard with everyone's rank](#leaderboard-with-everyones-rank): `flat_map`, `tree_map`
-- [Limit how often a user may try](#limit-how-often-a-user-may-try): `flat_map`, `rate_limiter`
-- [Match people to shifts](#match-people-to-shifts): `graph`, `matching`
+- [Limit how often a user may try](#limit-how-often-a-user-may-try): `rate_limiter`
+- [Match people to shifts](#match-people-to-shifts): `matching`
 - [Meeting rooms: how many are needed, and who gets which](#meeting-rooms-how-many-are-needed-and-who-gets-which): `heap`
 - [Most common words](#most-common-words): `multiset`, `top_k`
-- [Order of tasks that depend on each other](#order-of-tasks-that-depend-on-each-other): `bi_map`, `graph`, `topological_sort`
-- [Percentile of the last requests](#percentile-of-the-last-requests): `ring_buffer`, `tree_map`
+- [Order of tasks that depend on each other](#order-of-tasks-that-depend-on-each-other): `graph`, `interner`, `topological_sort`
+- [Percentile of the last requests](#percentile-of-the-last-requests): `percentile`
 - [Reminders, timeouts and retries](#reminders-timeouts-and-retries): `timer_queue`
 - [Route a web address to its handler](#route-a-web-address-to-its-handler): `percent`, `trie`
 - [Sales in any period, while new ones come in](#sales-in-any-period-while-new-ones-come-in): `fenwick`
 - [Search the same text many times](#search-the-same-text-many-times): `suffix_array`
-- [Shortest route between places with names](#shortest-route-between-places-with-names): `bi_map`, `dijkstra`, `graph`
-- [Slowest requests of a long log](#slowest-requests-of-a-long-log): `top_k`
-- [Split work or data over servers](#split-work-or-data-over-servers): `consistent_hash`, `hashing`
-- [Undo and redo](#undo-and-redo): `gap_buffer`, `persistent_vector`
+- [Shortest route between places with names](#shortest-route-between-places-with-names): `dijkstra`, `graph`, `interner`
+- [Slowest requests of a long log](#slowest-requests-of-a-long-log): `scored`, `top_k`
+- [Split work or data over servers](#split-work-or-data-over-servers): `consistent_hash`
+- [Undo and redo](#undo-and-redo): `history`
 - [Watch the lowest price of any period](#watch-the-lowest-price-of-any-period): `combine`, `search`, `sparse_table`
 - [Where is it? Inside a zone on a map](#where-is-it-inside-a-zone-on-a-map): `convex_hull`, `orientation`
 
@@ -38,25 +38,24 @@ Each piece of code is the body of a function: put it in `fn main() { .. }` in a 
 
 ## Autocomplete, with the most popular first
 
-Modules: `search`, `top_k`
+Modules: `top_k`, `trie`
 
-Keep the words sorted. Those that start with what was typed are next to each other, so `lower_bound` finds the first one, and `top_k` keeps the most popular.
+`with_prefix` gives the words that start with what was typed, however many others there are. `top_k` keeps the most popular of them. For the first few in order of the alphabet, `with_prefix` is enough: give it that limit.
 
 ```rust
-use rattle_ds::search::lower_bound;
 use rattle_ds::top_k::TopK;
+use rattle_ds::trie::Trie;
 
-let words = ["banana", "car", "card", "care", "carpet", "cat"]; // sorted
-let searches = [50, 900, 120, 80, 200, 700];
-let typed = "car";
-let mut best = TopK::new(3);
-let mut at = lower_bound(&words, &typed);
-while at < words.len() && words[at].starts_with(typed) {
-    best.add((searches[at], words[at]));
-    at += 1;
+let mut words = Trie::new(); // each with how often it was searched
+for (word, searches) in [("banana", 50), ("car", 900), ("card", 120), ("care", 80), ("carpet", 200), ("cat", 700)] {
+    words.insert(word.as_bytes(), (searches, word));
 }
-for (count, word) in best.into_sorted_vec() {
-    println!("{word} ({count})");
+let mut best = TopK::new(3);
+for (_, &entry) in words.with_prefix(b"car", usize::MAX) {
+    best.add(entry);
+}
+for (searches, word) in best.into_sorted_vec() {
+    println!("{word} ({searches})");
 }
 ```
 
@@ -355,30 +354,24 @@ for (to_i, to_j) in kept {
 
 ## Find groups: accounts that belong to one person
 
-Modules: `bi_map`, `union_find`
+Modules: `interner`, `union_find`
 
-Whoever shares an address or a phone is one person. Give each name a number with `bi_map`, and join the numbers with `union_find`.
+Whoever shares an address or a phone is one person. `interner` gives each name a number, and `union_find` joins the numbers.
 
 ```rust
-use rattle_ds::bi_map::BiMap;
+use rattle_ds::interner::Interner;
 use rattle_ds::union_find::UnionFind;
 
 let shared = [("ann", "a@x.org"), ("ann2", "a@x.org"), ("bob", "555"), ("ann2", "777"), ("a.k.", "777")];
-let mut ids = BiMap::new();
-for (account, contact) in shared {
-    ids.insert(account, ids.len());
-    ids.insert(contact, ids.len());
-}
-let mut people = UnionFind::new(ids.len());
-for (account, contact) in shared {
-    if let (Some(&a), Some(&c)) = (ids.get_by_left(&account), ids.get_by_left(&contact)) {
-        people.union(a, c);
-    }
+let mut names = Interner::new();
+let links = shared.map(|(account, contact)| (names.number_of(account), names.number_of(contact)));
+let mut people = UnionFind::new(names.len());
+for (account, contact) in links {
+    people.union(account, contact);
 }
 for account in ["ann", "ann2", "a.k.", "bob"] {
-    let id = ids.get_by_left(&account).copied().unwrap_or(usize::MAX);
-    let first = people.find(id);
-    println!("{account} is {}", ids.get_by_right(&first).unwrap_or(&"unknown"));
+    let first = people.find(names.number_of(account));
+    println!("{account} is {}", names.name_of(first).unwrap_or(&"unknown"));
 }
 ```
 
@@ -393,7 +386,7 @@ bob is bob
 
 Modules: `interval_set`
 
-Put everyone's meetings in one set. Then step from one free time to the next until a whole hour is free.
+Put everyone's meetings in one set. `first_gap` finds the first place with a whole hour free.
 
 ```rust
 use rattle_ds::interval_set::IntervalSet;
@@ -404,11 +397,9 @@ let mut busy = IntervalSet::new();
 for (from, to) in ann.into_iter().chain(bob) {
     busy.insert(from, to);
 }
-let mut at = busy.first_free(540);
-while busy.overlaps(at, at + 60) {
-    at = busy.first_free(at + 1);
+if let Some(at) = busy.first_gap(540, 60) {
+    println!("meet at {}:{:02}", at / 60, at % 60);
 }
-println!("meet at {}:{:02}", at / 60, at % 60);
 ```
 
 ```text
@@ -458,50 +449,44 @@ use rattle_ds::tree_map::TreeMap;
 let mut points = FlatMap::new();
 let mut order = TreeMap::new(); // the most points first
 for (player, won) in [("ada", 50), ("bob", 80), ("cy", 65), ("ada", 40), ("dan", 10)] {
-    let had = points.get(&player).copied().unwrap_or(0);
-    order.remove(&(Reverse(had), player));
-    order.insert((Reverse(had + won), player), ());
-    points.insert(player, had + won);
+    let sum = points.get_or_insert(player, 0);
+    order.remove(&(Reverse(*sum), player));
+    *sum += won;
+    order.insert((Reverse(*sum), player), ());
 }
-let ada = points.get(&"ada").copied().unwrap_or(0);
-println!("ada is number {} of {}", order.rank(&(Reverse(ada), "ada")) + 1, order.len());
-for rank in 0..3 {
-    if let Some(((Reverse(points), player), _)) = order.at(rank) {
-        println!("{}. {player} {points}", rank + 1);
-    }
+if let Some(&sum) = points.get(&"ada") {
+    println!("ada is number {} of {}", order.rank(&(Reverse(sum), "ada")) + 1, order.len());
+}
+for ((Reverse(sum), player), _) in order.slice(0, 3) {
+    println!("{player} {sum}");
 }
 ```
 
 ```text
 ada is number 1 of 4
-1. ada 90
-2. bob 80
-3. cy 65
+ada 90
+bob 80
+cy 65
 ```
 
 ## Limit how often a user may try
 
-Modules: `flat_map`, `rate_limiter`
+Modules: `rate_limiter`
 
-A `SlidingWindow` for each user. `when` says how long to wait, for the `Retry-After` of the answer.
+`CallerLimits` keeps a limit for each user, and forgets those who have their full allowance again, so strangers can't fill the memory. `when` says how long to wait, for the `Retry-After` of the answer.
 
 ```rust
-use rattle_ds::flat_map::FlatMap;
-use rattle_ds::rate_limiter::SlidingWindow;
+use rattle_ds::rate_limiter::CallerLimits;
 
-let mut users = FlatMap::new();
+let mut users = CallerLimits::new(3, 20, 100_000); // 3 at once, then one each 20 s
 for (now, user) in [(0, "eve"), (1, "eve"), (2, "ann"), (3, "eve"), (4, "eve"), (61, "eve")] {
-    if !users.contains_key(&user) {
-        users.insert(user, SlidingWindow::new(3, 60)); // 3 times a minute
-    }
-    if let Some(window) = users.get_mut(&user) {
-        if window.allow(now) {
-            println!("{now}: {user} may try");
-        } else if let Some(then) = window.when(now) {
-            println!("{now}: {user} has to wait {} s", then - now);
-        }
+    if users.allow(user, now, 1) {
+        println!("{now}: {user} may try");
+    } else if let Some(then) = users.when(&user, now, 1) {
+        println!("{now}: {user} has to wait {} s", then - now);
     }
 }
+println!("remembers {}", users.len());
 ```
 
 ```text
@@ -509,24 +494,24 @@ for (now, user) in [(0, "eve"), (1, "eve"), (2, "ann"), (3, "eve"), (4, "eve"), 
 1: eve may try
 2: ann may try
 3: eve may try
-4: eve has to wait 56 s
+4: eve has to wait 16 s
 61: eve may try
+remembers 1
 ```
 
 ## Match people to shifts
 
-Modules: `graph`, `matching`
+Modules: `matching`
 
-An edge for each shift that someone could take. `maximum_matching` fills as many as can be filled at all.
+Say who could take which shift. `match_pairs` fills as many as can be filled at all.
 
 ```rust
-use rattle_ds::graph::Graph;
-use rattle_ds::matching::maximum_matching;
+use rattle_ds::matching::match_pairs;
 
 let people = ["ann", "bob", "cy"];
 let shifts = ["early", "late", "night"];
-let can = [(0, 0, 1), (0, 1, 1), (1, 0, 1), (2, 1, 1), (2, 2, 1)]; // person, shift, any weight
-let plan = maximum_matching(&Graph::from_edges(3, &can));
+let can = [(0, 0), (0, 1), (1, 0), (2, 1), (2, 2)]; // person, shift
+let plan = match_pairs(3, &can);
 for (person, shift) in people.iter().zip(plan) {
     match shift {
         Some(shift) => println!("{person}: {}", shifts[shift]),
@@ -606,27 +591,20 @@ println!("{:?}", top.into_sorted_vec());
 
 ## Order of tasks that depend on each other
 
-Modules: `bi_map`, `graph`, `topological_sort`
+Modules: `graph`, `interner`, `topological_sort`
 
-Give each task a number, and make an edge from each task to those that wait for it. If they wait for each other in a circle, the answer is `None`.
+Give each task a number with `interner`, and make an edge from each task to those that wait for it. If they wait for each other in a circle, the answer is `None`.
 
 ```rust
-use rattle_ds::bi_map::BiMap;
 use rattle_ds::graph::Graph;
+use rattle_ds::interner::Interner;
 use rattle_ds::topological_sort::topological_sort;
 
 let first_then = [("dig", "walls"), ("walls", "roof"), ("dig", "pipes"), ("pipes", "roof")];
-let mut ids = BiMap::new();
-let mut edges = Vec::new();
-for (first, then) in first_then {
-    ids.insert(first, ids.len()); // false if it has a number already
-    ids.insert(then, ids.len());
-    if let (Some(&a), Some(&b)) = (ids.get_by_left(&first), ids.get_by_left(&then)) {
-        edges.push((a, b, 1));
-    }
-}
-match topological_sort(&Graph::from_edges(ids.len(), &edges)) {
-    Some(order) => order.iter().filter_map(|id| ids.get_by_right(id)).for_each(|task| println!("{task}")),
+let mut names = Interner::new();
+let edges = first_then.map(|(first, then)| (names.number_of(first), names.number_of(then), 1));
+match topological_sort(&Graph::from_edges(names.len(), &edges)) {
+    Some(order) => order.iter().filter_map(|&task| names.name_of(task)).for_each(|name| println!("{name}")),
     None => println!("they wait for each other"),
 }
 ```
@@ -640,34 +618,30 @@ roof
 
 ## Percentile of the last requests
 
-Modules: `ring_buffer`, `tree_map`
+Modules: `percentile`
 
-`tree_map` keeps the last readings sorted, and `at` picks the one at any rank. `ring_buffer` says which one is the oldest, to take it out again. The number of the request tells equal readings apart.
+`Percentiles` keeps the last readings in order. For a list that you have already, call `percentile`.
 
 ```rust
-use rattle_ds::ring_buffer::RingBuffer;
-use rattle_ds::tree_map::TreeMap;
+use rattle_ds::percentile::{percentile, Percentiles};
 
-let mut last = RingBuffer::new(100);
-let mut sorted = TreeMap::new();
+let mut last = Percentiles::new(100);
 for request in 0..1000 {
-    let took = request * 37 % 501; // some milliseconds
-    if let Some(oldest) = last.push((took, request)) {
-        sorted.remove(&oldest);
-    }
-    sorted.insert((took, request), ());
+    last.push(request * 37 % 501); // some milliseconds
 }
-for percent in [50, 95, 99] {
-    if let Some(((took, _), _)) = sorted.at((sorted.len() - 1) * percent / 100) {
-        println!("{percent}% took at most {took} ms");
+for p in [50, 95, 99] {
+    if let Some(took) = last.percentile(p) {
+        println!("{p}% took at most {took} ms");
     }
 }
+println!("{:?}", percentile(&[120, 80, 700, 95], 50));
 ```
 
 ```text
 50% took at most 251 ms
 95% took at most 470 ms
 99% took at most 490 ms
+Some(95)
 ```
 
 ## Reminders, timeouts and retries
@@ -778,31 +752,26 @@ ship: []
 
 ## Shortest route between places with names
 
-Modules: `bi_map`, `dijkstra`, `graph`
+Modules: `dijkstra`, `graph`, `interner`
 
-`bi_map` turns names into numbers and back. A road that goes both ways is two edges.
+`interner` turns names into numbers and back. A road that goes both ways is two edges.
 
 ```rust
-use rattle_ds::bi_map::BiMap;
 use rattle_ds::dijkstra::shortest_path;
 use rattle_ds::graph::Graph;
+use rattle_ds::interner::Interner;
 
 let roads = [("home", "park", 5), ("park", "shop", 4), ("home", "shop", 12), ("shop", "work", 3)];
-let mut ids = BiMap::new();
+let mut places = Interner::new();
 let mut edges = Vec::new();
 for (a, b, minutes) in roads {
-    ids.insert(a, ids.len()); // false if it has a number already
-    ids.insert(b, ids.len());
-    if let (Some(&a), Some(&b)) = (ids.get_by_left(&a), ids.get_by_left(&b)) {
-        edges.extend([(a, b, minutes), (b, a, minutes)]);
-    }
+    let (a, b) = (places.number_of(a), places.number_of(b));
+    edges.extend([(a, b, minutes), (b, a, minutes)]);
 }
-let map = Graph::from_edges(ids.len(), &edges);
-if let (Some(&from), Some(&to)) = (ids.get_by_left(&"home"), ids.get_by_left(&"work")) {
-    if let Some((minutes, path)) = shortest_path(&map, from, to) {
-        let names: Vec<&str> = path.iter().filter_map(|id| ids.get_by_right(id).copied()).collect();
-        println!("{} takes {minutes} minutes", names.join(" - "));
-    }
+let (from, to) = (places.number_of("home"), places.number_of("work"));
+if let Some((minutes, path)) = shortest_path(&Graph::from_edges(places.len(), &edges), from, to) {
+    let names: Vec<&str> = path.iter().filter_map(|&place| places.name_of(place).copied()).collect();
+    println!("{} takes {minutes} minutes", names.join(" - "));
 }
 ```
 
@@ -812,83 +781,78 @@ home - park - shop - work takes 12 minutes
 
 ## Slowest requests of a long log
 
-Modules: `top_k`
+Modules: `scored`, `top_k`
 
-Only the slowest ones are kept, so the log may be as long as it likes.
+Only the slowest ones are kept, so the log may be as long as it likes. `Scored` orders things by a number and lets them be of any kind.
 
 ```rust
+use rattle_ds::scored::Scored;
 use rattle_ds::top_k::TopK;
 
-let log = [("/", 12), ("/search", 840), ("/cart", 95), ("/report", 2300), ("/search", 910)];
+let log = [("/", 0.2, 12), ("/search", 1.5, 840), ("/cart", 1.9, 95), ("/report", 2.4, 2300), ("/search", 3.1, 910)];
 let mut slowest = TopK::new(3);
-for (path, took) in log {
-    slowest.add((took, path));
+for (path, at, took) in log {
+    slowest.add(Scored::new(took, (path, at)));
 }
-for (took, path) in slowest.into_sorted_vec() {
-    println!("{took} ms  {path}");
+for Scored { score, value: (path, at) } in slowest.into_sorted_vec() {
+    println!("{score} ms  {path} at {at}");
 }
 ```
 
 ```text
-2300 ms  /report
-910 ms  /search
-840 ms  /search
+2300 ms  /report at 2.4
+910 ms  /search at 3.1
+840 ms  /search at 1.5
 ```
 
 ## Split work or data over servers
 
-Modules: `consistent_hash`, `hashing`
+Modules: `consistent_hash`
 
 Every machine that knows the list of servers finds the same one for a key. When a server goes, only its own keys move.
 
 ```rust
-use rattle_ds::consistent_hash::Servers;
-use rattle_ds::hashing::hash_bytes;
+use rattle_ds::consistent_hash::NamedServers;
 
-let mut servers = Servers::new();
-for id in [1, 2, 3, 4] {
-    servers.add(id);
+let mut servers = NamedServers::new();
+for name in ["cache-a", "cache-b", "cache-c", "cache-d"] {
+    servers.add(name.as_bytes());
 }
-let keys: Vec<u64> = (0..1000).map(|user| hash_bytes(format!("user {user}").as_bytes())).collect();
-let before: Vec<Option<u64>> = keys.iter().map(|&key| servers.pick(key)).collect();
-servers.remove(3);
-let moved = keys.iter().zip(&before).filter(|(key, was)| servers.pick(**key) != **was).count();
-let on_3 = before.iter().filter(|was| **was == Some(3)).count();
-println!("moved only what was on server 3: {}", moved == on_3);
+let keys: Vec<String> = (0..1000).map(|user| format!("user {user}")).collect();
+let place = |servers: &NamedServers| -> Vec<Option<Vec<u8>>> {
+    keys.iter().map(|key| servers.pick(key.as_bytes()).map(<[u8]>::to_vec)).collect()
+};
+let before = place(&servers);
+servers.remove(b"cache-c");
+let after = place(&servers);
+let moved = (0..keys.len()).filter(|&i| before[i] != after[i]).count();
+let on_c = before.iter().filter(|was| was.as_deref() == Some(b"cache-c")).count();
+println!("moved only what was on cache-c: {}", moved == on_c);
 println!("about a quarter: {}", moved > 200 && moved < 300);
 ```
 
 ```text
-moved only what was on server 3: true
+moved only what was on cache-c: true
 about a quarter: true
 ```
 
 ## Undo and redo
 
-Modules: `gap_buffer`, `persistent_vector`
+Modules: `history`
 
-Every change makes a new version of the document, and the old ones stay. `gap_buffer` holds the versions with a cursor: undo moves it left, redo moves it right, and a new change drops what was ahead.
+`History` keeps what the document was before each change, up to a limit. A new change drops what could be redone.
 
 ```rust
-use rattle_ds::gap_buffer::GapBuffer;
-use rattle_ds::persistent_vector::PersistentVector;
+use rattle_ds::history::History;
 
-let mut text = PersistentVector::new();
-let mut history = GapBuffer::from_vec(vec![0]); // version 0 is empty
-let mut shown = 0;
+let mut text = History::new(String::new(), 100);
 for key in "cat<<ub<>".chars() {
     match key {
-        '<' if history.cursor() > 1 => drop(history.move_left()),
-        '<' => {} // nothing to undo
-        '>' => drop(history.move_right()),
-        letter => {
-            while history.delete_forward().is_some() {}
-            history.insert(text.push(shown, letter).unwrap_or(shown));
-        }
+        '<' => drop(text.undo()),
+        '>' => drop(text.redo()),
+        letter => text.change(format!("{}{letter}", text.current())),
     }
-    shown = history.get(history.cursor() - 1).copied().unwrap_or(0);
-    let letters: String = (0..).map_while(|i| text.get(shown, i)).collect();
-    println!("{key} {letters}");
+    println!("{key} {}", text.current());
 }
 ```
 

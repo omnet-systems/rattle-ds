@@ -6,6 +6,7 @@ How to use it:
 - Start with `COOKBOOK.md`: everyday problems in alphabetical order, each solved in a few lines with the modules to combine. Copy the nearest one and change it. For whole programs, see `examples/`.
 - Write ordinary Rust in a `.rs` file and `use rattle_ds::MODULE::NAME;`. You need no proofs: no public function has a precondition, so any arguments are safe.
 - Nothing here panics or runs forever. Out-of-range input gives the answer that the contract states, such as `None`, `false` or no change.
+- For a plain vector, stack, queue, doubly linked list, hash map, set or sorted map, use `Vec`, `VecDeque`, `LinkedList`, `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet` and `BinaryHeap` from `std`: they are proved too, and aren't repeated here.
 - Pick a module by the problem: sections below are grouped by kind. Combine modules by passing one's plain result (`Vec`, slice, number) to the next.
 - `scripts/run FILE.rs` builds and runs a program. `scripts/run --proved FILE.rs` proves it as well.
 
@@ -89,6 +90,122 @@ RingBuffer: pub fn clear(&mut self) where T: Drop,
 Drops every item. The capacity stays.
     ensures empty { self.new.items ≡ [] }
     ensures capacity { self.new.capacity ≡ self.old.capacity }
+
+## rattle_ds::interner
+
+Gives names the numbers 0, 1, 2 and so on, and gets the names back: so that what has names, such as cities,
+tasks or users, can go into a graph, a grid, or a table, which want numbers.
+
+`number_of` and `find` take O(log n) comparisons for n names, and `name_of` takes constant time. Names must be
+`Copy`: a `&str`, a number, or an id. Each one is kept twice.
+
+```
+let mut cities = Interner::new();
+cities.number_of("Oslo");         // 0
+cities.number_of("Rome");         // 1
+cities.number_of("Oslo");         // 0 again
+cities.find(&"Rome");             // Some(1)
+cities.find(&"Bern");             // None, and it gets no number
+cities.name_of(1);                // Some(&"Rome")
+cities.len();                     // 2: the numbers are those below this
+```
+
+It is proved that a name keeps its number, that different names have different ones, and that no number is left
+out.
+
+pub struct Interner<T: Ord>
+Names in the order in which they came. Contracts see them as this list.
+
+Interner: pub fn new() -> Interner<T>
+No names yet.
+    ensures { result ≡ [] }
+
+Interner: pub fn len(&self) -> usize
+How many names there are. Their numbers are those less than this.
+    ensures { result ≡ length self.now }
+
+Interner: pub fn is_empty(&self) -> bool
+Whether there are none.
+    ensures { result ≡ eqb (length self.now) 0 }
+
+Interner: pub fn number_of(&mut self, name: T) -> usize where T: Copy + Drop,
+The number of `name`. If it has none, it gets the next one, which is `len()`. All others keep theirs.
+    ensures number { number (T-Ord.cmp name) self.new ≡ Some result }
+    ensures old { is_some (number (T-Ord.cmp name) self.old) ≡ true → self.new ≡ self.old }
+    ensures added { number (T-Ord.cmp name) self.old ≡ None → (self.new ≡ self.old ++ [ name ]) × (result ≡ length self.old) }
+
+Interner: pub fn find(&self, name: &T) -> Option<usize>
+The number of `name`, if it has one.
+    ensures { result ≡ number (T-Ord.cmp name.now) self.now }
+
+Interner: pub fn name_of(&self, number: usize) -> Option<&T>
+The name that has this number. It is `None` only from `len()` on. `back` says that `find` leads back from each name to its number.
+    ensures name { Reads self.now number result }
+    ensures back { Dense T-Ord.cmp self.now }
+
+Interner: pub fn as_slice(&self) -> &[T]
+Every name, in order of the numbers.
+    ensures names { result.now ≡ self.now }
+    ensures dense { Dense T-Ord.cmp self.now }
+
+## rattle_ds::history
+
+Undo and redo: for a text field, a drawing, a form, or the moves of a game.
+
+It keeps whole values: the present one, those before it, and those that were undone. So it suits values that
+are small, or that share what they have in common. Every function takes constant time.
+
+```
+let mut text = History::new("", 100);    // it can go back 100 steps
+text.change("a");
+text.change("ab");
+text.undo();                 // true
+text.current();              // &"a"
+text.redo();                 // true
+text.current();              // &"ab"
+text.undo();                 // true
+text.change("ax");           // "ab" can't be redone any more
+text.redo();                 // false
+```
+
+It is proved that `undo` and `redo` turn each other round: a redo right after an undo brings everything back
+as it was, and so does an undo right after a redo.
+
+pub struct History<T>
+A value, what it was before, and what was undone.
+
+History: pub fn new(first: T, limit: usize) -> History<T>
+Starts with this value, and with nothing to undo. It will remember up to `limit` steps back.
+    ensures { result ≡ record { past = []; now = first; future = []; limit = limit } }
+
+History: pub fn current(&self) -> &T
+The present value.
+    ensures { result.now ≡ self.now.now }
+
+History: pub fn change(&mut self, value: T) where T: Drop,
+Makes a step to a new value. What was undone before can't be redone any more. If there are more steps than it remembers, it forgets the oldest one.
+    ensures now { self.new.now ≡ value }
+    ensures past { self.new.past ≡ pushed self.old.limit self.old.past self.old.now }
+    ensures future { self.new.future ≡ [] }
+    ensures limit { self.new.limit ≡ self.old.limit }
+
+History: pub fn undo(&mut self) -> bool
+Goes one step back. It is false, and nothing changes, only if there is nothing to undo.
+    ensures { Undone self.old self.new result }
+
+History: pub fn redo(&mut self) -> bool
+Goes one step forward, to what the last undo left. It is false, and nothing changes, only if there is nothing to redo: nothing was undone since the last change, or all of it was redone.
+    ensures yes { result ≡ true → Undone self.new self.old true }
+    ensures no { result ≡ false → (self.old.future ≡ []) × (self.new ≡ self.old) }
+
+History: pub fn undo_count(&self) -> usize
+How many steps back there are, which is never more than the limit.
+    ensures { result ≡ length self.now.past }
+    ensures fits { result ≤ self.now.limit }
+
+History: pub fn redo_count(&self) -> usize
+How many steps forward there are.
+    ensures { result ≡ length self.now.future }
 
 ## rattle_ds::bit_set
 
@@ -1014,6 +1131,30 @@ MinQueue: pub fn min(&self) -> Option<&T>
 The least item: it is in the queue, and none is less. There is none only if the queue is empty.
     ensures { Peeks T-Ord.cmp self.now result }
 
+## rattle_ds::scored
+
+A value with a score to order it by, where the value itself needs no order: a request with its time, or a word
+with its count.
+
+Only the scores are compared, so what sorts, selects or ranks values of an ordered type does so for these by
+their scores: `TopK`, `MinHeap`, `merge_sort` and all the others. For the least instead of the greatest, turn the
+scores round, as with `u64::MAX - score`.
+
+```
+let mut slowest = TopK::new(2);
+slowest.add(Scored::new(30, "/"));           // None
+slowest.add(Scored::new(90, "/report"));     // None
+slowest.add(Scored::new(50, "/search"));     // Some, with "/"
+slowest.into_sorted_vec();                   // "/report" with 90, "/search" with 50
+```
+
+pub struct Scored<S, V>
+A value and its score. Two of them count as equal when their scores do, whatever the values are.
+
+Scored: pub fn new(score: S, value: V) -> Scored<S, V>
+This value, with this score.
+    ensures { result ≡ (score, value) }
+
 ## rattle_ds::grid
 
 A table of rows and columns in one block of memory: for boards, images, matrices and the tables of
@@ -1220,6 +1361,84 @@ Makes a version that is `version` without its item at `index`, and returns its n
     }
 
 PersistentVector: pub fn clear(&mut self) where T: Drop,
+Takes out every version but 0, and gives back their memory.
+    ensures { self.new ≡ [ [] ] }
+
+## rattle_ds::persistent_map
+
+Sorted maps that never change: a change gives a new version, and every older one is still there. Use it for
+undo, for snapshots that take no time, or to ask what a map said before some change.
+
+A version is a number, and version 0 is the empty map. `get`, `insert`, `remove`, `rank` and `at` each take
+O(log n) steps, for any version. A new version shares nearly all of its memory with the one that it was made
+from: it takes O(log n) more, whatever the size. Memory is given back only by `clear`.
+
+```
+let mut prices = PersistentMap::new();
+let monday = prices.insert(0, "tea", 3).unwrap();          // tea 3
+let tuesday = prices.insert(monday, "jam", 5).unwrap();    // jam 5, tea 3
+let friday = prices.insert(tuesday, "tea", 4).unwrap();    // jam 5, tea 4
+prices.get(friday, &"tea");                                // Some(&4)
+prices.get(monday, &"tea");                                // Some(&3), as it was
+prices.at(friday, 0);                                      // Some(&("jam", 5)), the least key
+prices.rank(friday, &"tea");                               // Some(1), as one key is less
+prices.remove(friday, &"jam");                             // a version with: tea 4
+```
+
+If you need only the newest version, `flat_map` and `tree_map` are smaller and faster.
+
+pub struct PersistentMap<K: Ord, V>
+Each version has its entries in order of their keys, where no two keys are equal.
+
+PersistentMap: pub fn new() -> PersistentMap<K, V>
+Only the empty map, which is version 0. A contract sees the list of all versions.
+    ensures { result ≡ [ [] ] }
+
+PersistentMap: pub fn newest(&self) -> usize
+The version that was made last. All the numbers up to it are versions.
+    ensures { result + 1 ≡ length self.now }
+
+PersistentMap: pub fn len(&self, version: usize) -> Option<usize>
+How many entries `version` has, or `None` if there is no such version.
+    ensures {
+        result ≡ elim (item_at self.now version) [ None ↦ None | Some map ↦ Some (length map) ]
+    }
+
+PersistentMap: pub fn get(&self, version: usize, key: &K) -> Option<&V>
+The value that `key` has in `version`. It is `None` if it has none, or if there is no such version.
+    ensures {
+        seen result ≡ elim (item_at self.now version) [ None ↦ None | Some map ↦ lookup (K-Ord.cmp key.now) map ]
+    }
+
+PersistentMap: pub fn contains_key(&self, version: usize, key: &K) -> bool
+Whether `key` has a value in `version`. It is false if there is no such version.
+    ensures {
+        result ≡ elim (item_at self.now version) [ None ↦ false | Some map ↦ has (K-Ord.cmp key.now) map ]
+    }
+
+PersistentMap: pub fn insert(&mut self, version: usize, key: K, value: V) -> Option<usize> where K: Drop, V: Drop,
+Makes a version that is `version` with this value for `key`, and returns its number. An entry with an equal key is left out of it, key and all. The result is `None`, and nothing changes, if there is no such version.
+    ensures { Adds self.old self.new version (λ _. ⊤) (placed (K-Ord.cmp key) (key, value)) result }
+
+PersistentMap: pub fn remove(&mut self, version: usize, key: &K) -> Option<usize>
+Makes a version that is `version` without `key`, and returns its number. It is `None`, and nothing changes, if there is no such version, or if the key has no value there.
+    ensures {
+        Adds self.old self.new version (λ map. has (K-Ord.cmp key.now) map ≡ true)
+        (altered (K-Ord.cmp key.now) None None) result
+    }
+
+PersistentMap: pub fn rank(&self, version: usize, key: &K) -> Option<usize>
+How many keys of `version` are less than `key`: where it is for `at`, or where it would go. It is `None` if there is no such version.
+    ensures { Ranks (K-Ord.cmp key.now) self.now version result }
+
+PersistentMap: pub fn at(&self, version: usize, index: usize) -> Option<&(K, V)>
+The entry at `index` of `version`, in order of the keys, or `None` if there is no such entry or version.
+    ensures entry {
+        seen result ≡ elim (item_at self.now version) [ None ↦ None | Some map ↦ item_at map index ]
+    }
+    ensures ascend { AllAscend K-Ord.cmp self.now }
+
+PersistentMap: pub fn clear(&mut self) where K: Drop, V: Drop,
 Takes out every version but 0, and gives back their memory.
     ensures { self.new ≡ [ [] ] }
 
@@ -3905,6 +4124,64 @@ TimeWindow: pub fn min(&self) -> Option<u64>
 The least reading. It is `None` only if there are none.
     ensures { LeastOf (values self.now.items) result }
 
+## rattle_ds::percentile
+
+Percentiles: the time that 95 of 100 requests stay within, or the median of some prices.
+
+`percentile` answers for a list, in O(n) steps on average. `Percentiles` keeps the last `size` readings and
+answers at any time: a question takes constant time, and adding a reading takes O(log n) comparisons and
+moves up to n numbers, which is quick for some thousands.
+
+The answer is always one of the values, with nothing in between ("nearest rank"): the least that at least p of
+100 values are no greater than. So 50 gives the median, the lower one of the two in the middle if there are two,
+0 the least, and 100 the greatest.
+
+```
+percentile(&[30, 10, 20, 90], 50);     // Some(20)
+percentile(&[30, 10, 20, 90], 95);     // Some(90)
+
+let mut last = Percentiles::new(3);
+last.push(50);                 // None
+last.push(10);                 // None
+last.push(30);                 // None
+last.push(20);                 // Some(50), which goes out
+last.percentile(50);           // Some(20), of 10, 30 and 20
+```
+
+pub fn percentile<T: Ord + Copy>(items: &[T], p: u64) -> Option<T>
+The least of `items` that at least `p` of 100 of them are no greater than. A `p` above 100 counts as 100. It is `None` only if there are no items.
+    ensures { Percentile T-Ord.cmp p items.now result }
+
+pub struct Percentiles
+The last `size` readings.
+
+Percentiles: pub fn new(size: usize) -> Percentiles
+No readings yet, and room for the last `size`. A size of 0 counts as 1.
+    ensures { result ≡ record { items = []; size = max size 1 } }
+
+Percentiles: pub fn len(&self) -> usize
+How many readings there are, which is never more than the size.
+    ensures { result ≡ length self.now.items }
+    ensures fits { result ≤ self.now.size }
+
+Percentiles: pub fn is_empty(&self) -> bool
+Whether there are none.
+    ensures { result ≡ eqb (length self.now.items) 0 }
+
+Percentiles: pub fn push(&mut self, value: u64) -> Option<u64>
+Adds a reading. If there were `size` of them, the oldest goes out and is returned.
+    ensures items { self.new.items ≡ pushed self.old.size self.old.items value }
+    ensures out { result ≡ evicted self.old.size self.old.items value }
+    ensures size { self.new.size ≡ self.old.size }
+
+Percentiles: pub fn percentile(&self, p: u64) -> Option<u64>
+The least reading that at least `p` of 100 of them are no greater than. A `p` above 100 counts as 100. It is `None` only if there are no readings.
+    ensures { Percentile nat_cmp p self.now.items result }
+
+Percentiles: pub fn median(&self) -> Option<u64>
+The reading in the middle, or the lower one of the two. It is `None` only if there are none.
+    ensures { Percentile nat_cmp 50 self.now.items result }
+
 ## rattle_ds::top_k
 
 The k greatest of a stream: the slowest requests, the best scores, or the largest files.
@@ -5414,281 +5691,3 @@ pub fn most_intervals(intervals: &[(u64, u64)]) -> Vec<usize>
 The indices of the most intervals, each a start and an end, of which none starts before the one before it ends. They are in the order of time. An interval that doesn't end after it starts is never taken.  Proved: the intervals follow one another without overlap, and no other choice of that kind has more.
     ensures schedule { IsSchedule intervals.now 0 result }
     ensures most { (other : List ℕ) → IsSchedule intervals.now 0 other → length other ≤ length result }
-
-# More
-
-## rattle_ds::history
-
-Undo and redo: for a text field, a drawing, a form, or the moves of a game.
-
-It keeps whole values: the present one, those before it, and those that were undone. So it suits values that
-are small, or that share what they have in common. Every function takes constant time.
-
-```
-let mut text = History::new("", 100);    // it can go back 100 steps
-text.change("a");
-text.change("ab");
-text.undo();                 // true
-text.current();              // &"a"
-text.redo();                 // true
-text.current();              // &"ab"
-text.undo();                 // true
-text.change("ax");           // "ab" can't be redone any more
-text.redo();                 // false
-```
-
-It is proved that `undo` and `redo` turn each other round: a redo right after an undo brings everything back
-as it was, and so does an undo right after a redo.
-
-pub struct History<T>
-A value, what it was before, and what was undone.
-
-History: pub fn new(first: T, limit: usize) -> History<T>
-Starts with this value, and with nothing to undo. It will remember up to `limit` steps back.
-    ensures { result ≡ record { past = []; now = first; future = []; limit = limit } }
-
-History: pub fn current(&self) -> &T
-The present value.
-    ensures { result.now ≡ self.now.now }
-
-History: pub fn change(&mut self, value: T) where T: Drop,
-Makes a step to a new value. What was undone before can't be redone any more. If there are more steps than it remembers, it forgets the oldest one.
-    ensures now { self.new.now ≡ value }
-    ensures past { self.new.past ≡ pushed self.old.limit self.old.past self.old.now }
-    ensures future { self.new.future ≡ [] }
-    ensures limit { self.new.limit ≡ self.old.limit }
-
-History: pub fn undo(&mut self) -> bool
-Goes one step back. It is false, and nothing changes, only if there is nothing to undo.
-    ensures { Undone self.old self.new result }
-
-History: pub fn redo(&mut self) -> bool
-Goes one step forward, to what the last undo left. It is false, and nothing changes, only if there is nothing to redo: nothing was undone since the last change, or all of it was redone.
-    ensures yes { result ≡ true → Undone self.new self.old true }
-    ensures no { result ≡ false → (self.old.future ≡ []) × (self.new ≡ self.old) }
-
-History: pub fn undo_count(&self) -> usize
-How many steps back there are, which is never more than the limit.
-    ensures { result ≡ length self.now.past }
-    ensures fits { result ≤ self.now.limit }
-
-History: pub fn redo_count(&self) -> usize
-How many steps forward there are.
-    ensures { result ≡ length self.now.future }
-
-## rattle_ds::interner
-
-Gives names the numbers 0, 1, 2 and so on, and gets the names back: so that what has names, such as cities,
-tasks or users, can go into a graph, a grid, or a table, which want numbers.
-
-`number_of` and `find` take O(log n) comparisons for n names, and `name_of` takes constant time. Names must be
-`Copy`: a `&str`, a number, or an id. Each one is kept twice.
-
-```
-let mut cities = Interner::new();
-cities.number_of("Oslo");         // 0
-cities.number_of("Rome");         // 1
-cities.number_of("Oslo");         // 0 again
-cities.find(&"Rome");             // Some(1)
-cities.find(&"Bern");             // None, and it gets no number
-cities.name_of(1);                // Some(&"Rome")
-cities.len();                     // 2: the numbers are those below this
-```
-
-It is proved that a name keeps its number, that different names have different ones, and that no number is left
-out.
-
-pub struct Interner<T: Ord>
-Names in the order in which they came. Contracts see them as this list.
-
-Interner: pub fn new() -> Interner<T>
-No names yet.
-    ensures { result ≡ [] }
-
-Interner: pub fn len(&self) -> usize
-How many names there are. Their numbers are those less than this.
-    ensures { result ≡ length self.now }
-
-Interner: pub fn is_empty(&self) -> bool
-Whether there are none.
-    ensures { result ≡ eqb (length self.now) 0 }
-
-Interner: pub fn number_of(&mut self, name: T) -> usize where T: Copy + Drop,
-The number of `name`. If it has none, it gets the next one, which is `len()`. All others keep theirs.
-    ensures number { number (T-Ord.cmp name) self.new ≡ Some result }
-    ensures old { is_some (number (T-Ord.cmp name) self.old) ≡ true → self.new ≡ self.old }
-    ensures added { number (T-Ord.cmp name) self.old ≡ None → (self.new ≡ self.old ++ [ name ]) × (result ≡ length self.old) }
-
-Interner: pub fn find(&self, name: &T) -> Option<usize>
-The number of `name`, if it has one.
-    ensures { result ≡ number (T-Ord.cmp name.now) self.now }
-
-Interner: pub fn name_of(&self, number: usize) -> Option<&T>
-The name that has this number. It is `None` only from `len()` on. `back` says that `find` leads back from each name to its number.
-    ensures name { Reads self.now number result }
-    ensures back { Dense T-Ord.cmp self.now }
-
-Interner: pub fn as_slice(&self) -> &[T]
-Every name, in order of the numbers.
-    ensures names { result.now ≡ self.now }
-    ensures dense { Dense T-Ord.cmp self.now }
-
-## rattle_ds::percentile
-
-Percentiles: the time that 95 of 100 requests stay within, or the median of some prices.
-
-`percentile` answers for a list, in O(n) steps on average. `Percentiles` keeps the last `size` readings and
-answers at any time: a question takes constant time, and adding a reading takes O(log n) comparisons and
-moves up to n numbers, which is quick for some thousands.
-
-The answer is always one of the values, with nothing in between ("nearest rank"): the least that at least p of
-100 values are no greater than. So 50 gives the median, the lower one of the two in the middle if there are two,
-0 the least, and 100 the greatest.
-
-```
-percentile(&[30, 10, 20, 90], 50);     // Some(20)
-percentile(&[30, 10, 20, 90], 95);     // Some(90)
-
-let mut last = Percentiles::new(3);
-last.push(50);                 // None
-last.push(10);                 // None
-last.push(30);                 // None
-last.push(20);                 // Some(50), which goes out
-last.percentile(50);           // Some(20), of 10, 30 and 20
-```
-
-pub fn percentile<T: Ord + Copy>(items: &[T], p: u64) -> Option<T>
-The least of `items` that at least `p` of 100 of them are no greater than. A `p` above 100 counts as 100. It is `None` only if there are no items.
-    ensures { Percentile T-Ord.cmp p items.now result }
-
-pub struct Percentiles
-The last `size` readings.
-
-Percentiles: pub fn new(size: usize) -> Percentiles
-No readings yet, and room for the last `size`. A size of 0 counts as 1.
-    ensures { result ≡ record { items = []; size = max size 1 } }
-
-Percentiles: pub fn len(&self) -> usize
-How many readings there are, which is never more than the size.
-    ensures { result ≡ length self.now.items }
-    ensures fits { result ≤ self.now.size }
-
-Percentiles: pub fn is_empty(&self) -> bool
-Whether there are none.
-    ensures { result ≡ eqb (length self.now.items) 0 }
-
-Percentiles: pub fn push(&mut self, value: u64) -> Option<u64>
-Adds a reading. If there were `size` of them, the oldest goes out and is returned.
-    ensures items { self.new.items ≡ pushed self.old.size self.old.items value }
-    ensures out { result ≡ evicted self.old.size self.old.items value }
-    ensures size { self.new.size ≡ self.old.size }
-
-Percentiles: pub fn percentile(&self, p: u64) -> Option<u64>
-The least reading that at least `p` of 100 of them are no greater than. A `p` above 100 counts as 100. It is `None` only if there are no readings.
-    ensures { Percentile nat_cmp p self.now.items result }
-
-Percentiles: pub fn median(&self) -> Option<u64>
-The reading in the middle, or the lower one of the two. It is `None` only if there are none.
-    ensures { Percentile nat_cmp 50 self.now.items result }
-
-## rattle_ds::persistent_map
-
-Sorted maps that never change: a change gives a new version, and every older one is still there. Use it for
-undo, for snapshots that take no time, or to ask what a map said before some change.
-
-A version is a number, and version 0 is the empty map. `get`, `insert`, `remove`, `rank` and `at` each take
-O(log n) steps, for any version. A new version shares nearly all of its memory with the one that it was made
-from: it takes O(log n) more, whatever the size. Memory is given back only by `clear`.
-
-```
-let mut prices = PersistentMap::new();
-let monday = prices.insert(0, "tea", 3).unwrap();          // tea 3
-let tuesday = prices.insert(monday, "jam", 5).unwrap();    // jam 5, tea 3
-let friday = prices.insert(tuesday, "tea", 4).unwrap();    // jam 5, tea 4
-prices.get(friday, &"tea");                                // Some(&4)
-prices.get(monday, &"tea");                                // Some(&3), as it was
-prices.at(friday, 0);                                      // Some(&("jam", 5)), the least key
-prices.rank(friday, &"tea");                               // Some(1), as one key is less
-prices.remove(friday, &"jam");                             // a version with: tea 4
-```
-
-If you need only the newest version, `flat_map` and `tree_map` are smaller and faster.
-
-pub struct PersistentMap<K: Ord, V>
-Each version has its entries in order of their keys, where no two keys are equal.
-
-PersistentMap: pub fn new() -> PersistentMap<K, V>
-Only the empty map, which is version 0. A contract sees the list of all versions.
-    ensures { result ≡ [ [] ] }
-
-PersistentMap: pub fn newest(&self) -> usize
-The version that was made last. All the numbers up to it are versions.
-    ensures { result + 1 ≡ length self.now }
-
-PersistentMap: pub fn len(&self, version: usize) -> Option<usize>
-How many entries `version` has, or `None` if there is no such version.
-    ensures {
-        result ≡ elim (item_at self.now version) [ None ↦ None | Some map ↦ Some (length map) ]
-    }
-
-PersistentMap: pub fn get(&self, version: usize, key: &K) -> Option<&V>
-The value that `key` has in `version`. It is `None` if it has none, or if there is no such version.
-    ensures {
-        seen result ≡ elim (item_at self.now version) [ None ↦ None | Some map ↦ lookup (K-Ord.cmp key.now) map ]
-    }
-
-PersistentMap: pub fn contains_key(&self, version: usize, key: &K) -> bool
-Whether `key` has a value in `version`. It is false if there is no such version.
-    ensures {
-        result ≡ elim (item_at self.now version) [ None ↦ false | Some map ↦ has (K-Ord.cmp key.now) map ]
-    }
-
-PersistentMap: pub fn insert(&mut self, version: usize, key: K, value: V) -> Option<usize> where K: Drop, V: Drop,
-Makes a version that is `version` with this value for `key`, and returns its number. An entry with an equal key is left out of it, key and all. The result is `None`, and nothing changes, if there is no such version.
-    ensures { Adds self.old self.new version (λ _. ⊤) (placed (K-Ord.cmp key) (key, value)) result }
-
-PersistentMap: pub fn remove(&mut self, version: usize, key: &K) -> Option<usize>
-Makes a version that is `version` without `key`, and returns its number. It is `None`, and nothing changes, if there is no such version, or if the key has no value there.
-    ensures {
-        Adds self.old self.new version (λ map. has (K-Ord.cmp key.now) map ≡ true)
-        (altered (K-Ord.cmp key.now) None None) result
-    }
-
-PersistentMap: pub fn rank(&self, version: usize, key: &K) -> Option<usize>
-How many keys of `version` are less than `key`: where it is for `at`, or where it would go. It is `None` if there is no such version.
-    ensures { Ranks (K-Ord.cmp key.now) self.now version result }
-
-PersistentMap: pub fn at(&self, version: usize, index: usize) -> Option<&(K, V)>
-The entry at `index` of `version`, in order of the keys, or `None` if there is no such entry or version.
-    ensures entry {
-        seen result ≡ elim (item_at self.now version) [ None ↦ None | Some map ↦ item_at map index ]
-    }
-    ensures ascend { AllAscend K-Ord.cmp self.now }
-
-PersistentMap: pub fn clear(&mut self) where K: Drop, V: Drop,
-Takes out every version but 0, and gives back their memory.
-    ensures { self.new ≡ [ [] ] }
-
-## rattle_ds::scored
-
-A value with a score to order it by, where the value itself needs no order: a request with its time, or a word
-with its count.
-
-Only the scores are compared, so what sorts, selects or ranks values of an ordered type does so for these by
-their scores: `TopK`, `MinHeap`, `merge_sort` and all the others. For the least instead of the greatest, turn the
-scores round, as with `u64::MAX - score`.
-
-```
-let mut slowest = TopK::new(2);
-slowest.add(Scored::new(30, "/"));           // None
-slowest.add(Scored::new(90, "/report"));     // None
-slowest.add(Scored::new(50, "/search"));     // Some, with "/"
-slowest.into_sorted_vec();                   // "/report" with 90, "/search" with 50
-```
-
-pub struct Scored<S, V>
-A value and its score. Two of them count as equal when their scores do, whatever the values are.
-
-Scored: pub fn new(score: S, value: V) -> Scored<S, V>
-This value, with this score.
-    ensures { result ≡ (score, value) }
