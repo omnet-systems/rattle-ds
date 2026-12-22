@@ -12,7 +12,7 @@ Everyday problems, each solved in a few steps with modules of this library. Look
 - [Count different visitors in little memory](#count-different-visitors-in-little-memory): `hashing`, `hyper_log_log`
 - [Deduplicate events that arrive twice](#deduplicate-events-that-arrive-twice): `cache_ttl`
 - [Did you mean? Correct a typing error](#did-you-mean-correct-a-typing-error): `edit_distance`, `select`
-- [Diff of two texts](#diff-of-two-texts): `lcs`
+- [Diff of two texts](#diff-of-two-texts): `diff`
 - [Find groups: accounts that belong to one person](#find-groups-accounts-that-belong-to-one-person): `interner`, `union_find`
 - [Free hour that suits everyone](#free-hour-that-suits-everyone): `interval_set`
 - [Highlight several words in a text](#highlight-several-words-in-a-text): `aho_corasick`, `interval_set`
@@ -22,7 +22,9 @@ Everyday problems, each solved in a few steps with modules of this library. Look
 - [Meeting rooms: how many are needed, and who gets which](#meeting-rooms-how-many-are-needed-and-who-gets-which): `heap`
 - [Most common words](#most-common-words): `multiset`, `top_k`
 - [Order of tasks that depend on each other](#order-of-tasks-that-depend-on-each-other): `graph`, `interner`, `topological_sort`
+- [Pattern: find every date in a text](#pattern-find-every-date-in-a-text): `regex`
 - [Percentile of the last requests](#percentile-of-the-last-requests): `percentile`
+- [Read JSON, and say what is wrong with it](#read-json-and-say-what-is-wrong-with-it): `json`
 - [Reminders, timeouts and retries](#reminders-timeouts-and-retries): `timer_queue`
 - [Route a web address to its handler](#route-a-web-address-to-its-handler): `percent`, `trie`
 - [Sales in any period, while new ones come in](#sales-in-any-period-while-new-ones-come-in): `fenwick`
@@ -30,8 +32,10 @@ Everyday problems, each solved in a few steps with modules of this library. Look
 - [Shortest route between places with names](#shortest-route-between-places-with-names): `dijkstra`, `graph`, `interner`
 - [Slowest requests of a long log](#slowest-requests-of-a-long-log): `scored`, `top_k`
 - [Split work or data over servers](#split-work-or-data-over-servers): `consistent_hash`
+- [Spreadsheet export: totals from a CSV file](#spreadsheet-export-totals-from-a-csv-file): `csv`, `flat_map`
 - [Undo and redo](#undo-and-redo): `history`
 - [Watch the lowest price of any period](#watch-the-lowest-price-of-any-period): `combine`, `search`, `sparse_table`
+- [Web page: show what a user wrote, safely](#web-page-show-what-a-user-wrote-safely): `html_escape`
 - [Where is it? Inside a zone on a map](#where-is-it-inside-a-zone-on-a-map): `convex_hull`, `orientation`
 
 Each piece of code is the body of a function: put it in `fn main() { .. }` in a file of yours, and run that with `scripts/run FILE.rs`. `scripts/cookbook` runs them all and checks that they print what this page shows. For whole programs, see [`examples/`](examples/).
@@ -322,26 +326,25 @@ uninstall: 3 edits away
 
 ## Diff of two texts
 
-Modules: `lcs`
+Modules: `diff`
 
-`lcs` gives the lines that both texts keep. What is between them in the old text was removed, and in the new one added.
+`diff` gives a shortest list of steps from the old text to the new one, line by line. `apply` carries it out, so you can send only the steps.
 
 ```rust
-use rattle_ds::lcs::lcs;
+use rattle_ds::diff::{apply, diff, Edit};
 
-let old: Vec<&str> = "milk\neggs\nbread\njam".split('\n').collect();
-let new: Vec<&str> = "milk\nbread\nhoney\njam".split('\n').collect();
-let mut kept = lcs(&old, &new);
-kept.push((old.len(), new.len()));
-let (mut i, mut j) = (0, 0);
-for (to_i, to_j) in kept {
-    old[i..to_i].iter().for_each(|line| println!("- {line}"));
-    new[j..to_j].iter().for_each(|line| println!("+ {line}"));
-    if to_i < old.len() {
-        println!("  {}", old[to_i]);
+let old = "milk\neggs\nbread\njam\n";
+let new = "milk\nbread\nhoney\njam\n";
+let script = diff(old.as_bytes(), new.as_bytes());
+let mut lines = old.lines();
+for edit in &script {
+    match edit {
+        Edit::Keep => println!("  {}", lines.next().unwrap_or("")),
+        Edit::Remove => println!("- {}", lines.next().unwrap_or("")),
+        Edit::Insert(line) => print!("+ {}", String::from_utf8_lossy(line)),
     }
-    (i, j) = (to_i + 1, to_j + 1);
 }
+println!("same: {}", apply(old.as_bytes(), &script).as_deref() == Some(new.as_bytes()));
 ```
 
 ```text
@@ -350,6 +353,7 @@ for (to_i, to_j) in kept {
   bread
 + honey
   jam
+same: true
 ```
 
 ## Find groups: accounts that belong to one person
@@ -616,6 +620,30 @@ pipes
 roof
 ```
 
+## Pattern: find every date in a text
+
+Modules: `regex`
+
+`find_at` gives each match in turn. No text can make a pattern slow, so this is safe for text from strangers. The number is a limit on the pattern's size.
+
+```rust
+use rattle_ds::regex::Regex;
+
+let text = b"Paid 2026-12-01, due 2026-12-24.";
+if let Some(date) = Regex::new(b"\\d{4}-\\d\\d-\\d\\d", 1000) {
+    let mut from = 0;
+    while let Some((start, end)) = date.find_at(text, from) {
+        println!("{}", String::from_utf8_lossy(&text[start..end]));
+        from = end;
+    }
+}
+```
+
+```text
+2026-12-01
+2026-12-24
+```
+
 ## Percentile of the last requests
 
 Modules: `percentile`
@@ -642,6 +670,34 @@ println!("{:?}", percentile(&[120, 80, 700, 95], 50));
 95% took at most 470 ms
 99% took at most 490 ms
 Some(95)
+```
+
+## Read JSON, and say what is wrong with it
+
+Modules: `json`
+
+`parse_or_explain` gives the value, or the place of the trouble. The limit bounds how deep it may go, so a hostile text can't exhaust the stack.
+
+```rust
+use rattle_ds::json::{Json, Trouble};
+
+for text in ["{\"user\": \"Ann\", \"age\": 36}", "{\"user\": \"Bo\",}", "[[[[1]]]]"] {
+    match Json::parse_or_explain(text.as_bytes(), 3) {
+        Ok(value) => {
+            let user = value.get("user").and_then(|it| it.as_str()).unwrap_or("nobody");
+            let age = value.get("age").and_then(|it| it.as_number()).and_then(|it| it.as_u64()).unwrap_or(0);
+            println!("{user} is {age}");
+        }
+        Err(Trouble::Syntax(place)) => println!("not JSON, seen at byte {place}"),
+        Err(Trouble::TooDeep(place)) => println!("too deep at byte {place}"),
+    }
+}
+```
+
+```text
+Ann is 36
+not JSON, seen at byte 14
+too deep at byte 3
 ```
 
 ## Reminders, timeouts and retries
@@ -836,6 +892,34 @@ moved only what was on cache-c: true
 about a quarter: true
 ```
 
+## Spreadsheet export: totals from a CSV file
+
+Modules: `csv`, `flat_map`
+
+`csv` reads the table, with quotes and commas in fields, and a sorted map adds up the amounts for each name.
+
+```rust
+use rattle_ds::csv::parse;
+use rattle_ds::flat_map::FlatMap;
+
+let file = b"customer,amount\n\"Lee, Ann\",20\nBo,5\n\"Lee, Ann\",7\n";
+let mut totals = FlatMap::new();
+for record in parse(file).unwrap_or_default().iter().skip(1) {
+    if let [name, amount] = record.as_slice() {
+        let amount: u64 = String::from_utf8_lossy(amount).parse().unwrap_or(0);
+        *totals.get_or_insert(name.clone(), 0) += amount;
+    }
+}
+for (name, total) in totals.as_slice() {
+    println!("{}: {total}", String::from_utf8_lossy(name));
+}
+```
+
+```text
+Bo: 5
+Lee, Ann: 27
+```
+
 ## Undo and redo
 
 Modules: `history`
@@ -894,6 +978,23 @@ for (from, to) in [(20260101, 20260201), (20260201, 20260301), (20260401, 202605
 least 295, on 20260112
 least 280, on 20260220
 no prices from 20260401 to 20260501
+```
+
+## Web page: show what a user wrote, safely
+
+Modules: `html_escape`
+
+Escape the text just before it goes into the page. The result is proved to have no `<`, `>` or quotes left, so it can't open a tag or end a quoted attribute. Inside `<script>`, or as a link's address, other rules hold.
+
+```rust
+use rattle_ds::html_escape::escape;
+
+let comment = "<script>alert('hi')</script> & more";
+println!("<p>{}</p>", escape(comment));
+```
+
+```text
+<p>&lt;script&gt;alert(&#39;hi&#39;)&lt;/script&gt; &amp; more</p>
 ```
 
 ## Where is it? Inside a zone on a map

@@ -31,7 +31,8 @@ There are more than 120 modules so far:
 | **Ask about ranges** | prefix sums, Fenwick tree, segment trees, sparse table, interval set |
 | **Trees and text** | ranked tree map, trie, KMP, Aho-Corasick, suffix array, edit distance |
 | **Graphs** | BFS, Dijkstra, Bellman-Ford, spanning tree, strong components, max flow, matching |
-| **Encode** | JSON, hex, base64, URLs, varints, CRC-32, Huffman, LZ77 |
+| **Web formats** | JSON, CSV, regular expressions, HTML escaping, URLs, text diffs |
+| **Encode** | hex, base64, varints, CRC-32, Huffman, LZ77 |
 | **Run a service** | rate limiter, timers, consistent hashing, caches that expire, top k |
 | **Be exact** | big numbers, fractions, convex hull, closest pair |
 | **Choose and count** | knapsack, scheduling, coin change, primes, modular powers |
@@ -54,7 +55,7 @@ scripts/run --proved examples/demo/src/main.rs   # prove the library and the pro
 
 `scripts/run` takes any `.rs` file of yours that says `use rattle_ds::..`.
 
-**The [cookbook](COOKBOOK.md)** has 31 everyday problems, each solved in a few lines: autocomplete, leaderboards, meeting rooms, undo, shortest routes and more.
+**The [cookbook](COOKBOOK.md)** has 35 everyday problems, each solved in a few lines: autocomplete, leaderboards, meeting rooms, undo, shortest routes and more.
 
 These examples solve a whole problem in steps, each step with another module:
 
