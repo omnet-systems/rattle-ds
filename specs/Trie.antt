@@ -1,0 +1,73 @@
+-- A table in which strings of bytes are followed half a byte at a time. Row 0 leads only to itself.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.std.specs.Collections.BTree use is_some
+from RattleOwnership.References use MutValue, RefValue
+from native.List use get_or, take
+
+-- Where half a byte leads from a row.
+abbrev pub step : (next : List ℕ) (node digit : ℕ) → ℕ
+step next node digit = cond (ltb digit 16) (get_or next (16 * node + digit) 0) 0
+
+abbrev pub byte : (next : List ℕ) (node letter : ℕ) → ℕ
+byte next node letter = step next (step next node (letter / 16)) (letter % 16)
+
+abbrev pub walk : (next : List ℕ) (node : ℕ) → List ℕ → ℕ
+walk next node [] = node
+walk next node (letter ∷ rest) = walk next (byte next node letter) rest
+
+abbrev pub find : {V : Type 0} → (next : List ℕ) (values : List (Option V)) → List ℕ → Option V
+find next values key = get_or values (walk next 1 key) None
+
+-- That each row but 0 has only one way to it. `names` has the way, the last step first.
+pub record Sound (next : List ℕ) : Type 0 where
+  pub names : ℕ → List ℕ
+  pub count : ℕ
+  pub size : length next ≡ 16 * count
+  pub root : names 1 ≡ []
+  pub first : 16 < length next
+  pub dead : (digit : ℕ) → step next 0 digit ≡ 0
+  pub child : (node digit : ℕ) → step next node digit ≢ 0
+      → (16 * step next node digit < length next) × (names (step next node digit) ≡ digit ∷ names node)
+
+mod _ {V : Type 0} where
+  -- That there is now a way from `node` by `digit`, to `result`, while no key has another value.
+  pub record Grown (next next' : List ℕ) (values values' : List (Option V)) (node digit result : ℕ) : Type 0 where
+    pub leads : step next' node digit ≡ result
+    pub some : result ≢ 0
+    pub inside : 16 * result < length next'
+    pub kept : (from_ : ℕ) (key : List ℕ) → walk next from_ key ≢ 0 → walk next' from_ key ≡ walk next from_ key
+    pub steps : (from_ d : ℕ) → step next from_ d ≢ 0 → step next' from_ d ≡ step next from_ d
+    pub same : (key : List ℕ) → find next' values' key ≡ find next values key
+    pub longer : length next ≤ length next'
+    pub nothing : get_or values' 0 None ≡ get_or values 0 None
+
+  -- That `key` now leads to `node`, while no key has another value.
+  pub record Led (next next' : List ℕ) (values values' : List (Option V)) (key : List ℕ) (node : ℕ) : Type 0 where
+    pub sound : Sound next'
+    pub size : length next' ≡ 16 * length values'
+    pub leads : walk next' 1 key ≡ node
+    pub some : node ≢ 0
+    pub inside : 16 * node < length next'
+    pub same : (other : List ℕ) → find next' values' other ≡ find next values other
+    pub nothing : get_or values' 0 None ≡ get_or values 0 None
+
+  -- What a look at a value to change it gives: only the value of `key` may change.
+  abbrev pub LendsFor : (old new : List ℕ → Option V) (key : List ℕ) → Option (MutValue V) → Type 0
+  LendsFor old new key None = (old key ≡ None) × ((other : List ℕ) → new other ≡ old other)
+  LendsFor old new key (Some value) = (old key ≡ Some value.old) × (new key ≡ Some value.new)
+      × ((other : List ℕ) → other ≢ key → new other ≡ old other)
+
+  -- The longest beginning of `text` that has a value.
+  abbrev pub Longest : (List ℕ → Option V) → (text : List ℕ) → Option (ℕ × RefValue V) → Type 0
+  Longest map text None = (n : ℕ) → n ≤ length text → map (take n text) ≡ None
+  Longest map text (Some it) = (it.0 ≤ length text) × (map (take it.0 text) ≡ Some it.1.now)
+      × ((n : ℕ) → it.0 < n → n ≤ length text → map (take n text) ≡ None)
+
+  -- What a search for that has when it has seen the beginnings up to `seen` bytes: that of `len` leads to `best`.
+  pub record Best (map : List ℕ → Option V) (next : List ℕ) (text : List ℕ) (seen_ best len : ℕ) : Type 0 where
+    pub small : len ≤ seen_
+    pub inside : 16 * best < length next
+    pub at : best ≢ 0 → best ≡ walk next 1 (take len text)
+    pub some : best ≢ 0 → is_some (map (take len text)) ≡ true
+    pub none : (n : ℕ) → (best ≢ 0 → len < n) → n ≤ seen_ → map (take n text) ≡ None

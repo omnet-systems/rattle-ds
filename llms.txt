@@ -2093,6 +2093,62 @@ TreeList: pub fn clear(&mut self) where T: Drop,
 Takes everything out.
     ensures { self.new ≡ [] }
 
+## rattle_ds::trie
+
+A map whose keys are strings of bytes, for finding the longest key that a text begins with: for the
+routes of a server, the words of a tokenizer, or the prefixes of phone numbers.
+
+`get`, `insert`, `remove` and `longest_prefix` look at each byte of the key once, however many keys
+there are. To find all the keys with a given prefix, use `tree_map` and `rank` instead.
+
+```
+let mut routes = Trie::new();
+routes.insert(b"/", 1);                  // None
+routes.insert(b"/api/", 2);              // None
+routes.longest_prefix(b"/api/users");    // Some((5, &2)), as "/api/" has 5 bytes
+routes.longest_prefix(b"/about");        // Some((1, &1))
+routes.get(b"/api");                     // None
+routes.remove(b"/api/");                 // Some(2)
+```
+
+Each byte that a key doesn't share with an earlier one takes two rows of 16 numbers. `remove` keeps the
+rows for later keys.
+
+pub struct Trie<V>
+A key is followed from row 1, half a byte at a time. Row 0 is where strings end up that no key begins with.
+
+Trie: pub fn new() -> Trie<V>
+A map of nothing.
+    ensures { (key : List ℕ) → result key ≡ None }
+
+Trie: pub fn get(&self, key: &[u8]) -> Option<&V>
+The value for `key`, if it has one.
+    ensures { seen result ≡ self.now key.now }
+
+Trie: pub fn get_mut(&mut self, key: &[u8]) -> Option<&mut V>
+The value for `key`, to change in place.
+    ensures { LendsFor self.old self.new key.now result }
+
+Trie: pub fn contains_key(&self, key: &[u8]) -> bool
+Whether `key` has a value.
+    ensures { result ≡ is_some (self.now key.now) }
+
+Trie: pub fn insert(&mut self, key: &[u8], value: V) -> Option<V> where V: Drop,
+Gives `key` this value, and returns the one that it had.
+    ensures old { result ≡ self.old key.now }
+    ensures there { self.new key.now ≡ Some value }
+    ensures others { (other : List ℕ) → other ≢ key.now → self.new other ≡ self.old other }
+
+Trie: pub fn remove(&mut self, key: &[u8]) -> Option<V>
+Takes out `key`, and returns its value.
+    ensures old { result ≡ self.old key.now }
+    ensures there { self.new key.now ≡ None }
+    ensures others { (other : List ℕ) → other ≢ key.now → self.new other ≡ self.old other }
+
+Trie: pub fn longest_prefix(&self, text: &[u8]) -> Option<(usize, &V)>
+The longest key that `text` begins with: how many bytes it has, and its value.
+    ensures { Longest self.now text.now result }
+
 # Graphs
 
 ## rattle_ds::graph

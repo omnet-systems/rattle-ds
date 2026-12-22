@@ -1,6 +1,6 @@
 # Catalog
 
-73 modules with 341 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+74 modules with 348 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -58,6 +58,7 @@
 |---|---|---|
 | [`tree_map`](src/tree_map.rt) | A map in order of its keys, in which everything is fast, and that also counts: `rank` says how many keys are less than a given one, and `at` gives the entry with a given rank. | `new`, `len`, `is_empty`, `get`, `get_mut`, `contains_key`, `insert`, `remove`, `rank`, `at`, `clear` |
 | [`tree_list`](src/tree_list.rt) | A list in which items can be put in and taken out anywhere, all fast: for a text being edited, a playlist, or a queue in which some may jump ahead. | `new`, `len`, `is_empty`, `get`, `get_mut`, `insert`, `push`, `remove`, `clear` |
+| [`trie`](src/trie.rt) | A map whose keys are strings of bytes, for finding the longest key that a text begins with: for the routes of a server, the words of a tokenizer, or the prefixes of phone numbers. | `new`, `get`, `get_mut`, `contains_key`, `insert`, `remove`, `longest_prefix` |
 
 ## Graphs
 

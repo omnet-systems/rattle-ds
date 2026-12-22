@@ -1,0 +1,277 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, refl, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌^◌
+from Rattle.rattle_ds.specs.Trie use Best, Grown, Led, Sound, byte, find, step, walk
+from Rattle.rattle_ds.crate.proofs.TreeListLaws use is_it
+from Rattle.std.specs.Collections.BTree use is_some
+from native.List use drop, get_elem?, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length-append, length-set, set, take, take-append-drop
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} where
+  pub no_more : (l : List A) → l ++ [] ≡ l
+  no_more [] = refl
+  no_more (x ∷ l) = ap (λ l. x ∷ l) (no_more l)
+
+  pub elem_or : (l : List A) (i : ℕ) (x d : A) → get_elem? l i ≡ Some x → get_or l i d ≡ x
+  elem_or [] i x d at = absurd (grind_qf only (at))
+  elem_or (y ∷ l) zero x d at = grind_qf only (at)
+  elem_or (y ∷ l) (suc i) x d at = elem_or l i x d at
+
+  -- One more of what is past the end makes no difference.
+  pub or_more : (l : List A) (i : ℕ) (d : A) → get_or (l ++ [ d ]) i d ≡ get_or l i d
+  or_more [] zero d = refl
+  or_more [] (suc i) d = refl
+  or_more (x ∷ l) zero d = refl
+  or_more (x ∷ l) (suc i) d = or_more l i d
+
+  pub take_more : (l : List A) (i : ℕ) (x : A) → get_elem? l i ≡ Some x → take (i + 1) l ≡ take i l ++ [ x ]
+  take_more [] i x at = absurd (grind_qf only (at))
+  take_more (y ∷ l) zero x at = (let e : y ≡ x = grind_qf only (at) in ap (λ y. [ y ]) e)
+  take_more (y ∷ l) (suc i) x at = ap (λ n. take n (y ∷ l)) (let e : suc i + 1 ≡ suc (i + 1) = omega in e) ∙ ap (λ l. y ∷ l) (take_more l i x at)
+
+  pub drop_at : (l : List A) (i : ℕ) (x : A) → get_elem? l i ≡ Some x → drop i l ≡ x ∷ drop (i + 1) l
+  drop_at [] i x at = absurd (grind_qf only (at))
+  drop_at (y ∷ l) zero x at = (let e : y ≡ x = grind_qf only (at) in ap (λ y. y ∷ l) e)
+  drop_at (y ∷ l) (suc i) x at = drop_at l i x at ∙ ap (λ n. x ∷ drop n (y ∷ l)) (let e : suc (i + 1) ≡ suc i + 1 = omega in e)
+
+  -- A longer beginning starts with a shorter one.
+  pub take_within : (l : List A) (m n : ℕ) → m ≤ n → take n l ≡ take m l ++ drop m (take n l)
+  take_within [] zero zero le = refl
+  take_within [] zero (suc n) le = refl
+  take_within [] (suc m) zero le = refl
+  take_within [] (suc m) (suc n) le = refl
+  take_within (x ∷ l) zero n le = refl
+  take_within (x ∷ l) (suc m) zero le = absurd (omega only (le))
+  take_within (x ∷ l) (suc m) (suc n) le = ap (λ l. x ∷ l) (take_within l m n (omega only (le)))
+
+pub is_none : {V : Type 0} (o : Option V) → is_some o ≡ false → o ≡ None
+is_none None _ = refl
+is_none (Some x) e = absurd (grind_qf only (e))
+
+-- ---- Following a string
+
+pub step_in : (next : List ℕ) (node digit : ℕ) → digit < 16 → step next node digit ≡ get_or next (16 * node + digit) 0
+step_in next node digit less = let e : ltb digit 16 ≡ true = grind only (less) in ap (λ c. cond c (get_or next (16 * node + digit) 0) 0) e
+
+pub step_out : (next : List ℕ) (node digit : ℕ) → 16 ≤ digit → step next node digit ≡ 0
+step_out next node digit more = let e : ltb digit 16 ≡ false = grind only (more) in ap (λ c. cond c (get_or next (16 * node + digit) 0) 0) e
+
+pub side : (digit : ℕ) → (digit < 16) ⊎ (16 ≤ digit)
+side digit = omega
+
+pub walk_more : (next : List ℕ) (node : ℕ) (a b : List ℕ) → walk next node (a ++ b) ≡ walk next (walk next node a) b
+walk_more next node [] b = refl
+walk_more next node (c ∷ a) b = walk_more next (byte next node c) a b
+
+mod _ {next : List ℕ} (s : Sound next) where
+  pub inside : (node digit : ℕ) → 16 * step next node digit < length next
+  inside node digit = elim (is_it {A = ℕ} (step next node digit) 0) [
+      inl z ↦ (let e = z.0 in let f = s.first in omega only (e, f))
+    | inr z ↦ (s.child node digit z.0).0 ]
+
+  pub dead_byte : (letter : ℕ) → byte next 0 letter ≡ 0
+  dead_byte letter = ap (λ n. step next n (letter % 16)) (s.dead (letter / 16)) ∙ s.dead (letter % 16)
+
+  pub dead_walk : (key : List ℕ) → walk next 0 key ≡ 0
+  dead_walk [] = refl
+  dead_walk (c ∷ key) = ap (λ n. walk next n key) (dead_byte c) ∙ dead_walk key
+
+  -- The way to a row, the last step first.
+  trail : List ℕ → List ℕ → List ℕ
+  trail [] base = base
+  trail (c ∷ key) base = trail key (c % 16 ∷ (c / 16 ∷ base))
+
+  untrail : List ℕ → List ℕ → List ℕ
+  untrail [] rest = rest
+  untrail (_ ∷ []) rest = rest
+  untrail (low ∷ (high ∷ base)) rest = untrail base ((16 * high + low) ∷ rest)
+
+  untrail_trail : (key base rest : List ℕ) → untrail (trail key base) rest ≡ untrail base (key ++ rest)
+  unfolding trail untrail
+  untrail_trail [] base rest = refl
+  untrail_trail (c ∷ key) base rest =
+    untrail_trail key (c % 16 ∷ (c / 16 ∷ base)) rest ∙ ap (λ c. untrail base (c ∷ (key ++ rest))) (let e : 16 * (c / 16) + c % 16 ≡ c = omega in e)
+
+  names_of : (key : List ℕ) (node : ℕ) → walk next node key ≢ 0 → s.names (walk next node key) ≡ trail key (s.names node)
+  unfolding trail
+  names_of [] node some = refl
+  names_of (c ∷ key) node some =
+    let half = step next node (c / 16) in let whole = step next half (c % 16) in
+    let some_whole : whole ≢ 0 = λ none. some (ap (λ n. walk next n key) none ∙ dead_walk key) in
+    let some_half : half ≢ 0 = λ none. some_whole (ap (λ n. step next n (c % 16)) none ∙ s.dead (c % 16)) in
+    names_of key whole some
+      ∙ ap (trail key) ((s.child half (c % 16) some_whole).1 ∙ ap (λ l. c % 16 ∷ l) (s.child node (c / 16) some_half).1)
+
+  -- No two strings lead to the same row.
+  pub only_key : (a b : List ℕ) → walk next 1 a ≢ 0 → walk next 1 a ≡ walk next 1 b → a ≡ b
+  unfolding untrail
+  only_key a b some same =
+    let of_a = names_of a 1 some ∙ ap (trail a) s.root in
+    let of_b = names_of b 1 (λ none. some (same ∙ none)) ∙ ap (trail b) s.root in
+    sym (no_more a) ∙ sym (untrail_trail a [] []) ∙ ap (λ l. untrail l []) (sym of_a ∙ ap s.names same ∙ of_b) ∙ untrail_trail b [] [] ∙ no_more b
+
+  -- ---- A new way
+
+  mod _ {row next' : List ℕ} (node digit fresh : ℕ) (size : length next ≡ 16 * fresh) (row_size : length row ≡ length next + 16)
+      (row_same : (i : ℕ) → get_or row i 0 ≡ get_or next i 0) (is : next' ≡ set row (16 * node + digit) fresh)
+      (node_in : 16 * node < length next) (some : node ≢ 0) (digit_in : digit < 16) (was : get_or next (16 * node + digit) 0 ≡ 0) where
+    size_new : length next' ≡ 16 * fresh + 16
+    size_new = ap length is ∙ length-set row (16 * node + digit) fresh ∙ (let e : length row ≡ 16 * fresh + 16 = omega only (size, row_size) in e)
+
+    big : 1 < fresh
+    big = let f = s.first in omega only (f, size)
+
+    leads_new : step next' node digit ≡ fresh
+    leads_new = step_in next' node digit digit_in ∙ ap (λ l. get_or l (16 * node + digit) 0) is
+      ∙ get_or-set_same row (16 * node + digit) fresh 0 (omega only (row_size, size, node_in, digit_in))
+
+    stepped : (a d : ℕ) → (step next' a d ≡ step next a d) ⊎ ((a ≡ node) × (d ≡ digit) × (step next' a d ≡ fresh))
+    stepped a d = elim (side d) [
+        inl less ↦ elim (is_it {A = ℕ} (16 * node + digit) (16 * a + d)) [
+            inl z ↦ (let e = z.0 in let a_is : a ≡ node = omega only (e, less, digit_in) in let d_is : d ≡ digit = omega only (e, less, digit_in) in
+              inr (a_is, d_is, ap (λ a. step next' a d) a_is ∙ ap (λ d. step next' node d) d_is ∙ leads_new))
+          | inr z ↦ inl (step_in next' a d less ∙ ap (λ l. get_or l (16 * a + d) 0) is ∙ get_or-set-ne row (16 * node + digit) (16 * a + d) fresh 0 z.0
+              ∙ row_same (16 * a + d) ∙ sym (step_in next a d less)) ]
+      | inr more ↦ inl (step_out next' a d more ∙ sym (step_out next a d more)) ]
+
+    late : (d : ℕ) → step next fresh d ≡ 0
+    late d = elim (side d) [
+        inl less ↦ step_in next fresh d less ∙ get_or-eq_default next 0 (omega only (size))
+      | inr more ↦ step_out next fresh d more ]
+
+    was_none : step next node digit ≡ 0
+    was_none = step_in next node digit digit_in ∙ was
+
+    never : fresh ≢ node
+    never same = omega only (same, node_in, size)
+
+    abbrev Near : ℕ → ℕ → Type 0
+    Near x y = (y ≡ x) ⊎ ((x ≡ 0) × (y ≡ fresh))
+
+    near_step : (x y d : ℕ) → Near x y → Near (step next x d) (step next' y d)
+    near_step x y d near = elim near [
+        inl e ↦ elim (stepped x d) [
+            inl z ↦ inl (ap (λ y. step next' y d) e ∙ z)
+          | inr z ↦ inr (ap (λ a. step next a d) z.0 ∙ ap (λ d. step next node d) z.1 ∙ was_none, ap (λ y. step next' y d) e ∙ z.2) ]
+      | inr e ↦ elim (stepped fresh d) [
+            inl z ↦ inl (ap (λ y. step next' y d) e.1 ∙ z ∙ late d ∙ sym (ap (λ x. step next x d) e.0 ∙ s.dead d))
+          | inr z ↦ absurd (never z.0) ] ]
+
+    near_walk : (key : List ℕ) (x y : ℕ) → Near x y → Near (walk next x key) (walk next' y key)
+    near_walk [] x y near = near
+    near_walk (c ∷ key) x y near = near_walk key (byte next x c) (byte next' y c)
+      (near_step (step next x (c / 16)) (step next' y (c / 16)) (c % 16) (near_step x y (c / 16) near))
+
+    pub sound_new : Sound next'
+    sound_new =
+      let b = big in let sn = size_new in
+      let names : ℕ → List ℕ = λ i. cond (eqb i fresh) (digit ∷ s.names node) (s.names i) in
+      let other : ((i : ℕ) → i ≢ fresh → names i ≡ s.names i) = λ i not. elim (is_it {A = ℕ} i fresh) [
+          inl z ↦ absurd (not z.0)
+        | inr z ↦ ap (λ c. cond c (digit ∷ s.names node) (s.names i)) z.1 ] in
+      let here : names fresh ≡ digit ∷ s.names node = elim (is_it {A = ℕ} fresh fresh) [
+          inl z ↦ ap (λ c. cond c (digit ∷ s.names node) (s.names fresh)) z.1
+        | inr z ↦ absurd (z.0 refl) ] in
+      record {
+        names = names;
+        count = fresh + 1;
+        size = omega only (sn);
+        root = other 1 (λ e. omega only (e, b)) ∙ s.root;
+        first = omega only (sn, b);
+        dead = λ d. elim (stepped 0 d) [ inl z ↦ z ∙ s.dead d | inr z ↦ absurd (some (sym z.0)) ];
+        child = λ a d there. elim (stepped a d) [
+            inl z ↦ (let c = s.child a d (λ none. there (z ∙ none)) in
+              let c_in = c.0 in
+              let a_old : a ≢ fresh = λ e. there (z ∙ ap (λ a. step next a d) e ∙ late d) in
+              let m_old : step next a d ≢ fresh = λ e. omega only (e, c_in, size) in
+              (omega only (z, c_in, sn, size), ap names z ∙ other (step next a d) m_old ∙ c.1 ∙ ap (λ l. d ∷ l) (sym (other a a_old))))
+          | inr z ↦ (let e = z.2 in (omega only (e, sn), ap names e ∙ here ∙ ap (λ d. d ∷ s.names node) (sym z.1)
+              ∙ ap (λ l. d ∷ l) (sym (ap names z.0 ∙ other node (λ same. never (sym same))))) ) ];
+      }
+
+    pub grown_new : {V : Type 0} (values values' : List (Option V)) → length values ≡ fresh → values' ≡ values ++ [ None ]
+        → is_some (get_or values 0 None) ≡ false → Grown next next' values values' node digit fresh
+    grown_new values values' count new nothing =
+      let b = big in let sn = size_new in
+      let at : ((i : ℕ) → get_or values' i None ≡ get_or values i None) = λ i. ap (λ l. get_or l i None) new ∙ or_more values i None in
+      let zero_none : get_or values 0 None ≡ None = is_none (get_or values 0 None) nothing in
+      record {
+        leads = leads_new;
+        some = (λ none. omega only (none, b));
+        inside = omega only (sn);
+        kept = λ from_ key there. elim (near_walk key from_ from_ (inl refl)) [ inl z ↦ z | inr z ↦ absurd (there z.0) ];
+        steps = λ from_ d there. elim (near_step from_ from_ d (inl refl)) [ inl z ↦ z | inr z ↦ absurd (there z.0) ];
+        same = λ key. elim (near_walk key 1 1 (inl refl)) [
+            inl z ↦ ap (λ w. get_or values' w None) z ∙ at (walk next 1 key)
+          | inr z ↦ ap (λ w. get_or values' w None) z.1 ∙ at fresh ∙ get_or-eq_default values None (omega only (count))
+              ∙ sym (ap (λ w. get_or values w None) z.0 ∙ zero_none) ];
+        longer = omega only (sn, size);
+        nothing = at 0;
+      }
+
+pub grown_same : {V : Type 0} (next : List ℕ) (values : List (Option V)) (s : Sound next) (node digit there : ℕ) → digit < 16
+    → get_or next (16 * node + digit) 0 ≡ there → there ≢ 0 → Grown next next values values node digit there
+grown_same next values s node digit there less at some =
+  let is = step_in next node digit less ∙ at in
+  record {
+    leads = is; some = some; inside = subst (λ r. 16 * r < length next) is (inside s node digit);
+    kept = λ _ _ _. refl; steps = λ _ _ _. refl; same = λ _. refl; longer = omega; nothing = refl; }
+
+-- One more byte of the key.
+pub led_more : {V : Type 0} {next next1 next2 next3 : List ℕ} {values values1 values2 values3 : List (Option V)} {key : List ℕ} {i letter node half whole : ℕ}
+    → Led next next1 values values1 (take i key) node → get_elem? key i ≡ Some letter → letter < 256
+    → Grown next1 next2 values1 values2 node (letter / 16) half
+    → Sound next3 → length next3 ≡ 16 * length values3 → Grown next2 next3 values2 values3 half (letter % 16) whole
+    → Led next next3 values values3 (take (i + 1) key) whole
+led_more {next1 = next1} {next2 = next2} {next3 = next3} {key = key} {i = i} {letter = letter} {node = node} {half = half} {whole = whole} led at small g sound size f =
+  let k = take i key in
+  let one : walk next2 1 k ≡ node = g.kept 1 k (λ none. led.some (sym led.leads ∙ none)) ∙ led.leads in
+  let two : walk next3 1 k ≡ node = f.kept 1 k (λ none. led.some (sym one ∙ none)) ∙ one in
+  let high : step next3 node (letter / 16) ≡ half = f.steps node (letter / 16) (λ none. g.some (sym g.leads ∙ none)) ∙ g.leads in
+  record {
+    sound = sound;
+    size = size;
+    leads = ap (walk next3 1) (take_more key i letter at) ∙ walk_more next3 1 k [ letter ] ∙ ap (λ n. byte next3 n letter) two
+      ∙ ap (λ n. step next3 n (letter % 16)) high ∙ f.leads;
+    some = f.some;
+    inside = f.inside;
+    same = λ other. f.same other ∙ g.same other ∙ led.same other;
+    nothing = f.nothing ∙ g.nothing ∙ led.nothing;
+  }
+
+pub led_none : {V : Type 0} (next : List ℕ) (values : List (Option V)) (key : List ℕ) → Sound next → length next ≡ 16 * length values
+    → Led next next values values (take 0 key) 1
+led_none next values key s size = record {
+  sound = s; size = size; leads = refl; some = (λ e. omega only (e)); inside = (let f = s.first in omega only (f)); same = λ _. refl; nothing = refl; }
+
+-- ---- The longest beginning
+
+mod _ {V : Type 0} (next : List ℕ) (values : List (Option V)) (s : Sound next) (nothing : is_some (get_or values 0 None) ≡ false)
+    (text : List ℕ) (i best len node letter row : ℕ) (node_is : node ≡ walk next 1 (take i text)) (at : get_elem? text i ≡ Some letter)
+    (row_is : row ≡ byte next node letter) (row_in : 16 * row < length next) (b : Best (find next values) next text i best len) where
+  pub walked : row ≡ walk next 1 (take (i + 1) text)
+  walked = row_is ∙ ap (λ n. byte next n letter) node_is ∙ sym (ap (walk next 1) (take_more text i letter at) ∙ walk_more next 1 (take i text) [ letter ])
+
+  pub best_yes : row ≢ 0 → is_some (get_or values row None) ≡ true → Best (find next values) next text (i + 1) row (i + 1)
+  best_yes some is = record {
+    small = omega; inside = row_in; at = λ _. walked;
+    some = λ _. ap (λ w. is_some (get_or values w None)) (sym walked) ∙ is;
+    none = λ n more le. absurd (let m = more some in omega only (m, le)); }
+
+  pub best_no : is_some (get_or values row None) ≡ false → Best (find next values) next text (i + 1) best len
+  best_no is = let small = b.small in record {
+    small = omega only (small); inside = b.inside; at = b.at; some = b.some;
+    none = λ n more le. elim (is_it {A = ℕ} n (i + 1)) [
+        inl z ↦ ap (λ n. find next values (take n text)) z.0 ∙ ap (λ w. get_or values w None) (sym walked) ∙ is_none (get_or values row None) is
+      | inr z ↦ (let not = z.0 in b.none n more (omega only (not, le))) ]; }
+
+  pub best_end : row ≡ 0 → (all : ℕ) → i ≤ all → Best (find next values) next text all best len
+  best_end dead all le = let small = b.small in record {
+    small = omega only (small, le); inside = b.inside; at = b.at; some = b.some;
+    none = λ n more _. elim (order n i) [
+        inl z ↦ b.none n more z
+      | inr z ↦ ap (λ w. get_or values w None) (ap (walk next 1) (take_within text (i + 1) n (omega only (z)))
+          ∙ walk_more next 1 (take (i + 1) text) (drop (i + 1) (take n text)) ∙ ap (λ w. walk next w (drop (i + 1) (take n text))) (sym walked ∙ dead)
+          ∙ dead_walk s (drop (i + 1) (take n text))) ∙ is_none (get_or values 0 None) nothing ]; }
+    where
+      order : (n i : ℕ) → (n ≤ i) ⊎ (i < n)
+      order n i = omega
