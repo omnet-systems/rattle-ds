@@ -1,0 +1,85 @@
+-- Edges that tie numbers together, in either direction, and what a least spanning forest is.
+-- An edge is `(from, to, weight)`, and counts if both ends are less than `len`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], cond, length, ltb, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Graph use Tied
+from Rattle.rattle_ds.specs.UnionFind use Groups, joined
+from native.List use get_elem?, take
+
+abbrev pub Edges : Type 0
+Edges = List (ℕ × ℕ × ℕ)
+
+abbrev pub Real : (len : ℕ) → (ℕ × ℕ × ℕ) → Type 0
+Real len e = (e.0 < len) × (e.1 < len)
+
+abbrev pub Ends : (ℕ × ℕ × ℕ) → (a b : ℕ) → Type 0
+Ends e a b = ((e.0 ≡ a) × (e.1 ≡ b)) ⊎ ((e.0 ≡ b) × (e.1 ≡ a))
+
+-- One of the edges has the ends `a` and `b`.
+abbrev pub Tie : (len : ℕ) → Edges → (a b : ℕ) → Type 0
+Tie len edges a b = (k : ℕ) × (e : ℕ × ℕ × ℕ) × (get_elem? edges k ≡ Some e) × Real len e × Ends e a b
+
+-- One of those that weigh at most `most`.
+abbrev pub LightTie : (len : ℕ) → Edges → (most : ℕ) → (a b : ℕ) → Type 0
+LightTie len edges most a b =
+    (k : ℕ) × (e : ℕ × ℕ × ℕ) × (get_elem? edges k ≡ Some e) × (e.2 ≤ most) × Real len e × Ends e a b
+
+-- The edges join the numbers `a` and `b`, by a path.
+abbrev pub Joined : (len : ℕ) → Edges → (a b : ℕ) → Type 0
+Joined len edges = Tied (Tie len edges)
+
+abbrev pub Among : (some all : Edges) → Type 0
+Among some all = (k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? some k ≡ Some e → (j : ℕ) × (get_elem? all j ≡ Some e)
+
+-- What `all` joins, `some` joins.
+abbrev pub Spans : (len : ℕ) → (some all : Edges) → Type 0
+Spans len some all = (a b : ℕ) → Joined len all a b → Joined len some a b
+
+-- No edge joins what the edges before it join already. So there is no cycle.
+abbrev pub Forest : (len : ℕ) → Edges → Type 0
+Forest len edges = (k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? edges k ≡ Some e → ¬ (Joined len (take k edges) e.0 e.1)
+
+-- For every bound: what the edges of at most that weight join, `some` joins with edges of at most that weight.
+abbrev pub Narrow : (len : ℕ) → (some all : Edges) → Type 0
+Narrow len some all = (most a b : ℕ) → Tied (LightTie len all most) a b → Tied (LightTie len some most) a b
+
+abbrev pub weight : Edges → ℕ
+weight [] = 0
+weight (e ∷ rest) = e.2 + weight rest
+
+-- `some` weighs no more than any other edges of `all` that join as much.
+abbrev pub Least : (len : ℕ) → (some all : Edges) → Type 0
+Least len some all = (other : Edges)
+    → ((k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? other k ≡ Some e → Real len e × ((j : ℕ) × (get_elem? all j ≡ Some e)))
+    → Spans len other all → weight some ≤ weight other
+
+-- ---- While the edges are chosen, from `sorted`, which holds `(weight, from, to)`
+
+-- The name of each number's group, once the edges have joined the groups that `f` names.
+abbrev pub merge : (f : ℕ → ℕ) → (ℕ × ℕ × ℕ) → ℕ → ℕ
+merge f e z = joined (f e.0) (f e.1) (f z)
+
+abbrev pub names : (f : ℕ → ℕ) → Edges → ℕ → ℕ
+names f [] = f
+names f (e ∷ rest) = names (merge f e) rest
+
+-- Each edge joins two groups.
+abbrev pub Fresh : (f : ℕ → ℕ) → Edges → Type 0
+Fresh f [] = Unit
+Fresh f (e ∷ rest) = (f e.0 ≢ f e.1) × Fresh (merge f e) rest
+
+abbrev pub itself : ℕ → ℕ
+itself x = x
+
+abbrev pub Sorted : (sorted : List (ℕ × ℕ × ℕ)) → Type 0
+Sorted sorted = (i j : ℕ) (x y : ℕ × ℕ × ℕ) → i < j → get_elem? sorted i ≡ Some x → get_elem? sorted j ≡ Some y → x.0 ≤ y.0
+
+pub record Growing (len : ℕ) (sorted : List (ℕ × ℕ × ℕ)) (sets : Groups) (chosen : Edges) (i : ℕ) : Type 0 where
+  pub long : sets.size ≡ len
+  pub roots : (z : ℕ) → sets.root z ≡ names itself chosen z
+  pub fresh : Fresh itself chosen
+  pub rises : (j k : ℕ) (d e : ℕ × ℕ × ℕ) → j < k → get_elem? chosen j ≡ Some d → get_elem? chosen k ≡ Some e → d.2 ≤ e.2
+  pub light : (k j : ℕ) (e x : ℕ × ℕ × ℕ) → get_elem? chosen k ≡ Some e → i ≤ j → get_elem? sorted j ≡ Some x → e.2 ≤ x.0
+  pub source : (k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? chosen k ≡ Some e
+      → Real len e × ((j : ℕ) × (get_elem? sorted j ≡ Some (e.2, e.0, e.1)))
+  pub ties : (j : ℕ) (x : ℕ × ℕ × ℕ) → j < i → get_elem? sorted j ≡ Some x → Tied (LightTie len chosen x.0) x.1 x.2

@@ -1,0 +1,323 @@
+-- Choosing the lightest edge that joins two groups, again and again, gives the lightest forest.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, false, inl, inr, length, ltb, min, not, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, same_or_not
+from Rattle.rattle_ds.crate.proofs.ChainLaws use tied_back, tied_bind, tied_more, tied_on, tied_step
+from Rattle.rattle_ds.crate.proofs.ForestLaws use
+    Idem, any_count, fresh_count, heads, joined_names, merge_idem, names_append, names_joined, names_least, spans_count, tie_back, turned_ends
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed
+from Rattle.rattle_ds.specs.Graph use Tied
+from Rattle.rattle_ds.specs.SpanningTree use
+    Among, Edges, Ends, Forest, Fresh, Growing, Joined, Least, LightTie, Narrow, Real, Sorted, Spans, Tie, itself, merge, names, weight
+from Rattle.rattle_ds.specs.UnionFind use Groups, joined
+from native.List use get_elem?, length-append, take
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub keep : (Bool → Bool) → (most : ℕ) → Edges → Edges
+keep side most [] = []
+keep side most (e ∷ l) = cond (side (ltb most e.2)) (e ∷ keep side most l) (keep side most l)
+
+abbrev pub light : (most : ℕ) → Edges → Edges
+light = keep not
+abbrev pub heavy : (most : ℕ) → Edges → Edges
+heavy = keep (λ b. b)
+
+side_of : (most : ℕ) (e : ℕ × ℕ × ℕ) → ((e.2 ≤ most) × (ltb most e.2 ≡ false)) ⊎ ((most < e.2) × (ltb most e.2 ≡ true))
+side_of most e = let cases : (e.2 ≤ most) ⊎ (most < e.2) = omega in elim cases [ inl le ↦ inl (le, grind) | inr lt ↦ inr (lt, grind) ]
+
+light_no : (most : ℕ) (e : ℕ × ℕ × ℕ) (l : Edges) → ltb most e.2 ≡ true → light most (e ∷ l) ≡ light most l
+light_no most e l is = ap (λ b. cond (not b) (e ∷ light most l) (light most l)) is
+light_yes : (most : ℕ) (e : ℕ × ℕ × ℕ) (l : Edges) → ltb most e.2 ≡ false → light most (e ∷ l) ≡ e ∷ light most l
+light_yes most e l is = ap (λ b. cond (not b) (e ∷ light most l) (light most l)) is
+heavy_no : (most : ℕ) (e : ℕ × ℕ × ℕ) (l : Edges) → ltb most e.2 ≡ false → heavy most (e ∷ l) ≡ heavy most l
+heavy_no most e l is = ap (λ b. cond b (e ∷ heavy most l) (heavy most l)) is
+heavy_yes : (most : ℕ) (e : ℕ × ℕ × ℕ) (l : Edges) → ltb most e.2 ≡ true → heavy most (e ∷ l) ≡ e ∷ heavy most l
+heavy_yes most e l is = ap (λ b. cond b (e ∷ heavy most l) (heavy most l)) is
+
+pub light_in : (most : ℕ) (l : Edges) (k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? (light most l) k ≡ Some e
+    → (e.2 ≤ most) × ((j : ℕ) × (get_elem? l j ≡ Some e))
+light_in most [] k e at = absurd (grind_qf only (at))
+light_in most (d ∷ l) k e at = elim (side_of most d) [
+    inr out ↦ let (le, found) = light_in most l k e (subst (λ m. get_elem? m k ≡ Some e) (light_no most d l out.1) at) in let (j, there) = found in (le, (suc j, there))
+  | inl in_it ↦ first k (subst (λ m. get_elem? m k ≡ Some e) (light_yes most d l in_it.1) at) in_it.0 (λ k at. light_in most l k e at)
+  ]
+  where
+    first : (k : ℕ) → get_elem? (d ∷ light most l) k ≡ Some e → d.2 ≤ most
+        → ((k : ℕ) → get_elem? (light most l) k ≡ Some e → (e.2 ≤ most) × ((j : ℕ) × (get_elem? l j ≡ Some e)))
+        → (e.2 ≤ most) × ((j : ℕ) × (get_elem? (d ∷ l) j ≡ Some e))
+    first zero at le _ = let is : d ≡ e = grind_qf only (at) in (subst (λ e. e.2 ≤ most) is le, (0, at))
+    first (suc k) at _ deeper = let (le, found) = deeper k at in let (j, there) = found in (le, (suc j, there))
+
+pub heavy_in : (most : ℕ) (l : Edges) (k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? (heavy most l) k ≡ Some e → (j : ℕ) × (get_elem? l j ≡ Some e)
+heavy_in most [] k e at = absurd (grind_qf only (at))
+heavy_in most (d ∷ l) k e at = elim (side_of most d) [
+    inl out ↦ let (j, there) = heavy_in most l k e (subst (λ m. get_elem? m k ≡ Some e) (heavy_no most d l out.1) at) in (suc j, there)
+  | inr in_it ↦ first k (subst (λ m. get_elem? m k ≡ Some e) (heavy_yes most d l in_it.1) at) (λ k at. heavy_in most l k e at)
+  ]
+  where
+    first : (k : ℕ) → get_elem? (d ∷ heavy most l) k ≡ Some e
+        → ((k : ℕ) → get_elem? (heavy most l) k ≡ Some e → (j : ℕ) × (get_elem? l j ≡ Some e)) → (j : ℕ) × (get_elem? (d ∷ l) j ≡ Some e)
+    first zero at _ = (0, at)
+    first (suc k) at deeper = let (j, there) = deeper k at in (suc j, there)
+
+pub in_light : (most : ℕ) (l : Edges) (j : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? l j ≡ Some e → e.2 ≤ most
+    → (k : ℕ) × (get_elem? (light most l) k ≡ Some e)
+in_light most [] j e at le = absurd (grind_qf only (at))
+in_light most (d ∷ l) zero e at le = let is : d ≡ e = grind_qf only (at) in elim (side_of most d) [
+    inl in_it ↦ (0, ap (λ m. get_elem? m 0) (light_yes most d l in_it.1) ∙ at)
+  | inr out ↦ let same = ap (λ e. e.2) is in absurd (omega only (out.0, le, same))
+  ]
+in_light most (d ∷ l) (suc j) e at le = let (k, there) = in_light most l j e at le in elim (side_of most d) [
+    inl in_it ↦ (suc k, ap (λ m. get_elem? m (suc k)) (light_yes most d l in_it.1) ∙ there)
+  | inr out ↦ (k, ap (λ m. get_elem? m k) (light_no most d l out.1) ∙ there)
+  ]
+
+pub in_heavy : (most : ℕ) (l : Edges) (j : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? l j ≡ Some e → most < e.2
+    → (k : ℕ) × (get_elem? (heavy most l) k ≡ Some e)
+in_heavy most [] j e at lt = absurd (grind_qf only (at))
+in_heavy most (d ∷ l) zero e at lt = let is : d ≡ e = grind_qf only (at) in elim (side_of most d) [
+    inr in_it ↦ (0, ap (λ m. get_elem? m 0) (heavy_yes most d l in_it.1) ∙ at)
+  | inl out ↦ let same = ap (λ e. e.2) is in absurd (omega only (out.0, lt, same))
+  ]
+in_heavy most (d ∷ l) (suc j) e at lt = let (k, there) = in_heavy most l j e at lt in elim (side_of most d) [
+    inr in_it ↦ (suc k, ap (λ m. get_elem? m (suc k)) (heavy_yes most d l in_it.1) ∙ there)
+  | inl out ↦ (k, ap (λ m. get_elem? m k) (heavy_no most d l out.1) ∙ there)
+  ]
+
+abbrev pub Rising : Edges → Type 0
+Rising l = (j k : ℕ) (d e : ℕ × ℕ × ℕ) → j < k → get_elem? l j ≡ Some d → get_elem? l k ≡ Some e → d.2 ≤ e.2
+
+all_heavy : (most : ℕ) (l : Edges) → ((k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? l k ≡ Some e → most < e.2) → (light most l ≡ []) × (heavy most l ≡ l)
+all_heavy most [] all = (refl, refl)
+all_heavy most (d ∷ l) all = let rest = all_heavy most l (λ k e at. all (suc k) e at) in elim (side_of most d) [
+    inl le ↦ absurd (omega only (le.0, all 0 d refl))
+  | inr in_it ↦ (light_no most d l in_it.1 ∙ rest.0, heavy_yes most d l in_it.1 ∙ ap (λ m. d ∷ m) rest.1)
+  ]
+
+-- Edges in order of weight are the light ones and then the heavy ones.
+pub split_rising : (most : ℕ) (l : Edges) → Rising l → l ≡ light most l ++ heavy most l
+split_rising most [] rising = refl
+split_rising most (d ∷ l) rising = elim (side_of most d) [
+    inl in_it ↦ ap (λ m. d ∷ m) (split_rising most l (λ j k x y lt. rising (suc j) (suc k) x y (omega only (lt))))
+      ∙ ap (λ m. m ++ heavy most l) (sym (light_yes most d l in_it.1)) ∙ ap (λ m. light most (d ∷ l) ++ m) (sym (heavy_no most d l in_it.1))
+  | inr out ↦ let rest = all_heavy most l (λ k e at. omega only (out.0, rising 0 (suc k) d e omega refl at)) in
+      sym (ap (λ m. m ++ heavy most (d ∷ l)) (light_no most d l out.1 ∙ rest.0) ∙ heavy_yes most d l out.1 ∙ ap (λ m. d ∷ m) rest.1)
+  ]
+
+-- ---- A weight is how many bounds it is over
+
+abbrev pub layers : ℕ → Edges → ℕ
+layers zero l = 0
+layers (suc most) l = length (heavy most l) + layers most l
+
+layers_nil : (most : ℕ) → layers most [] ≡ 0
+layers_nil zero = refl
+layers_nil (suc most) = omega (layers_nil most)
+
+layers_cons : (most : ℕ) (e : ℕ × ℕ × ℕ) (l : Edges) → layers most (e ∷ l) ≡ min e.2 most + layers most l
+layers_cons zero e l = let none : min e.2 0 ≡ 0 = grind in omega (none)
+layers_cons (suc most) e l = let rest = layers_cons most e l in elim (side_of most e) [
+    inl le ↦ let same : min e.2 (suc most) ≡ min e.2 most = (let a = le.0 in grind only (a)) in
+      omega (ap length (heavy_no most e l le.1), rest, same)
+  | inr lt ↦ let more : min e.2 (suc most) ≡ suc (min e.2 most) = (let a = lt.0 in grind only (a)) in
+      omega (ap length (heavy_yes most e l lt.1), rest, more)
+  ]
+
+pub layers_some : (most : ℕ) (l : Edges) → layers most l ≤ weight l
+layers_some most [] = omega (layers_nil most)
+layers_some most (e ∷ l) = let less : min e.2 most ≤ e.2 = grind in omega (layers_cons most e l, layers_some most l, less)
+
+pub layers_all : (most : ℕ) (l : Edges) → weight l ≤ most → layers most l ≡ weight l
+layers_all most [] le = layers_nil most
+layers_all most (e ∷ l) le = let small : e.2 ≤ most = omega only (le) in let same : min e.2 most ≡ e.2 = grind only (small) in
+  omega (layers_cons most e l, layers_all most l (omega only (le)), same)
+
+pub layers_fewer : (most : ℕ) (l m : Edges) → ((bound : ℕ) → length (heavy bound l) ≤ length (heavy bound m)) → layers most l ≤ layers most m
+layers_fewer zero l m all = omega
+layers_fewer (suc most) l m all = omega (all most, layers_fewer most l m all)
+
+pub lighter : (l m : Edges) → ((bound : ℕ) → length (heavy bound l) ≤ length (heavy bound m)) → weight l ≤ weight m
+lighter l m all = omega (layers_all (weight l) l omega, layers_fewer (weight l) l m all, layers_some (weight l) m)
+
+-- ---- Forests
+
+names_idem : (f : ℕ → ℕ) (l : Edges) → Idem f → Idem (names f l)
+names_idem f [] idem = idem
+names_idem f (e ∷ l) idem = names_idem (merge f e) l (merge_idem f e idem)
+
+fresh_append : (f : ℕ → ℕ) (l m : Edges) → Fresh f l → Fresh (names f l) m → Fresh f (l ++ m)
+fresh_append f [] m _ later = later
+fresh_append f (e ∷ l) m first later = (first.0, fresh_append (merge f e) l m first.1 later)
+
+fresh_after : (f : ℕ → ℕ) (l m : Edges) → Fresh f (l ++ m) → Fresh (names f l) m
+fresh_after f [] m all = all
+fresh_after f (e ∷ l) m all = fresh_after (merge f e) l m all.1
+
+fresh_at : (f : ℕ → ℕ) (l : Edges) (k : ℕ) (e : ℕ × ℕ × ℕ) → Fresh f l → get_elem? l k ≡ Some e
+    → names f (take k l) e.0 ≢ names f (take k l) e.1
+fresh_at f [] k e fresh at = absurd (grind_qf only (at))
+fresh_at f (d ∷ l) zero e fresh at = let is : d ≡ e = grind_qf only (at) in subst (λ e. f e.0 ≢ f e.1) is fresh.0
+fresh_at f (d ∷ l) (suc k) e fresh at = fresh_at (merge f d) l k e fresh.1 at
+
+at_taken : (l : Edges) (n k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? (take n l) k ≡ Some e → get_elem? l k ≡ Some e
+at_taken [] zero k e at = at
+at_taken [] (suc n) k e at = at
+at_taken (d ∷ l) zero k e at = absurd (grind_qf only (at))
+at_taken (d ∷ l) (suc n) zero e at = at
+at_taken (d ∷ l) (suc n) (suc k) e at = at_taken l n k e at
+
+abbrev Reals : ℕ → Edges → Type 0
+Reals len l = (k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? l k ≡ Some e → Real len e
+
+abbrev pub Mine : (len : ℕ) → (some all : Edges) → Type 0
+Mine len some all = (k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? some k ≡ Some e → Real len e × ((j : ℕ) × (get_elem? all j ≡ Some e))
+
+pub forest_of : (len : ℕ) (l : Edges) → ((k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? l k ≡ Some e → Real len e) → Fresh itself l → Forest len l
+forest_of len l real fresh k e at joins = fresh_at itself l k e fresh at
+  (joined_names len (take k l) (λ j d d_at. real j d (at_taken l k j d d_at)) e.0 e.1 joins)
+
+unbound : (len : ℕ) (l : Edges) (most a b : ℕ) → LightTie len l most a b → Tie len l a b
+unbound len l most a b (k, e, at, _, real, ends) = (k, e, at, real, ends)
+
+append_in : (l m : Edges) (j : ℕ) (e : ℕ × ℕ × ℕ) → (get_elem? l j ≡ Some e) ⊎ (get_elem? m j ≡ Some e) → (k : ℕ) × (get_elem? (l ++ m) k ≡ Some e)
+append_in [] m j e it = elim it [ inl at ↦ absurd (grind_qf only (at)) | inr at ↦ (j, at) ]
+append_in (d ∷ l) m zero e it = elim it [ inl at ↦ (0, at) | inr at ↦ let (k, there) = append_in l m 0 e (inr at) in (suc k, there) ]
+append_in (d ∷ l) m (suc j) e it = elim it [
+    inl at ↦ let (k, there) = append_in l m j e (inl at) in (suc k, there)
+  | inr at ↦ let (k, there) = append_in l m (suc j) e (inr at) in (suc k, there)
+  ]
+
+in_append : (l m : Edges) (k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? (l ++ m) k ≡ Some e
+    → ((j : ℕ) × (get_elem? l j ≡ Some e)) ⊎ ((j : ℕ) × (get_elem? m j ≡ Some e))
+in_append [] m k e at = inr (k, at)
+in_append (d ∷ l) m zero e at = inl (0, at)
+in_append (d ∷ l) m (suc k) e at = elim (in_append l m k e at) [ inl it ↦ inl (suc it.0, it.1) | inr it ↦ inr it ]
+
+pub least_of : (len : ℕ) (chosen all : Edges) → Mine len chosen all → Fresh itself chosen → Rising chosen → Narrow len chosen all → Least len chosen all
+least_of len chosen all mine fresh rising narrow other theirs spans = lighter chosen other fewer
+  where
+    joined_all : (a b : ℕ) → Joined len chosen a b → Joined len all a b
+    joined_all = tied_more (λ a b step. let (k, e, at, real, ends) = step in let (j, there) = (mine k e at).1 in (j, e, there, real, ends))
+    fewer : (bound : ℕ) → length (heavy bound chosen) ≤ length (heavy bound other)
+    fewer bound =
+      let whole = split_rising bound chosen rising in
+      let real_light : Reals len (light bound chosen) = λ k e at. let (_, found) = light_in bound chosen k e at in let (j, there) = found in (mine j e there).0 in
+      let real_heavy : Reals len (heavy bound chosen) = λ k e at. let (j, there) = heavy_in bound chosen k e at in (mine j e there).0 in
+      let real_theirs : Reals len (light bound other) = λ k e at. let (_, found) = light_in bound other k e at in let (j, there) = found in (theirs j e there).0 in
+      let real_both : Reals len (light bound other ++ heavy bound other) = λ k e at. elim (in_append (light bound other) (heavy bound other) k e at) [
+          inl it ↦ real_theirs it.0 e it.1 | inr it ↦ let (j, there) = heavy_in bound other it.0 e it.1 in (theirs j e there).0 ] in
+      let one = fresh_count len (names itself (light bound chosen)) (heavy bound chosen) (names_idem itself (light bound chosen) (λ x. refl))
+        (names_least itself (light bound chosen) (λ x. omega)) (fresh_after itself (light bound chosen) (heavy bound chosen) (subst (Fresh itself) whole fresh)) real_heavy in
+      let one_is = ap (heads len) (sym (names_append itself (light bound chosen) (heavy bound chosen)) ∙ ap (names itself) (sym whole)) in
+      let two = spans_count len (light bound chosen) (light bound other) real_light real_theirs (λ a b joins.
+        tied_more (λ a b step. let (k, e, at, le, real, ends) = step in let (j, there) = in_light bound chosen k e at le in (j, e, there, real, ends)) a b
+          (narrow bound a b (tied_more (λ a b step. let (k, e, at, real, ends) = step in let (le, found) = light_in bound other k e at in
+            let (j, there) = found in let (i, here) = (theirs j e there).1 in (i, e, here, le, real, ends)) a b joins))) in
+      let three = any_count len (names itself (light bound other)) (heavy bound other) in
+      let three_is = ap (heads len) (sym (names_append itself (light bound other) (heavy bound other))) in
+      let four = spans_count len (light bound other ++ heavy bound other) chosen real_both (λ k e at. (mine k e at).0) (λ a b joins.
+        tied_more (λ a b step. let (k, e, at, real, ends) = step in
+            let cases : (e.2 ≤ bound) ⊎ (bound < e.2) = omega in
+            let found : (j : ℕ) × (get_elem? (light bound other ++ heavy bound other) j ≡ Some e) = elim cases [
+                inl le ↦ let (i, here) = in_light bound other k e at le in append_in (light bound other) (heavy bound other) i e (inl here)
+              | inr lt ↦ let (i, here) = in_heavy bound other k e at lt in append_in (light bound other) (heavy bound other) i e (inr here) ] in
+            let (j, there) = found in (j, e, there, real, ends)) a b (spans a b (joined_all a b joins))) in
+      omega (one, one_is, two, three, three_is, four)
+
+-- ---- Choosing the edges
+
+mod _ (len : ℕ) (sorted : List (ℕ × ℕ × ℕ)) (order : Sorted sorted)
+    (all_real : (k : ℕ) (x : ℕ × ℕ × ℕ) → get_elem? sorted k ≡ Some x → Real len (x.1, x.2, x.0)) where
+
+  pub growing_starts : (sets : Groups) → sets.size ≡ len → ((x : ℕ) → sets.root x ≡ x) → Growing len sorted sets [] 0
+  growing_starts sets long alone = record {
+    long = long; roots = alone; fresh = tt;
+    rises = λ j k d e lt at. absurd (grind_qf only (at));
+    light = λ k j e x at. absurd (grind_qf only (at));
+    source = λ k e at. absurd (grind_qf only (at));
+    ties = λ j x lt. absurd (omega only (lt));
+  }
+
+  -- The next edge joins what is joined already.
+  pub growing_skip : (sets sets' : Groups) (chosen : Edges) (i : ℕ) (x : ℕ × ℕ × ℕ) → Growing len sorted sets chosen i → get_elem? sorted i ≡ Some x
+      → sets.root x.1 ≡ sets.root x.2 → sets'.size ≡ sets.size → ((z : ℕ) → sets'.root z ≡ sets.root z) → Growing len sorted sets' chosen (i + 1)
+  growing_skip sets sets' chosen i x it at same size is = record {
+    long = size ∙ it.long; roots = λ z. is z ∙ it.roots z; fresh = it.fresh; rises = it.rises; source = it.source;
+    light = λ k j e y e_at le y_at. it.light k j e y e_at (omega only (le)) y_at;
+    ties = λ j y lt y_at. elim (same_or_not j i) [
+        inr other ↦ it.ties j y (omega only (lt, other)) y_at
+      | inl here ↦ let y_is : x ≡ y = (let a = ap (get_elem? sorted) here in grind_qf only (a, at, y_at)) in
+          subst (λ y. Tied (LightTie len chosen y.0) y.1 y.2) y_is
+            (tied_more (λ a b step. let (k, e, e_at, real, ends) = step in (k, e, e_at, it.light k i e x e_at omega at, real, ends)) x.1 x.2
+              (names_joined len chosen (λ k e at. (it.source k e at).0) x.1 x.2 (sym (it.roots x.1) ∙ same ∙ it.roots x.2)))
+      ];
+  }
+
+  -- The next edge joins two groups.
+  pub growing_take : (sets sets' : Groups) (chosen : Edges) (i : ℕ) (x : ℕ × ℕ × ℕ) → Growing len sorted sets chosen i → get_elem? sorted i ≡ Some x
+      → sets.root x.1 ≢ sets.root x.2 → sets'.size ≡ sets.size
+      → ((z : ℕ) → sets'.root z ≡ joined (sets.root x.1) (sets.root x.2) (sets.root z))
+      → Growing len sorted sets' (chosen ++ [ (x.1, x.2, x.0) ]) (i + 1)
+  growing_take sets sets' chosen i x it at differ size is = record {
+    long = size ∙ it.long;
+    roots = λ z. is z ∙ ap (λ a. joined a (sets.root x.2) (sets.root z)) (it.roots x.1)
+      ∙ ap (λ b. joined (names itself chosen x.1) b (sets.root z)) (it.roots x.2)
+      ∙ ap (joined (names itself chosen x.1) (names itself chosen x.2)) (it.roots z)
+      ∙ sym (ap (λ f. f z) (names_append itself chosen [ (x.1, x.2, x.0) ]));
+    fresh = fresh_append itself chosen [ (x.1, x.2, x.0) ] it.fresh
+      ((λ same. differ (it.roots x.1 ∙ same ∙ sym (it.roots x.2))), tt);
+    rises = λ j k d e lt d_at e_at. elim (at_pushed chosen new k e e_at) [
+        inl old ↦ elim (at_pushed chosen new j d d_at) [
+            inl also ↦ it.rises j k d e lt also.1 old.1
+          | inr last ↦ absurd (omega only (last.0, old.0, lt))
+          ]
+      | inr last ↦ elim (at_pushed chosen new j d d_at) [
+            inl also ↦ let w = ap (λ e. e.2) last.1 in omega only (it.light j i d x also.1 omega at, w)
+          | inr also ↦ absurd (omega only (last.0, also.0, lt))
+          ]
+      ];
+    light = λ k j e y e_at le y_at. elim (at_pushed chosen new k e e_at) [
+        inl old ↦ it.light k j e y old.1 (omega only (le)) y_at
+      | inr last ↦ let w = ap (λ e. e.2) last.1 in omega only (order i j x y (omega only (le)) at y_at, w)
+      ];
+    source = λ k e e_at. elim (at_pushed chosen new k e e_at) [
+        inl old ↦ it.source k e old.1
+      | inr last ↦ subst (λ e. Real len e × ((j : ℕ) × (get_elem? sorted j ≡ Some (e.2, e.0, e.1)))) (sym last.1) (all_real i x at, (i, at))
+      ];
+    ties = λ j y lt y_at. elim (same_or_not j i) [
+        inr other ↦ tied_more (λ a b step. let (k, e, e_at, less, real, ends) = step in
+            (k, e, at_front chosen [ new ] k (at_bound chosen k e_at) ∙ e_at, less, real, ends)) y.1 y.2 (it.ties j y (omega only (lt, other)) y_at)
+      | inl here ↦ let y_is : x ≡ y = (let a = ap (get_elem? sorted) here in grind_qf only (a, at, y_at)) in
+          subst (λ y. Tied (LightTie len (chosen ++ [ new ]) y.0) y.1 y.2) y_is
+            (tied_step x.1 x.2 (length chosen, new, at_end chosen new, omega, all_real i x at, inl (refl, refl)))
+      ];
+  }
+    where
+      new : ℕ × ℕ × ℕ
+      new = (x.1, x.2, x.0)
+
+  mod _ (edges : Edges) (sets : Groups) (chosen : Edges) (i : ℕ) (it : Growing len sorted sets chosen i) (over : length sorted ≤ i)
+      (some : (k : ℕ) (x : ℕ × ℕ × ℕ) → get_elem? sorted k ≡ Some x → Real len (x.1, x.2, x.0) × ((j : ℕ) × (get_elem? edges j ≡ Some (x.1, x.2, x.0))))
+      (every : (j : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? edges j ≡ Some e → Real len e → (k : ℕ) × (get_elem? sorted k ≡ Some (e.2, e.0, e.1))) where
+    pub grown_mine : Mine len chosen edges
+    grown_mine k e at = let (real, source) = it.source k e at in let (j, there) = source in (real, (some j (e.2, e.0, e.1) there).1)
+
+    pub grown_forest : Forest len chosen
+    grown_forest = forest_of len chosen (λ k e at. (it.source k e at).0) it.fresh
+
+    pub grown_narrow : Narrow len chosen edges
+    grown_narrow most = tied_bind (λ a b step. let (k, e, at, le, real, ends) = step in let (j, there) = every k e at real in
+      let tie = tied_more (λ a b step. let (k, d, d_at, less, real, ends) = step in (k, d, d_at, omega only (less, le), real, ends)) e.0 e.1
+        (it.ties j (e.2, e.0, e.1) (omega only (at_bound sorted j there, over)) there) in
+      elim ends [
+        inl is ↦ subst (λ a. Tied (LightTie len chosen most) a b) is.0 (subst (Tied (LightTie len chosen most) e.0) is.1 tie)
+      | inr is ↦ subst (λ a. Tied (LightTie len chosen most) a b) is.1 (subst (Tied (LightTie len chosen most) e.1) is.0
+          (tied_back (λ a b step. let (k, d, d_at, less, real, ends) = step in (k, d, d_at, less, real, turned_ends d a b ends)) e.0 e.1 tie))
+      ])
+
+    pub grown_spans : Spans len chosen edges
+    grown_spans = tied_bind (λ a b step. let (k, e, at, real, ends) = step in
+      tied_more (unbound len chosen e.2) a b (grown_narrow e.2 a b (tied_step a b (k, e, at, omega, real, ends))))
+
+    pub grown_least : Least len chosen edges
+    grown_least = least_of len chosen edges grown_mine it.fresh it.rises grown_narrow

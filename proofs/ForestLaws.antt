@@ -1,0 +1,183 @@
+-- Groups that edges make, how many there are, and why the lightest forest weighs least.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], cond, eqb, false, inl, inr, length, max, min, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.rattle_ds.crate.proofs.ChainLaws use
+    joined_cases, joined_ends, joined_least, joined_sound, tied_back, tied_keeps, tied_more, tied_on, tied_same, tied_step
+from Rattle.rattle_ds.specs.Graph use Tied
+from Rattle.rattle_ds.specs.SpanningTree use Among, Edges, Ends, Forest, Fresh, Joined, LightTie, Real, Spans, Tie, itself, merge, names, weight
+from Rattle.rattle_ds.specs.UnionFind use joined
+from native.List use get_elem?, length-append, take
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub turned_ends : (e : ℕ × ℕ × ℕ) (a b : ℕ) → Ends e a b → Ends e b a
+turned_ends e a b ends = elim ends [ inl is ↦ inr is | inr is ↦ inl is ]
+
+pub tie_back : (len : ℕ) (l : Edges) (a b : ℕ) → Tie len l a b → Tie len l b a
+tie_back len l a b (k, e, at, real, ends) = (k, e, at, real, turned_ends e a b ends)
+
+-- ---- Names
+
+pub names_append : (f : ℕ → ℕ) (l m : Edges) → names f (l ++ m) ≡ names (names f l) m
+names_append f [] m = refl
+names_append f (e ∷ l) m = names_append (merge f e) l m
+
+pub names_same : (f : ℕ → ℕ) (l : Edges) (a b : ℕ) → f a ≡ f b → names f l a ≡ names f l b
+names_same f [] a b is = is
+names_same f (e ∷ l) a b is = names_same (merge f e) l a b (ap (joined (f e.0) (f e.1)) is)
+
+-- The ends of an edge get one name.
+pub names_ends : (f : ℕ → ℕ) (l : Edges) (k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? l k ≡ Some e → names f l e.0 ≡ names f l e.1
+names_ends f [] k e at = absurd (grind_qf only (at))
+names_ends f (d ∷ l) zero e at = let is : d ≡ e = grind_qf only (at) in
+  names_same (merge f d) l e.0 e.1 (subst (λ e. merge f d e.0 ≡ merge f d e.1) is (joined_ends (f d.0) (f d.1)))
+names_ends f (d ∷ l) (suc k) e at = names_ends (merge f d) l k e at
+
+pub names_least : (f : ℕ → ℕ) (l : Edges) → ((x : ℕ) → f x ≤ x) → (x : ℕ) → names f l x ≤ x
+names_least f [] le x = le x
+names_least f (e ∷ l) le x = names_least (merge f e) l (λ x. joined_least (f e.0) (f e.1) (f x) x (le x)) x
+
+pub names_sound : (Step : ℕ → ℕ → Type 0) → ((a b : ℕ) → Step a b → Step b a) → (f : ℕ → ℕ) (l : Edges)
+    → ((z : ℕ) → Tied Step z (f z)) → ((k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? l k ≡ Some e → Tied Step e.0 e.1)
+    → (z : ℕ) → Tied Step z (names f l z)
+names_sound Step back f [] sound ties z = sound z
+names_sound Step back f (e ∷ l) sound ties z = names_sound Step back (merge f e) l
+  (joined_sound {Step = Step} f (merge f e) e.0 e.1 back sound (ties 0 e refl) (λ z. refl)) (λ k d at. ties (suc k) d at) z
+
+-- Numbers have one name exactly if the edges join them.
+mod _ (len : ℕ) (l : Edges) (real : (k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? l k ≡ Some e → Real len e) where
+  pub named : (z : ℕ) → Joined len l z (names itself l z)
+  named = names_sound (Tie len l) (tie_back len l) itself l (λ z. tied_same z z refl)
+    (λ k e at. tied_step e.0 e.1 (k, e, at, real k e at, inl (refl, refl)))
+
+  pub joined_names : (a b : ℕ) → Joined len l a b → names itself l a ≡ names itself l b
+  joined_names = tied_keeps (names itself l) (λ a b step. let (k, e, at, _, ends) = step in let same = names_ends itself l k e at in
+    elim ends [
+      inl is ↦ ap (names itself l) (sym is.0) ∙ same ∙ ap (names itself l) is.1
+    | inr is ↦ ap (names itself l) (sym is.1) ∙ sym same ∙ ap (names itself l) is.0
+    ])
+
+  pub names_joined : (a b : ℕ) → names itself l a ≡ names itself l b → Joined len l a b
+  names_joined a b same = tied_on a (names itself l a) b (named a)
+    (subst (λ r. Joined len l r b) (sym same) (tied_back (tie_back len l) b (names itself l b) (named b)))
+
+-- ---- How many groups there are
+
+abbrev pub if_head : (f : ℕ → ℕ) (n : ℕ) → ℕ
+if_head f n = cond (eqb (f n) n) 1 0
+
+abbrev pub heads : ℕ → (ℕ → ℕ) → ℕ
+heads zero f = 0
+heads (suc n) f = if_head f n + heads n f
+
+one_head : (f : ℕ → ℕ) (n : ℕ) → ((f n ≡ n) × (if_head f n ≡ 1)) ⊎ ((f n ≢ n) × (if_head f n ≡ 0))
+one_head f n = elim (same_or_not (f n) n) [ inl is ↦ inl (is, grind) | inr other ↦ inr (other, grind) ]
+
+pub heads_fewer : (n : ℕ) (f g : ℕ → ℕ) → ((x : ℕ) → x < n → g x ≡ x → f x ≡ x) → heads n g ≤ heads n f
+heads_fewer zero f g all = omega
+heads_fewer (suc n) f g all = let rest = heads_fewer n f g (λ x lt. all x (omega only (lt))) in
+  elim (one_head g n) [
+    inr not ↦ omega (not.1, rest)
+  | inl is ↦ elim (one_head f n) [ inl also ↦ omega (is.1, also.1, rest) | inr not ↦ absurd (not.0 (all n omega is.0)) ]
+  ]
+
+pub heads_strict : (n : ℕ) (f g : ℕ → ℕ) → ((x : ℕ) → x < n → g x ≡ x → f x ≡ x) → (h : ℕ) → h < n → f h ≡ h → g h ≢ h
+    → suc (heads n g) ≤ heads n f
+heads_strict zero f g all h lt was not = absurd (omega only (lt))
+heads_strict (suc n) f g all h lt was not = elim (same_or_not h n) [
+    inl is ↦ let rest = heads_fewer n f g (λ x lt. all x (omega only (lt))) in
+      elim (one_head g n) [
+        inl again ↦ absurd (not (ap g is ∙ again.0 ∙ sym is))
+      | inr gone ↦ elim (one_head f n) [
+            inl there ↦ omega (gone.1, there.1, rest)
+          | inr never ↦ absurd (never.0 (ap f (sym is) ∙ was ∙ is))
+          ]
+      ]
+  | inr other ↦ let rest = heads_strict n f g (λ x lt. all x (omega only (lt))) h (omega only (lt, other)) was not in
+      elim (one_head g n) [
+        inr gone ↦ omega (gone.1, rest)
+      | inl is ↦ elim (one_head f n) [ inl also ↦ omega (is.1, also.1, rest) | inr never ↦ absurd (never.0 (all n omega is.0)) ]
+      ]
+  ]
+
+pub heads_one : (n : ℕ) (f g : ℕ → ℕ) (h : ℕ) → ((x : ℕ) → x < n → f x ≡ x → (g x ≡ x) ⊎ (x ≡ h)) → heads n f ≤ suc (heads n g)
+heads_one zero f g h all = omega
+heads_one (suc n) f g h all = elim (one_head f n) [
+    inr never ↦ omega (never.1, heads_one n f g h (λ x lt. all x (omega only (lt))))
+  | inl is ↦ elim (one_head g n) [
+        inl also ↦ omega (is.1, also.1, heads_one n f g h (λ x lt. all x (omega only (lt))))
+      | inr gone ↦ elim (all n omega is.0) [
+            inl stays ↦ absurd (gone.0 stays)
+          | inr there ↦ omega (is.1, gone.1, heads_fewer n g f (λ x lt was. elim (all x (omega only (lt)) was) [
+                inl stays ↦ stays | inr also ↦ absurd (omega only (also, there, lt)) ]))
+          ]
+      ]
+  ]
+
+abbrev pub Idem : (ℕ → ℕ) → Type 0
+Idem f = (x : ℕ) → f (f x) ≡ f x
+
+pub merge_idem : (f : ℕ → ℕ) (e : ℕ × ℕ × ℕ) → Idem f → Idem (merge f e)
+merge_idem f e idem x = pure (f e.0) (f e.1) (f x) (f (joined (f e.0) (f e.1) (f x)))
+    (elim (joined_cases (f e.0) (f e.1) (f x)) [
+      inl is ↦ ap f is ∙ idem x ∙ sym is
+    | inr moved ↦ elim moved [ inl is ↦ ap f is.1 ∙ idem e.1 ∙ sym is.1 | inr is ↦ ap f is.1 ∙ idem e.0 ∙ sym is.1 ]
+    ])
+  where
+    twice : (a b c : ℕ) → joined a b (joined a b c) ≡ joined a b c
+    twice a b c = grind
+    pure : (a b c d : ℕ) → d ≡ joined a b c → joined a b d ≡ joined a b c
+    pure a b c d is = ap (joined a b) is ∙ twice a b c
+
+-- An edge between two groups leaves one group fewer.
+pub merge_strict : (n : ℕ) (f : ℕ → ℕ) (e : ℕ × ℕ × ℕ) → Idem f → ((x : ℕ) → f x ≤ x) → Real n e → f e.0 ≢ f e.1
+    → suc (heads n (merge f e)) ≤ heads n f
+merge_strict n f e idem le real differ = heads_strict n f (merge f e) old (max (f e.0) (f e.1)) small was gone
+  where
+    old : (x : ℕ) → x < n → merge f e x ≡ x → f x ≡ x
+    old x _ is = elim (joined_cases (f e.0) (f e.1) (f x)) [
+        inl same ↦ sym same ∙ is
+      | inr moved ↦ elim moved [
+          inl it ↦ let at : x ≡ f e.1 = sym is ∙ it.1 in ap f at ∙ idem e.1 ∙ sym at
+        | inr it ↦ let at : x ≡ f e.0 = sym is ∙ it.1 in ap f at ∙ idem e.0 ∙ sym at
+        ]
+      ]
+    either : (a b : ℕ) → (max a b ≡ a) ⊎ (max a b ≡ b)
+    either a b = grind
+    small : max (f e.0) (f e.1) < n
+    small = elim (either (f e.0) (f e.1)) [ inl is ↦ omega (is, le e.0, real.0) | inr is ↦ omega (is, le e.1, real.1) ]
+    was : f (max (f e.0) (f e.1)) ≡ max (f e.0) (f e.1)
+    was = elim (either (f e.0) (f e.1)) [ inl is ↦ ap f is ∙ idem e.0 ∙ sym is | inr is ↦ ap f is ∙ idem e.1 ∙ sym is ]
+    lower : (a b : ℕ) → a ≢ b → joined a b (max a b) ≢ max a b
+    lower a b other = grind
+    gone : merge f e (max (f e.0) (f e.1)) ≢ max (f e.0) (f e.1)
+    gone is = lower (f e.0) (f e.1) differ (ap (joined (f e.0) (f e.1)) (sym was) ∙ is)
+
+-- No edge leaves more than one group fewer.
+pub merge_one : (n : ℕ) (f : ℕ → ℕ) (e : ℕ × ℕ × ℕ) → heads n f ≤ suc (heads n (merge f e))
+merge_one n f e = heads_one n f (merge f e) (max (f e.0) (f e.1)) (λ x _ is. elim (kept (f e.0) (f e.1) (f x)) [
+    inl same ↦ inl (same ∙ is) | inr high ↦ inr (sym is ∙ high) ])
+  where
+    kept : (a b c : ℕ) → (joined a b c ≡ c) ⊎ (c ≡ max a b)
+    kept a b c = grind
+
+pub fresh_count : (n : ℕ) (f : ℕ → ℕ) (l : Edges) → Idem f → ((x : ℕ) → f x ≤ x) → Fresh f l
+    → ((k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? l k ≡ Some e → Real n e) → heads n (names f l) + length l ≤ heads n f
+fresh_count n f [] idem le fresh real = omega
+fresh_count n f (e ∷ l) idem le fresh real =
+  omega (merge_strict n f e idem le (real 0 e refl) fresh.0,
+    fresh_count n (merge f e) l (merge_idem f e idem) (λ x. joined_least (f e.0) (f e.1) (f x) x (le x)) fresh.1 (λ k d at. real (suc k) d at))
+
+pub any_count : (n : ℕ) (f : ℕ → ℕ) (l : Edges) → heads n f ≤ heads n (names f l) + length l
+any_count n f [] = omega
+any_count n f (e ∷ l) = omega (merge_one n f e, any_count n (merge f e) l)
+
+-- If one list of edges joins what the other does, it leaves no more groups.
+pub spans_count : (n : ℕ) (l m : Edges)
+    → ((k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? l k ≡ Some e → Real n e) → ((k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? m k ≡ Some e → Real n e)
+    → Spans n l m → heads n (names itself l) ≤ heads n (names itself m)
+spans_count n l m real_l real_m spans = heads_fewer n (names itself m) (names itself l) (λ x _ is.
+  let mine = names_least itself m (λ x. omega) x in
+  let same = joined_names n l real_l x (names itself m x) (spans x (names itself m x) (named n m real_m x)) in
+  let less = names_least itself l (λ x. omega) (names itself m x) in
+  omega only (mine, same, less, is))
