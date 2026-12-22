@@ -1,0 +1,177 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Increasing ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+    List, None, Some, [], cond, eqb, inl, inr, length, max, refl, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same
+from Rattle.core.specs.Traits.Cmp use Less
+from Rattle.rattle_ds.crate.proofs.IncreasingLaws use new_levels, none_longer, rises_bound, rises_trans
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or, same_or
+from Rattle.rattle_ds.specs.Increasing use HasLevels, IsRising, Rises
+from native.List use get_elem?, get_elem?-eq-none, length-append, set
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub increasing-put-returns-clause-here {𝓁} : needs.increasing-put-returns-clause-here-goal {𝓁}
+increasing-put-returns-clause-here known =
+  let list = known.args.list.old in let p = known.args.p in let v = known.args.value in
+  elim known.if-p-len.branch [
+    inl way ↦
+      let is : known.args.list.new ≡ set list p v = grind_qf only (way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
+      ap (λ l. get_elem? l p) is ∙ at_set_same list p v (omega only (way.if-p-len.is, known.len.ensures.value))
+  | inr way ↦
+      let end : p ≡ length list = omega only (way.if-p-len.is, known.len.ensures.value, known.requires.within) in
+      ap (λ l. get_elem? l p) way.push.ensures.value ∙ ap (get_elem? (list ++ [ v ])) end ∙ at_end list v
+  ]
+
+pub increasing-put-returns-clause-others {𝓁} : needs.increasing-put-returns-clause-others-goal {𝓁}
+increasing-put-returns-clause-others known k other =
+  let list = known.args.list.old in let p = known.args.p in let v = known.args.value in
+  elim known.if-p-len.branch [
+    inl way ↦
+      let is : known.args.list.new ≡ set list p v = grind_qf only (way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
+      ap (λ l. get_elem? l k) is ∙ at_set_other list p k v other
+  | inr way ↦
+      let end : p ≡ length list = omega only (way.if-p-len.is, known.len.ensures.value, known.requires.within) in
+      ap (λ l. get_elem? l k) way.push.ensures.value ∙ elim (below_or k p) [
+        inl less ↦ at_front list [ v ] k (omega only (less, end))
+      | inr more ↦ get_elem?-eq-none (list ++ [ v ]) (let e = length-append list [ v ] in omega only (e, more, other, end)) ∙ sym (get_elem?-eq-none list (omega only (more, end))) ]
+  ]
+
+pub increasing-level_of-loop-low-init {𝓁} : needs.increasing-level_of-loop-low-init-goal {𝓁}
+increasing-level_of-loop-low-init g known =
+  (omega, omega only (known.len-high.ensures.value), (λ p h less _. absurd (omega only (less))),
+   (λ p h past at _. let b = at_bound known.args.heads.now p at in omega only (b, past, known.len-high.ensures.value)))
+
+pub increasing-level_of-loop-low-preserved {𝓁} : needs.increasing-level_of-loop-low-preserved-goal {𝓁}
+increasing-level_of-loop-low-preserved g known =
+  let cmp = g.T-Ord.cmp in let order = g.T-Ord.total in
+  let items = known.args.items.now in let heads = known.args.heads.now in let i = known.args.i in
+  let old = known.loop-low.invariant in let m = known.middle.result in let head = known.element-heads.value in
+  let x = known.element-items.value in let y = known.element-items-2.value in
+  let between : (known.loop-low.low ≤ m) × (m < known.loop-low.high) = omega only (known.middle.is, known.loop-low-test.is) in
+  let falling = known.requires.falling in
+  elim known.match-cmp.branch [
+    inl way ↦
+      let less : cmp x y ≡ Less = grind_qf only (known.cmp.ensures.value, way.in-Less.is) in
+      let rises : Rises cmp (get_elem? items i) (get_elem? items head) =
+        subst (λ o. Rises cmp o (get_elem? items head)) (sym known.element-items.is) (subst (Rises cmp (Some x)) (sym known.element-items-2.is) less) in
+      let low : known.match-cmp.low ≡ m + 1 = way.low-is ∙ way.low.is in
+      (omega only (low, way.high-is, between), omega only (way.high-is, old.1),
+       (λ p h before at. elim (same_or p m) [
+          inl is ↦ let same : head ≡ h = let e = ap (get_elem? heads) is in grind_qf only (e, at, known.element-heads.is) in
+            subst (λ n. Rises cmp (get_elem? items i) (get_elem? items n)) same rises
+        | inr other ↦ rises_trans order (get_elem? items i) (get_elem? items head) (get_elem? items h) rises
+            (falling p m h head (omega only (before, low, other)) at known.element-heads.is) ]),
+       (λ p h past at. old.3 p h (omega only (past, way.high-is)) at))
+  | inr way ↦
+      let not_less : cmp x y ≡ Less → ⊥ = λ is. elim way.in_default.is [
+          inl e ↦ grind_qf only (e, is, known.cmp.ensures.value) | inr e ↦ grind_qf only (e, is, known.cmp.ensures.value) ] in
+      let stays : Rises cmp (get_elem? items i) (get_elem? items head) → ⊥ = λ rises.
+        not_less (subst (Rises cmp (Some x)) known.element-items-2.is (subst (λ o. Rises cmp o (get_elem? items head)) known.element-items.is rises)) in
+      (omega only (way.low-is, way.high-is, between), omega only (way.high-is, between, old.1),
+       (λ p h before at. old.2 p h (omega only (before, way.low-is)) at),
+       (λ p h past at rises. elim (same_or p m) [
+          inl is ↦ let same : h ≡ head = let e = ap (get_elem? heads) is in grind_qf only (e, at, known.element-heads.is) in
+            stays (subst (λ n. Rises cmp (get_elem? items i) (get_elem? items n)) same rises)
+        | inr other ↦ stays (rises_trans order (get_elem? items i) (get_elem? items h) (get_elem? items head) rises
+            (falling m p head h (omega only (past, way.high-is, other)) known.element-heads.is at)) ]))
+  ]
+
+pub increasing-longest_increasing-loop-i-init {𝓁} : needs.increasing-longest_increasing-loop-i-init-goal {𝓁}
+increasing-longest_increasing-loop-i-init g known =
+  let items = known.args.items.now in
+  let heads = known.new-heads.ensures.value in let next = known.new-next.ensures.value in let n = known.len-i.ensures.value in
+  let none : (p : ℕ) → p < length known.new-heads.result → ⊥ = λ p less. let e = ap length heads in omega only (e, less) in
+  (omega only (n), (let e = ap length next in omega only (e, n)),
+   ((λ j. 0), ((λ j from to. absurd (omega only (from, to, n))),
+    (λ j k from less rises. absurd (let b = rises_bound g.T-Ord.cmp (get_elem? items j) items k rises in omega only (b, from, less, n))),
+    (λ p less. absurd (none p less)),
+    (λ p q h k _ at _. absurd (none p (at_bound known.new-heads.result p at))),
+    (λ j from to. absurd (omega only (from, to, n))))))
+
+pub increasing-longest_increasing-level_of-level-requires-clause-heads {𝓁} : needs.increasing-longest_increasing-level_of-level-requires-clause-heads-goal {𝓁}
+increasing-longest_increasing-level_of-level-requires-clause-heads g known p h at =
+  let (level, (small, fall, best, falling, follow)) = known.loop-i.invariant.2 in
+  let at' : get_elem? known.loop-i.heads p ≡ Some h = ap (λ l. get_elem? l p) (sym known.as_slice.ensures.value) ∙ at in
+  let (o, at_o, _, inside, _, _) = best p (at_bound known.loop-i.heads p at') in
+  let same : h ≡ o = grind_qf only (at', at_o) in omega only (same, inside)
+
+pub increasing-longest_increasing-loop-i-preserved {𝓁} : needs.increasing-longest_increasing-loop-i-preserved-goal {𝓁}
+increasing-longest_increasing-loop-i-preserved g known =
+  let cmp = g.T-Ord.cmp in let items = known.args.items.now in let old = known.loop-i.invariant in
+  let i = known.i.result in let p = known.level_of-level.result in let heads = known.loop-i.heads in let next = known.loop-i.next in
+  let (level, has) = old.2 in let found = known.level_of-level.ensures in
+  let was : known.loop-i.i ≡ i + 1 = omega only (known.i.is, known.loop-i-test.is) in
+  let slice = known.as_slice.ensures.value in let after = known.if-level-gt0.after in
+  let push = known.push.ensures.value in
+  let to_slice = λ (q h : ℕ) (at : get_elem? heads q ≡ Some h). ap (λ l. get_elem? l q) slice ∙ at in
+  let way : (p ≡ 0) ⊎ (get_elem? heads (p - 1) ≡ Some after) = elim known.if-level-gt0.branch [
+      inl way ↦ inr (ap (λ l. get_elem? l (p - 1)) (sym way.deref-after.ensures.value) ∙ way.element-value.is ∙ ap Some (sym way.after-is))
+    | inr way ↦ inl (omega only (way.if-level-gt0.is)) ] in
+  let sizes : length next + (i + 1) ≡ length items = omega only (old.1, was) in
+  let within = found.within in let l = ap length slice in
+  let made : ℕ → ℕ = λ j. cond (eqb j i) p (level j) in
+  (omega only (was, old.0), (let e = ap length push ∙ length-append next [ after ] in omega only (e, sizes)),
+   (made, subst (λ n. HasLevels cmp items i known.borrow-put.new n made) (sym push)
+     (new_levels g.T-Ord.total items i p after heads next known.borrow-put.new level (omega only (was, old.0)) sizes
+       (subst (λ n. HasLevels cmp items n heads next level) was has) (omega only (within, l))
+       (λ q h less at. found.greater q h less (to_slice q h at)) (λ q h past at. found.others q h past (to_slice q h at))
+       known.put.ensures.size known.put.ensures.here known.put.ensures.others way)))
+
+pub increasing-longest_increasing-returns-then-left-eq0-clause-longest {𝓁} : needs.increasing-longest_increasing-returns-then-left-eq0-clause-longest-goal {𝓁}
+increasing-longest_increasing-returns-then-left-eq0-clause-longest g known other rising =
+  let (level, has) = known.loop-i.invariant.2 in let done : known.loop-i.i ≡ 0 = omega only (known.loop-i-test.is) in
+  let m = none_longer g.T-Ord.total known.args.items.now known.loop-i.heads known.loop-i.next level
+    (subst (λ n. HasLevels g.T-Ord.cmp known.args.items.now n known.loop-i.heads known.loop-i.next level) done has) other rising in
+  omega only (m, known.len-left.ensures.value, known.if-left-eq0.is)
+
+pub increasing-longest_increasing-loop-left-init {𝓁} : needs.increasing-longest_increasing-loop-left-init-goal {𝓁}
+increasing-longest_increasing-loop-left-init g known =
+  let (level, has) = known.loop-i.invariant.2 in let done : known.loop-i.i ≡ 0 = omega only (known.loop-i-test.is) in
+  let at = known.element-value.value in let left = known.len-left.result in let heads = known.loop-i.heads in
+  let some : 0 < left = omega only (known.if-left-eq0.is) in
+  let (h, at_h, _, inside, is, _) = has.2 (left - 1) (omega only (some, known.len-left.ensures.value)) in
+  let same : h ≡ at = grind_qf only (at_h, known.element-value.is, known.deref-at.ensures.value) in
+  let run = known.new-run.ensures.value in
+  (some, (let e = ap length run in omega only (e, known.len-left.ensures.value)), omega only (same, inside),
+   (level, subst (λ n. HasLevels g.T-Ord.cmp known.args.items.now n heads known.loop-i.next level) done has,
+     (let e = ap level same in omega only (e, is, some))),
+   (λ more rising. subst (λ l. IsRising g.T-Ord.cmp known.args.items.now (l ++ at ∷ more)) (sym run) rising))
+
+other_way : {P Q : Type 0} → P ⊎ Q → (P → ⊥) → Q
+other_way (inl p) not_p = absurd (not_p p)
+other_way (inr q) _ = q
+
+pub increasing-longest_increasing-loop-left-preserved {𝓁} : needs.increasing-longest_increasing-loop-left-preserved-goal {𝓁}
+increasing-longest_increasing-loop-left-preserved g known =
+  let cmp = g.T-Ord.cmp in let items = known.args.items.now in let old = known.loop-left.invariant in
+  let at = known.loop-left.at in let run = known.loop-left.run in let to = known.element-value-2.value in
+  let (level, has, is) = old.3 in let push = known.push-2.ensures.value in
+  let (r, at_r, more, counts, rises) = other_way (has.4 at omega old.2) (λ none. omega only (none, is, known.loop-left-test.is)) in
+  let same : r ≡ to =
+    let e : get_elem? known.loop-i.next (length items - 1 - at) ≡ Some to =
+      ap (λ l. get_elem? l (length items - 1 - at)) (sym known.deref-at-2.ensures.value)
+        ∙ ap (λ n. get_elem? known.deref-at-2.result.now (n - 1 - at)) (sym known.len.ensures.value) ∙ known.element-value-2.is in
+    grind_qf only (e, at_r) in
+  let inside = rises_bound cmp (get_elem? items at) items r rises in
+  (omega only (known.left.is, known.loop-left-test.is),
+   (let e = ap length push ∙ length-append run [ at ] in omega only (e, old.1, known.left.is, known.loop-left-test.is)),
+   omega only (same, inside),
+   (level, has, (let e = ap level same in omega only (e, counts, is, known.left.is))),
+   (λ rest rising. subst (IsRising cmp items) (sym (ap (λ l. l ++ to ∷ rest) push ∙ append_assoc run [ at ] (to ∷ rest)))
+     (old.4 (to ∷ rest) (omega only (more, same), subst (λ n. Rises cmp (get_elem? items at) (get_elem? items n)) same rises, rising))))
+
+pub increasing-longest_increasing-returns-clause-rising {𝓁} : needs.increasing-longest_increasing-returns-clause-rising-goal {𝓁}
+increasing-longest_increasing-returns-clause-rising g known =
+  let old = known.loop-left.invariant in
+  subst (IsRising g.T-Ord.cmp known.args.items.now) (sym known.push-3.ensures.value) (old.4 [] old.2)
+
+pub increasing-longest_increasing-returns-clause-longest {𝓁} : needs.increasing-longest_increasing-returns-clause-longest-goal {𝓁}
+increasing-longest_increasing-returns-clause-longest g known other rising =
+  let old = known.loop-left.invariant in let (level, has, _) = old.3 in
+  let m = none_longer g.T-Ord.total known.args.items.now known.loop-i.heads known.loop-i.next level has other rising in
+  let e = ap length known.push-3.ensures.value ∙ length-append known.loop-left.run [ known.loop-left.at ] in
+  omega only (m, e, old.0, old.1, known.loop-left-test.is)

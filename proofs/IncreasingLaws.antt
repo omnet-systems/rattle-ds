@@ -1,0 +1,161 @@
+-- Levels: how one more item gets its level, and why no increasing subsequence is longer than there are levels.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, inl, inr, length, max, refl, ℕ,
+    ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_unless_less, equals_itself, less_then_at_most
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some
+from Rattle.core.specs.Traits.Cmp use IsTotalOrder, Less, Ordering
+from Rattle.rattle_ds.crate.proofs.ListLaws use same_or
+from Rattle.rattle_ds.specs.Increasing use HasLevels, IsRising, Rises
+from native.List use get_elem?, get_elem?-eq-none
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
+  pub rises_trans : (one two three : Option A) → Rises cmp one two → Rises cmp two three → Rises cmp one three
+  rises_trans (Some x) (Some y) (Some z) a b = order.trans x y z a b
+  rises_trans (Some x) (Some y) None a b = b
+  rises_trans (Some x) None _ a b = absurd a
+  rises_trans None _ _ a b = absurd a
+
+  pub not_itself : (one : Option A) → Rises cmp one one → ⊥
+  not_itself (Some x) a = let e = equals_itself order x in grind_qf only (a, e)
+  not_itself None a = a
+
+  -- What is less than the second is less than a third that isn't less than the second.
+  pub rises_to : (one two three : Option A) → (z : A) → three ≡ Some z → Rises cmp one two → (Rises cmp three two → ⊥) → Rises cmp one three
+  rises_to (Some x) (Some y) (Some z) _ _ a not_less = less_then_at_most order x y z a (at_most_unless_less order y z not_less)
+  rises_to (Some x) (Some y) None z is a _ = absurd (grind_qf only is)
+  rises_to (Some x) None _ _ _ a _ = absurd a
+  rises_to None _ _ _ _ a _ = absurd a
+
+pub rises_bound : {A : Type 0} (cmp : A → A → Ordering) (one : Option A) (items : List A) (k : ℕ) → Rises cmp one (get_elem? items k) → k < length items
+rises_bound cmp one items k rises = elim (let c : (k < length items) ⊎ (length items ≤ k) = omega in c) [
+    inl yes_ ↦ yes_
+  | inr past ↦ absurd (nothing one (subst (Rises cmp one) (get_elem?-eq-none items past) rises)) ]
+  where
+    nothing : (one : Option _) → Rises cmp one None → ⊥
+    nothing (Some x) a = a
+    nothing None a = a
+
+picked : (j i p v : ℕ) → j ≡ i → cond (eqb j i) p v ≡ p
+picked j i p v is = grind only is
+
+kept : (j i p v : ℕ) → j ≢ i → cond (eqb j i) p v ≡ v
+kept j i p v other = grind only other
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) (items : List A) where
+  pub new_levels : (i p after : ℕ) (heads next heads' : List ℕ) (level : ℕ → ℕ) → i < length items → length next + (i + 1) ≡ length items
+      → HasLevels cmp items (i + 1) heads next level
+      → p ≤ length heads
+      → ((q h : ℕ) → q < p → get_elem? heads q ≡ Some h → Rises cmp (get_elem? items i) (get_elem? items h))
+      → ((q h : ℕ) → p ≤ q → get_elem? heads q ≡ Some h → Rises cmp (get_elem? items i) (get_elem? items h) → ⊥)
+      → length heads' ≡ max (length heads) (p + 1) → get_elem? heads' p ≡ Some i → ((k : ℕ) → k ≢ p → get_elem? heads' k ≡ get_elem? heads k)
+      → (p ≡ 0) ⊎ (get_elem? heads (p - 1) ≡ Some after)
+      → HasLevels cmp items i heads' (next ++ [ after ]) (λ j. cond (eqb j i) p (level j))
+  new_levels i p after heads next heads' level inside sizes (small, fall, best, falling, follow) within greater others size here rest way =
+    (small', fall', best', falling', follow')
+    where
+      item : ℕ → Option A
+      item k = get_elem? items k
+
+      level' : ℕ → ℕ
+      level' j = cond (eqb j i) p (level j)
+
+      now : (j : ℕ) → j ≡ i → level' j ≡ p
+      now j is = picked j i p (level j) is
+
+      as_before : (j : ℕ) → j ≢ i → level' j ≡ level j
+      as_before j other = kept j i p (level j) other
+
+      -- If item `i` is less than a later one, that one's level is below `p`.
+      lower : (k : ℕ) → i < k → Rises cmp (item i) (item k) → level k < p
+      lower k more rises =
+        let k_in = rises_bound cmp (item i) items k rises in
+        let (h, at, _, h_in, _, top) = best (level k) (small k (omega only (more)) k_in) in
+        let (z, is_z) = has_some items h h_in in
+        let less = rises_to order (item i) (item k) (item h) z is_z rises (top k (omega only (more)) refl) in
+        elim (let c : (level k < p) ⊎ (p ≤ level k) = omega in c) [
+          inl yes_ ↦ yes_ | inr past ↦ absurd (others (level k) h past at less) ]
+
+      small' : (j : ℕ) → i ≤ j → j < length items → level' j < length heads'
+      small' j from to = elim (same_or j i) [
+          inl is ↦ let e = now j is in omega only (e, size)
+        | inr other ↦ let e = as_before j other in let old = small j (omega only (from, other)) to in omega only (e, size, old) ]
+
+      fall' : (j k : ℕ) → i ≤ j → j < k → Rises cmp (item j) (item k) → level' k < level' j
+      fall' j k from less rises =
+        let e = as_before k (λ is. omega only (is, from, less)) in
+        elim (same_or j i) [
+          inl is ↦ let f = now j is in
+            let l = lower k (omega only (is, less)) (subst (λ n. Rises cmp (item n) (item k)) is rises) in omega only (e, f, l)
+        | inr other ↦ let f = as_before j other in
+            let l = fall j k (omega only (from, other)) less rises in omega only (e, f, l) ]
+
+      best' : (q : ℕ) → q < length heads' → (h : ℕ) × (get_elem? heads' q ≡ Some h) × (i ≤ h) × (h < length items) × (level' h ≡ q)
+          × ((j : ℕ) → i ≤ j → level' j ≡ q → Rises cmp (item h) (item j) → ⊥)
+      best' q less = elim (same_or q p) [
+          inl is ↦ (i, ap (get_elem? heads') is ∙ here, omega, inside, now i refl ∙ sym is,
+            λ j from at_q rises. elim (same_or j i) [
+                inl e ↦ not_itself order (item i) (subst (λ n. Rises cmp (item i) (item n)) e rises)
+              | inr other ↦ let e = as_before j other in let l = lower j (omega only (from, other)) rises in omega only (e, l, at_q, is) ])
+        | inr other ↦
+            let (h, at, from, to, is, top) = best q (omega only (less, size, other, within)) in
+            (h, rest q other ∙ at, omega only (from), to, as_before h (λ e. omega only (e, from)) ∙ is,
+             λ j j_from at_q rises. elim (same_or j i) [
+                 inl e ↦ let f = now j e in omega only (f, at_q, other)
+               | inr apart ↦ top j (omega only (j_from, apart)) (sym (as_before j apart) ∙ at_q) rises ]) ]
+
+      falling' : (q r h k : ℕ) → q < r → get_elem? heads' q ≡ Some h → get_elem? heads' r ≡ Some k → Rises cmp (item k) (item h)
+      falling' q r h k less at_q at_r = elim (same_or q p) [
+          inl is ↦
+            let h_is : h ≡ i = let e = ap (get_elem? heads') is in grind_qf only (e, at_q, here) in
+            let r_at = sym (rest r (λ e. omega only (e, is, less))) ∙ at_r in
+            let r_in = at_bound heads r r_at in
+            let (o, at_o, _, _, _, _) = best p (omega only (r_in, is, less)) in
+            let (z, is_z) = has_some items i inside in
+            subst (λ n. Rises cmp (item k) (item n)) (sym h_is)
+              (rises_to order (item k) (item o) (item i) z is_z (falling p r o k (omega only (is, less)) at_o r_at) (others p o omega at_o))
+        | inr other ↦
+            let q_at = sym (rest q other) ∙ at_q in
+            elim (same_or r p) [
+              inl is ↦ let k_is : k ≡ i = let e = ap (get_elem? heads') is in grind_qf only (e, at_r, here) in
+                subst (λ n. Rises cmp (item n) (item h)) (sym k_is) (greater q h (omega only (is, less)) q_at)
+            | inr apart ↦ falling q r h k less q_at (sym (rest r apart) ∙ at_r) ] ]
+
+      follow' : (j : ℕ) → i ≤ j → j < length items → (level' j ≡ 0)
+          ⊎ ((r : ℕ) × (get_elem? (next ++ [ after ]) (length items - 1 - j) ≡ Some r) × (j < r) × (level' j ≡ level' r + 1) × Rises cmp (item j) (item r))
+      follow' j from to = elim (same_or j i) [
+          inl is ↦ elim (let c : (p ≡ 0) ⊎ (0 < p) = omega in c) [
+              inl none ↦ inl (now j is ∙ none)
+            | inr some ↦
+                let at : get_elem? heads (p - 1) ≡ Some after = elim way [ inl none ↦ absurd (omega only (none, some)) | inr at ↦ at ] in
+                let (h, at_h, h_from, _, h_level, _) = best (p - 1) (omega only (some, within)) in
+                let same : h ≡ after = grind_qf only (at_h, at) in
+                let a = now j is in let b = as_before after (λ e. omega only (e, same, h_from)) in let c = ap level same in
+                inr (after,
+                  ap (get_elem? (next ++ [ after ])) (let e : length items - 1 - j ≡ length next = omega only (is, sizes) in e) ∙ at_end next after,
+                  omega only (is, same, h_from), omega only (a, b, c, h_level, some),
+                  subst (λ n. Rises cmp (item n) (item after)) (sym is) (greater (p - 1) after (omega only (some)) at)) ]
+        | inr other ↦ elim (follow j (omega only (from, other)) to) [
+              inl none ↦ inl (as_before j other ∙ none)
+            | inr (r, at, more, counts, rises) ↦
+                let a = as_before j other in let b = as_before r (λ e. omega only (e, from, more)) in
+                inr (r, at_front next [ after ] (length items - 1 - j) (omega only (from, other, sizes, to)) ∙ at, more, omega only (a, b, counts), rises) ] ]
+
+  -- Each item of an increasing subsequence has a lower level than the one before it.
+  pub fits_levels : (heads next : List ℕ) (level : ℕ → ℕ) → HasLevels cmp items 0 heads next level
+      → (j : ℕ) (rest : List ℕ) → IsRising cmp items (j ∷ rest) → length (j ∷ rest) ≤ level j + 1
+  fits_levels heads next level has j [] _ = omega
+  fits_levels heads next level has j (k ∷ rest) (less, rises, more) =
+    let l = has.1 j k omega less rises in let r = fits_levels heads next level has k rest more in omega only (l, r)
+
+  first_in : (j : ℕ) (rest : List ℕ) → IsRising cmp items (j ∷ rest) → j < length items
+  first_in j [] inside = inside
+  first_in j (k ∷ rest) (less, _, more) = let l = first_in k rest more in omega only (l, less)
+
+  pub none_longer : (heads next : List ℕ) (level : ℕ → ℕ) → HasLevels cmp items 0 heads next level
+      → (other : List ℕ) → IsRising cmp items other → length other ≤ length heads
+  none_longer heads next level has [] _ = omega
+  none_longer heads next level has (j ∷ rest) rising =
+    let l = fits_levels heads next level has j rest rising in let s = has.0 j omega (first_in j rest rising) in omega only (l, s)

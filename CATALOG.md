@@ -1,6 +1,6 @@
 # Catalog
 
-33 modules with 173 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+34 modules with 174 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -68,6 +68,7 @@
 | Module | What it does | Functions |
 |---|---|---|
 | [`max_subarray`](src/max_subarray.rt) | The run of neighbouring items with the largest sum, by Kadane's algorithm. | `max_subarray` |
+| [`increasing`](src/increasing.rt) | A longest increasing subsequence: the most items that increase from each to the next, in the order they stand in, though not always next to each other. | `longest_increasing` |
 
 ## More
 

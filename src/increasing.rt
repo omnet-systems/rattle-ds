@@ -1,0 +1,92 @@
+//! A longest increasing subsequence: the most items that increase from each to the next, in the order they
+//! stand in, though not always next to each other.
+//!
+//! It takes O(n log n) comparisons, and memory for 2 n indices.
+//!
+//! ```text
+//! use rattle_ds::increasing::longest_increasing;
+//!
+//! longest_increasing(&[5u64, 2, 8, 6, 3, 6, 9, 7])    // [1, 4, 5, 6], the indices of 2, 3, 6 and 9
+//! ```
+
+use core::cmp::{Ord, Ordering};
+use std::vec::Vec;
+
+ghost { from native.List use get_elem? as item_at };
+ghost { from Rattle.rattle_ds.specs.Increasing use IsRising, Rises };
+
+/// The indices of a longest increasing subsequence, in ascending order.
+///
+/// Proved: the indices ascend and the items at them strictly increase, and no list of indices for which that
+/// holds is longer.
+pub fn longest_increasing<T: Ord>(items: &[T]) -> Vec<usize>
+    ensures rising { IsRising T-Ord.cmp items.now result }
+    ensures longest { (other : List ℕ) → IsRising T-Ord.cmp items.now other → length other ≤ length result }
+{
+    // The level of an item is how many can follow it. `heads` has, for each level, the index of a greatest item.
+    let mut heads: Vec<usize> = Vec::new();
+    // Which item follows each, from the last item to the first.
+    let mut next: Vec<usize> = Vec::new();
+    let mut i = items.len();
+    while i > 0 {
+        i -= 1;
+        let level = level_of(items, heads.as_slice(), i);
+        let mut after = i;
+        if level > 0 {
+            after = heads[level - 1];
+        }
+        next.push(after);
+        put(&mut heads, level, i);
+    }
+    let mut run = Vec::new();
+    let mut left = heads.len();
+    if left == 0 {
+        return run;
+    }
+    let mut at = heads[left - 1];
+    while left > 1 {
+        left -= 1;
+        run.push(at);
+        at = next[items.len() - 1 - at];
+    }
+    run.push(at);
+    run
+}
+
+/// The first level whose head isn't greater than item `i`.
+fn level_of<T: Ord>(items: &[T], heads: &[usize], i: usize) -> usize
+    requires inside { i < length items.now }
+    requires heads { (p h : ℕ) → item_at heads.now p ≡ Some h → h < length items.now }
+    requires falling {
+        (p q h k : ℕ) → p < q → item_at heads.now p ≡ Some h → item_at heads.now q ≡ Some k
+          → Rises T-Ord.cmp (item_at items.now k) (item_at items.now h)
+    }
+    ensures within { result ≤ length heads.now }
+    ensures greater { (p h : ℕ) → p < result → item_at heads.now p ≡ Some h → Rises T-Ord.cmp (item_at items.now i) (item_at items.now h) }
+    ensures others { (p h : ℕ) → result ≤ p → item_at heads.now p ≡ Some h → Rises T-Ord.cmp (item_at items.now i) (item_at items.now h) → ⊥ }
+{
+    let mut low = 0;
+    let mut high = heads.len();
+    while low < high {
+        let middle = low + (high - low) / 2;
+        match items[i].cmp(&items[heads[middle]]) {
+            Ordering::Less => low = middle + 1,
+            _ => high = middle,
+        }
+    }
+    low
+}
+
+/// Sets entry `p`, or adds it at the end.
+fn put(list: &mut Vec<usize>, p: usize, value: usize)
+    requires within { p ≤ length list.old }
+    ensures size { length list.new ≡ max (length list.old) (p + 1) }
+    ensures here { item_at list.new p ≡ Some value }
+    ensures others { (k : ℕ) → k ≢ p → item_at list.new k ≡ item_at list.old k }
+{
+    if p < list.len() {
+        list[p] = value;
+    } else {
+        list.push(value);
+    }
+}

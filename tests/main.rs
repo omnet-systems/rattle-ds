@@ -13,6 +13,7 @@ mod gcd;
 mod graph;
 mod heap;
 mod heap_sort;
+mod increasing;
 mod indexed_heap;
 mod insertion_sort;
 mod kmp;
@@ -48,6 +49,7 @@ fn main() {
     support::run("graph", &only, graph::test);
     support::run("heap", &only, heap::test);
     support::run("heap_sort", &only, heap_sort::test);
+    support::run("increasing", &only, increasing::test);
     support::run("indexed_heap", &only, indexed_heap::test);
     support::run("insertion_sort", &only, insertion_sort::test);
     support::run("kmp", &only, kmp::test);
