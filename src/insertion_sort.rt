@@ -13,7 +13,7 @@ use core::cmp::Ord;
 use crate::heap::less;
 
 ghost { from Rattle.core.specs.Sequences.Sort use IsStable };
-ghost { from Rattle.rattle_ds.specs.Sort use IsSortedTo };
+ghost { from Rattle.rattle_ds.specs.Sort use IsFallingTo, IsSortedTo };
 
 /// Sorts `items` from the least to the greatest. It is stable: equal elements stay in the order they had.
 pub fn insertion_sort<T: Ord>(items: &mut [T])
@@ -45,4 +45,50 @@ fn insert<T: Ord>(items: &mut [T], from: usize)
         items.swap(k, before);
         k = before;
     }
+}
+
+/// Sorts `items` if they rise already or strictly fall, which takes O(n) steps. If not, it leaves them alone and
+/// gives `false`, most often after a few steps.
+pub(crate) fn sort_run<T: Ord>(items: &mut [T]) -> bool
+    ensures permutes { specs.Perm items.new items.old }
+    ensures sorted { result ≡ true → specs.IsSorted T-Ord.cmp items.new }
+    ensures stable { IsStable T-Ord.cmp items }
+    ensures keeps { result ≡ false → items.new ≡ items.old }
+{
+    if rises(items) {
+        return true;
+    }
+    if falls(items) {
+        items.reverse();
+        return true;
+    }
+    false
+}
+
+/// Whether none is less than the one before it.
+fn rises<T: Ord>(items: &[T]) -> bool
+    ensures { result ≡ true → specs.IsSorted T-Ord.cmp items.now }
+{
+    let mut k = 1;
+    while k < items.len() {
+        if less(&items[k], &items[k - 1]) {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Whether each is less than the one before it.
+fn falls<T: Ord>(items: &[T]) -> bool
+    ensures { result ≡ true → IsFallingTo T-Ord.cmp (length items.now) items.now }
+{
+    let mut k = 1;
+    while k < items.len() {
+        if !less(&items[k], &items[k - 1]) {
+            return false;
+        }
+        k += 1;
+    }
+    true
 }

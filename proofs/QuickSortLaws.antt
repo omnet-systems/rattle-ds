@@ -1,13 +1,14 @@
 -- What a split keeps, and how the sorted parts make a sorted whole.
 from RattleGenerated.Prelude use List, length, Option, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌-◌, ◌+◌, ◌⊎◌, inl, inr, take, drop, ◌++◌
 from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_itself, at_most_trans, flipped
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_drop, at_front, at_take
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_set_other, at_set_same, at_take, swap_permutes
+from Rattle.core.specs.Sequences.Slice use Swaps
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsAtMost, IsSorted, IsTotalOrder, Less, Ordering, Perm
 from Rattle.rattle_ds.crate.proofs.HeapLaws use at_most_by, at_most_of_less, has_at, same_item, which
 from Rattle.rattle_ds.crate.proofs.HeapSortLaws use elsewhere, in_take, rest_stays
 from Rattle.rattle_ds.specs.Heap use Swapped
-from Rattle.rattle_ds.specs.QuickSort use IsSplit
-from native.List use get_elem?, length-drop, length-take_of_le, lengths, Perm-length-eq, take-append-drop
+from Rattle.rattle_ds.specs.QuickSort use IsBeforeOrAfter, IsSplit
+from native.List use get_elem?, set, length-set, length-take_of_le, lengths, Perm-length-eq, take-append-drop
 use std.List.Perm
 from std.Path use ap, refl, subst, sym, ◌∙◌
 
@@ -23,88 +24,93 @@ mod _ {A : Type 0} where
   pub back_moved : (list back : List A) (n : ℕ) → Perm back (drop n list) → Perm (take n list ++ back) list
   back_moved list back n moved = subst (Perm (take n list ++ back)) (take-append-drop n list) (Perm.append (Perm.refl (take n list)) moved)
 
+  pub swapped_moves : {old new : List A} {i j : ℕ} → Swaps (record { old = old; new = new; }) i j → Perm new old
+  swapped_moves {old} {new} {i} {j} s = subst (λ n. Perm n old) (sym s.4) (swap_permutes old i j s.2 s.3)
+
 mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
   at_most_of_equal : (x y : A) → cmp x y ≡ Equal → IsAtMost cmp x y × IsAtMost cmp y x
   at_most_of_equal x y e = ((λ g. absurd (grind only (e, g))), (λ g. let f = flipped order g in absurd (grind only (e, f))))
 
-  pub split_starts : (list : List A) (high : ℕ) (p : A) → length list ≤ high → get_elem? list 0 ≡ Some p → IsSplit cmp 0 1 high list
-  split_starts list high p enough at_p = record {
-      pivot = p;
-      at_most = λ i x first at. let z : i ≡ 0 = omega in at_most_by order (same_item (sym (ap (get_elem? list) z) ∙ at) at_p) refl (at_most_itself order p);
-      at_least = λ i x _ where_i at. let b = at_bound list i at in elim where_i [
-          inl first ↦ let z : i ≡ 0 = omega in at_most_by order refl (same_item (sym (ap (get_elem? list) z) ∙ at) at_p) (at_most_itself order p)
-        | inr past ↦ absurd (omega (b, past, enough))
-        ];
-    }
+  -- The elements at `low` and `next` trade places. If the one that goes to `low` is no greater than the pivot, the first
+  -- group has one more, and if it is no less, the second.
+  mod _ (old new : List A) (low next : ℕ) (a b : A) (order' : low ≤ next) (at_low : get_elem? old low ≡ Some a) (at_next : get_elem? old next ≡ Some b)
+      (is : new ≡ set (set old low b) next a) where
+    traded_next : get_elem? new next ≡ Some a
+    traded_next = ap (λ l. get_elem? l next) is ∙ at_set_same (set old low b) next a (let c = length-set old low b in let d = at_bound old next at_next in omega (c, d))
 
-  -- An element that is equal to one of the pivot's kind stays.
-  pub split_equal : (list : List A) (low next high : ℕ) (x q : A) → low < next → get_elem? list next ≡ Some x → get_elem? list low ≡ Some q → cmp x q ≡ Equal
-      → IsSplit cmp low next high list → IsSplit cmp low (next + 1) high list
-  split_equal list low next high x q inside at_x at_q equal s =
-    let e = at_most_of_equal x q equal in
-    let q_most = s.at_most low q inside at_q in let q_least = s.at_least low q omega (inl inside) at_q in record {
-      pivot = s.pivot;
-      at_most = λ i y below at. elim (which i next) [
-          inl same ↦ at_most_by order (same_item at (ap (get_elem? list) same ∙ at_x)) refl (at_most_trans order x q s.pivot e.0 q_most)
-        | inr other ↦ s.at_most i y omega at
-        ];
-      at_least = λ i y above where_i at. elim (which i next) [
-          inl same ↦ at_most_by order refl (same_item at (ap (get_elem? list) same ∙ at_x)) (at_most_trans order s.pivot q x q_least e.1)
-        | inr other ↦ s.at_least i y above (elim where_i [ inl l ↦ inl omega | inr h ↦ inr h ]) at
-        ];
-    }
+    pub traded_low : get_elem? new low ≡ Some b
+    traded_low = elim (which low next) [
+        inl same ↦ ap (get_elem? new) same ∙ traded_next ∙ sym at_low ∙ ap (get_elem? old) same ∙ at_next
+      | inr other ↦ ap (λ l. get_elem? l low) is ∙ at_set_other (set old low b) next low a other ∙ at_set_same old low b (at_bound old low at_low)
+      ]
 
-  pub split_less : (old new : List A) (low next high : ℕ) (x q : A) → low < next → next < high → Swapped (get_elem? old) (get_elem? new) next low x q
-      → cmp x q ≡ Less → IsSplit cmp low next high old → IsSplit cmp (low + 1) (next + 1) high new
-  split_less old new low next high x q inside in_next sw less s =
-    let q_most = s.at_most low q inside sw.was_j in let q_least = s.at_least low q omega (inl inside) sw.was_j in record {
-      pivot = s.pivot;
-      at_most = λ i y below at. elim (which i next) [
-          inl same ↦ at_most_by order (same_item at (ap (get_elem? new) same ∙ sw.is_i)) refl q_most
-        | inr not_next ↦ elim (which i low) [
-            inl same ↦ at_most_by order (same_item at (ap (get_elem? new) same ∙ sw.is_j)) refl
-              (at_most_trans order x q s.pivot (at_most_of_less order less) q_most)
-          | inr not_low ↦ s.at_most i y omega (sym (sw.rest i not_next not_low) ∙ at)
+    pub traded_rest : (k : ℕ) → k ≢ low → k ≢ next → get_elem? new k ≡ get_elem? old k
+    traded_rest k not_low not_next = ap (λ l. get_elem? l k) is ∙ at_set_other (set old low b) next k a not_next ∙ at_set_other old low k b not_low
+
+    -- What holds of all elements from `from` on still does.
+    pub traded_all : (Q : A → Type 0) (from : ℕ) → from ≤ low → ((i : ℕ) (x : A) → from ≤ i → get_elem? old i ≡ Some x → Q x)
+        → (i : ℕ) (x : A) → from ≤ i → get_elem? new i ≡ Some x → Q x
+    traded_all Q from inside all i x past at = elim (which i next) [
+        inl same ↦ subst Q (same_item (ap (get_elem? new) same ∙ traded_next) at) (all low a inside at_low)
+      | inr not_next ↦ elim (which i low) [
+          inl same ↦ subst Q (same_item (ap (get_elem? new) same ∙ traded_low) at) (all next b (omega (inside, order')) at_next)
+        | inr not_low ↦ all i x past (sym (traded_rest i not_low not_next) ∙ at)
+        ]
+      ]
+
+    pub group_first : (p : A) (from : ℕ) → from ≤ low → IsAtMost cmp b p → IsBeforeOrAfter cmp p from low next old → IsBeforeOrAfter cmp p from (low + 1) (next + 1) new
+    group_first p from inside most groups =
+      ( (λ i x past below at. elim (which i low) [
+          inl same ↦ at_most_by order (same_item at (ap (get_elem? new) same ∙ traded_low)) refl most
+        | inr not_low ↦ groups.0 i x past (omega (below, not_low)) (sym (traded_rest i not_low (λ e. omega (e, below, not_low, order'))) ∙ at)
+        ])
+      , (λ i x past below at. elim (which i next) [
+          inl same ↦ at_most_by order refl (same_item at (ap (get_elem? new) same ∙ traded_next)) (groups.1 low a omega (omega (same, past)) at_low)
+        | inr not_next ↦ groups.1 i x (omega past) (omega (below, not_next)) (sym (traded_rest i (λ e. omega (e, past)) not_next) ∙ at)
+        ]) )
+
+    pub group_second : (p : A) (from : ℕ) → from ≤ low → IsAtMost cmp p b → IsBeforeOrAfter cmp p from low next old → IsBeforeOrAfter cmp p from low (next + 1) new
+    group_second p from inside least groups =
+      ( (λ i x past below at. groups.0 i x past below (sym (traded_rest i (λ e. omega (e, below)) (λ e. omega (e, below, order'))) ∙ at))
+      , (λ i x past below at. elim (which i low) [
+          inl same ↦ at_most_by order refl (same_item at (ap (get_elem? new) same ∙ traded_low)) least
+        | inr not_low ↦ elim (which i next) [
+            inl same ↦ at_most_by order refl (same_item at (ap (get_elem? new) same ∙ traded_next)) (groups.1 low a omega (omega (same, past, not_low)) at_low)
+          | inr not_next ↦ groups.1 i x past (omega (below, not_next)) (sym (traded_rest i not_low not_next) ∙ at)
           ]
-        ];
-      at_least = λ i y above where_i at. elim (which i next) [
-          inl same ↦ at_most_by order refl (same_item at (ap (get_elem? new) same ∙ sw.is_i)) q_least
-        | inr not_next ↦ let not_low : i ≢ low = λ e. omega (e, above) in
-            s.at_least i y omega (elim where_i [ inl l ↦ inl omega | inr h ↦ inr h ]) (sym (sw.rest i not_next not_low) ∙ at)
-        ];
-    }
+        ]) )
 
-  greater_than : (s : A) (x q : A) → cmp x q ≡ Greater → IsAtMost cmp s q → IsAtMost cmp s x
-  greater_than s x q greater le = at_most_trans order s q x le (at_most_of_less order (flipped order greater))
+  -- The pivot, from the front, trades places with the last of the first group.
+  pub pivot_between : (old new : List A) (low : ℕ) (p b : A) → get_elem? old 0 ≡ Some p → get_elem? old low ≡ Some b
+      → new ≡ set (set old 0 b) low p → IsBeforeOrAfter cmp p 1 (low + 1) (length old) old
+      → get_elem? new low ≡ Some p × IsBeforeOrAfter cmp p 0 low (length new) new
+  pivot_between old new low p b at_p at_b is groups =
+    let at_mid = traded_next old new 0 low p b omega at_p at_b is in
+    let rest = traded_rest old new 0 low p b omega at_p at_b is in
+    let count : length new ≡ length old = ap length is ∙ length-set (set old 0 b) low p ∙ length-set old 0 b in
+    ( at_mid
+    , ((λ i x _ below at. elim (which i 0) [
+        inl same ↦ at_most_by order (same_item at (ap (get_elem? new) same ∙ traded_low old new 0 low p b omega at_p at_b is)) refl
+          (groups.0 low b (omega (same, below)) omega at_b)
+      | inr not_0 ↦ groups.0 i x (omega not_0) (omega below) (sym (rest i not_0 (λ e. omega (e, below))) ∙ at)
+      ])
+    , (λ i x past below at. elim (which i low) [
+        inl same ↦ at_most_by order refl (same_item at (ap (get_elem? new) same ∙ at_mid)) (at_most_itself order p)
+      | inr other ↦ groups.1 i x (omega (past, other)) (omega (below, count)) (sym (rest i (λ e. omega (e, past, other)) other) ∙ at)
+      ])) )
 
-  -- The last one in doubt is greater.
-  pub split_last : (list : List A) (low next high : ℕ) (x q : A) → low < next → high ≡ next + 1 → get_elem? list next ≡ Some x → get_elem? list low ≡ Some q
-      → cmp x q ≡ Greater → IsSplit cmp low next high list → IsSplit cmp low next next list
-  split_last list low next high x q inside last at_x at_q greater s =
-    let q_least = s.at_least low q omega (inl inside) at_q in record {
-      pivot = s.pivot;
-      at_most = s.at_most;
-      at_least = λ i y above where_i at. elim (which i next) [
-          inl same ↦ at_most_by order refl (same_item at (ap (get_elem? list) same ∙ at_x)) (greater_than s.pivot x q greater q_least)
-        | inr other ↦ s.at_least i y above (elim where_i [ inl l ↦ inl l | inr h ↦ inr omega ]) at
-        ];
-    }
+  pub split_by : (list : List A) (low high : ℕ) (p : A)
+      → ((i : ℕ) (x : A) → i < high → get_elem? list i ≡ Some x → IsAtMost cmp x p)
+      → ((i : ℕ) (x : A) → low ≤ i → get_elem? list i ≡ Some x → IsAtMost cmp p x) → IsSplit cmp low high high list
+  split_by list low high p most least = record { pivot = p; at_most = most; at_least = λ i x past _ at. least i x past at; }
 
-  pub split_greater : (old new : List A) (low next high end : ℕ) (x z q : A) → low < next → next < end → high ≡ end + 1
-      → Swapped (get_elem? old) (get_elem? new) next end x z → get_elem? old low ≡ Some q
-      → cmp x q ≡ Greater → IsSplit cmp low next high old → IsSplit cmp low next end new
-  split_greater old new low next high end x z q inside in_next last sw at_q greater s =
-    let q_least = s.at_least low q omega (inl inside) at_q in record {
-      pivot = s.pivot;
-      at_most = λ i y below at. s.at_most i y below (sym (sw.rest i (λ e. omega (e, below)) (λ e. omega (e, below, in_next))) ∙ at);
-      at_least = λ i y above where_i at. elim (which i end) [
-          inl same ↦ at_most_by order refl (same_item at (ap (get_elem? new) same ∙ sw.is_j)) (greater_than s.pivot x q greater q_least)
-        | inr not_end ↦ elim where_i [
-            inl l ↦ s.at_least i y above (inl l) (sym (sw.rest i (λ e. omega (e, l)) not_end) ∙ at)
-          | inr h ↦ s.at_least i y above (inr omega) (sym (sw.rest i (λ e. omega (e, h, in_next)) not_end) ∙ at)
-          ]
-        ];
-    }
+  pub split_one : (list : List A) (low : ℕ) (p : A) → get_elem? list low ≡ Some p → IsBeforeOrAfter cmp p 0 low (length list) list → IsSplit cmp low (low + 1) (low + 1) list
+  split_one list low p at_p groups = split_by list low (low + 1) p
+    (λ i x below at. elim (which i low) [
+        inl same ↦ at_most_by order (same_item at (ap (get_elem? list) same ∙ at_p)) refl (at_most_itself order p)
+      | inr other ↦ groups.0 i x omega (omega (below, other)) at
+      ])
+    (λ i x past at. groups.1 i x past (at_bound list i at) at)
 
   -- Both ends of a split are sorted on their own.
   pub whole : (list front back : List A) (low high : ℕ) → low < high → high ≤ length list → IsSplit cmp low high high list

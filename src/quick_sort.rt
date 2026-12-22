@@ -1,26 +1,31 @@
 //! A fast sort that needs no extra memory.
 //!
 //! It takes O(n log n) steps on average, and also at worst, since it goes over to `heap_sort` when its splits
-//! turn out badly. Many equal elements make it faster. It isn't stable: for that there is `merge_sort`.
+//! turn out badly. A slice that is sorted already, or in strictly reverse order, takes O(n) steps, and many equal
+//! elements make it faster too. It isn't stable: for that there is `merge_sort`.
 //!
 //! ```
 //! let mut items = vec![3u32, 1, 2];
 //! quick_sort(&mut items);        // [1, 2, 3]
 //! ```
 
-use core::cmp::{Ord, Ordering};
+use core::cmp::Ord;
 
 use crate::heap::less;
 use crate::heap_sort::heap_sort;
-use crate::insertion_sort::insertion_sort;
+use crate::insertion_sort::{insertion_sort, sort_run};
 
-ghost { from Rattle.rattle_ds.specs.QuickSort use IsSplit };
+ghost { from Rattle.rattle_ds.specs.QuickSort use IsBeforeOrAfter, IsSplit };
+ghost { from native.List use get_elem? as item_at };
 
 /// Sorts `items` from the least to the greatest.
 pub fn quick_sort<T: Ord>(items: &mut [T])
     ensures permutes { specs.Perm items.new items.old }
     ensures sorted { specs.IsSorted T-Ord.cmp items.new }
 {
+    if sort_run(items) {
+        return;
+    }
     let levels = depth(items.len());
     sort_within(items, levels);
 }
@@ -34,8 +39,8 @@ fn sort_within<T: Ord>(items: &mut [T], levels: usize)
     ensures permutes { specs.Perm items.new items.old }
     ensures sorted { specs.IsSorted T-Ord.cmp items.new }
 {
-    if items.len() <= 16 {
-        insertion_sort(items);
+    if items.len() <= 8 {
+        sort_short(items);
         return;
     }
     if levels == 0 {
@@ -47,65 +52,124 @@ fn sort_within<T: Ord>(items: &mut [T], levels: usize)
     sort_within(&mut items[high..], levels - 1);
 }
 
+/// Compares and swaps neighbours in rounds, so that no branch depends on how they compare. After as many rounds
+/// as there are elements they are in order, and `insertion_sort` only has to look at each once.
+#[inline(never)]
+fn sort_short<T: Ord>(items: &mut [T])
+    requires { length items.old ≤ 8 }
+    ensures permutes { specs.Perm items.new items.old }
+    ensures sorted { specs.IsSorted T-Ord.cmp items.new }
+{
+    let mut round = 0;
+    while round < items.len() {
+        swap_neighbours(items, (round & 1) + 1);
+        round += 1;
+    }
+    insertion_sort(items);
+}
+
+/// Puts the elements at `from - 1` and `from` in order, and those at each second place after them.
+#[inline]
+fn swap_neighbours<T: Ord>(items: &mut [T], from: usize)
+    requires at { 0 < from × from ≤ 2 }
+    requires short { length items.old ≤ 8 }
+    ensures { specs.Perm items.new items.old }
+{
+    let mut k = from;
+    while k < items.len() {
+        let falls = less(&items[k], &items[k - 1]);
+        items.swap(k - 1, k - 1 + falls as usize);
+        k += 2;
+    }
+}
+
 /// Puts the elements that are less than some pivot first, then those equal to it, then the greater ones. It
-/// gives where the equal ones start and end.
+/// gives where the equal ones start and end, but some that are equal may be among the greater ones.
 pub(crate) fn split<T: Ord>(items: &mut [T]) -> (usize, usize)
     requires { 0 < length items.old }
     ensures permutes { specs.Perm items.new items.old }
     ensures bounds { (result.0 < result.1) × (result.1 ≤ length items.new) }
     ensures splits { IsSplit T-Ord.cmp result.0 result.1 result.1 items.new }
 {
-    let pivot = middle_of_three(items);
+    let pivot = middle(items);
     items.swap(0, pivot);
-    let mut low = 0;
-    let mut next = 1;
-    let mut high = items.len();
-    while next < high {
-        match items[next].cmp(&items[low]) {
-            Ordering::Less => {
-                items.swap(next, low);
-                low += 1;
-                next += 1;
-                continue;
-            }
-            Ordering::Equal => {
-                next += 1;
-                continue;
-            }
-            Ordering::Greater => {
-                high -= 1;
-                if high == next {
-                    continue;
-                }
-                items.swap(next, high);
-                continue;
-            }
-        }
+    let low = lesser_first(items);
+    items.swap(0, low);
+    if low > items.len() / 8 {
+        return (low, low + 1);
     }
+    // So few are less that many may be equal. They would stay together in every split from here on.
+    let high = equal_first(items, low);
     (low, high)
 }
 
-/// The place of the middle one of three elements.
-fn middle_of_three<T: Ord>(items: &[T]) -> usize
+/// Puts the elements that are less than the first one right after it, and gives how many there are. No branch
+/// depends on how they compare.
+fn lesser_first<T: Ord>(items: &mut [T]) -> usize
+    requires { 0 < length items.old }
+    ensures permutes { specs.Perm items.new items.old }
+    ensures inside { result < length items.new }
+    ensures splits { (pivot : T) → item_at items.new 0 ≡ Some pivot → IsBeforeOrAfter T-Ord.cmp pivot 1 (result + 1) (length items.new) items.new }
+{
+    let mut low = 1;
+    let mut next = 1;
+    while next < items.len() {
+        let is_less = less(&items[next], &items[0]);
+        items.swap(low, next);
+        low += is_less as usize;
+        next += 1;
+    }
+    low - 1
+}
+
+/// Puts the elements after the one at `at` that are equal to it right after it, and gives where they end. None of
+/// those after it is less.
+fn equal_first<T: Ord>(items: &mut [T], at: usize) -> usize
+    requires inside { at < length items.old }
+    requires splits { (pivot : T) → item_at items.old at ≡ Some pivot → IsBeforeOrAfter T-Ord.cmp pivot 0 at (length items.old) items.old }
+    ensures permutes { specs.Perm items.new items.old }
+    ensures inside { (at < result) × (result ≤ length items.new) }
+    ensures splits { IsSplit T-Ord.cmp at result result items.new }
+{
+    let mut high = at + 1;
+    let mut next = at + 1;
+    while next < items.len() {
+        let is_more = less(&items[at], &items[next]);
+        items.swap(high, next);
+        high += !is_more as usize;
+        next += 1;
+    }
+    high
+}
+
+/// The place of an element that is likely to be near the middle.
+fn middle<T: Ord>(items: &[T]) -> usize
     requires { 0 < length items.now }
     ensures { result < length items.now }
 {
-    let middle = items.len() / 2;
-    let last = items.len() - 1;
-    if less(&items[0], &items[middle]) {
-        if less(&items[middle], &items[last]) {
-            return middle;
-        }
-        if less(&items[0], &items[last]) {
-            return last;
-        }
-        return 0;
+    let count = items.len();
+    let step = count / 8;
+    if step < 16 {
+        return middle_of_three(items, 0, count / 2, count - 1);
     }
-    if less(&items[0], &items[last]) {
-        return 0;
+    let one = middle_of_three(items, 0, step, 2 * step);
+    let two = middle_of_three(items, 3 * step, 4 * step, 5 * step);
+    let three = middle_of_three(items, 6 * step, 7 * step, count - 1);
+    middle_of_three(items, one, two, three)
+}
+
+/// The place of the middle one of three elements.
+#[inline]
+fn middle_of_three<T: Ord>(items: &[T], a: usize, b: usize, c: usize) -> usize
+    requires { a < length items.now × b < length items.now × c < length items.now }
+    ensures { result < length items.now }
+{
+    let is_under = less(&items[a], &items[b]);
+    if is_under != less(&items[a], &items[c]) {
+        return a;
     }
-    if less(&items[middle], &items[last]) {
-        return last;
+    if is_under == less(&items[b], &items[c]) {
+        return b;
     }
-    middle
+    c
 }

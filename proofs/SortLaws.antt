@@ -1,14 +1,15 @@
 -- What sorting steps keep.
 from RattleGenerated.Prelude use List, length, Option, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌-◌, ◌+◌, ◌⊎◌, inl, inr, cond, eqb, ltb, ◌++◌
 from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_itself, at_most_trans
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_reverse
 from Rattle.core.specs.Sequences.Sort use IsStable
-from Rattle.core.specs.Traits.Cmp use Equal, IsAtMost, IsSorted, IsTotalOrder, Less, Ordering
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsAtMost, IsSorted, IsTotalOrder, Less, Ordering
 from Rattle.rattle_ds.crate.proofs.HeapLaws use at_most_by, at_most_of_less, same_item, which
 from Rattle.rattle_ds.specs.Heap use Swapped
-from Rattle.rattle_ds.specs.Sort use IsSortedBut, IsSortedTo
+from Rattle.rattle_ds.specs.Sort use IsFallingTo, IsSortedBut, IsSortedTo
 from RattleOwnership.References use MutValue
-from native.List use get_elem?
+from native.List use get_elem?, length-reverse
+from std.List use reverse
 from std.Path use ap, refl, subst, sym, ◌∙◌
 
 mod _ {A : Type 0} {cmp : A → A → Ordering} where
@@ -163,3 +164,46 @@ mod _ {A : Type 0} {cmp : A → A → Ordering} where
                 let p = high i hi.0 in let q = high j hj.0 in omega (r, p, q)
             ]
         ]
+
+  -- One more element is no less than the last one.
+  pub rises_more : IsTotalOrder cmp → (list : List A) (k : ℕ) (x y : A) → 0 < k → get_elem? list k ≡ Some x → get_elem? list (k - 1) ≡ Some y → IsAtMost cmp y x
+      → IsSortedTo cmp k list → IsSortedTo cmp (k + 1) list
+  rises_more order list k x y some at_k at_b le sorted i j z w below in_j at_z at_w = elim (which j k) [
+      inl jk ↦ let w_is = same_item at_w (ap (get_elem? list) jk ∙ at_k) in elim (which i (k - 1)) [
+          inl ib ↦ at_most_by order (same_item at_z (ap (get_elem? list) ib ∙ at_b)) w_is le
+        | inr not_b ↦ at_most_by order (λ _. z) w_is (at_most_trans order z y x (sorted i (k - 1) z y (omega (not_b, jk, below)) (omega some) at_z at_b) le)
+        ]
+    | inr not_k ↦ sorted i j z w below (omega (in_j, not_k)) at_z at_w
+    ]
+
+  pub falls_more : IsTotalOrder cmp → (list : List A) (k : ℕ) (x y : A) → 0 < k → get_elem? list k ≡ Some x → get_elem? list (k - 1) ≡ Some y → cmp x y ≡ Less
+      → IsFallingTo cmp k list → IsFallingTo cmp (k + 1) list
+  falls_more order list k x y some at_k at_b less falls i j z w below in_j at_z at_w = elim (which j k) [
+      inl jk ↦ let w_is = same_item (ap (get_elem? list) (sym jk) ∙ at_w) at_k in elim (which i (k - 1)) [
+          inl ib ↦ ap (cmp w) (same_item at_z (ap (get_elem? list) ib ∙ at_b)) ∙ ap (λ w. cmp w y) (sym (same_item at_k (ap (get_elem? list) (sym jk) ∙ at_w))) ∙ less
+        | inr not_b ↦ ap (λ w. cmp w z) (sym (same_item at_k (ap (get_elem? list) (sym jk) ∙ at_w)))
+            ∙ order.trans x y z less (falls i (k - 1) z y (omega (not_b, jk, below)) (omega some) at_z at_b)
+        ]
+    | inr not_k ↦ falls i j z w below (omega (in_j, not_k)) at_z at_w
+    ]
+
+  -- Turned around, what falls rises, and there is nothing equal to keep in order.
+  pub turned : IsTotalOrder cmp → (list : List A) → IsFallingTo cmp (length list) list
+      → IsSorted cmp (reverse list) × IsStable cmp record { old = list; new = reverse list; }
+  turned order list falls = (sorted, (source, from, keeps))
+    where
+      n : ℕ
+      n = length list
+      source : ℕ → ℕ
+      source i = n - 1 - i
+      from : (i : ℕ) (x : A) → get_elem? (reverse list) i ≡ Some x → get_elem? list (n - 1 - i) ≡ Some x
+      from i x at = let b = at_bound (reverse list) i at in let c = length-reverse list in
+        sym (at_reverse list i (n - 1 - i) (omega (b, c))) ∙ at
+      less : (i j : ℕ) (x y : A) → i < j → get_elem? (reverse list) i ≡ Some x → get_elem? (reverse list) j ≡ Some y → cmp x y ≡ Less
+      less i j x y below at_x at_y =
+        let b = at_bound (reverse list) j at_y in let c = length-reverse list in
+        falls (n - 1 - j) (n - 1 - i) y x (omega (b, c, below)) (omega (b, c, below)) (from j y at_y) (from i x at_x)
+      sorted : IsSorted cmp (reverse list)
+      sorted i j x y below at_x at_y g = let l = less i j x y below at_x at_y in cc only (l, g)
+      keeps : (i j : ℕ) (x y : A) → i < j → get_elem? (reverse list) i ≡ Some x → get_elem? (reverse list) j ≡ Some y → cmp x y ≡ Equal → source i < source j
+      keeps i j x y below at_x at_y e = let l = less i j x y below at_x at_y in absurd (cc only (l, e))
