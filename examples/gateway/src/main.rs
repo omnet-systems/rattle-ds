@@ -1,6 +1,7 @@
 //! A gateway in front of three backends works through a log of requests.
 //!
-//! 1. `rate_limiter` refuses a caller who asks too often, and says when to come back.
+//! 1. `rate_limiter` refuses a caller who asks too often, and says when to come back. It remembers a caller only
+//!    while that makes a difference.
 //! 2. `cache_ttl` answers from memory what was fetched a short time ago.
 //! 3. `consistent_hash` picks the backend for everything else, always the same one for a path. When one goes
 //!    down, only its own paths move.
@@ -8,17 +9,16 @@
 
 use rattle_ds::cache_ttl::CacheTtl;
 use rattle_ds::consistent_hash::Servers;
-use rattle_ds::flat_map::FlatMap;
 use rattle_ds::hashing::hash_bytes;
 use rattle_ds::multiset::Multiset;
-use rattle_ds::rate_limiter::SlidingWindow;
+use rattle_ds::rate_limiter::CallerLimits;
 use rattle_ds::top_k::TopK;
 
 /// An answer stays good for this many milliseconds.
 const GOOD_FOR: u64 = 1_000;
 
 struct Gateway {
-    limits: FlatMap<&'static str, SlidingWindow>,
+    limits: CallerLimits<&'static str>,
     answers: CacheTtl<&'static str, u64>,
     backends: Servers,
     asked: Multiset<&'static str>,
@@ -37,17 +37,14 @@ impl Gateway {
         for &id in backends {
             servers.add(id);
         }
-        Gateway { limits: FlatMap::new(), answers: CacheTtl::new(100), backends: servers, asked: Multiset::new() }
+        // 4 at once, and then one each 250 ms. No more than 10,000 callers are ever remembered.
+        let limits = CallerLimits::new(4, 250, 10_000);
+        Gateway { limits, answers: CacheTtl::new(100), backends: servers, asked: Multiset::new() }
     }
 
     fn request(&mut self, now: u64, caller: &'static str, path: &'static str) -> Outcome {
-        if !self.limits.contains_key(&caller) {
-            self.limits.insert(caller, SlidingWindow::new(4, 1_000)); // 4 in any second
-        }
-        if let Some(limit) = self.limits.get_mut(&caller) {
-            if !limit.allow(now) {
-                return Outcome::Refused { wait: limit.when(now).map(|then| then - now) };
-            }
+        if !self.limits.allow(caller, now, 1) {
+            return Outcome::Refused { wait: self.limits.when(&caller, now, 1).map(|then| then - now) };
         }
         self.asked.insert(path);
         if let Some(&backend) = self.answers.get(&path, now) {
@@ -117,6 +114,7 @@ fn main() {
         }
     }
     println!("{fetched} fetched, {cached} from memory, {refused} refused");
+    println!("{} callers remembered", gateway.limits.len());
     for (times, path) in gateway.busiest(2) {
         println!("busy: {path}, {times} times");
     }

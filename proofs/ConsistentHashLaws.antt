@@ -1,10 +1,14 @@
 from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total
+from Rattle.core.specs.Traits.Cmp use by_tests, is_eq, nat_cmp
+from Rattle.std.specs.Collections.BTree use Ascends, altered, has, is_some, lookup
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted, lookup-removed
 from Rattle.rattle_ds.crate.proofs.CountingSortLaws use take_more
 from Rattle.rattle_ds.crate.proofs.HashingLaws use drop_next
 from Rattle.rattle_ds.crate.proofs.LruCacheLaws use holds_push
-from Rattle.rattle_ds.crate.proofs.LinkedOrderLaws use by_bool, holds_without, is_it, not_it
-from Rattle.rattle_ds.specs.ConsistentHash use IsBest, beats, better, chosen, score
-from Rattle.rattle_ds.specs.LinkedOrder use holds, without
+from Rattle.rattle_ds.crate.proofs.LinkedOrderLaws use by_bool, gone, holds_without, is_it, not_it
+from Rattle.rattle_ds.specs.ConsistentHash use Holding, IsBest, Tells, beats, better, chosen, digest, home, name_of, score
+from Rattle.rattle_ds.specs.LinkedOrder use Distinct, holds, without
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, refl, take, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from native.List use drop_of_length-le, get_elem?, lengths
 from std.Path use ap, subst, sym, ◌∙◌
@@ -151,3 +155,77 @@ one_back key i best servers x at was = ap (chosen key) (drop_next servers i x at
 
 pub last_one : (key i : ℕ) (servers : List ℕ) (x : ℕ) → get_elem? servers i ≡ Some x → length servers ≤ i + 1 → chosen key (drop i servers) ≡ Some x
 last_one key i servers x at le = ap (chosen key) (drop_next servers i x at) ∙ ap (λ l. chosen key (x ∷ l)) (drop_of_length-le servers le)
+
+-- ---- Servers with names
+
+by_eq : (x y : ℕ) → is_eq (nat_cmp x y) ≡ eqb x y
+by_eq x y = go (ltb x y) (ltb y x) refl refl
+  where
+    go : (a b : Bool) → ltb x y ≡ a → ltb y x ≡ b → is_eq (by_tests a b) ≡ eqb x y
+    go true _ less _ = grind only (less)
+    go false true _ more = grind only (more)
+    go false false less more = grind only (less, more)
+
+abbrev pub Names : Type 0
+Names = List (ℕ × List ℕ)
+
+same_as : (x : ℕ) → eqb x x ≡ true
+same_as x = grind
+
+mod _ (names : Names) (up : Ascends nat_cmp names) (id : ℕ) where
+  pub look_added : (name : List ℕ) (x : ℕ) → lookup (nat_cmp x) (altered (nat_cmp id) (Some (id, name)) (Some name) names) ≡ cond (eqb x id) (Some name) (lookup (nat_cmp x) names)
+  look_added name x = lookup-inserted nat_total id name x names up ∙ ap (λ b. cond b (Some name) (lookup (nat_cmp x) names)) (by_eq x id)
+
+  pub look_removed : (x : ℕ) → lookup (nat_cmp x) (altered (nat_cmp id) None None names) ≡ cond (eqb x id) None (lookup (nat_cmp x) names)
+  look_removed x = lookup-removed nat_total id x names up ∙ ap (λ b. cond b None (lookup (nat_cmp x) names)) (by_eq x id)
+
+  mod _ (ids : List ℕ) (tells : Tells names) (holding : Holding ids names) where
+    pub tells_added : (name : List ℕ) → digest name ≡ id → Tells (altered (nat_cmp id) (Some (id, name)) (Some name) names)
+    tells_added name is x other there = elim (same_or x id) [
+        inl same ↦ (let e : eqb x id ≡ true = grind only (same) in let l = look_added name x in
+          let one : name ≡ other = grind_qf only (l, e, there) in ap digest (sym one) ∙ is ∙ sym same)
+      | inr isnt ↦ tells x other (sym (look_added name x ∙ ap (λ b. cond b (Some name) (lookup (nat_cmp x) names)) (not_it x id isnt)) ∙ there) ]
+
+    pub tells_removed : Tells (altered (nat_cmp id) None None names)
+    tells_removed x other there = elim (same_or x id) [
+        inl same ↦ absurd (let e : eqb x id ≡ true = grind only (same) in let l = look_removed x in grind_qf only (l, e, there))
+      | inr isnt ↦ tells x other (sym (look_removed x ∙ ap (λ b. cond b None (lookup (nat_cmp x) names)) (not_it x id isnt)) ∙ there) ]
+
+    pub holding_added : (name : List ℕ) → Holding (ids ++ [ id ]) (altered (nat_cmp id) (Some (id, name)) (Some name) names)
+    holding_added name x = ap is_some (look_added name x) ∙ go (eqb x id) (holds x ids) (holding x) ∙ sym (holds_push x id ids)
+      where
+        go : (b had : Bool) → has (nat_cmp x) names ≡ had → is_some (cond b (Some name) (lookup (nat_cmp x) names)) ≡ (had || b)
+        go true true _ = refl
+        go true false _ = refl
+        go false true is = is
+        go false false is = is
+
+    pub holding_removed : holds id (without id ids) ≡ false → Holding (without id ids) (altered (nat_cmp id) None None names)
+    holding_removed out x = elim (same_or x id) [
+        inl same ↦ (let e : eqb x id ≡ true = grind only (same) in ap is_some (look_removed x ∙ ap (λ b. cond b None (lookup (nat_cmp x) names)) e)
+          ∙ sym (ap (λ x. holds x (without id ids)) same ∙ out))
+      | inr isnt ↦ ap is_some (look_removed x ∙ ap (λ b. cond b None (lookup (nat_cmp x) names)) (not_it x id isnt)) ∙ holding x ∙ sym (holds_without id x ids isnt) ]
+
+    -- Who moves, by name.
+    pub home_added : (name key : List ℕ) (new : List ℕ) → holds id ids ≡ false
+        → (chosen (digest key) new ≡ chosen (digest key) ids) ⊎ (chosen (digest key) new ≡ Some id)
+        → (home (record { ids = new; names = altered (nat_cmp id) (Some (id, name)) (Some name) names }) key ≡ home (record { ids = ids; names = names }) key)
+          ⊎ (home (record { ids = new; names = altered (nat_cmp id) (Some (id, name)) (Some name) names }) key ≡ Some name)
+    home_added name key new out moves = elim moves [
+        inl same ↦ inl (ap (name_of changed) same ∙ go (chosen (digest key) ids) (chosen_best (digest key) ids))
+      | inr it ↦ inr (ap (name_of changed) it ∙ look_added name id ∙ ap (λ b. cond b (Some name) (lookup (nat_cmp id) names)) (same_as id)) ]
+      where
+        changed : Names
+        changed = altered (nat_cmp id) (Some (id, name)) (Some name) names
+        go : (one : Option ℕ) → IsBest (digest key) ids one → name_of (altered (nat_cmp id) (Some (id, name)) (Some name) names) one ≡ name_of names one
+        go None _ = refl
+        go (Some x) best = look_added name x ∙ ap (λ b. cond b (Some name) (lookup (nat_cmp x) names))
+          (not_it x id (λ e. let h = ap (λ y. holds y ids) e in let b = best.0 in grind_qf only (h, b, out)))
+
+    pub home_removed : (key : List ℕ) (new : List ℕ) → chosen (digest key) ids ≢ Some id → chosen (digest key) new ≡ chosen (digest key) ids
+        → home (record { ids = new; names = altered (nat_cmp id) None None names }) key ≡ home (record { ids = ids; names = names }) key
+    home_removed key new away same = ap (name_of (altered (nat_cmp id) None None names)) same ∙ go (chosen (digest key) ids) away
+      where
+        go : (one : Option ℕ) → one ≢ Some id → name_of (altered (nat_cmp id) None None names) one ≡ name_of names one
+        go None _ = refl
+        go (Some x) away = look_removed x ∙ ap (λ b. cond b None (lookup (nat_cmp x) names)) (not_it x id (λ e. away (ap Some e)))

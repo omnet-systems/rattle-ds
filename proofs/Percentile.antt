@@ -1,0 +1,75 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Percentile ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total
+from Rattle.core.specs.Traits.Cmp use IsSorted, Less, Perm, nat_cmp
+from Rattle.rattle_ds.crate.proofs.PercentileLaws use is_there, not_more, placed, put_in, taken, turn, up_selects, up_sorted
+from Rattle.rattle_ds.specs.Percentile use Percentile, Up
+from Rattle.rattle_ds.specs.RingBuffer use evicted, pushed
+from Rattle.rattle_ds.specs.Select use IsSelected
+from RattleGenerated.Prelude use List, None, Option, Some, [], drop, inl, inr, length, min, refl, take, ℕ, ◌≢◌, ◌*◌, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+use std.List.Perm
+
+pub percentile-percentile-returns {𝓁} : needs.percentile-percentile-returns-goal {𝓁}
+percentile-percentile-returns g known =
+  let k = known.place-at.result in let l = known.borrow.new in let p = min known.args.p 100 in
+  let before = known.as_mut_slice.ensures.before ∙ known.copy-all.ensures.value in
+  let all : known.deref.result.now ≡ l = known.deref.ensures.value ∙ known.as_mut_slice.ensures.after ∙ known.end-value in
+  let size : known.len-count.result ≡ length l = known.len-count.ensures.value ∙ sym (ap length before) ∙ sym known.borrow.length in
+  placed g.T-Ord.total p k l known.args.items.now known.element-value.value (subst (Perm l) before known.select.ensures.permutes)
+    known.select.ensures.selects (ap (λ l. get_elem? l k) (sym all) ∙ known.element-value.is)
+    (subst (λ n. p * n ≤ 100 * (k + 1)) size known.place-at.ensures.enough) (λ some. subst (λ n. 100 * k < p * n) size (known.place-at.ensures.least some))
+
+pub percentile-impl-Percentiles-new-invariant_of-result {𝓁} : needs.percentile-impl-Percentiles-new-invariant_of-result-goal {𝓁}
+percentile-impl-Percentiles-new-invariant_of-result known =
+  record {
+    some = (let c = known.new.ensures.capacity in elim known.if-size-eq0.branch [
+        inl way ↦ (let v = way.value-is in omega only (c, v)) | inr way ↦ (let v = way.value-is in let n = way.if-size-eq0.is in omega only (c, v, n)) ]);
+    same = subst (λ l. Perm l known.new.result.items) (sym known.new-2.ensures.value) (subst (Perm []) (sym known.new.ensures.empty) (Perm.refl []));
+    up = subst Up (sym known.new-2.ensures.value) tt; }
+
+pub percentile-impl-Percentiles-percentile-returns {𝓁} : needs.percentile-impl-Percentiles-percentile-returns-goal {𝓁}
+percentile-impl-Percentiles-percentile-returns known =
+  let f = known.fields_of-self in let inv = known.invariant_of-self in let k = known.place.result in let l = f.sorted in let p = min known.args.p 100 in
+  let size = known.len-count.ensures.value in
+  subst (λ it. Percentile nat_cmp known.args.p it.items (Some known.element-value.value)) (sym f.is)
+    (placed nat_total p k l f.recent.items known.element-value.value inv.same
+      (λ i j x y low high at_x at_y. not_more (up_selects l inv.up i j x y (omega only (low, high)) at_x at_y))
+      (ap (λ l. get_elem? l k) (sym known.deref.ensures.value) ∙ known.element-value.is)
+      (subst (λ n. p * n ≤ 100 * (k + 1)) size known.place.ensures.enough) (λ some. subst (λ n. 100 * k < p * n) size (known.place.ensures.least some)))
+
+pub percentile-impl-Percentiles-push-invariant_of-self {𝓁} : needs.percentile-impl-Percentiles-push-invariant_of-self-goal {𝓁}
+percentile-impl-Percentiles-push-invariant_of-self known =
+  let f = known.fields_of-self in let inv = known.invariant_of-self in let v = known.args.value in let c = f.recent.capacity in
+  let given = known.push-out.ensures in let mid = known.match-out.self-sorted in
+  let middle : (rest : List ℕ) × Up mid × Perm mid rest × (known.borrow-push.new.items ≡ rest ++ (v ∷ [])) = elim (turn c f.recent.items v inv.some) [
+      inl room ↦ elim known.match-out.branch [
+          inl w ↦ absurd (let a = given.evicts ∙ room.0 in let b = w.in-Some.is in grind_qf only (a, b))
+        | inr w ↦ (f.recent.items, subst Up (sym w.self-sorted-is) inv.up, subst (λ l. Perm l f.recent.items) (sym w.self-sorted-is) inv.same, given.items ∙ room.1) ]
+    | inr full ↦ (let (old, rest, out, was, now) = full in elim known.match-out.branch [
+          inr w ↦ absurd (let a = given.evicts ∙ out in let b = w.in-None.is in grind_qf only (a, b))
+        | inl w ↦ (
+            let at = w.lower_bound-at.result in let one : w.in-Some.field-0 ≡ old = (let a = given.evicts ∙ out in let b = w.in-Some.is in grind_qf only (a, b)) in
+            let same = subst (Perm f.sorted) was inv.same in let slice = w.as_slice.ensures.value in
+            let sorts = subst (λ l. IsSorted nat_cmp l) (sym slice) (up_sorted f.sorted inv.up) in
+            let below : (i x : ℕ) → i < at → get_elem? f.sorted i ≡ Some x → nat_cmp x old ≡ Less =
+              λ i x less there. ap (nat_cmp x) (sym one) ∙ w.lower_bound-at.ensures.below sorts i x less (ap (λ l. get_elem? l i) slice ∙ there) in
+            let above_ : (i x : ℕ) → at ≤ i → get_elem? f.sorted i ≡ Some x → nat_cmp x old ≢ Less = λ i x le there e. w.lower_bound-at.ensures.above sorts i x le (ap (λ l. get_elem? l i) slice ∙ there) (ap (nat_cmp x) one ∙ e) in
+            elim w.if-at-len.branch [
+                inl y ↦ (let t = taken f.sorted rest old at inv.up same below above_ y.remove.result y.remove.ensures.value in
+                  let is = w.self-sorted-is ∙ y.self-sorted-is ∙ y.remove.ensures.rest in
+                  (rest, subst Up (sym is) t.0, subst (λ l. Perm l rest) (sym is) t.1, given.items ∙ now))
+              | inr y ↦ absurd (is_there f.sorted rest old at inv.up same below above_ (let a = y.if-at-len.is in let b = w.len.ensures.value in omega only (a, b))) ]) ]) ] in
+  let slice = known.as_slice-2.ensures.value in
+  let at = known.upper_bound-at.result in let sorts = subst (λ l. IsSorted nat_cmp l) (sym slice) (up_sorted mid middle.1) in
+  let done = put_in mid middle.0 v at middle.1 middle.2
+    (λ i x less there. known.upper_bound-at.ensures.below sorts i x less (ap (λ l. get_elem? l i) slice ∙ there))
+    (λ i x le there. known.upper_bound-at.ensures.above sorts i x le (ap (λ l. get_elem? l i) slice ∙ there)) in
+  record {
+    some = (let c = given.capacity in let s = inv.some in omega only (c, s));
+    same = subst (λ l. Perm l known.borrow-push.new.items) (sym known.insert.ensures.value)
+      (subst (Perm (take at mid ++ (v ∷ drop at mid))) (sym middle.3) done.1);
+    up = subst Up (sym known.insert.ensures.value) done.0; }

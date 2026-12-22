@@ -1,9 +1,13 @@
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, refl, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌^◌
-from Rattle.rattle_ds.specs.Trie use Best, Grown, Led, Sound, byte, find, step, walk
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, min, refl, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌^◌
+from Rattle.rattle_ds.specs.Trie use Best, Deep, Going, Grown, Led, Listed, Sound, byte, every, find, found, kids, left, step, steps, tree, waiting, walk, with_value
+from Rattle.core.specs.Derive.Paths {0} use nat-less
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, nat_total
+from Rattle.core.specs.Traits.Cmp use Less, Ordering, and_then, list_cmp, nat_cmp
 from Rattle.rattle_ds.crate.proofs.TreeListLaws use is_it
-from Rattle.std.specs.Collections.BTree use is_some
-from native.List use drop, get_elem?, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length-append, length-set, set, take, take-append-drop
+from Rattle.std.specs.Collections.BTree use Ascends, Each, is_some
+from native.List use drop, get_elem?, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length-append, length-set, length-take_of_le, set, take, take-append-drop, take-length, take-take, take_left, take_of_length-le
+from std.List use map
 from std.Path use ap, subst, sym, ◌∙◌
 
 mod _ {A : Type 0} where
@@ -186,6 +190,9 @@ mod _ {next : List ℕ} (s : Sound next) where
               (omega only (z, c_in, sn, size), ap names z ∙ other (step next a d) m_old ∙ c.1 ∙ ap (λ l. d ∷ l) (sym (other a a_old))))
           | inr z ↦ (let e = z.2 in (omega only (e, sn), ap names e ∙ here ∙ ap (λ d. d ∷ s.names node) (sym z.1)
               ∙ ap (λ l. d ∷ l) (sym (ap names z.0 ∙ other node (λ same. never (sym same))))) ) ];
+        later = λ a d there. elim (stepped a d) [
+            inl z ↦ (let c = s.later a d (λ none. there (z ∙ none)) in omega only (z, c))
+          | inr z ↦ (let e = z.2 in let a_is = z.0 in omega only (e, a_is, node_in, size)) ];
       }
 
     pub grown_new : {V : Type 0} (values values' : List (Option V)) → length values ≡ fresh → values' ≡ values ++ [ None ]
@@ -275,3 +282,503 @@ mod _ {V : Type 0} (next : List ℕ) (values : List (Option V)) (s : Sound next)
     where
       order : (n i : ℕ) → (n ≤ i) ⊎ (i < n)
       order n i = omega
+
+-- ---- Lists, and the places in them
+
+mod _ {A : Type 0} where
+  abbrev pub At : List A → A → Type 0
+  At l x = (i : ℕ) × (get_elem? l i ≡ Some x)
+
+  pub at_next : (y : A) {l : List A} {x : A} → At l x → At (y ∷ l) x
+  at_next y (i, is) = (suc i, is)
+
+  pub at_left : (a b : List A) {x : A} → At a x → At (a ++ b) x
+  at_left [] b (i, is) = absurd (grind_qf only (is))
+  at_left (y ∷ a) b (zero, is) = (0, is)
+  at_left (y ∷ a) b (suc i, is) = at_next y (at_left a b (i, is))
+
+  pub at_right : (a b : List A) {x : A} → At b x → At (a ++ b) x
+  at_right [] b at = at
+  at_right (y ∷ a) b at = at_next y (at_right a b at)
+
+  -- In one part or the other.
+  pub at_parts : (a b : List A) {x : A} → At (a ++ b) x → At a x ⊎ At b x
+  at_parts [] b at = inr at
+  at_parts (y ∷ a) b (zero, is) = inl (0, is)
+  at_parts (y ∷ a) b (suc i, is) = elim (at_parts a b (i, is)) [ inl z ↦ inl (at_next y z) | inr z ↦ inr z ]
+
+  mod _ {P : A → Type 0} where
+    pub each_at : (l : List A) {x : A} → Each P l → At l x → P x
+    each_at [] _ (i, is) = absurd (grind_qf only (is))
+    each_at (y ∷ l) {x} all (zero, is) = (let e : y ≡ x = grind_qf only (is) in subst P e all.0)
+    each_at (y ∷ l) all (suc i, is) = each_at l all.1 (i, is)
+
+    pub each_append : (a b : List A) → Each P a → Each P b → Each P (a ++ b)
+    each_append [] b _ of_b = of_b
+    each_append (y ∷ a) b of_a of_b = (of_a.0, each_append a b of_a.1 of_b)
+
+    pub each_first : (a b : List A) → Each P (a ++ b) → Each P a
+    each_first [] b _ = tt
+    each_first (y ∷ a) b all = (all.0, each_first a b all.1)
+
+    pub each_last : (a : List A) (x : A) → Each P (a ++ [ x ]) → P x
+    each_last [] x all = all.0
+    each_last (y ∷ a) x all = each_last a x all.1
+
+    pub each_if : {Q : A → Type 0} (l : List A) → ((x : A) → P x → Q x) → Each P l → Each Q l
+    each_if [] _ _ = tt
+    each_if (y ∷ l) so all = (so y all.0, each_if l so all.1)
+
+  pub each_any : {P : A → Type 0} (l : List A) → ((x : A) → P x) → Each P l
+  each_any [] _ = tt
+  each_any (y ∷ l) so = (so y, each_any l so)
+
+  pub join : (a b c : List A) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+  join [] b c = refl
+  join (x ∷ a) b c = ap (λ l. x ∷ l) (join a b c)
+
+mod _ {K V : Type 0} (cmp : K → K → Ordering) where
+  pub up_append : (a b : List (K × V)) → Ascends cmp a → Ascends cmp b
+      → Each (λ (x : K × V). Each (λ (y : K × V). cmp x.0 y.0 ≡ Less) b) a → Ascends cmp (a ++ b)
+  up_append [] b _ of_b _ = of_b
+  up_append (x ∷ a) b of_a of_b less = (each_append a b of_a.0 less.0, up_append a b of_a.1 of_b less.1)
+
+  pub up_first : (a b : List (K × V)) → Ascends cmp (a ++ b) → Ascends cmp a
+  up_first [] b _ = tt
+  up_first (x ∷ a) b up = (each_first a b up.0, up_first a b up.1)
+
+  -- What is in the first part comes before what is in the second.
+  pub up_between : (a b : List (K × V)) {x y : K × V} → Ascends cmp (a ++ b) → At a x → At b y → cmp x.0 y.0 ≡ Less
+  up_between [] b _ (i, is) _ = absurd (grind_qf only (is))
+  up_between (z ∷ a) b {x = x} {y = y} up (zero, is) there =
+    let e : z ≡ x = grind_qf only (is) in subst (λ (z : K × V). cmp z.0 y.0 ≡ Less) e (each_at (a ++ b) up.0 (at_right a b there))
+  up_between (z ∷ a) b up (suc i, is) there = up_between a b up.1 (i, is) there
+
+abbrev bytes_cmp : List ℕ → List ℕ → Ordering
+bytes_cmp = list_cmp nat_cmp
+
+same_start : (key a b : List ℕ) → bytes_cmp (key ++ a) (key ++ b) ≡ bytes_cmp a b
+same_start [] a b = refl
+same_start (c ∷ key) a b = ap (λ o. and_then o (bytes_cmp (key ++ a) (key ++ b))) (equals_itself nat_total c) ∙ same_start key a b
+
+earlier : (key a b : List ℕ) (c d : ℕ) → c < d → bytes_cmp (key ++ (c ∷ a)) (key ++ (d ∷ b)) ≡ Less
+earlier key a b c d less = same_start key (c ∷ a) (d ∷ b) ∙ ap (λ o. and_then o (bytes_cmp a b)) (nat-less {y = d} less)
+
+begins : (key a : List ℕ) (c : ℕ) → bytes_cmp key (key ++ (c ∷ a)) ≡ Less
+begins key a c = ap (λ l. bytes_cmp l (key ++ (c ∷ a))) (sym (no_more key)) ∙ same_start key [] (c ∷ a)
+
+-- ---- The rows below a row
+
+test : (n : ℕ) → ((n ≡ 0) × (eqb n 0 ≡ true)) ⊎ ((n ≢ 0) × (eqb n 0 ≡ false))
+test n = is_it {A = ℕ} n 0
+
+mod _ {next : List ℕ} (s : Sound next) where
+  pub byte_later : (row letter : ℕ) → byte next row letter ≢ 0 → row < byte next row letter
+  byte_later row letter some =
+    let half = step next row (letter / 16) in
+    let some_half : half ≢ 0 = λ none. some (ap (λ n. step next n (letter % 16)) none ∙ s.dead (letter % 16)) in
+    let a = s.later row (letter / 16) some_half in let b = s.later half (letter % 16) some in omega only (a, b)
+
+  pub byte_inside : (row letter : ℕ) → 16 * byte next row letter < length next
+  byte_inside row letter = inside s (step next row (letter / 16)) (letter % 16)
+
+  -- Only bytes lead anywhere.
+  small_letter : (row letter : ℕ) → byte next row letter ≢ 0 → letter < 256
+  small_letter row letter some = elim (side (letter / 16)) [
+      inl less ↦ omega only (less)
+    | inr more ↦ absurd (some (ap (λ n. step next n (letter % 16)) (step_out next row (letter / 16) more) ∙ s.dead (letter % 16))) ]
+
+  kids_same : (f g : List ℕ → ℕ → List (List ℕ × ℕ)) (key : List ℕ) (row m : ℕ)
+      → ((k : List ℕ) (to : ℕ) → row < to → 16 * to < length next → f k to ≡ g k to) → kids next f key row m ≡ kids next g key row m
+  unfolding kids
+  kids_same f g key row zero _ = refl
+  kids_same f g key row (suc m) same = let to = byte next row (255 - m) in let k = key ++ [ 255 - m ] in
+    ap (λ l. l ++ kids next f key row m) (elim (test to) [
+        inl z ↦ ap (λ b. cond b [] (f k to)) z.1 ∙ sym (ap (λ b. cond b [] (g k to)) z.1)
+      | inr z ↦ ap (λ l. cond (eqb to 0) [] l) (same k to (byte_later row (255 - m) z.0) (byte_inside row (255 - m))) ])
+    ∙ ap (λ l. cond (eqb to 0) [] (g k to) ++ l) (kids_same f g key row m same)
+
+  -- With enough fuel there is no difference.
+  tree_same : (f g : ℕ) (key : List ℕ) (row : ℕ) → 16 * row < length next → length next ≤ f + row → length next ≤ g + row
+      → tree next f key row ≡ tree next g key row
+  unfolding tree
+  tree_same zero g key row in_ f_is g_is = absurd (omega only (in_, f_is))
+  tree_same (suc f) zero key row in_ f_is g_is = absurd (omega only (in_, g_is))
+  tree_same (suc f) (suc g) key row in_ f_is g_is = ap (λ l. (key, row) ∷ l)
+    (kids_same (tree next f) (tree next g) key row 256 (λ k to more to_in. tree_same f g k to to_in (omega only (f_is, more)) (omega only (g_is, more))))
+
+  pub every_is : (key : List ℕ) (row : ℕ) → 16 * row < length next → every next key row ≡ (key, row) ∷ kids next (every next) key row 256
+  unfolding tree
+  every_is key row in_ = go (length next) refl
+    where
+      go : (n : ℕ) → n ≡ length next → tree next (length next) key row ≡ (key, row) ∷ kids next (every next) key row 256
+      go zero is = absurd (omega only (is, in_))
+      go (suc n) is = ap (λ n. tree next n key row) (sym is) ∙ ap (λ l. (key, row) ∷ l)
+        (kids_same (tree next n) (every next) key row 256 (λ k to more to_in. tree_same n (length next) k to to_in (omega only (is, more)) omega))
+
+  -- ---- What they are
+
+  abbrev Reached : (key : List ℕ) (row : ℕ) → (List ℕ × ℕ) → Type 0
+  Reached key row e = (rest : List ℕ) × (e.0 ≡ key ++ rest) × (walk next row rest ≡ e.1)
+
+  -- The same, by one of the last `m` letters.
+  abbrev Later : (key : List ℕ) (row m : ℕ) → (List ℕ × ℕ) → Type 0
+  Later key row m e = (c : ℕ) × (256 ≤ c + m) × (rest : List ℕ) × (e.0 ≡ key ++ (c ∷ rest)) × (walk next row (c ∷ rest) ≡ e.1)
+
+  kids_reach : (f : List ℕ → ℕ → List (List ℕ × ℕ)) → ((k : List ℕ) (to : ℕ) → Each (Reached k to) (f k to))
+      → (key : List ℕ) (row m : ℕ) → Each (Later key row m) (kids next f key row m)
+  unfolding kids
+  kids_reach f of_f key row zero = tt
+  kids_reach f of_f key row (suc m) =
+    let c = 255 - m in let to = byte next row c in
+    each_append (cond (eqb to 0) [] (f (key ++ [ c ]) to)) (kids next f key row m)
+      (elim (test to) [
+          inl z ↦ subst (λ b. Each (Later key row (suc m)) (cond b [] (f (key ++ [ c ]) to))) (sym z.1) tt
+        | inr z ↦ subst (λ b. Each (Later key row (suc m)) (cond b [] (f (key ++ [ c ]) to))) (sym z.1)
+            (each_if (f (key ++ [ c ]) to) (λ e r. (c, omega, r.0, r.1 ∙ join key [ c ] r.0, r.2)) (of_f (key ++ [ c ]) to)) ])
+      (each_if (kids next f key row m) (λ e r. (r.0, (let a = r.1 in omega only (a)), r.2, r.3, r.4)) (kids_reach f of_f key row m))
+
+  tree_reach : (f : ℕ) (key : List ℕ) (row : ℕ) → Each (Reached key row) (tree next f key row)
+  unfolding tree
+  tree_reach zero key row = tt
+  tree_reach (suc f) key row = (([], sym (no_more key), refl),
+    each_if (kids next (tree next f) key row 256) (λ e r. (r.0 ∷ r.2, r.3, r.4)) (kids_reach (tree next f) (tree_reach f) key row 256))
+
+  kids_up : (f : List ℕ → ℕ → List (List ℕ × ℕ)) → ((k : List ℕ) (to : ℕ) → Each (Reached k to) (f k to)) → ((k : List ℕ) (to : ℕ) → Ascends bytes_cmp (f k to))
+      → (key : List ℕ) (row m : ℕ) → m ≤ 256 → Ascends bytes_cmp (kids next f key row m)
+  unfolding kids
+  kids_up f of_f up_f key row zero _ = tt
+  kids_up f of_f up_f key row (suc m) le =
+    let c = 255 - m in let to = byte next row c in let rest = kids next f key row m in let more = kids_up f of_f up_f key row m (omega only (le)) in
+    elim (test to) [
+        inl z ↦ subst (λ b. Ascends bytes_cmp (cond b [] (f (key ++ [ c ]) to) ++ rest)) (sym z.1) more
+      | inr z ↦ subst (λ b. Ascends bytes_cmp (cond b [] (f (key ++ [ c ]) to) ++ rest)) (sym z.1)
+          (up_append bytes_cmp (f (key ++ [ c ]) to) rest (up_f (key ++ [ c ]) to) more
+            (each_if (f (key ++ [ c ]) to) (λ x r. each_if rest (λ y t.
+                ap (λ k. bytes_cmp k y.0) (r.1 ∙ join key [ c ] r.0) ∙ ap (bytes_cmp (key ++ (c ∷ r.0))) t.3
+                  ∙ earlier key r.0 t.2 c t.0 (let a = t.1 in omega only (a, le))) (kids_reach f of_f key row m)) (of_f (key ++ [ c ]) to))) ]
+
+  pub tree_up : (f : ℕ) (key : List ℕ) (row : ℕ) → Ascends bytes_cmp (tree next f key row)
+  unfolding tree
+  tree_up zero key row = tt
+  tree_up (suc f) key row = (each_if (kids next (tree next f) key row 256) (λ e r. ap (bytes_cmp key) r.3 ∙ begins key r.2 r.0) (kids_reach (tree next f) (tree_reach f) key row 256),
+    kids_up (tree next f) (tree_reach f) (tree_up f) key row 256 omega)
+
+  kids_have : (f : List ℕ → ℕ → List (List ℕ × ℕ)) (key : List ℕ) (row m c : ℕ) {x : List ℕ × ℕ} → c < 256 → 256 ≤ c + m → byte next row c ≢ 0
+      → At (f (key ++ [ c ]) (byte next row c)) x → At (kids next f key row m) x
+  unfolding kids
+  kids_have f key row zero c small big some at = absurd (omega only (small, big))
+  kids_have f key row (suc m) c {x} small big some at = elim (is_it {A = ℕ} c (255 - m)) [
+      inl z ↦ at_left (cond (eqb (byte next row (255 - m)) 0) [] (f (key ++ [ 255 - m ]) (byte next row (255 - m)))) (kids next f key row m)
+        (subst (λ c. At (cond (eqb (byte next row c) 0) [] (f (key ++ [ c ]) (byte next row c))) x) z.0 (elim (test (byte next row c)) [
+            inl none ↦ absurd (some none.0)
+          | inr there ↦ subst (λ b. At (cond b [] (f (key ++ [ c ]) (byte next row c))) x) (sym there.1) at ]))
+    | inr z ↦ at_right (cond (eqb (byte next row (255 - m)) 0) [] (f (key ++ [ 255 - m ]) (byte next row (255 - m)))) (kids next f key row m)
+        (kids_have f key row m c small (let not = z.0 in omega only (not, small, big)) some at) ]
+
+  pub every_has : (rest key : List ℕ) (row : ℕ) → 16 * row < length next → walk next row rest ≢ 0 → At (every next key row) (key ++ rest, walk next row rest)
+  every_has [] key row in_ some = subst (λ l. At l (key ++ [], row)) (sym (every_is key row in_))
+    (0, ap (λ k. Some (k, row)) (sym (no_more key)))
+  every_has (c ∷ rest) key row in_ some =
+    let to = byte next row c in let there : to ≢ 0 = λ none. some (ap (λ n. walk next n rest) none ∙ dead_walk s rest) in
+    subst (λ l. At l (key ++ (c ∷ rest), walk next to rest)) (sym (every_is key row in_)) (at_next (key, row)
+      (kids_have (every next) key row 256 c (small_letter row c there) omega there
+        (subst (λ k. At (every next (key ++ [ c ]) to) (k, walk next to rest)) (join key [ c ] rest) (every_has rest (key ++ [ c ]) to (byte_inside row c) some))))
+
+-- ---- The keys that have a value
+
+mod _ {V : Type 0} (values : List (Option V)) where
+  found_each : {P : (List ℕ × ℕ) → Type 0} {Q : (List ℕ × V) → Type 0} (l : List (List ℕ × ℕ))
+      → ((e : List ℕ × ℕ) (v : V) → P e → get_or values e.1 None ≡ Some v → Q (e.0, v)) → Each P l → Each Q (found values l)
+  unfolding found
+  found_each [] _ _ = tt
+  found_each {P} {Q} (e ∷ l) so all = go (get_or values e.1 None) refl (found_each l so all.1)
+    where
+      go : (o : Option V) → get_or values e.1 None ≡ o → Each Q (found values l) → Each Q (with_value e.0 o (found values l))
+      go None _ more = more
+      go (Some v) is more = (so e v all.0 is, more)
+
+  found_up : (l : List (List ℕ × ℕ)) → Ascends bytes_cmp l → Ascends bytes_cmp (found values l)
+  unfolding found
+  found_up [] _ = tt
+  found_up (e ∷ l) up = go (get_or values e.1 None) (found_up l up.1)
+    where
+      go : (o : Option V) → Ascends bytes_cmp (found values l) → Ascends bytes_cmp (with_value e.0 o (found values l))
+      go None more = more
+      go (Some v) more = (found_each l (λ _ _ less _. less) up.0, more)
+
+  found_at : (l : List (List ℕ × ℕ)) (k : List ℕ) (r : ℕ) (v : V) → At l (k, r) → get_or values r None ≡ Some v → At (found values l) (k, v)
+  unfolding found
+  found_at [] k r v (i, is) _ = absurd (grind_qf only (is))
+  found_at (e ∷ l) k r v (zero, is) at = (0,
+    let same : e ≡ (k, r) = grind_qf only (is) in
+    ap (λ (e : List ℕ × ℕ). get_elem? (with_value e.0 (get_or values e.1 None) (found values l)) 0) same ∙ ap (λ o. get_elem? (with_value k o (found values l)) 0) at)
+  found_at (e ∷ l) k r v (suc i, is) at = go (get_or values e.1 None) (found_at l k r v (i, is) at)
+    where
+      go : (o : Option V) → At (found values l) (k, v) → At (with_value e.0 o (found values l)) (k, v)
+      go None more = more
+      go (Some w) more = at_next (e.0, w) more
+
+  -- ---- What is found is what was sought
+
+  waiting_none : (next path : List ℕ) → waiting next path [] ≡ []
+  unfolding waiting
+  waiting_none next path = refl
+
+  pub left_none : (next path : List ℕ) → left next path 0 [] ≡ []
+  left_none next path = waiting_none next path
+
+  empty_first : {A : Type 0} (a b : List A) → [] ≡ a ++ b → a ≡ []
+  empty_first [] b _ = refl
+  empty_first (x ∷ a) b is = absurd (grind_qf only (is))
+
+  mod _ {next : List ℕ} (s : Sound next) (prefix : List ℕ) (limit : ℕ) (out rest : List (List ℕ × V))
+      (nothing : is_some (get_or values 0 None) ≡ false) (size : length out ≤ limit) (ends : (rest ≡ []) ⊎ (length out ≡ limit)) where
+    abbrev start_row : ℕ
+    start_row = walk next 1 prefix
+
+    value_of : (more : List ℕ) (value : V) → find next values (prefix ++ more) ≡ Some value → get_or values (walk next start_row more) None ≡ Some value
+    value_of more value has_ = ap (λ w. get_or values w None) (sym (walk_more next 1 prefix more)) ∙ has_
+
+    not_dead : (row : ℕ) (value : V) → get_or values row None ≡ Some value → row ≢ 0
+    not_dead row value at none = let a = ap (λ w. is_some (get_or values w None)) none in grind_qf only (a, at, nothing)
+
+    listed_some : found values (every next prefix start_row) ≡ out ++ rest → 16 * start_row < length next → Listed (find next values) prefix limit out
+    listed_some is in_ =
+      let all = every next prefix start_row in
+      let up = subst (Ascends bytes_cmp) is (found_up all (tree_up s (length next) prefix start_row)) in
+      let what : Each (λ (e : List ℕ × V). (find next values e.0 ≡ Some e.1) × (rest : List ℕ) × (e.0 ≡ prefix ++ rest)) (found values all) =
+        found_each all (λ e v r at. (ap (λ k. find next values k) r.1 ∙ ap (λ w. get_or values w None) (walk_more next 1 prefix r.0 ∙ r.2) ∙ at, r.0, r.1))
+          (tree_reach s (length next) prefix start_row) in
+      record {
+        each = λ i key value at. each_at out {x = (key, value)}
+          (each_first out rest (subst (Each (λ (e : List ℕ × V). (find next values e.0 ≡ Some e.1) × (rest : List ℕ) × (e.0 ≡ prefix ++ rest))) is what)) (i, at);
+        order = up_first bytes_cmp out rest up;
+        size = size;
+        all = λ more value has_.
+          let key = prefix ++ more in let to = walk next start_row more in let at = value_of more value has_ in
+          let there = subst (λ l. At l (key, value)) is (found_at all key to value (every_has s more prefix start_row in_ (not_dead to value at)) at) in
+          elim (at_parts out rest there) [
+              inl z ↦ inl z
+            | inr z ↦ elim ends [
+                  inl none_ ↦ absurd (let a = z.1 in grind_qf only (a, none_))
+                | inr full ↦ inr (full, λ i k other at. up_between bytes_cmp out rest {x = (k, other)} {y = (key, value)} up (i, at) z) ] ]; }
+
+    listed_none : out ≡ [] → start_row ≡ 0 → Listed (find next values) prefix limit out
+    listed_none is dead = record {
+      each = λ i key value at. absurd (grind_qf only (at, is));
+      order = subst (Ascends bytes_cmp) (sym is) tt;
+      size = size;
+      all = λ more value has_. absurd (not_dead (walk next start_row more) value (value_of more value has_)
+        (ap (λ w. walk next w more) dead ∙ dead_walk s more)); }
+
+    pub listed : found values (left next prefix start_row []) ≡ out ++ rest → 16 * start_row < length next → Listed (find next values) prefix limit out
+    unfolding found
+    listed is in_ = elim (test start_row) [
+        inl z ↦ listed_none (empty_first out rest (sym (ap (found values) (ap (λ r. left next prefix r []) z.0 ∙ left_none next prefix)) ∙ is)) z.0
+      | inr z ↦ listed_some (sym (ap (found values) (ap (λ b. cond b [] (every next prefix start_row) ++ waiting next prefix []) z.1
+            ∙ ap (λ l. every next prefix start_row ++ l) (waiting_none next prefix) ∙ no_more (every next prefix start_row))) ∙ is) in_ ]
+
+-- ---- The rows that wait
+
+pub deep_split : (low : ℕ) (l : List (ℕ × ℕ × ℕ)) (e : ℕ × ℕ × ℕ) (high : ℕ) → Deep low (l ++ [ e ]) high → Deep low l e.1 × (e.1 ≤ high)
+deep_split low [] e high deep = deep
+deep_split low (x ∷ l) e high deep = let more = deep_split x.1 l e high deep.1 in ((deep.0, more.0), more.1)
+
+deep_most : (low : ℕ) (l : List (ℕ × ℕ × ℕ)) (high : ℕ) → Deep low l high → low ≤ high
+deep_most low [] high deep = deep
+deep_most low (x ∷ l) high deep = let a = deep.0 in let b = deep_most x.1 l high deep.1 in omega only (a, b)
+
+deep_push : (low : ℕ) (l : List (ℕ × ℕ × ℕ)) (e : ℕ × ℕ × ℕ) (high : ℕ) → e.1 ≡ high → Deep low l high → Deep low (l ++ [ e ]) high
+deep_push low [] e high is deep = (omega only (is, deep), omega only (is))
+deep_push low (x ∷ l) e high is deep = (deep.0, deep_push x.1 l e high is deep.1)
+
+pub deep_more : (low : ℕ) (l : List (ℕ × ℕ × ℕ)) (high higher : ℕ) → high ≤ higher → Deep low l high → Deep low l higher
+deep_more low [] high higher le deep = omega only (le, deep)
+deep_more low (x ∷ l) high higher le deep = (deep.0, deep_more x.1 l high higher le deep.1)
+
+mod _ (next : List ℕ) where
+  waiting_last : (path : List ℕ) (l : List (ℕ × ℕ × ℕ)) (e : ℕ × ℕ × ℕ) → waiting next path (l ++ [ e ]) ≡ every next (take e.1 path ++ [ e.2 ]) e.0 ++ waiting next path l
+  unfolding waiting
+  waiting_last path [] e = sym (no_more (every next (take e.1 path ++ [ e.2 ]) e.0))
+  waiting_last path (x ∷ l) e = ap (λ a. a ++ every next (take x.1 path ++ [ x.2 ]) x.0) (waiting_last path l e)
+    ∙ join (every next (take e.1 path ++ [ e.2 ]) e.0) (waiting next path l) (every next (take x.1 path ++ [ x.2 ]) x.0)
+
+  -- Only the beginning of the path matters.
+  waiting_same : (path path' : List ℕ) (low : ℕ) (l : List (ℕ × ℕ × ℕ)) (high : ℕ) → Deep low l high → take high path ≡ take high path' → waiting next path l ≡ waiting next path' l
+  unfolding waiting
+  waiting_same path path' low [] high _ _ = refl
+  waiting_same path path' low (x ∷ l) high deep same =
+    let le = deep_most x.1 l high deep.1 in
+    let shorter : (p : List ℕ) → take x.1 (take high p) ≡ take x.1 p = λ p. take-take x.1 high p ∙ ap (λ n. take n p) (let e : min x.1 high ≡ x.1 = grind only (le) in e) in
+    let begin : take x.1 path ≡ take x.1 path' = sym (shorter path) ∙ ap (take x.1) same ∙ shorter path' in
+    ap (λ a. a ++ every next (take x.1 path ++ [ x.2 ]) x.0) (waiting_same path path' x.1 l high deep.1 same)
+      ∙ ap (λ p. waiting next path' l ++ every next (p ++ [ x.2 ]) x.0) begin
+
+  waiting_steps : (path : List ℕ) (row m : ℕ) (old : List (ℕ × ℕ × ℕ))
+      → waiting next path (old ++ steps next row (length path) m) ≡ kids next (every next) path row m ++ waiting next path old
+  unfolding steps kids
+  waiting_steps path row zero old = ap (waiting next path) (no_more old)
+  waiting_steps path row (suc m) old = let c = 255 - m in let to = byte next row c in let l = steps next row (length path) m in let ks = kids next (every next) path row m in elim (test to) [
+      inl z ↦ ap (λ b. waiting next path (old ++ (l ++ cond b [] [ (to, length path, c) ]))) z.1 ∙ ap (λ l. waiting next path (old ++ l)) (no_more l)
+        ∙ waiting_steps path row m old ∙ sym (ap (λ b. (cond b [] (every next (path ++ [ c ]) to) ++ ks) ++ waiting next path old) z.1)
+    | inr z ↦ ap (λ b. waiting next path (old ++ (l ++ cond b [] [ (to, length path, c) ]))) z.1 ∙ ap (waiting next path) (sym (join old l [ (to, length path, c) ]))
+        ∙ waiting_last path (old ++ l) (to, length path, c) ∙ ap (λ p. every next (p ++ [ c ]) to ++ waiting next path (old ++ l)) (take-length path)
+        ∙ ap (λ a. every next (path ++ [ c ]) to ++ a) (waiting_steps path row m old) ∙ sym (join (every next (path ++ [ c ]) to) ks (waiting next path old))
+        ∙ sym (ap (λ b. (cond b [] (every next (path ++ [ c ]) to) ++ ks) ++ waiting next path old) z.1) ]
+
+  deep_steps : (row depth m : ℕ) (old : List (ℕ × ℕ × ℕ)) → Deep 0 old depth → Deep 0 (old ++ steps next row depth m) depth
+  unfolding steps
+  deep_steps row depth zero old deep = subst (λ l. Deep 0 l depth) (sym (no_more old)) deep
+  deep_steps row depth (suc m) old deep = let c = 255 - m in let to = byte next row c in let l = steps next row depth m in
+    subst (λ l. Deep 0 l depth) (join old l (cond (eqb to 0) [] [ (to, depth, c) ])) (go (eqb to 0) (deep_steps row depth m old deep))
+    where
+      go : (b : Bool) → Deep 0 (old ++ steps next row depth m) depth → Deep 0 ((old ++ steps next row depth m) ++ cond b [] [ (byte next row (255 - m), depth, 255 - m) ]) depth
+      go true so = subst (λ l. Deep 0 l depth) (sym (no_more (old ++ steps next row depth m))) so
+      go false so = deep_push 0 (old ++ steps next row depth m) (byte next row (255 - m), depth, 255 - m) depth refl so
+
+  -- Letters that lead nowhere make no steps.
+  pub steps_skip : (row depth m k : ℕ) → ((i : ℕ) → i < k → byte next row (255 - (m + i)) ≡ 0) → steps next row depth (m + k) ≡ steps next row depth m
+  unfolding steps
+  steps_skip row depth m zero _ = ap (steps next row depth) (let e : m + 0 ≡ m = omega in e)
+  steps_skip row depth m (suc k) none = ap (steps next row depth) (let e : m + suc k ≡ suc (m + k) = omega in e)
+      ∙ steps_none row depth (m + k) (none k omega) ∙ steps_skip row depth m k (λ i less. none i (omega only (less)))
+    where
+      steps_none : (row depth m : ℕ) → byte next row (255 - m) ≡ 0 → steps next row depth (suc m) ≡ steps next row depth m
+      steps_none row depth m none = let to = byte next row (255 - m) in ap (λ b. steps next row depth m ++ cond b [] [ (to, depth, 255 - m) ]) (let e : eqb to 0 ≡ true = grind only (none) in e) ∙ no_more (steps next row depth m)
+
+  pub steps_more : (row depth m to : ℕ) → byte next row (255 - m) ≡ to → to ≢ 0 → steps next row depth (m + 1) ≡ steps next row depth m ++ [ (to, depth, 255 - m) ]
+  unfolding steps
+  steps_more row depth m to is some = ap (steps next row depth) (let e : m + 1 ≡ suc m = omega in e)
+    ∙ ap (λ b. steps next row depth m ++ cond b [] [ (byte next row (255 - m), depth, 255 - m) ]) (let e : eqb (byte next row (255 - m)) 0 ≡ false = grind only (is, some) in e)
+    ∙ ap (λ t. steps next row depth m ++ [ (t, depth, 255 - m) ]) is
+
+  pub steps_nothing : (row depth : ℕ) → steps next row depth 0 ≡ []
+  unfolding steps
+  steps_nothing row depth = refl
+
+good_steps : {next : List ℕ} (s : Sound next) (row depth m : ℕ) → Each (λ (e : ℕ × ℕ × ℕ). (e.0 ≢ 0) × (16 * e.0 < length next)) (steps next row depth m)
+unfolding steps
+good_steps s row depth zero = tt
+good_steps {next} s row depth (suc m) = let c = 255 - m in let to = byte next row c in
+  each_append (steps next row depth m) (cond (eqb to 0) [] [ (to, depth, c) ]) (good_steps s row depth m) (elim (test to) [
+      inl z ↦ subst (λ b. Each (λ (e : ℕ × ℕ × ℕ). (e.0 ≢ 0) × (16 * e.0 < length next)) (cond b [] [ (to, depth, c) ])) (sym z.1) tt
+    | inr z ↦ subst (λ b. Each (λ (e : ℕ × ℕ × ℕ). (e.0 ≢ 0) × (16 * e.0 < length next)) (cond b [] [ (to, depth, c) ])) (sym z.1) ((z.0, byte_inside s row c), tt) ])
+
+-- ---- One row of the search
+
+mod _ {V : Type 0} (values : List (Option V)) {next : List ℕ} (s : Sound next) (prefix : List ℕ) (start : ℕ) where
+  pub going_first : 16 * start < length next → Going next values prefix start prefix start [] []
+  going_first in_ = record { is = refl; good = tt; deep = omega; inside = in_; ends = λ _. refl; }
+
+  -- What is left after a row: those that wait, with the steps from the row.
+  pub left_row : (path : List ℕ) (row : ℕ) (todo : List (ℕ × ℕ × ℕ)) → 16 * row < length next → row ≢ 0
+      → left next path row todo ≡ (path, row) ∷ waiting next path (todo ++ steps next row (length path) 256)
+  left_row path row todo in_ some = ap (λ b. cond b [] (every next path row) ++ waiting next path todo) (let e : eqb row 0 ≡ false = grind only (some) in e)
+    ∙ ap (λ l. l ++ waiting next path todo) (every_is s path row in_) ∙ ap (λ l. (path, row) ∷ l) (sym (waiting_steps next path row 256 todo))
+
+  -- What waits is what is left when the last one is taken.
+  pub left_next : (path : List ℕ) (rest : List (ℕ × ℕ × ℕ)) (e : ℕ × ℕ × ℕ) → Deep 0 (rest ++ [ e ]) (length path) → e.0 ≢ 0
+      → waiting next path (rest ++ [ e ]) ≡ left next (take e.1 path ++ [ e.2 ]) e.0 rest
+  left_next path rest e deep some = let d = deep_split 0 rest e (length path) deep in let path' = take e.1 path ++ [ e.2 ] in
+    let long : length (take e.1 path) ≡ e.1 = length-take_of_le e.1 path d.1 in
+    let same : take e.1 path ≡ take e.1 path' = sym (take_left (take e.1 path) [ e.2 ]) ∙ ap (λ n. take n path') long in
+    waiting_last next path rest e ∙ ap (λ l. every next path' e.0 ++ l) (waiting_same next path path' 0 rest e.1 d.0 same)
+      ∙ ap (λ b. cond b [] (every next path' e.0) ++ waiting next path' rest) (sym (let n : eqb e.0 0 ≡ false = grind only (some) in n))
+
+  mod _ {path : List ℕ} {row : ℕ} {todo : List (ℕ × ℕ × ℕ)} {out out' : List (List ℕ × V)} (g : Going next values prefix start path row todo out) (some : row ≢ 0)
+      (own : (o : Option V) → get_or values row None ≡ o → (rest : List (List ℕ × V)) → out ++ with_value path o rest ≡ out' ++ rest) where
+    abbrev more_todo : List (ℕ × ℕ × ℕ)
+    more_todo = todo ++ steps next row (length path) 256
+
+    all_good : Each (λ (e : ℕ × ℕ × ℕ). (e.0 ≢ 0) × (16 * e.0 < length next)) more_todo
+    all_good = each_append todo (steps next row (length path) 256) g.good (good_steps s row (length path) 256)
+
+    all_deep : Deep 0 more_todo (length path)
+    all_deep = deep_steps next row (length path) 256 todo g.deep
+
+    seen_row : found values (left next prefix start []) ≡ out' ++ found values (waiting next path more_todo)
+    unfolding found
+    seen_row = g.is ∙ ap (λ l. out ++ found values l) (left_row path row todo g.inside some) ∙ own (get_or values row None) refl (found values (waiting next path more_todo))
+
+    pub going_end : more_todo ≡ [] → Going next values prefix start path 0 [] out'
+    going_end none = record {
+      is = seen_row ∙ ap (λ l. out' ++ found values l) (ap (waiting next path) none); good = tt; deep = omega; inside = (let f = s.first in omega only (f)); ends = λ _. refl; }
+
+    pub going_next : (rest : List (ℕ × ℕ × ℕ)) (e : ℕ × ℕ × ℕ) → more_todo ≡ rest ++ [ e ] → Going next values prefix start (take e.1 path ++ [ e.2 ]) e.0 rest out'
+    going_next rest e is =
+      let good = subst (Each (λ (e : ℕ × ℕ × ℕ). (e.0 ≢ 0) × (16 * e.0 < length next))) is all_good in
+      let deep = subst (λ l. Deep 0 l (length path)) is all_deep in
+      let this = each_last rest e good in let d = deep_split 0 rest e (length path) deep in
+      record {
+        is = seen_row ∙ ap (λ l. out' ++ found values (waiting next path l)) is ∙ ap (λ l. out' ++ found values l) (left_next path rest e deep this.0);
+        good = each_first rest [ e ] good;
+        deep = deep_more 0 rest e.1 (length (take e.1 path ++ [ e.2 ])) (let a = length-append (take e.1 path) [ e.2 ] in let b = length-take_of_le e.1 path d.1 in omega only (a, b)) d.0;
+        inside = this.1;
+        ends = λ none. absurd (this.0 none); }
+
+    -- One row less is left.
+    pub fewer_end : more_todo ≡ [] → length (left next path 0 []) < length (left next path row todo)
+    fewer_end none = let a = ap length (left_none values next path) in let b = ap length (left_row path row todo g.inside some) in omega only (a, b)
+
+    pub fewer_next : (rest : List (ℕ × ℕ × ℕ)) (e : ℕ × ℕ × ℕ) → more_todo ≡ rest ++ [ e ]
+        → length (left next (take e.1 path ++ [ e.2 ]) e.0 rest) < length (left next path row todo)
+    fewer_next rest e is =
+      let this = each_last rest e (subst (Each (λ (e : ℕ × ℕ × ℕ). (e.0 ≢ 0) × (16 * e.0 < length next))) is all_good) in
+      let a = ap length (sym (left_next path rest e (subst (λ l. Deep 0 l (length path)) is all_deep) this.0)) in
+      let b = ap (λ l. length (waiting next path l)) is in let c = ap length (left_row path row todo g.inside some) in omega only (a, b, c)
+
+-- What the last one of a list was, and what comes before it.
+pub popped : {A : Type 0} (l : List A) (e : A) → get_elem? l (length l - 1) ≡ Some e → l ≡ take (length l - 1) l ++ [ e ]
+popped [] e at = absurd (grind_qf only (at))
+popped (x ∷ l) e at = let n = length (x ∷ l) - 1 in
+  sym (take_of_length-le (x ∷ l) (let e : length (x ∷ l) ≤ n + 1 = omega in e)) ∙ take_more (x ∷ l) n e at
+
+pub map_last : {A B : Type 0} (f : A → B) (l : List A) (x : A) → map f (l ++ [ x ]) ≡ map f l ++ [ f x ]
+map_last f [] x = refl
+map_last f (y ∷ l) x = ap (λ l. f y ∷ l) (map_last f l x)
+
+-- ---- The steps from a row, letter by letter
+
+mod _ {next : List ℕ} (s : Sound next) {row letter high half : ℕ} (some : 0 < letter) (small : letter ≤ 256) (high_is : high ≡ (letter - 1) / 16)
+    (at : get_elem? next (16 * row + high) ≡ Some half) where
+  half_is : step next row high ≡ half
+  half_is = step_in next row high (omega only (some, small, high_is)) ∙ elem_or next (16 * row + high) half 0 at
+
+  pub half_inside : 16 * half < length next
+  half_inside = subst (λ r. 16 * r < length next) half_is (inside s row high)
+
+  pub skip_half : (depth : ℕ) → half ≡ 0 → steps next row depth (256 - 16 * high) ≡ steps next row depth (256 - letter)
+  skip_half depth none = ap (steps next row depth) (let e : 256 - 16 * high ≡ (256 - letter) + (letter - 16 * high) = omega only (some, small, high_is) in e)
+    ∙ steps_skip next row depth (256 - letter) (letter - 16 * high) (λ i less.
+        let c = 255 - ((256 - letter) + i) in let same : c / 16 ≡ high = omega only (some, small, high_is, less) in
+        ap (λ d. step next (step next row d) (c % 16)) same ∙ ap (λ n. step next n (c % 16)) (half_is ∙ none) ∙ s.dead (c % 16))
+
+  mod _ {to : ℕ} (at_to : get_elem? next (16 * half + (letter - 1) % 16) ≡ Some to) (depth : ℕ) where
+    to_is : byte next row (255 - (256 - letter)) ≡ to
+    to_is = ap (byte next row) (let e : 255 - (256 - letter) ≡ letter - 1 = omega only (some, small) in e)
+      ∙ ap (λ d. step next (step next row d) ((letter - 1) % 16)) (sym high_is) ∙ ap (λ n. step next n ((letter - 1) % 16)) half_is
+      ∙ step_in next half ((letter - 1) % 16) omega ∙ elem_or next (16 * half + (letter - 1) % 16) to 0 at_to
+
+    pub step_there : to ≢ 0 → steps next row depth (256 - (letter - 1)) ≡ steps next row depth (256 - letter) ++ [ (to, depth, letter - 1) ]
+    step_there there = ap (steps next row depth) (let e : 256 - (letter - 1) ≡ (256 - letter) + 1 = omega only (some, small) in e)
+      ∙ steps_more next row depth (256 - letter) to to_is there
+      ∙ ap (λ c. steps next row depth (256 - letter) ++ [ (to, depth, c) ]) (let e : 255 - (256 - letter) ≡ letter - 1 = omega only (some, small) in e)
+
+    pub step_nowhere : to ≡ 0 → steps next row depth (256 - (letter - 1)) ≡ steps next row depth (256 - letter)
+    step_nowhere none = ap (steps next row depth) (let e : 256 - (letter - 1) ≡ (256 - letter) + 1 = omega only (some, small) in e)
+      ∙ steps_skip next row depth (256 - letter) 1 (λ i less. ap (λ i. byte next row (255 - ((256 - letter) + i))) (let e : i ≡ 0 = omega only (less) in e)
+          ∙ ap (λ m. byte next row (255 - m)) (let e : (256 - letter) + 0 ≡ 256 - letter = omega in e) ∙ to_is ∙ none)
+
+-- ---- What a row with a value adds
+
+mod _ {V : Type 0} (path : List ℕ) (out out' : List (List ℕ × V)) (o : Option V) where
+  pub own_some : (v : V) → o ≡ Some v → out' ≡ out ++ [ (path, v) ] → (p : Option V) → o ≡ p → (rest : List (List ℕ × V)) → out ++ with_value path p rest ≡ out' ++ rest
+  own_some v is new p same rest = ap (λ p. out ++ with_value path p rest) (sym same ∙ is) ∙ sym (join out [ (path, v) ] rest) ∙ ap (λ l. l ++ rest) (sym new)
+
+  pub own_none : o ≡ None → out' ≡ out → (p : Option V) → o ≡ p → (rest : List (List ℕ × V)) → out ++ with_value path p rest ≡ out' ++ rest
+  own_none is new p same rest = ap (λ p. out ++ with_value path p rest) (sym same ∙ is) ∙ ap (λ l. l ++ rest) (sym new)
+
+pub found_none : {V : Type 0} (values : List (Option V)) → found values [] ≡ []
+unfolding found
+found_none values = refl

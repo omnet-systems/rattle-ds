@@ -3,12 +3,15 @@ mod ConsistentHash ⦃this_target : ThisTarget⦄ where
 
 use Rattle.rattle_ds.crate.needs as needs
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from Rattle.rattle_ds.crate.proofs.ConsistentHashLaws use chosen_best, last_one, look_found, look_on, moves_from_old, moves_to_new, one_back, same_choice
+from Rattle.rattle_ds.crate.proofs.ConsistentHashLaws use chosen_best, holding_added, holding_removed, home_added, home_removed, last_one, look_found, look_on, moves_from_old, moves_to_new, one_back, same_choice, tells_added, tells_removed
 from Rattle.rattle_ds.crate.proofs.LinkedOrderLaws use distinct_without, gone, without_out
 from Rattle.rattle_ds.crate.proofs.LruCacheLaws use distinct_push
-from Rattle.rattle_ds.specs.ConsistentHash use IsBest, beats, chosen, score
+from Rattle.rattle_ds.specs.ConsistentHash use Holding, IsBest, Tells, beats, chosen, digest, home, score
 from Rattle.rattle_ds.specs.LinkedOrder use Distinct, holds, without
-from RattleGenerated.Prelude use List, Some, [], ◌∷◌, inl, inr, ◌≤◌, cond, drop, eqb, false, length, ltb, take, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use with_exact_clones
+from Rattle.core.specs.Traits.Cmp use nat_cmp
+from Rattle.std.specs.Collections.BTree use altered
+from RattleGenerated.Prelude use Bool, None, not, refl, List, Some, [], ◌∷◌, inl, inr, ◌≤◌, cond, drop, eqb, false, length, ltb, take, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌⊎◌
 from native.List use drop_of_length-le, get_elem?
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -113,3 +116,64 @@ pub consistent_hash-impl-Servers-pick-returns-clause-same {𝓁} : needs.consist
 consistent_hash-impl-Servers-pick-returns-clause-same known others same =
   let key = known.args.key in
   same_choice key known.args.self.now others same ∙ sym (known.best.ensures.value ∙ ap (chosen key) (known.as_slice.ensures.value ∙ sym known.fields_of-self.is))
+
+-- ---- Servers with names
+
+turned : (b : Bool) → not b ≡ true → b ≡ false
+turned true is = absurd (grind_qf only (is))
+turned false _ = refl
+
+pub consistent_hash-impl-NamedServers-add-invariant_of-self-2 {𝓁} : needs.consistent_hash-impl-NamedServers-add-invariant_of-self-2-goal {𝓁}
+consistent_hash-impl-NamedServers-add-invariant_of-self-2 known =
+  let f = known.fields_of-self in let inv = known.invariant_of-self in let id = known.hash_bytes-id.result in let name = known.to_vec.result in
+  let new = known.insert.ensures.alters in let ids = known.add.ensures.servers ∙ ap (λ b. cond b (f.servers ++ [ id ]) f.servers) known.if-not-add.is in
+  let copy : name ≡ known.args.name.now = grind with_exact_clones in
+  let is : digest name ≡ id = ap digest copy ∙ sym known.hash_bytes-id.ensures.value in
+  record {
+    ascends = new.0.1.ascends;
+    tells = subst Tells (sym new.1) (tells_added f.names inv.ascends id f.servers inv.tells inv.holding name is);
+    holding = subst (λ l. Holding l known.borrow-insert.new) (sym ids) (subst (Holding (f.servers ++ [ id ])) (sym new.1) (holding_added f.names inv.ascends id f.servers inv.tells inv.holding name)); }
+
+pub consistent_hash-impl-NamedServers-add-returns-clause-moves {𝓁} : needs.consistent_hash-impl-NamedServers-add-returns-clause-moves-goal {𝓁}
+consistent_hash-impl-NamedServers-add-returns-clause-moves known key =
+  let f = known.fields_of-self in let inv = known.invariant_of-self in let id = known.hash_bytes-id.result in let name = known.to_vec.result in
+  let new = known.insert.ensures.alters in let copy : name ≡ known.args.name.now = grind with_exact_clones in
+  let out : holds id f.servers ≡ false = turned (holds id f.servers) (sym known.add.ensures.new ∙ known.if-not-add.is) in
+  let moved = home_added f.names inv.ascends id f.servers inv.tells inv.holding name key known.borrow-add.new out (known.add.ensures.moves (digest key)) in
+  let now : known.args.self.new ≡ record { ids = known.borrow-add.new; names = altered (nat_cmp id) (Some (id, name)) (Some name) f.names } =
+    known.end-self ∙ ap (λ n. record { ids = known.borrow-add.new; names = n }) new.1 in
+  elim moved [
+      inl same ↦ inl (ap (λ it. home it key) now ∙ same ∙ sym (ap (λ it. home it key) f.is))
+    | inr here ↦ inr (ap (λ it. home it key) now ∙ here ∙ ap Some copy) ]
+
+pub consistent_hash-impl-NamedServers-remove-invariant_of-self {𝓁} : needs.consistent_hash-impl-NamedServers-remove-invariant_of-self-goal {𝓁}
+consistent_hash-impl-NamedServers-remove-invariant_of-self known =
+  let f = known.fields_of-self in let inv = known.invariant_of-self in let id = known.hash_bytes-id.result in
+  let same = known.remove.ensures.servers ∙ without_out id f.servers (sym known.remove.ensures.there ∙ known.if-not-remove.is) in
+  record { ascends = inv.ascends; tells = inv.tells; holding = subst (λ l. Holding l f.names) (sym same) inv.holding; }
+
+pub consistent_hash-impl-NamedServers-remove-returns-then-not-remove-clause-refused {𝓁} : needs.consistent_hash-impl-NamedServers-remove-returns-then-not-remove-clause-refused-goal {𝓁}
+consistent_hash-impl-NamedServers-remove-returns-then-not-remove-clause-refused known _ =
+  let f = known.fields_of-self in let id = known.hash_bytes-id.result in
+  let same = known.remove.ensures.servers ∙ without_out id f.servers (sym known.remove.ensures.there ∙ known.if-not-remove.is) in
+  known.end-self ∙ ap (λ l. record { ids = l; names = f.names }) same ∙ sym f.is
+
+pub consistent_hash-impl-NamedServers-remove-invariant_of-self-2 {𝓁} : needs.consistent_hash-impl-NamedServers-remove-invariant_of-self-2-goal {𝓁}
+consistent_hash-impl-NamedServers-remove-invariant_of-self-2 known =
+  let f = known.fields_of-self in let inv = known.invariant_of-self in let id = known.hash_bytes-id.result in
+  let new = known.remove-2.ensures.alters in let ids = known.remove.ensures.servers in
+  let out = ap (holds id) (sym ids) ∙ known.remove.ensures.gone in
+  record {
+    ascends = new.0.1.ascends;
+    tells = subst Tells (sym new.1) (tells_removed f.names inv.ascends id f.servers inv.tells inv.holding);
+    holding = subst (λ l. Holding l known.borrow-remove-2.new) (sym ids) (subst (Holding (without id f.servers)) (sym new.1) (holding_removed f.names inv.ascends id f.servers inv.tells inv.holding out)); }
+
+pub consistent_hash-impl-NamedServers-remove-returns-clause-moves {𝓁} : needs.consistent_hash-impl-NamedServers-remove-returns-clause-moves-goal {𝓁}
+consistent_hash-impl-NamedServers-remove-returns-clause-moves known key away =
+  let f = known.fields_of-self in let inv = known.invariant_of-self in let id = known.hash_bytes-id.result in
+  let new = known.remove-2.ensures.alters in
+  let apart : chosen (digest key) f.servers ≢ Some id =
+    λ e. away (ap (λ it. chosen (digest key) it.ids) f.is ∙ e ∙ ap Some known.hash_bytes-id.ensures.value) in
+  ap (λ it. home it key) (known.end-self ∙ ap (λ n. record { ids = known.borrow-remove.new; names = n }) new.1)
+    ∙ home_removed f.names inv.ascends id f.servers inv.tells inv.holding key known.borrow-remove.new apart (known.remove.ensures.moves (digest key) apart)
+    ∙ sym (ap (λ it. home it key) f.is)

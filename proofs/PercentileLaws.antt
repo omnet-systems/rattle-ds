@@ -1,0 +1,199 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Derive.Paths {0} use nat-greater, nat-less
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_trans, flipped
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsAtMost, IsSorted, IsTotalOrder, Less, Ordering, Perm, nat_cmp
+from Rattle.rattle_ds.crate.proofs.EulerPathLaws use copies_perm, middle
+from Rattle.rattle_ds.crate.proofs.HeapLaws use has_at, last_first, somewhere
+from Rattle.rattle_ds.specs.FlatMap use above
+from Rattle.rattle_ds.specs.Graph use copies
+from Rattle.rattle_ds.specs.Percentile use IsPercentile, Up, up_to
+from Rattle.rattle_ds.crate.proofs.HashingLaws use drop_next
+from Rattle.rattle_ds.crate.proofs.HeapSortLaws use in_take
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_dropped
+from Rattle.rattle_ds.specs.RingBuffer use evicted, pushed
+from Rattle.rattle_ds.specs.Select use IsSelected
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, inl, inr, length, ltb, not, refl, true, ℕ, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use Perm-length-eq, drop, get_elem?, take, take-append-drop
+from std.HLevel use ⊥_prop
+from std.List use Mem
+from std.Logic use ∥∥₁_elim
+from std.Path use ap, subst, sym, ◌∙◌
+use std.List.Perm
+
+-- ---- Counting
+
+mod _ {A : Type 0} (test : A → Bool) where
+  one_more : (b : Bool) (n m : ℕ) → b ≡ true → m ≤ n → suc m ≤ cond b (suc n) n
+  one_more true n m _ le = omega only (le)
+  one_more false n m is le = absurd (grind_qf only (is))
+
+  pub many : (m : ℕ) (l : List A) → m ≤ length l → ((i : ℕ) (y : A) → i < m → get_elem? l i ≡ Some y → test y ≡ true) → m ≤ copies test l
+  many zero l _ _ = omega
+  many (suc m) [] short _ = absurd (omega only (short))
+  many (suc m) (x ∷ l) short pass = one_more (test x) (copies test l) m (pass 0 x omega refl)
+    (many m l (omega only (short)) (λ i y less at. pass (suc i) y (omega only (less)) at))
+
+  none_of : (l : List A) → ((i : ℕ) (y : A) → get_elem? l i ≡ Some y → test y ≡ false) → copies test l ≡ 0
+  none_of [] _ = refl
+  none_of (x ∷ l) fail = ap (λ b. cond b (suc (copies test l)) (copies test l)) (fail 0 x refl) ∙ none_of l (λ i y at. fail (suc i) y at)
+
+  at_most_one_more : (b : Bool) (n m : ℕ) → n ≤ m → cond b (suc n) n ≤ suc m
+  at_most_one_more true n m le = omega only (le)
+  at_most_one_more false n m le = omega only (le)
+
+  pub few : (m : ℕ) (l : List A) → ((i : ℕ) (y : A) → m ≤ i → get_elem? l i ≡ Some y → test y ≡ false) → copies test l ≤ m
+  few zero l fail = let n = none_of l (λ i y at. fail i y omega at) in omega only (n)
+  few (suc m) [] _ = omega
+  few (suc m) (x ∷ l) fail = at_most_one_more (test x) (copies test l) m (few m l (λ i y le at. fail (suc i) y (omega only (le)) at))
+
+low : (o : Ordering) → o ≢ Greater → not (above o) ≡ true
+low Less _ = refl
+low Equal _ = refl
+low Greater never = absurd (never refl)
+
+high : (o : Ordering) → (o ≢ Greater → ⊥) → not (above o) ≡ false
+high Less never = absurd (never (λ e. grind_qf only (e)))
+high Equal never = absurd (never (λ e. grind_qf only (e)))
+high Greater _ = refl
+
+which : (k : ℕ) → (k ≡ 0) ⊎ (k ≢ 0)
+which zero = inl refl
+which (suc k) = inr (λ e. omega only (e))
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
+  -- What stands at the right place of a list that is sorted there is the percentile of every list with the same items.
+  pub placed : (p k : ℕ) (l items : List A) (x : A) → Perm l items → IsSelected cmp k l → get_elem? l k ≡ Some x
+      → p * length l ≤ 100 * (k + 1) → (k ≢ 0 → 100 * k < p * length l) → IsPercentile cmp p items x
+  placed p k l items x moved selects at enough least = record {
+      there = (Perm.mem_iff moved).0 (has_at l k at);
+      enough = (let a = up_to_same x in let b = size in let c = lows in let d = ap (λ n. p * n) size in omega only (a, c, d, enough));
+      least = λ y there less.
+        let c = highs y less in let a = up_to_same y in let d = ap (λ n. p * n) size in
+        elim (which k) [
+            inl is0 ↦ absurd (∥∥₁_elim (somewhere l ((Perm.mem_iff moved).1 there)) ⊥_prop
+              (λ s. selects k s.0 x y (let r : k ≤ k = omega in r) (omega only (is0)) at s.1 (flipped order less)))
+          | inr some ↦ (let e = least some in omega only (a, c, d, e)) ]; }
+    where
+      size : length items ≡ length l
+      size = sym (Perm-length-eq moved)
+      up_to_same : (y : A) → up_to cmp y items ≡ up_to cmp y l
+      up_to_same y = copies_perm (λ z. not (above (cmp z y))) items l (Perm.symm moved)
+      lows : k + 1 ≤ up_to cmp x l
+      lows = many (λ z. not (above (cmp z x))) (k + 1) l (let b = at_bound l k at in omega only (b))
+        (λ i y less there. low (cmp y x) (selects i k y x (omega only (less)) omega there at))
+      highs : (y : A) → cmp y x ≡ Less → up_to cmp y l ≤ k
+      highs y less = few (λ z. not (above (cmp z y))) k l
+        (λ i z le there. high (cmp z y) (λ under. at_most_trans order x z y (selects k i x z omega le at there) under (flipped order less)))
+
+-- ---- Sorted numbers
+
+each_next : {l : List ℕ} {x z : ℕ} → ((i y : ℕ) → get_elem? l i ≡ Some y → x ≤ y) → x ≤ z → (i y : ℕ) → get_elem? (z ∷ l) i ≡ Some y → x ≤ y
+each_next {z = z} all le zero y at = let e : z ≡ y = grind_qf only (at) in omega only (e, le)
+each_next all le (suc i) y at = all i y at
+
+pub up_selects : (l : List ℕ) → Up l → (i j x y : ℕ) → i ≤ j → get_elem? l i ≡ Some x → get_elem? l j ≡ Some y → x ≤ y
+up_selects [] up i j x y le at_x at_y = absurd (grind_qf only (at_x))
+up_selects (z ∷ l) up zero zero x y le at_x at_y = let e : x ≡ y = grind_qf only (at_x, at_y) in omega only (e)
+up_selects (z ∷ l) up zero (suc j) x y le at_x at_y = let e : z ≡ x = grind_qf only (at_x) in let f = up.0 j y at_y in omega only (e, f)
+up_selects (z ∷ l) up (suc i) zero x y le at_x at_y = absurd (omega only (le))
+up_selects (z ∷ l) up (suc i) (suc j) x y le at_x at_y = up_selects l up.1 i j x y (omega only (le)) at_x at_y
+
+pub not_more : {x y : ℕ} → x ≤ y → nat_cmp x y ≢ Greater
+not_more {x} {y} le e = grind only (le, e)
+
+pub up_sorted : (l : List ℕ) → Up l → IsSorted nat_cmp l
+up_sorted l up i j x y less at_x at_y = not_more (up_selects l up i j x y (omega only (less)) at_x at_y)
+
+-- One less.
+pub up_cut : (a b : List ℕ) (x : ℕ) → Up (a ++ (x ∷ b)) → Up (a ++ b)
+up_cut [] b x up = up.1
+up_cut (z ∷ a) b x up = (skip a up.0, up_cut a b x up.1)
+  where
+    skip : (a : List ℕ) → ((i y : ℕ) → get_elem? (a ++ (x ∷ b)) i ≡ Some y → z ≤ y) → (i y : ℕ) → get_elem? (a ++ b) i ≡ Some y → z ≤ y
+    skip [] all i y at = all (suc i) y at
+    skip (w ∷ a) all zero y at = all 0 y at
+    skip (w ∷ a) all (suc i) y at = skip a (λ i. all (suc i)) i y at
+
+-- One more, where it belongs.
+pub up_put : (a b : List ℕ) (x : ℕ) → Up (a ++ b) → ((i y : ℕ) → get_elem? a i ≡ Some y → y ≤ x) → ((i y : ℕ) → get_elem? b i ≡ Some y → x ≤ y)
+    → Up (a ++ (x ∷ b))
+up_put [] b x up below more = (more, up)
+up_put (z ∷ a) b x up below more = (skip a up.0, up_put a b x up.1 (λ i. below (suc i)) more)
+  where
+    skip : (a : List ℕ) → ((i y : ℕ) → get_elem? (a ++ b) i ≡ Some y → z ≤ y) → (i y : ℕ) → get_elem? (a ++ (x ∷ b)) i ≡ Some y → z ≤ y
+    skip [] all i y at = each_next all (below 0 z refl) i y at
+    skip (w ∷ a) all zero y at = all 0 y at
+    skip (w ∷ a) all (suc i) y at = skip a (λ i. all (suc i)) i y at
+
+-- The same items, once `x` goes out of both, or comes into both.
+pub moved_out : (a b rest : List ℕ) (x : ℕ) → Perm (a ++ (x ∷ b)) (x ∷ rest) → Perm (a ++ b) rest
+moved_out a b rest x moved = Perm.cons_inv (Perm.trans (Perm.symm (middle a b)) moved)
+
+pub moved_in : (a b rest : List ℕ) (x : ℕ) → Perm (a ++ b) rest → Perm (a ++ (x ∷ b)) (rest ++ (x ∷ []))
+moved_in a b rest x moved = Perm.trans (middle a b) (Perm.trans (Perm.cons x moved) (Perm.symm (last_first rest x)))
+
+-- ---- A reading comes in
+
+-- Either there is room, or the oldest goes out.
+pub turn : (c : ℕ) (items : List ℕ) (v : ℕ) → 0 < c
+    → ((evicted c items v ≡ None) × (pushed c items v ≡ items ++ (v ∷ [])))
+      ⊎ ((old : ℕ) × (rest : List ℕ) × (evicted c items v ≡ Some old) × (items ≡ old ∷ rest) × (pushed c items v ≡ rest ++ (v ∷ [])))
+turn c items v some = go items (ltb (length items) c) refl
+  where
+    go : (items : List ℕ) (b : Bool) → ltb (length items) c ≡ b
+        → ((evicted c items v ≡ None) × (pushed c items v ≡ items ++ (v ∷ [])))
+          ⊎ ((old : ℕ) × (rest : List ℕ) × (evicted c items v ≡ Some old) × (items ≡ old ∷ rest) × (pushed c items v ≡ rest ++ (v ∷ [])))
+    go items true is = inl (ap (λ b. cond b None (get_elem? (items ++ (v ∷ [])) 0)) is, ap (λ b. cond b (items ++ (v ∷ [])) (drop 1 (items ++ (v ∷ [])))) is)
+    go [] false is = absurd (grind only (is, some))
+    go (old ∷ rest) false is = inr (old, rest, ap (λ b. cond b None (Some old)) is, refl,
+      ap (λ b. cond b ((old ∷ rest) ++ (v ∷ [])) (drop 1 ((old ∷ rest) ++ (v ∷ [])))) is)
+
+same_or : (x y : ℕ) → (x ≡ y) ⊎ (x ≢ y)
+same_or x y = grind
+
+mod _ (sorted rest : List ℕ) (old at : ℕ) (up : Up sorted) (same : Perm sorted (old ∷ rest))
+    (below : (i x : ℕ) → i < at → get_elem? sorted i ≡ Some x → nat_cmp x old ≡ Less)
+    (above_ : (i x : ℕ) → at ≤ i → get_elem? sorted i ≡ Some x → nat_cmp x old ≢ Less) where
+  -- It is somewhere, and not before `at`.
+  refuted : ((i : ℕ) → at ≤ i → get_elem? sorted i ≡ Some old → ⊥) → ⊥
+  refuted never = ∥∥₁_elim (somewhere sorted ((Perm.mem_iff same).1 (has_at (old ∷ rest) 0 refl))) ⊥_prop
+    (λ s. elim (sides s.0 at) [
+        inl less ↦ (let l = below s.0 old less s.1 in grind only (l))
+      | inr more ↦ never s.0 more s.1 ])
+    where
+      sides : (i j : ℕ) → (i < j) ⊎ (j ≤ i)
+      sides i j = omega
+
+  pub is_there : length sorted ≤ at → ⊥
+  is_there past = refuted (λ i le there. let b = at_bound sorted i there in omega only (b, le, past))
+
+  pub is_old : (x : ℕ) → get_elem? sorted at ≡ Some x → x ≡ old
+  is_old x there = elim (same_or x old) [
+      inl it ↦ it
+    | inr isnt ↦ absurd (refuted (λ i le here. let a = up_selects sorted up at i x old le there here in
+        let less : x < old = omega only (a, isnt) in above_ at x omega there (nat-less less))) ]
+
+  -- What is left without it.
+  pub taken : (x : ℕ) → get_elem? sorted at ≡ Some x
+      → Up (take at sorted ++ drop (at + 1) sorted) × Perm (take at sorted ++ drop (at + 1) sorted) rest
+  taken x there =
+    let whole : sorted ≡ take at sorted ++ (x ∷ drop (at + 1) sorted) =
+      sym (take-append-drop at sorted) ∙ ap (λ l. take at sorted ++ l) (drop_next sorted at x there) in
+    ( up_cut (take at sorted) (drop (at + 1) sorted) x (subst Up whole up)
+    , moved_out (take at sorted) (drop (at + 1) sorted) rest x
+        (subst (λ y. Perm (take at sorted ++ (x ∷ drop (at + 1) sorted)) (y ∷ rest)) (sym (is_old x there)) (subst (λ l. Perm l (old ∷ rest)) whole same)))
+
+pub put_in : (sorted rest : List ℕ) (v at : ℕ) → Up sorted → Perm sorted rest
+    → ((i x : ℕ) → i < at → get_elem? sorted i ≡ Some x → nat_cmp x v ≢ Greater)
+    → ((i x : ℕ) → at ≤ i → get_elem? sorted i ≡ Some x → nat_cmp x v ≡ Greater)
+    → Up (take at sorted ++ (v ∷ drop at sorted)) × Perm (take at sorted ++ (v ∷ drop at sorted)) (rest ++ (v ∷ []))
+put_in sorted rest v at up same below above_ =
+  let whole = sym (take-append-drop at sorted) in
+  ( up_put (take at sorted) (drop at sorted) v (subst Up whole up)
+      (λ i y there. let t = in_take sorted at i there in let l = below i y t.0 t.1 in elim (sides y v) [ inl le ↦ le | inr more ↦ absurd (l (nat-greater more)) ])
+      (λ i y there. let l = above_ (at + i) y omega (sym (at_dropped sorted at i) ∙ there) in elim (sides y v) [ inl le ↦ absurd (not_more le l) | inr more ↦ omega only (more) ])
+  , moved_in (take at sorted) (drop at sorted) rest v (subst (λ l. Perm l rest) whole same) )
+    where
+      sides : (i j : ℕ) → (i ≤ j) ⊎ (j < i)
+      sides i j = omega

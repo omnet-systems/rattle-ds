@@ -1,0 +1,79 @@
+//! A value with a score to order it by, where the value itself needs no order: a request with its time, or a word
+//! with its count.
+//!
+//! Only the scores are compared, so what sorts, selects or ranks values of an ordered type does so for these by
+//! their scores: `TopK`, `MinHeap`, `merge_sort` and all the others. For the least instead of the greatest, turn the
+//! scores round, as with `u64::MAX - score`.
+//!
+//! ```
+//! let mut slowest = TopK::new(2);
+//! slowest.add(Scored::new(30, "/"));           // None
+//! slowest.add(Scored::new(90, "/report"));     // None
+//! slowest.add(Scored::new(50, "/search"));     // Some, with "/"
+//! slowest.into_sorted_vec();                   // "/report" with 90, "/search" with 50
+//! ```
+
+use core::cmp::Ordering;
+use core::marker::Model;
+use core::option::Option::{self, Some};
+
+ghost { use Rattle.core.specs.Traits.Cmp as order };
+ghost { use Rattle.core.specs.Lemmas.Traits.Cmp as orders };
+ghost { use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial_orders };
+
+/// A value and its score. Two of them count as equal when their scores do, whatever the values are.
+#[derive(Clone, Copy, Drop)]
+pub struct Scored<S, V> {
+    /// What to order it by.
+    pub score: S,
+    /// Anything.
+    pub value: V,
+}
+
+impl<S, V> Model for Scored<S, V> {
+    ghost Value = { S × V };
+    ghost Scored = { λ score value. (score, value) };
+}
+
+impl<S, V> Scored<S, V> {
+    /// This value, with this score.
+    pub fn new(score: S, value: V) -> Scored<S, V>
+        ensures { result ≡ (score, value) }
+    {
+        Scored { score, value }
+    }
+}
+
+impl<S: Ord, V> PartialEq for Scored<S, V> {
+    ghost eq = { λ x y. order.is_eq (S-Ord.cmp x.0 y.0) };
+    ghost laws = { partial_orders.of_ties (orders.total_on (λ (x : S × V). x.0) S-Ord.total) };
+
+    fn eq(&self, other: &Self) -> bool {
+        self.score.cmp(&other.score).is_eq()
+    }
+}
+
+impl<S: Ord, V> Eq for Scored<S, V> {
+    ghost laws = { orders.ties (orders.total_on (λ (x : S × V). x.0) S-Ord.total) };
+}
+
+impl<S: Ord, V> PartialOrd for Scored<S, V> {
+    ghost partial_cmp = { λ x y. Some (S-Ord.cmp x.0 y.0) };
+    ghost laws = { partial_orders.of_total (orders.total_on (λ (x : S × V). x.0) S-Ord.total) };
+
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// The one with the lower score is less.
+impl<S: Ord, V> Ord for Scored<S, V> {
+    ghost cmp = { λ x y. S-Ord.cmp x.0 y.0 };
+    ghost total = { orders.total_on (λ (x : S × V). x.0) S-Ord.total };
+    ghost matches_partial_cmp = { λ _ _. refl };
+    ghost matches_eq = { λ _ _. refl };
+
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.score.cmp(&other.score)
+    }
+}

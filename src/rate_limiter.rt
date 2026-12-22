@@ -1,8 +1,10 @@
 //! Limits how often something may happen: requests of one user, attempts to log in, or calls to a paid service.
 //!
-//! `TokenBucket` allows a burst, and then a steady rate. It is four numbers, so keep one for each user.
-//! `SlidingWindow` allows at most `limit` in any stretch of `span`, and remembers up to `limit` times. Every
-//! function takes constant time.
+//! `TokenBucket` allows a burst, and then a steady rate. It is four numbers. `CallerLimits` has one for each
+//! user, address or key, and forgets a caller as soon as that makes no difference, so it needs memory only for
+//! those who called lately, and never for more than its capacity. `SlidingWindow` allows at most `limit` in any
+//! stretch of `span`, and remembers up to `limit` times. Every function takes constant time, and those of
+//! `CallerLimits` take O(log n) steps on average for n callers that it remembers.
 //!
 //! You give the time, as a number that grows, in a unit that you choose: milliseconds since the start will do.
 //! A limiter goes by the latest time that it was given, so a clock that goes back counts as one that stands
@@ -15,16 +17,26 @@
 //! }
 //! let mut logins = SlidingWindow::new(5, 60_000);    // 5 in any minute
 //! logins.allow(now);                                 // true, and false the sixth time in a minute
+//!
+//! let mut callers = CallerLimits::new(10, 200, 100_000);   // each caller as in `calls`, for up to 100 000
+//! callers.allow("ada", now, 1);                      // true, whatever the others do
 //! ```
 //!
 //! It is proved for every list of calls that no stretch of time gets more than its limit, and that nothing is
 //! refused unless allowing it would break that limit.
 
 use crate::ring_buffer::RingBuffer;
+use crate::tree_map::TreeMap;
+use std::cmp::Ordering;
 use std::marker::Model;
 
 ghost { from Rattle.rattle_ds.specs.RateLimiter use Available, Bucket, FirstTime, Window, after, allowed_in, allows, asked, called, later, lets, spent };
+ghost { from Rattle.rattle_ds.specs.RateLimiter use Agree, Callers, Late, Swept, Within, bucket_of, by_refill, by_refill_total, full_at, since };
+ghost { from Rattle.std.specs.Collections.BTree use Ascends, is_some, lookup };
 ghost { from RattleGenerated.Prelude use max };
+ghost { use Rattle.core.specs.Traits.Cmp as order };
+ghost { use Rattle.core.specs.Lemmas.Traits.Cmp as orders };
+ghost { use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial_orders };
 
 /// Tokens that come at a steady rate, up to `burst` of them. What is allowed takes some.
 #[derive(Drop)]
@@ -200,4 +212,228 @@ impl SlidingWindow {
             }
         }
     }
+}
+
+/// When a caller has a full allowance again. The one that has it first is less.
+#[derive(Clone, Copy, Drop)]
+struct Refill<K> {
+    full: u64,
+    key: K,
+}
+
+impl<K> Model for Refill<K> {
+    ghost Value = { ℕ × K };
+    ghost Refill = { λ full key. (full, key) };
+}
+
+impl<K: Ord> PartialEq for Refill<K> {
+    ghost eq = { λ x y. order.is_eq (by_refill K-Ord.cmp x y) };
+    ghost laws = { partial_orders.of_ties (by_refill_total K-Ord.total) };
+
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl<K: Ord> Eq for Refill<K> {
+    ghost laws = { orders.ties (by_refill_total K-Ord.total) };
+}
+
+impl<K: Ord> PartialOrd for Refill<K> {
+    ghost partial_cmp = { λ x y. Some (by_refill K-Ord.cmp x y) };
+    ghost laws = { partial_orders.of_total (by_refill_total K-Ord.total) };
+
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<K: Ord> Ord for Refill<K> {
+    ghost cmp = { by_refill K-Ord.cmp };
+    ghost total = { by_refill_total K-Ord.total };
+    ghost matches_partial_cmp = { λ _ _. refl };
+    ghost matches_eq = { λ _ _. refl };
+
+    fn cmp(&self, other: &Self) -> Ordering {
+        match self.full.cmp(&other.full) {
+            Ordering::Equal => self.key.cmp(&other.key),
+            other => other,
+        }
+    }
+}
+
+/// A `TokenBucket` for each caller. Callers are told apart by a key: a number, a `&str`, or an address.
+///
+/// Contracts see the callers that have less than a full allowance, each with the time when it is full again.
+#[derive(Drop)]
+#[keyed_by(Ord)]
+pub struct CallerLimits<K: Ord> {
+    burst: u64,
+    interval: u64,
+    capacity: usize,
+    time: u64,
+    busy: TreeMap<K, u64>,
+    refills: TreeMap<Refill<K>, ()>,
+    ghost up: { Ascends K-Ord.cmp busy },
+    ghost rising: { Ascends (by_refill K-Ord.cmp) refills },
+    ghost agree: { Agree K-Ord.cmp busy refills },
+    ghost fits: { length busy ≤ capacity },
+    ghost room: { Within K-Ord.cmp (time + burst * interval) busy },
+}
+
+impl<K: Ord> Model for CallerLimits<K> {
+    ghost Value = { Callers K };
+    ghost CallerLimits = {
+        λ burst interval capacity time busy refills.
+            record { burst = burst; interval = interval; capacity = capacity; time = time; busy = busy }
+    };
+}
+
+impl<K: Ord> CallerLimits<K> {
+    /// Each caller may have `burst` at once, and then one more each `interval`, as in `TokenBucket::new`. No more than
+    /// `capacity` callers are ever remembered.
+    pub fn new(burst: u64, interval: u64, capacity: usize) -> CallerLimits<K>
+        ensures { result ≡ record { burst = burst; interval = interval; capacity = capacity; time = 0; busy = [] } }
+    {
+        CallerLimits { burst, interval, capacity, time: 0, busy: TreeMap::new(), refills: TreeMap::new() }
+    }
+
+    /// Whether this caller may have `count` more at the time `now`, and if so, takes them.
+    ///
+    /// `allowed` and `refused` say that the answer is that of the caller's own `TokenBucket`, asked at the latest time
+    /// that was given, with two exceptions, where it is false although the bucket would allow it: the caller has a full
+    /// allowance and `capacity` others have less than that; or its allowance would be full again only at 2^64 or
+    /// later. `this` and `others` say what is left: the caller's bucket loses what was allowed, and for no other one
+    /// the time changes when it is full, unless that is over. So a caller is forgotten only when it has a full
+    /// allowance, and `late` says that then it always is.
+    pub fn allow(&mut self, key: K, now: u64, count: u64) -> bool
+    where
+        K: Copy + Drop,
+        ensures allowed { result ≡ true → allows (bucket_of (K-Ord.cmp key) self.old) now count ≡ true }
+        ensures refused {
+            result ≡ false
+            → (allows (bucket_of (K-Ord.cmp key) self.old) now count ≡ false)
+                ⊎ ((2 ^ 64 ≤ (asked (bucket_of (K-Ord.cmp key) self.old) now count).full)
+                ⊎ ((self.old.capacity ≤ length self.new.busy) × (lookup (K-Ord.cmp key) self.new.busy ≡ None)))
+        }
+        ensures this {
+            result ≡ true
+            → full_at (K-Ord.cmp key) self.new ≡ (asked (bucket_of (K-Ord.cmp key) self.old) now count).full
+        }
+        ensures others {
+            (other : K) → (result ≡ false) ⊎ (K-Ord.cmp other key ≢ order.Equal)
+            → full_at (K-Ord.cmp other) self.new ≡ max (max self.old.time now) (full_at (K-Ord.cmp other) self.old)
+        }
+        ensures late { Late K-Ord.cmp self.new.time self.new.busy }
+        ensures fits { length self.new.busy ≤ self.old.capacity }
+        ensures time { self.new.time ≡ max self.old.time now }
+        ensures rate {
+            (self.new.burst ≡ self.old.burst) × (self.new.interval ≡ self.old.interval) × (self.new.capacity ≡ self.old.capacity)
+        }
+    {
+        if now > self.time {
+            self.time = now;
+        }
+        forget(&mut self.busy, &mut self.refills, self.time);
+        let before = found(&self.busy, &key);
+        let mut bucket = TokenBucket { burst: self.burst, interval: self.interval, time: self.time, full: 0 };
+        if let Some(full) = before {
+            bucket.full = full as u128;
+        }
+        if !bucket.allow(self.time, count) || bucket.full > u64::MAX as u128 {
+            return false;
+        }
+        let full = bucket.full as u64;
+        if full <= self.time {
+            return true;
+        }
+        if before.is_none() && self.busy.len() >= self.capacity {
+            return false;
+        }
+        note(&mut self.busy, &mut self.refills, key, before, full);
+        true
+    }
+
+    /// The first time from `now` on when the caller's own allowance has `count` for it, if it takes nothing before. It
+    /// is `None` if that never is, which is so if `count` is more than the burst, or not before 2^64.
+    pub fn when(&self, key: &K, now: u64, count: u64) -> Option<u64>
+        ensures { FirstTime (λ time. allows (bucket_of (K-Ord.cmp key.now) self.now) time count) now result }
+    {
+        let mut bucket = TokenBucket { burst: self.burst, interval: self.interval, time: self.time, full: 0 };
+        if let Some(full) = self.busy.get(key) {
+            bucket.full = *full as u128;
+        }
+        bucket.when(now, count)
+    }
+
+    /// How many callers it remembers, which is never more than the capacity: after a call of `allow`, those that have
+    /// less than a full allowance.
+    pub fn len(&self) -> usize
+        ensures value { result ≡ length self.now.busy }
+        ensures fits { result ≤ self.now.capacity }
+    {
+        self.busy.len()
+    }
+
+    /// Whether it remembers none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.busy) 0 }
+    {
+        self.busy.is_empty()
+    }
+}
+
+/// When the allowance of `key` is full, if it isn't.
+fn found<K: Ord>(busy: &TreeMap<K, u64>, key: &K) -> Option<u64>
+    ensures { result ≡ lookup (K-Ord.cmp key.now) busy.now }
+{
+    match busy.get(key) {
+        Some(full) => Some(*full),
+        None => None,
+    }
+}
+
+/// Takes out every caller that has a full allowance at `time`.
+fn forget<K: Ord + Copy + Drop>(busy: &mut TreeMap<K, u64>, refills: &mut TreeMap<Refill<K>, ()>, time: u64)
+    requires up { Ascends K-Ord.cmp busy.old }
+    requires rising { Ascends (by_refill K-Ord.cmp) refills.old }
+    requires agree { Agree K-Ord.cmp busy.old refills.old }
+    ensures swept { Swept K-Ord.cmp time busy.old busy.new refills.new }
+    ensures late { Late K-Ord.cmp time busy.new }
+{
+    let mut left = refills.len();
+    while left > 0 {
+        let first = match refills.at(0) {
+            Some(first) => first.0,
+            None => return,
+        };
+        if first.full > time {
+            return;
+        }
+        refills.remove(&first);
+        busy.remove(&first.key);
+        left -= 1;
+    }
+}
+
+/// Writes down when the allowance of `key` is full, where `before` is what was there.
+fn note<K: Ord + Copy + Drop>(busy: &mut TreeMap<K, u64>, refills: &mut TreeMap<Refill<K>, ()>, key: K, before: Option<u64>, full: u64)
+    requires up { Ascends K-Ord.cmp busy.old }
+    requires rising { Ascends (by_refill K-Ord.cmp) refills.old }
+    requires agree { Agree K-Ord.cmp busy.old refills.old }
+    requires before { before ≡ lookup (K-Ord.cmp key) busy.old }
+    ensures up { Ascends K-Ord.cmp busy.new }
+    ensures rising { Ascends (by_refill K-Ord.cmp) refills.new }
+    ensures agree { Agree K-Ord.cmp busy.new refills.new }
+    ensures looks {
+        (other : K) → lookup (K-Ord.cmp other) busy.new
+            ≡ cond (order.is_eq (K-Ord.cmp other key)) (Some full) (lookup (K-Ord.cmp other) busy.old)
+    }
+    ensures size { length busy.new ≡ length busy.old + cond (is_some before) 0 1 }
+{
+    if let Some(old) = before {
+        refills.remove(&Refill { full: old, key });
+    }
+    busy.insert(key, full);
+    refills.insert(Refill { full, key }, ());
 }

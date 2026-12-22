@@ -13,6 +13,11 @@
 //! servers.add(3);                            // true
 //! let home = servers.pick(hash_bytes(b"user:42"));   // Some(one of them)
 //! servers.remove(2);                         // only the keys of 2 move
+//!
+//! let mut shards = NamedServers::new();      // the same, with names
+//! shards.add(b"cache-a.example");            // true
+//! shards.add(b"cache-b.example");            // true
+//! shards.pick(b"user:42");                   // Some(the name of one of them)
 //! ```
 //!
 //! It is proved that adding a server moves keys only to it, that removing one moves only its own keys, and that
@@ -22,9 +27,12 @@
 use core::marker::Model;
 use std::vec::Vec;
 
-use crate::hashing::hash_number;
+use crate::flat_map::FlatMap;
+use crate::hashing::{hash_bytes, hash_number};
 
-ghost { from Rattle.rattle_ds.specs.ConsistentHash use IsBest, chosen, score };
+ghost { from Rattle.rattle_ds.specs.ConsistentHash use Holding, IsBest, Named, Tells, chosen, digest, home, score };
+ghost { from Rattle.std.specs.Collections.BTree use Alters, Ascends, has, seen };
+ghost { from Rattle.core.specs.Traits.Cmp use nat_cmp };
 ghost { from Rattle.rattle_ds.specs.LinkedOrder use Distinct, holds, without };
 
 /// The numbers of the servers, each of them once.
@@ -118,6 +126,106 @@ impl Servers {
         ensures distinct { Distinct self.now }
     {
         self.ids.as_slice()
+    }
+}
+
+/// Servers that have names, or addresses, instead of numbers. Keys are strings of bytes too.
+///
+/// It goes by a hash of 64 bits of each name. Should two names have the same one, the second can't be added while the
+/// first is there.
+#[derive(Drop)]
+pub struct NamedServers {
+    servers: Servers,
+    names: FlatMap<u64, Vec<u8>>,
+    ghost ascends: { Ascends nat_cmp names },
+    ghost tells: { Tells names },
+    ghost holding: { Holding servers names },
+}
+
+impl Model for NamedServers {
+    ghost Value = { Named };
+    ghost NamedServers = { λ servers names. record { ids = servers; names = names } };
+}
+
+impl NamedServers {
+    /// No servers.
+    pub fn new() -> NamedServers
+        ensures { result ≡ record { ids = []; names = [] } }
+    {
+        NamedServers { servers: Servers::new(), names: FlatMap::new() }
+    }
+
+    /// How many servers there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.ids }
+    {
+        self.servers.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.ids) 0 }
+    {
+        self.servers.is_empty()
+    }
+
+    /// Whether there is a server with the hash of this name.
+    pub fn contains(&self, name: &[u8]) -> bool
+        ensures { result ≡ holds (digest name.now) self.now.ids }
+    {
+        self.servers.contains(hash_bytes(name))
+    }
+
+    /// Adds a server. It is false, and nothing changes, if there is one with the hash of this name. `moves` says that
+    /// each key stays where it was, or moves to the new server.
+    pub fn add(&mut self, name: &[u8]) -> bool
+        ensures new { result ≡ not (holds (digest name.now) self.old.ids) }
+        ensures refused { result ≡ false → self.new ≡ self.old }
+        ensures ids { result ≡ true → self.new.ids ≡ self.old.ids ++ [ digest name.now ] }
+        ensures moves {
+            (key : List ℕ) → (home self.new key ≡ home self.old key) ⊎ (home self.new key ≡ Some name.now)
+        }
+    {
+        let id = hash_bytes(name);
+        if !self.servers.add(id) {
+            return false;
+        }
+        self.names.insert(id, name.to_vec());
+        true
+    }
+
+    /// Takes a server out. It is false, and nothing changes, if there is none with the hash of this name. `moves`
+    /// says that a key stays where it was, unless it was on this server.
+    pub fn remove(&mut self, name: &[u8]) -> bool
+        ensures there { result ≡ holds (digest name.now) self.old.ids }
+        ensures ids { self.new.ids ≡ without (digest name.now) self.old.ids }
+        ensures refused { result ≡ false → self.new ≡ self.old }
+        ensures moves {
+            (key : List ℕ) → chosen (digest key) self.old.ids ≢ Some (digest name.now) → home self.new key ≡ home self.old key
+        }
+    {
+        let id = hash_bytes(name);
+        if !self.servers.remove(id) {
+            return false;
+        }
+        self.names.remove(&id);
+        true
+    }
+
+    /// The name of the server where this key belongs. It is `None` only if there are no servers. It depends only on
+    /// the key and on which servers there are, as `Servers::pick` does for the hashes of both.
+    pub fn pick(&self, key: &[u8]) -> Option<&[u8]>
+        ensures home { seen result ≡ home self.now key.now }
+        ensures none { result ≡ None → self.now.ids ≡ [] }
+        ensures name { (name : List ℕ) → seen result ≡ Some name → chosen (digest key.now) self.now.ids ≡ Some (digest name) }
+    {
+        match self.servers.pick(hash_bytes(key)) {
+            Some(id) => match self.names.get(&id) {
+                Some(name) => Some(name.as_slice()),
+                None => None,
+            },
+            None => None,
+        }
     }
 }
 

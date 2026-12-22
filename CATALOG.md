@@ -1,6 +1,6 @@
 # Catalog
 
-119 modules with 576 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+123 modules with 612 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -64,7 +64,7 @@
 |---|---|---|
 | [`tree_map`](src/tree_map.rt) | A map in order of its keys, in which everything is fast, and that also counts: `rank` says how many keys are less than a given one, and `at` gives the entry with a given rank. | `new`, `len`, `is_empty`, `get`, `get_mut`, `contains_key`, `insert`, `get_or_insert`, `remove`, `rank`, `at`, `slice`, `range`, `clear` |
 | [`tree_list`](src/tree_list.rt) | A list in which items can be put in and taken out anywhere, all fast: for a text being edited, a playlist, or a queue in which some may jump ahead. | `new`, `len`, `is_empty`, `get`, `get_mut`, `insert`, `push`, `remove`, `slice`, `clear` |
-| [`trie`](src/trie.rt) | A map whose keys are strings of bytes, for finding the longest key that a text begins with: for the routes of a server, the words of a tokenizer, or the prefixes of phone numbers. | `new`, `get`, `get_mut`, `contains_key`, `insert`, `remove`, `longest_prefix` |
+| [`trie`](src/trie.rt) | A map whose keys are strings of bytes, for finding the longest key that a text begins with: for the routes of a server, the words of a tokenizer, or the prefixes of phone numbers. | `new`, `get`, `get_mut`, `contains_key`, `insert`, `remove`, `longest_prefix`, `with_prefix` |
 | [`ancestry`](src/ancestry.rt) | A forest that grows, and answers which nodes are above which: ancestors, and the lowest common one. | `new`, `len`, `is_empty`, `add_root`, `add_child`, `parent`, `depth`, `ancestor`, `is_above`, `lowest_common` |
 
 ## Graphs
@@ -86,7 +86,7 @@
 | [`spanning_tree`](src/spanning_tree.rt) | The lightest set of edges that keeps everything connected that can be, by Kruskal's algorithm. | `spanning_tree` |
 | [`max_flow`](src/max_flow.rt) | The most that can flow through a network from one node to another, and the cheapest way to cut the two apart. | `max_flow`, `min_cut` |
 | [`min_cost_flow`](src/min_cost_flow.rt) | The cheapest way to send a given amount through a network, where each edge has a capacity and a cost for each unit. | `min_cost_flow` |
-| [`matching`](src/matching.rt) | The largest set of pairs between two groups, as for workers and tasks: a maximum matching in a bipartite graph. | `maximum_matching` |
+| [`matching`](src/matching.rt) | The largest set of pairs between two groups, as for workers and tasks: a maximum matching in a bipartite graph. | `maximum_matching`, `match_pairs` |
 | [`assignment`](src/assignment.rt) | The cheapest way to give everyone a different task: a one-to-one assignment of least total cost. | `assignment` |
 | [`a_star`](src/a_star.rt) | The least-cost path between two nodes, found sooner with the help of estimates, by the A* algorithm. | `a_star` |
 | [`articulation`](src/articulation.rt) | The articulation points of an undirected graph: the nodes without which some others are no longer connected. | `articulation` |
@@ -110,7 +110,7 @@
 
 | Module | What it does | Functions |
 |---|---|---|
-| [`rate_limiter`](src/rate_limiter.rt) | Limits how often something may happen: requests of one user, attempts to log in, or calls to a paid service. | `new`, `allow`, `when`, `available` |
+| [`rate_limiter`](src/rate_limiter.rt) | Limits how often something may happen: requests of one user, attempts to log in, or calls to a paid service. | `new`, `allow`, `when`, `available`, `len`, `is_empty` |
 | [`timer_queue`](src/timer_queue.rt) | Things to do at some time: timeouts of connections, retries, or reminders. | `due`, `new`, `len`, `is_empty`, `insert`, `cancel`, `next_due`, `pop_due`, `clear` |
 | [`consistent_hash`](src/consistent_hash.rt) | Shares out keys among servers so that few of them move when a server comes or goes: for caches, shards or sessions that live on many machines. | `new`, `len`, `is_empty`, `contains`, `add`, `remove`, `pick`, `as_slice` |
 | [`moving_window`](src/moving_window.rt) | The sum, the mean and the least of the latest readings: of response times, of a load, or of a price. | `new`, `len`, `is_empty`, `push`, `sum`, `mean`, `min`, `advance` |
@@ -184,4 +184,8 @@
 
 | Module | What it does | Functions |
 |---|---|---|
+| [`history`](src/history.rt) | Undo and redo: for a text field, a drawing, a form, or the moves of a game. | `new`, `current`, `change`, `undo`, `redo`, `undo_count`, `redo_count` |
+| [`interner`](src/interner.rt) | Gives names the numbers 0, 1, 2 and so on, and gets the names back: so that what has names, such as cities, tasks or users, can go into a graph, a grid, or a table, which want numbers. | `new`, `len`, `is_empty`, `number_of`, `find`, `name_of`, `as_slice` |
+| [`percentile`](src/percentile.rt) | Percentiles: the time that 95 of 100 requests stay within, or the median of some prices. | `percentile`, `new`, `len`, `is_empty`, `push`, `median` |
 | [`persistent_map`](src/persistent_map.rt) | Sorted maps that never change: a change gives a new version, and every older one is still there. | `new`, `newest`, `len`, `get`, `contains_key`, `insert`, `remove`, `rank`, `at`, `clear` |
+| [`scored`](src/scored.rt) | A value with a score to order it by, where the value itself needs no order: a request with its time, or a word with its count. | `new` |

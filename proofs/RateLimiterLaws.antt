@@ -1,8 +1,15 @@
+from Rattle.core.specs.Derive.Paths {0} use nat-less
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering, and_then, by_tests, is_eq, nat_cmp
+from Rattle.rattle_ds.crate.proofs.BiMapLaws use same_lookup, tied
+from Rattle.std.specs.Collections.BTree use Alters, Ascends, altered, has, is_some, lookup, pick
+from Prim.Native.Nat use suc
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted, lookup-removed
 from Rattle.rattle_ds.crate.proofs.LinkedOrderLaws use by_bool
-from Rattle.rattle_ds.specs.RateLimiter use Bucket, Window, after, allowed_in, allows, asked, called, later, lets, spent
+from Rattle.rattle_ds.specs.RateLimiter use Agree, Bucket, Late, Swept, Window, after, allowed_in, allows, asked, by_refill, by_refill_total, called, later, lets, since, spent
 from Rattle.rattle_ds.specs.RingBuffer use pushed
-from RattleGenerated.Prelude use Bool, List, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, refl, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
-from native.List use get_or, lengths
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, refl, true, ℕ, ⊤, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_or, lengths
 from native.Nat use add-mul
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -163,9 +170,9 @@ pushed_by : (limit : ℕ) (times : List ℕ) (t : ℕ) (room : Bool) → ltb (le
 pushed_by limit times t room is = ap (λ b. cond b (times ++ [ t ]) (drop 1 (times ++ [ t ]))) is
 
 -- How many times are at `from` or after it.
-abbrev since : ℕ → List ℕ → ℕ
-since from [] = 0
-since from (t ∷ rest) = cond (leb from t) 1 0 + since from rest
+abbrev since_time : ℕ → List ℕ → ℕ
+since_time from [] = 0
+since_time from (t ∷ rest) = cond (leb from t) 1 0 + since_time from rest
 
 -- The times go up, from `low` to `high`.
 abbrev Rises : ℕ → List ℕ → ℕ → Type 0
@@ -188,20 +195,20 @@ rises_over : (low : ℕ) (times : List ℕ) (high : ℕ) → Rises low times hig
 rises_over low [] high up = up
 rises_over low (x ∷ rest) high up = let a = up.0 in let b = rises_over x rest high up.1 in omega
 
-since_most : (from : ℕ) (times : List ℕ) → since from times ≤ length times
+since_most : (from : ℕ) (times : List ℕ) → since_time from times ≤ length times
 since_most from [] = omega
 since_most from (t ∷ rest) = let more = since_most from rest in elim (by_bool (leb from t)) [
     inl sure ↦ (let e : cond {A = ℕ} (leb from t) 1 0 ≡ 1 = ap (λ b. cond b 1 0) sure in omega)
   | inr no_ ↦ (let e : cond {A = ℕ} (leb from t) 1 0 ≡ 0 = ap (λ b. cond b 1 0) no_ in omega)
   ]
 
-since_all : (from low : ℕ) (times : List ℕ) (high : ℕ) → from ≤ low → Rises low times high → since from times ≡ length times
+since_all : (from low : ℕ) (times : List ℕ) (high : ℕ) → from ≤ low → Rises low times high → since_time from times ≡ length times
 since_all from low [] high le up = refl
 since_all from low (t ∷ rest) high le up =
     let a = up.0 in let e : cond {A = ℕ} (leb from t) 1 0 ≡ 1 = (let sure : leb from t ≡ true = (let b : from ≤ t = omega in grind only (b)) in ap (λ b. cond b 1 0) sure) in
     let more = since_all from t rest high omega up.1 in omega
 
-since_more : (from : ℕ) (times : List ℕ) (t : ℕ) → since from (times ++ [ t ]) ≡ since from times + cond (leb from t) 1 0
+since_more : (from : ℕ) (times : List ℕ) (t : ℕ) → since_time from (times ++ [ t ]) ≡ since_time from times + cond (leb from t) 1 0
 since_more from [] t = omega
 since_more from (x ∷ rest) t = let more = since_more from rest t in omega
 
@@ -296,33 +303,33 @@ mod _ (limit span : ℕ) where
 
   -- Only the times that the window has can be in a stretch of time, or else it is full of them.
   counted_by : (calls : List ℕ) (from to : ℕ)
-      → (allowed_in fresh calls from to ≤ since from (later fresh calls).times)
-        ⊎ ((limit ≤ length (later fresh calls).times) × (since from (later fresh calls).times ≡ length (later fresh calls).times))
+      → (allowed_in fresh calls from to ≤ since_time from (later fresh calls).times)
+        ⊎ ((limit ≤ length (later fresh calls).times) × (since_time from (later fresh calls).times ≡ length (later fresh calls).times))
   counted_by [] from to = inl omega
   counted_by (now ∷ earlier) from to =
       let was = later fresh earlier in let t = max was.time now in let b = lets was now in let before = counted_by earlier from to in
       let some : adds b t from to ≤ cond {A = ℕ} (leb from t) 1 0 = at_most b (leb from t) (ltb t to) in
       elim (turn_at now earlier) [
-        inl it ↦ (let new = ap (since from) it.2 ∙ since_more from was.times t in elim before [
+        inl it ↦ (let new = ap (since_time from) it.2 ∙ since_more from was.times t in elim before [
             inl few ↦ inl omega
           | inr many ↦ (let a = many.0 in let c = it.1 in absurd omega)
           ])
       | inr other ↦ elim other [
-          inl it ↦ (let x = it.1.0 in let rest = it.1.1 in let is = it.1.2 in let new = ap (since from) it.1.6 ∙ since_more from rest t in
+          inl it ↦ (let x = it.1.0 in let rest = it.1.1 in let is = it.1.2 in let new = ap (since_time from) it.1.6 ∙ since_more from rest t in
             let up = subst (λ l. Rises 0 l was.time) is (in_order earlier).0 in
             let size : length (rest ++ [ t ]) ≡ length rest + 1 = grind only (lengths) in
             let long = ap length it.1.6 in let old = ap length is in let full = it.1.4 in
             elim (by_bool (leb from x)) [
               inl high ↦ (let le : from ≤ x = grind only (high) in
                 let up2 = rises_more x rest was.time t up.1 omega in
-                inr (omega, ap (since from) it.1.6 ∙ since_all from x (rest ++ [ t ]) t le up2 ∙ sym long))
-            | inr low ↦ (let drops : since from was.times ≡ cond {A = ℕ} false 1 0 + since from rest = ap (since from) is ∙ ap (λ b. cond {A = ℕ} b 1 0 + since from rest) low in
+                inr (omega, ap (since_time from) it.1.6 ∙ since_all from x (rest ++ [ t ]) t le up2 ∙ sym long))
+            | inr low ↦ (let drops : since_time from was.times ≡ cond {A = ℕ} false 1 0 + since_time from rest = ap (since_time from) is ∙ ap (λ b. cond {A = ℕ} b 1 0 + since_time from rest) low in
                 elim before [
                   inl few ↦ inl omega
                 | inr many ↦ (let a = many.1 in let c = since_most from rest in absurd omega)
                 ])
             ])
-        | inr it ↦ (let none = adds_none b t from to it.0 in let same = ap (since from) it.1 in let long = ap length it.1 in elim before [
+        | inr it ↦ (let none = adds_none b t from to it.0 in let same = ap (since_time from) it.1 in let long = ap length it.1 in elim before [
             inl few ↦ inl omega
           | inr many ↦ (let a = many.0 in let c = many.1 in inr (omega, omega))
           ])
@@ -354,7 +361,7 @@ mod _ (limit span : ℕ) where
           | inr other ↦ elim other [
               inl it ↦ (let x = it.1.0 in let rest = it.1.1 in let is = it.1.2 in let some = it.1.3 in let gone = it.1.5 in
                 let low : leb from x ≡ false = (let lt : x < from = omega in grind only (lt)) in
-                let drops : since from was.times ≡ cond {A = ℕ} false 1 0 + since from rest = ap (since from) is ∙ ap (λ b. cond {A = ℕ} b 1 0 + since from rest) low in
+                let drops : since_time from was.times ≡ cond {A = ℕ} false 1 0 + since_time from rest = ap (since_time from) is ∙ ap (λ b. cond {A = ℕ} b 1 0 + since_time from rest) low in
                 let c = since_most from rest in let size = ap length is in let fits = (in_order earlier).1 in
                 elim known [
                   inl few ↦ omega
@@ -366,18 +373,18 @@ mod _ (limit span : ℕ) where
       ]
 
   -- Every time in the window was allowed.
-  counted_all : (calls : List ℕ) (from to : ℕ) → (later fresh calls).time < to → since from (later fresh calls).times ≤ allowed_in fresh calls from to
+  counted_all : (calls : List ℕ) (from to : ℕ) → (later fresh calls).time < to → since_time from (later fresh calls).times ≤ allowed_in fresh calls from to
   counted_all [] from to lt = omega
   counted_all (now ∷ earlier) from to lt =
       let was = later fresh earlier in let t = max was.time now in let b = lets was now in let before = counted_all earlier from to omega in
       let high : ltb t to ≡ true = grind only (lt) in
       let one : b ≡ true → adds b t from to ≡ cond {A = ℕ} (leb from t) 1 0 = λ sure. ap (λ b. cond {A = ℕ} b 1 0) (all_of _ _ _ sure high) in
       elim (turn_at now earlier) [
-        inl it ↦ (let new = ap (since from) it.2 ∙ since_more from was.times t in let e = one it.0 in omega)
+        inl it ↦ (let new = ap (since_time from) it.2 ∙ since_more from was.times t in let e = one it.0 in omega)
       | inr other ↦ elim other [
-          inl it ↦ (let rest = it.1.1 in let new = ap (since from) it.1.6 ∙ since_more from rest t in let e = one it.0 in
-            let old = ap (since from) it.1.2 in omega)
-        | inr it ↦ (let same = ap (since from) it.1 in omega)
+          inl it ↦ (let rest = it.1.1 in let new = ap (since_time from) it.1.6 ∙ since_more from rest t in let e = one it.0 in
+            let old = ap (since_time from) it.1.2 in omega)
+        | inr it ↦ (let same = ap (since_time from) it.1 in omega)
         ]
       ]
     where
@@ -397,10 +404,185 @@ mod _ (limit span : ℕ) where
           | inr busy ↦ (let x = busy.0 in let rest = busy.1 in let is = busy.2 in let lt = busy.3 in
               let most = window_limit calls x in let ordered = subst (λ l. Rises 0 l was.time) is (in_order calls).0 in
               let below = rises_over x rest was.time ordered.1 in
-              let all = ap (since x) is ∙ since_all x x (x ∷ rest) was.time omega (omega, ordered.1) in
+              let all = ap (since_time x) is ∙ since_all x x (x ∷ rest) was.time omega (omega, ordered.1) in
               let size = ap length is in let long = it.2 in
               let least = counted_all calls x (x + span) omega in
               (x, omega, lt, omega))
           ]
         ]
       ]
+
+-- ---- Entries that go in or out
+
+mod _ {K V : Type 0} (query : K → Ordering) where
+  pub one_out : (l : List (K × V)) (v : V) → lookup query l ≡ Some v → length (altered query None None l) + 1 ≡ length l
+  one_out [] v at = absurd (grind_qf only (at))
+  one_out (e ∷ l) v at = go (query e.0) at (one_out l v)
+    where
+      go : (o : Ordering) → pick o None (Some e.1) (lookup query l) ≡ Some v → (lookup query l ≡ Some v → length (altered query None None l) + 1 ≡ length l)
+          → length (pick o (e ∷ l) l (e ∷ altered query None None l)) + 1 ≡ suc (length l)
+      go Less at _ = absurd (grind_qf only (at))
+      go Equal at _ = omega
+      go Greater at deeper = let d = deeper at in omega only (d)
+
+  pub one_in : (e : K × V) (v : V) (l : List (K × V)) → length (altered query (Some e) (Some v) l) ≡ length l + cond (is_some (lookup query l)) 0 1
+  one_in e v [] = refl
+  one_in e v (x ∷ l) = go (query x.0) (one_in e v l)
+    where
+      go : (o : Ordering) → length (altered query (Some e) (Some v) l) ≡ length l + cond (is_some (lookup query l)) 0 1
+          → length (pick o (e ∷ (x ∷ l)) ((x.0, v) ∷ l) (x ∷ altered query (Some e) (Some v) l)) ≡ suc (length l) + cond (is_some (pick o None (Some x.1) (lookup query l))) 0 1
+      go Less _ = omega
+      go Equal _ = omega
+      go Greater deeper = omega only (deeper)
+
+pub unit_there : (o : Option ⊤) → is_some o ≡ true → o ≡ Some tt
+unit_there None is = absurd (grind_qf only (is))
+unit_there (Some _) is = refl
+
+-- ---- Callers by name and by time
+
+split : (f g : ℕ) (o : Ordering) → is_eq (and_then (nat_cmp f g) o) ≡ (eqb f g && is_eq o)
+split f g o = go (ltb f g) (ltb g f) refl refl
+  where
+    go : (a b : Bool) → ltb f g ≡ a → ltb g f ≡ b → is_eq (and_then (by_tests a b) o) ≡ (eqb f g && is_eq o)
+    go true b less _ = let e : eqb f g ≡ false = grind only (less) in ap (λ b. b && is_eq o) (sym e)
+    go false true _ more = let e : eqb f g ≡ false = grind only (more) in ap (λ b. b && is_eq o) (sym e)
+    go false false less more = let e : eqb f g ≡ true = grind only (less, more) in ap (λ b. b && is_eq o) (sym e)
+
+parts_of : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+parts_of true true _ = (refl, refl)
+parts_of true false is = absurd (grind_qf only (is))
+parts_of false b is = absurd (grind_qf only (is))
+
+mod _ {K : Type 0} {cmp : K → K → Ordering} (order : IsTotalOrder cmp) where
+  abbrev pub Busy : Type 0
+  Busy = List (K × ℕ)
+  abbrev pub Refills : Type 0
+  Refills = List ((ℕ × K) × ⊤)
+
+  -- The refills of all but one caller.
+  pub record Rest (busy : Busy) (key : K) (refills : Refills) : Type 0 where
+    pub there : (k : K) (f : ℕ) → lookup (cmp k) busy ≡ Some f → is_eq (cmp k key) ≡ false → has (by_refill cmp (f, k)) refills ≡ true
+    pub back : (k : K) (f : ℕ) → has (by_refill cmp (f, k)) refills ≡ true → (lookup (cmp k) busy ≡ Some f) × (is_eq (cmp k key) ≡ false)
+
+  pub rest_none : (busy : Busy) (refills : Refills) (key : K) → Agree cmp busy refills → lookup (cmp key) busy ≡ None → Rest busy key refills
+  rest_none busy refills key it none_ = record {
+    there = λ k f at _. it.there k f at;
+    back = λ k f at. (it.back k f at, elim (by_bool (is_eq (cmp k key))) [
+        inl same ↦ absurd (let a = same_lookup order k key (tied (cmp k key) same) busy in let b = it.back k f at in grind_qf only (a, b, none_))
+      | inr other ↦ other ]); }
+
+  pub rest_cut : (busy : Busy) (refills : Refills) (key : K) (full : ℕ) → Agree cmp busy refills → Ascends (by_refill cmp) refills → lookup (cmp key) busy ≡ Some full
+      → Rest busy key (altered (by_refill cmp (full, key)) None None refills)
+  rest_cut busy refills key full it up at = record {
+    there = λ k f here other. ap is_some (looks k f ∙ ap (λ b. cond b None (lookup (by_refill cmp (f, k)) refills)) (ap (λ b. eqb f full && b) other ∙ never (eqb f full))) ∙ it.there k f here;
+    back = λ k f here. go k f (eqb f full && is_eq (cmp k key)) refl (sym (ap is_some (looks k f)) ∙ here); }
+    where
+      never : (b : Bool) → (b && false) ≡ false
+      never true = refl
+      never false = refl
+      looks : (k : K) (f : ℕ) → lookup (by_refill cmp (f, k)) (altered (by_refill cmp (full, key)) None None refills)
+          ≡ cond (eqb f full && is_eq (cmp k key)) None (lookup (by_refill cmp (f, k)) refills)
+      looks k f = lookup-removed (by_refill_total order) (full, key) (f, k) refills up ∙ ap (λ b. cond b None (lookup (by_refill cmp (f, k)) refills)) (split f full (cmp k key))
+      go : (k : K) (f : ℕ) (b : Bool) → (eqb f full && is_eq (cmp k key)) ≡ b → is_some (cond b None (lookup (by_refill cmp (f, k)) refills)) ≡ true
+          → (lookup (cmp k) busy ≡ Some f) × (is_eq (cmp k key) ≡ false)
+      go k f true _ here = absurd (grind_qf only (here))
+      go k f false apart here = let was = it.back k f here in (was, elim (by_bool (is_eq (cmp k key))) [
+          inl same ↦ absurd (let a = same_lookup order k key (tied (cmp k key) same) busy in
+            let one : f ≡ full = some_is (sym was ∙ a ∙ at) in let e : eqb f full ≡ true = grind only (one) in grind_qf only (apart, same, e))
+        | inr other ↦ other ])
+        where
+          some_is : {x y : ℕ} → Some x ≡ Some y → x ≡ y
+          some_is e = grind_qf only (e)
+
+  -- The one comes out of the other list too,
+  pub agree_cut : (busy busy' : Busy) (refills : Refills) (key : K) → Rest busy key refills
+      → ((k : K) → lookup (cmp k) busy' ≡ cond (is_eq (cmp k key)) None (lookup (cmp k) busy)) → Agree cmp busy' refills
+  agree_cut busy busy' refills key it looks = record {
+    there = λ k f at. go k f (is_eq (cmp k key)) refl (sym (looks k) ∙ at);
+    back = λ k f at. let was = it.back k f at in looks k ∙ ap (λ b. cond b None (lookup (cmp k) busy)) was.1 ∙ was.0; }
+    where
+      go : (k : K) (f : ℕ) (b : Bool) → is_eq (cmp k key) ≡ b → cond b None (lookup (cmp k) busy) ≡ Some f → has (by_refill cmp (f, k)) refills ≡ true
+      go k f true _ at = absurd (grind_qf only (at))
+      go k f false apart at = it.there k f at apart
+
+  -- ... or gets a new time in both.
+  pub agree_put : (busy busy' : Busy) (refills : Refills) (key : K) (full : ℕ) → Rest busy key refills → Ascends (by_refill cmp) refills
+      → ((k : K) → lookup (cmp k) busy' ≡ cond (is_eq (cmp k key)) (Some full) (lookup (cmp k) busy))
+      → Agree cmp busy' (altered (by_refill cmp (full, key)) (Some ((full, key), tt)) (Some tt) refills)
+  agree_put busy busy' refills key full it up looks = record {
+    there = λ k f at. ap is_some (now k f) ∙ go k f (is_eq (cmp k key)) refl (sym (looks k) ∙ at);
+    back = λ k f at. looks k ∙ come k f (is_eq (cmp k key)) refl (sym (ap is_some (now k f)) ∙ at); }
+    where
+      now : (k : K) (f : ℕ) → lookup (by_refill cmp (f, k)) (altered (by_refill cmp (full, key)) (Some ((full, key), tt)) (Some tt) refills)
+          ≡ cond (eqb f full && is_eq (cmp k key)) (Some tt) (lookup (by_refill cmp (f, k)) refills)
+      now k f = lookup-inserted (by_refill_total order) (full, key) tt (f, k) refills up
+        ∙ ap (λ b. cond b (Some tt) (lookup (by_refill cmp (f, k)) refills)) (split f full (cmp k key))
+      either : (b : Bool) (o : Option ⊤) → is_some o ≡ true → is_some (cond b (Some tt) o) ≡ true
+      either true o _ = refl
+      either false o is = is
+      go : (k : K) (f : ℕ) (b : Bool) → is_eq (cmp k key) ≡ b → cond b (Some full) (lookup (cmp k) busy) ≡ Some f
+          → is_some (cond (eqb f full && is_eq (cmp k key)) (Some tt) (lookup (by_refill cmp (f, k)) refills)) ≡ true
+      go k f true same at = let one : f ≡ full = grind_qf only (at) in let e : eqb f full ≡ true = grind only (one) in
+        ap (λ b. is_some (cond b (Some tt) (lookup (by_refill cmp (f, k)) refills))) (ap (λ b. b && is_eq (cmp k key)) e ∙ same)
+      go k f false apart at = either (eqb f full && is_eq (cmp k key)) (lookup (by_refill cmp (f, k)) refills) (it.there k f at apart)
+      come : (k : K) (f : ℕ) (b : Bool) → is_eq (cmp k key) ≡ b
+          → is_some (cond (eqb f full && is_eq (cmp k key)) (Some tt) (lookup (by_refill cmp (f, k)) refills)) ≡ true
+          → cond b (Some full) (lookup (cmp k) busy) ≡ Some f
+      come k f b which at = elim (by_bool (eqb f full && is_eq (cmp k key))) [
+          inl here ↦ (let p = parts_of (eqb f full) (is_eq (cmp k key)) here in let e = p.0 in let one : f ≡ full = grind only (e) in
+            ap (λ b. cond b (Some full) (lookup (cmp k) busy)) (sym which ∙ p.1) ∙ ap Some (sym one))
+        | inr away ↦ (let was = it.back k f (sym (ap (λ b. is_some (cond b (Some tt) (lookup (by_refill cmp (f, k)) refills))) away) ∙ at) in
+            ap (λ b. cond b (Some full) (lookup (cmp k) busy)) (sym which ∙ was.1) ∙ was.0) ]
+
+  -- ---- Those that are full go out
+
+  -- The first refill is that of a caller, and no other is earlier.
+  pub first_one : (busy : Busy) (refills : Refills) (first : (ℕ × K) × ⊤) → Agree cmp busy refills → get_elem? refills 0 ≡ Some first
+      → (lookup (cmp first.0.1) busy ≡ Some first.0.0) × (has (by_refill cmp first.0) refills ≡ true)
+          × ((k : K) (f : ℕ) → lookup (cmp k) busy ≡ Some f → first.0.0 ≤ f)
+  first_one busy [] first it at = absurd (grind_qf only (at))
+  first_one busy (e ∷ refills) first it at =
+    let one : e ≡ first = grind_qf only (at) in
+    let here : has (by_refill cmp first.0) (e ∷ refills) ≡ true =
+      ap (λ (x : (ℕ × K) × ⊤). is_some (pick (by_refill cmp first.0 x.0) None (Some x.1) (lookup (by_refill cmp first.0) refills))) one
+        ∙ ap (λ o. is_some (pick o None (Some first.1) (lookup (by_refill cmp first.0) refills))) (equals_itself (by_refill_total order) first.0) in
+    (it.back first.0.1 first.0.0 here, here, λ k f found. not_before (it.there k f found))
+    where
+      not_before : {k : K} {f : ℕ} → is_some (pick (by_refill cmp (f, k) e.0) None (Some e.1) (lookup (by_refill cmp (f, k)) refills)) ≡ true → first.0.0 ≤ f
+      not_before {k} {f} has_ = elim (sides first.0.0 f) [
+          inl le ↦ le
+        | inr less ↦ absurd (let one : e.0.0 ≡ first.0.0 = ap (λ (o : Option ((ℕ × K) × ⊤)). time_of o) at in
+            let b : nat_cmp f e.0.0 ≡ Less = nat-less {y = e.0.0} (omega only (less, one)) in
+            let c = ap (λ o. is_some (pick (and_then o (cmp k e.0.1)) None (Some e.1) (lookup (by_refill cmp (f, k)) refills))) b in grind_qf only (c, has_)) ]
+        where
+          sides : (i j : ℕ) → (i ≤ j) ⊎ (j < i)
+          sides i j = omega
+          time_of : Option ((ℕ × K) × ⊤) → ℕ
+          time_of None = 0
+          time_of (Some x) = x.0.0
+
+  pub none_first : (busy : Busy) (refills : Refills) (time : ℕ) → Agree cmp busy refills → get_elem? refills 0 ≡ None → Late cmp time busy
+  none_first busy [] time it at_ k f found = absurd (let h = it.there k f found in grind_qf only (h))
+  none_first busy (e ∷ refills) time it at k f found = absurd (grind_qf only (at))
+
+  pub sweep : (time : ℕ) (old busy busy' : Busy) (refills refills' : Refills) (key : K) (full : ℕ) → Swept cmp time old busy refills
+      → full ≤ time → lookup (cmp key) busy ≡ Some full → Alters (by_refill cmp) refills refills' (by_refill cmp (full, key)) None None
+      → Alters cmp busy busy' (cmp key) None None → Swept cmp time old busy' refills'
+  sweep time old busy busy' refills refills' key full it due at out_r out_b =
+    let looks : (k : K) → lookup (cmp k) busy' ≡ cond (is_eq (cmp k key)) None (lookup (cmp k) busy) =
+      λ k. ap (lookup (cmp k)) out_b.1 ∙ lookup-removed order key k busy it.up in
+    record {
+      up = out_b.0.1.ascends;
+      rising = out_r.0.1.ascends;
+      agree = agree_cut busy busy' refills' key (subst (Rest busy key) (sym out_r.1) (rest_cut busy refills key full it.agree it.rising at)) looks;
+      kept = λ k. ap (since time) (looks k) ∙ gone k (is_eq (cmp k key)) refl ∙ it.kept k;
+      some = λ k f found. it.some k f (still k f (is_eq (cmp k key)) (sym (looks k) ∙ found));
+      shorter = (let a = one_out (cmp key) busy full at in let b = ap length out_b.1 in let c = it.shorter in omega only (a, b, c)); }
+    where
+      gone : (k : K) (b : Bool) → is_eq (cmp k key) ≡ b → since time (cond b None (lookup (cmp k) busy)) ≡ since time (lookup (cmp k) busy)
+      gone k true same = (let e : max time 0 ≡ max time full = grind only (due) in e) ∙ ap (since time) (sym (same_lookup order k key (tied (cmp k key) same) busy ∙ at))
+      gone k false _ = refl
+      still : (k : K) (f : ℕ) (b : Bool) → cond b None (lookup (cmp k) busy) ≡ Some f → lookup (cmp k) busy ≡ Some f
+      still k f true found = absurd (grind_qf only (found))
+      still k f false found = found

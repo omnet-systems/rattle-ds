@@ -9,8 +9,10 @@ from Rattle.rattle_ds.crate.proofs.GraphPaths use at_copies
 from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed
 from Rattle.rattle_ds.crate.proofs.StrongComponentsLaws use vacant_set
 from Rattle.rattle_ds.specs.Dijkstra use Done, undone
-from Rattle.rattle_ds.specs.Graph use Closed, Joins, Net
-from Rattle.rattle_ds.specs.Matching use Covered, Growing, IsMatching, Linked, Links, Once, Owned, Pairing, matched
+from Rattle.rattle_ds.specs.Graph use Closed, Joins, Net, leaving
+from Rattle.rattle_ds.crate.proofs.FlipLaws use leaving_from, leaving_to
+from Rattle.rattle_ds.crate.proofs.GraphLaws use leaving_inside
+from Rattle.rattle_ds.specs.Matching use Covered, Growing, IsMatching, Linked, Links, Once, Owned, Pairing, Suits, matched
 from Rattle.rattle_ds.specs.StrongComponents use vacant
 from native.List use get_elem?, length-append, length-replicate, length-set, replicate, set
 from std.Path use ap, subst, sym, ◌∙◌
@@ -314,3 +316,46 @@ mod _ (net : Net) (closed : Closed net) (mates owners : List ℕ) (pairing : Pai
             | inr b ↦ sym a.1 ∙ b.1
             ]
         ]
+
+-- ---- From a plain list of pairs
+
+-- What suits a list of pairs is a matching in the graph of its edges, and the other way round.
+mod _ (len : ℕ) (able : List (ℕ × ℕ)) (edges : List (ℕ × ℕ × ℕ)) (net : Net) (size : net.size ≡ len) (rows : (u : ℕ) → net.row u ≡ leaving len u edges)
+    (to : (k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? edges k ≡ Some e → get_elem? able k ≡ Some (e.0, e.1))
+    (from : (k : ℕ) (p : ℕ × ℕ) → get_elem? able k ≡ Some p → get_elem? edges k ≡ Some (p.0, p.1, 1)) where
+  pub suits : (pairs : List (Option ℕ)) → IsMatching net pairs → Suits len able pairs
+  suits pairs it = record {
+    long = it.long ∙ size;
+    real = λ u v at. let (w, (k, joins)) = it.real u v at in
+      let there = ap (λ l. get_elem? l k) (sym (rows u)) ∙ joins in
+      let (j, found) = leaving_from len u edges k (v, w) there in
+      (leaving_inside len u edges k (v, w) there, (j, to j (u, v, w) found));
+    once = it.once; }
+
+  pub is_suited : (pairs : List (Option ℕ)) → Suits len able pairs → IsMatching net pairs
+  is_suited pairs it = record {
+    long = it.long ∙ sym size;
+    real = λ u v at. let (below, (k, there)) = it.real u v at in
+      let u_in = at_bound pairs u at in let long = it.long in
+      let (j, found) = leaving_to len edges k (u, v, 1) (from k (u, v) there) (omega only (u_in, long)) below in
+      (1, (j, ap (λ l. get_elem? l j) (rows u) ∙ found));
+    once = it.once; }
+
+-- One more pair becomes an edge.
+pub edges_next : (able : List (ℕ × ℕ)) (edges : List (ℕ × ℕ × ℕ)) (i j : ℕ) (p : ℕ × ℕ) → j ≡ i + 1 → get_elem? able i ≡ Some p
+    → (length edges ≡ i) × ((k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? edges k ≡ Some e → get_elem? able k ≡ Some (e.0, e.1))
+        × ((k : ℕ) (p : ℕ × ℕ) → k < i → get_elem? able k ≡ Some p → get_elem? edges k ≡ Some (p.0, p.1, 1))
+    → (new : List (ℕ × ℕ × ℕ)) → new ≡ edges ++ [ (p.0, p.1, 1) ]
+    → (length new ≡ j) × ((k : ℕ) (e : ℕ × ℕ × ℕ) → get_elem? new k ≡ Some e → get_elem? able k ≡ Some (e.0, e.1))
+        × ((k : ℕ) (p : ℕ × ℕ) → k < j → get_elem? able k ≡ Some p → get_elem? new k ≡ Some (p.0, p.1, 1))
+edges_next able edges i j p next at (long, to, from) new is =
+  let it : ℕ × ℕ × ℕ = (p.0, p.1, 1) in
+  ( (let a = ap length is ∙ length-append edges [ it ] in omega only (a, long, next))
+  , (λ k e there. elim (at_pushed edges it k e (ap (λ l. get_elem? l k) (sym is) ∙ there)) [
+        inl old ↦ to k e old.1
+      | inr last ↦ ap (get_elem? able) (last.0 ∙ long) ∙ at ∙ ap (λ (e : ℕ × ℕ × ℕ). Some (e.0, e.1)) (sym last.1) ])
+  , (λ k q less there. elim (same_or_not k i) [
+        inl same ↦ (let one : p ≡ q = let a = sym at ∙ ap (get_elem? able) (sym same) ∙ there in grind_qf only (a) in
+          ap (λ l. get_elem? l k) is ∙ ap (get_elem? (edges ++ [ it ])) (same ∙ sym long) ∙ at_end edges it ∙ ap (λ (p : ℕ × ℕ). Some (p.0, p.1, 1)) one)
+      | inr other ↦ (let before : k < i = omega only (less, next, other) in
+          ap (λ l. get_elem? l k) is ∙ at_front edges [ it ] k (omega only (before, long)) ∙ from k q before there) ]) )

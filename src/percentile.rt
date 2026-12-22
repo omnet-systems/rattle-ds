@@ -1,0 +1,146 @@
+//! Percentiles: the time that 95 of 100 requests stay within, or the median of some prices.
+//!
+//! `percentile` answers for a list, in O(n) steps on average. `Percentiles` keeps the last `size` readings and
+//! answers at any time: a question takes constant time, and adding a reading takes O(log n) comparisons and
+//! moves up to n numbers, which is quick for some thousands.
+//!
+//! The answer is always one of the values, with nothing in between ("nearest rank"): the least that at least p of
+//! 100 values are no greater than. So 50 gives the median, the lower one of the two in the middle if there are two,
+//! 0 the least, and 100 the greatest.
+//!
+//! ```
+//! percentile(&[30, 10, 20, 90], 50);     // Some(20)
+//! percentile(&[30, 10, 20, 90], 95);     // Some(90)
+//!
+//! let mut last = Percentiles::new(3);
+//! last.push(50);                 // None
+//! last.push(10);                 // None
+//! last.push(30);                 // None
+//! last.push(20);                 // Some(50), which goes out
+//! last.percentile(50);           // Some(20), of 10, 30 and 20
+//! ```
+
+use core::cmp::Ord;
+use core::marker::{Copy, Model};
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+
+use crate::merge_sort::copy;
+use crate::ring_buffer::RingBuffer;
+use crate::search::{lower_bound, upper_bound};
+use crate::select::select;
+
+ghost { from Rattle.rattle_ds.specs.MovingWindow use Readings };
+ghost { from Rattle.rattle_ds.specs.Percentile use Percentile, Up };
+ghost { from Rattle.rattle_ds.specs.RingBuffer use evicted, pushed };
+ghost { from RattleGenerated.Prelude use max, min };
+ghost { from Rattle.core.specs.Traits.Cmp use nat_cmp };
+
+/// The least of `items` that at least `p` of 100 of them are no greater than. A `p` above 100 counts as 100. It is
+/// `None` only if there are no items.
+pub fn percentile<T: Ord + Copy>(items: &[T], p: u64) -> Option<T>
+    ensures { Percentile T-Ord.cmp p items.now result }
+{
+    let count = items.len();
+    if count == 0 {
+        return None;
+    }
+    let at = place(p, count);
+    let mut all = copy(items);
+    select(all.as_mut_slice(), at);
+    Some(all[at])
+}
+
+/// Where the percentile is in a sorted list of `count` values.
+fn place(p: u64, count: usize) -> usize
+    requires { 0 < count }
+    ensures inside { result < count }
+    ensures enough { min p 100 * count ≤ 100 * (result + 1) }
+    ensures least { result ≢ 0 → 100 * result < min p 100 * count }
+{
+    let p = if p > 100 { 100 } else { p };
+    let part = p as u128 * count as u128;
+    if part == 0 {
+        return 0;
+    }
+    ((part - 1) / 100) as usize
+}
+
+/// The last `size` readings.
+#[derive(Drop)]
+pub struct Percentiles {
+    recent: RingBuffer<u64>,
+    sorted: Vec<u64>,
+    ghost some: { 0 < recent.capacity },
+    ghost same: { specs.Perm sorted recent.items },
+    ghost up: { Up sorted },
+}
+
+impl Model for Percentiles {
+    ghost Value = { Readings };
+    ghost Percentiles = { λ recent sorted. record { items = recent.items; size = recent.capacity } };
+}
+
+impl Percentiles {
+    /// No readings yet, and room for the last `size`. A size of 0 counts as 1.
+    pub fn new(size: usize) -> Percentiles
+        ensures { result ≡ record { items = []; size = max size 1 } }
+    {
+        Percentiles { recent: RingBuffer::new(if size == 0 { 1 } else { size }), sorted: Vec::new() }
+    }
+
+    /// How many readings there are, which is never more than the size.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.items }
+        ensures fits { result ≤ self.now.size }
+    {
+        self.recent.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.items) 0 }
+    {
+        self.recent.is_empty()
+    }
+
+    /// Adds a reading. If there were `size` of them, the oldest goes out and is returned.
+    pub fn push(&mut self, value: u64) -> Option<u64>
+        ensures items { self.new.items ≡ pushed self.old.size self.old.items value }
+        ensures out { result ≡ evicted self.old.size self.old.items value }
+        ensures size { self.new.size ≡ self.old.size }
+    {
+        let out = self.recent.push(value);
+        match out {
+            Some(oldest) => {
+                let at = lower_bound(self.sorted.as_slice(), &oldest);
+                if at < self.sorted.len() {
+                    self.sorted.remove(at);
+                }
+            }
+            None => {}
+        }
+        let at = upper_bound(self.sorted.as_slice(), &value);
+        self.sorted.insert(at, value);
+        out
+    }
+
+    /// The least reading that at least `p` of 100 of them are no greater than. A `p` above 100 counts as 100. It is
+    /// `None` only if there are no readings.
+    pub fn percentile(&self, p: u64) -> Option<u64>
+        ensures { Percentile nat_cmp p self.now.items result }
+    {
+        let count = self.sorted.len();
+        if count == 0 {
+            return None;
+        }
+        Some(self.sorted[place(p, count)])
+    }
+
+    /// The reading in the middle, or the lower one of the two. It is `None` only if there are none.
+    pub fn median(&self) -> Option<u64>
+        ensures { Percentile nat_cmp 50 self.now.items result }
+    {
+        self.percentile(50)
+    }
+}

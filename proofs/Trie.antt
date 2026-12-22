@@ -5,11 +5,14 @@ use Rattle.rattle_ds.crate.needs as needs
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.rattle_ds.crate.proofs.TreeListLaws use is_it
-from Rattle.rattle_ds.crate.proofs.TrieLaws use best_end, best_no, best_yes, dead_walk, drop_at, elem_or, grown_new, grown_same, inside, is_none, led_more, led_none, only_key, or_more, side, sound_new, step_in, step_out, walk_more, walked
-from Rattle.rattle_ds.specs.Trie use Best, Grown, LendsFor, Led, Longest, Sound, byte, find, step, walk
+from Rattle.rattle_ds.crate.proofs.TrieLaws use best_end, best_no, best_yes, dead_walk, drop_at, elem_or, fewer_end, fewer_next, found_none, going_end, going_next, grown_new, grown_same, half_inside, inside, is_none, join, led_more, led_none, left_none, listed, map_last, no_more, only_key, or_more, own_none, own_some, popped, side, skip_half, sound_new, step_in, step_nowhere, step_out, step_there, steps_nothing, walk_more, walked
+from Rattle.rattle_ds.specs.Trie use Best, Going, Grown, Led, LendsFor, Listed, Longest, Sound, byte, find, found, left, step, steps, walk, with_value
 from Rattle.std.specs.Collections.BTree use is_some, seen
 from RattleGenerated.Prelude use List, None, Option, Some, [], drop, false, inl, inr, length, refl, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
-from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length-append, set, take_of_length-le
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length-append, length-map, set, take_of_length-le
+from Rattle.core.specs.Lemmas.Auto use with_exact_clones
+from std.List use map
+from RattleOwnership.References use RefValue
 from std.Path use ap, subst, sym, ◌∙◌
 
 -- ---- Rows
@@ -221,7 +224,7 @@ trie-impl-Trie-V-new-invariant_of-result g known =
   record {
     sound = record {
       names = λ _. []; count = 2; size = size; root = refl; first = omega only (size); dead = steps 0;
-      child = λ n d some. absurd (some (steps n d)); };
+      child = λ n d some. absurd (some (steps n d)); later = λ n d some. absurd (some (steps n d)); };
     size = (let v = ap length values in omega only (v, size));
     nothing = ap (λ l. is_some (get_or l 0 None)) values;
   }
@@ -326,3 +329,139 @@ trie-impl-Trie-V-longest_prefix-returns-in-None g known n le =
       (ap (λ l. get_elem? l best) (sym known.as_slice-values.ensures.value) ∙ known.element-values.is) ∙ known.in-None.is in
   let none : best ≡ 0 = elim (is_it {A = ℕ} best 0) [ inl z ↦ z.0 | inr z ↦ absurd (let e = sym (c.some z.0) ∙ ap (λ w. is_some (get_or values w None)) (sym (c.at z.0)) ∙ ap is_some value in grind_qf only (e)) ] in
   ap (λ (f : List ℕ → Option g.V.Value). f (take n text)) known.fields_of-self.is ∙ c.none n (λ some. absurd (some none)) le
+
+-- ---- The keys with a prefix
+
+pub trie-add_steps-loop-letter-init {𝓁} : needs.trie-add_steps-loop-letter-init-goal {𝓁}
+trie-add_steps-loop-letter-init known = (omega, sym (ap (λ l. known.args.todo.old ++ l) (steps_nothing known.args.next.now known.args.row known.args.depth) ∙ no_more known.args.todo.old))
+
+pub trie-add_steps-overflow_mul-half {𝓁} : needs.trie-add_steps-overflow_mul-half-goal {𝓁}
+trie-add_steps-overflow_mul-half known =
+  let bound = half_inside known.requires.sound known.loop-letter-test.is known.loop-letter.invariant.0 known.high.is known.element-next.is in
+  let space = known.ranges.next-length in omega only (bound, space)
+
+pub trie-add_steps-overflow_add-half {𝓁} : needs.trie-add_steps-overflow_add-half-goal {𝓁}
+trie-add_steps-overflow_add-half known =
+  let bound = half_inside known.requires.sound known.loop-letter-test.is known.loop-letter.invariant.0 known.high.is known.element-next.is in
+  let space = known.ranges.next-length in let size = known.requires.sound.size in omega only (bound, space, size)
+
+pub trie-add_steps-in_bounds-next-2 {𝓁} : needs.trie-add_steps-in_bounds-next-2-goal {𝓁}
+trie-add_steps-in_bounds-next-2 known =
+  let bound = half_inside known.requires.sound known.loop-letter-test.is known.loop-letter.invariant.0 known.high.is known.element-next.is in
+  let size = known.requires.sound.size in omega only (bound, size)
+
+pub trie-add_steps-loop-letter-preserved {𝓁} : needs.trie-add_steps-loop-letter-preserved-goal {𝓁}
+trie-add_steps-loop-letter-preserved known =
+  let s = known.requires.sound in let next = known.args.next.now in let row = known.args.row in let depth = known.args.depth in let old = known.args.todo.old in
+  let some = known.loop-letter-test.is in let small = known.loop-letter.invariant.0 in let was = known.loop-letter.invariant.1 in
+  let high_is = known.high.is in let at = known.element-next.is in let letter = known.loop-letter.letter in
+  elim known.if-half-eq0.branch [
+      inl way ↦ (let is = way.letter-is ∙ way.letter.is in (omega only (is, high_is, small),
+        way.todo-is ∙ was ∙ ap (λ l. old ++ l) (sym (ap (λ l. steps next row depth (256 - l)) is ∙ skip_half s some small high_is at depth way.if-half-eq0.is))))
+    | inr way ↦ (let is = way.letter-is ∙ way.letter.is in
+        let at_to = subst (λ l. get_elem? next (16 * known.element-next.value + l % 16) ≡ Some way.element-next-2.value) way.letter.is way.element-next-2.is in
+        (omega only (is, small), way.todo-is ∙ elim way.if-to-ne0.branch [
+            inl there ↦ there.todo-is ∙ there.push.ensures.value ∙ ap (λ l. l ++ [ (way.element-next-2.value, depth, way.letter.result) ]) was
+              ∙ join old (steps next row depth (256 - letter)) [ (way.element-next-2.value, depth, way.letter.result) ]
+              ∙ ap (λ c. old ++ (steps next row depth (256 - letter) ++ [ (way.element-next-2.value, depth, c) ])) way.letter.is
+              ∙ ap (λ l. old ++ l) (sym (ap (λ l. steps next row depth (256 - l)) is ∙ step_there s some small high_is at at_to depth there.if-to-ne0.is))
+          | inr none_ ↦ none_.todo-is ∙ was
+              ∙ ap (λ l. old ++ l) (sym (ap (λ l. steps next row depth (256 - l)) is ∙ step_nowhere s some small high_is at at_to depth none_.if-to-ne0.is)) ])) ]
+
+abbrev shown : {V : Type 0} → List (List ℕ × RefValue V) → List (List ℕ × V)
+shown l = map (λ e. (e.0, e.1.now)) l
+
+shown_length : {V : Type 0} (l : List (List ℕ × RefValue V)) → length (shown l) ≡ length l
+shown_length [] = refl
+shown_length (e ∷ l) = let more = shown_length l in omega only (more)
+
+-- What the search knows after a row, whichever step comes next.
+after_row : {V : Type 0} (values : List (Option V)) {next : List ℕ} (s : Sound next) (prefix : List ℕ) (start : ℕ) {path path' : List ℕ} {row row' : ℕ} {todo mid todo' : List (ℕ × ℕ × ℕ)}
+    {out out' : List (List ℕ × V)} → Going next values prefix start path row todo out → row ≢ 0
+    → ((o : Option V) → get_or values row None ≡ o → (rest : List (List ℕ × V)) → out ++ with_value path o rest ≡ out' ++ rest)
+    → mid ≡ todo ++ steps next row (length path) 256
+    → todo' ≡ take (length mid - 1) mid
+    → ((e : ℕ × ℕ × ℕ) × (get_elem? mid (length mid - 1) ≡ Some e) × (path' ≡ take e.1 path ++ [ e.2 ]) × (row' ≡ e.0))
+      ⊎ ((length mid ≡ 0) × (path' ≡ path) × (row' ≡ 0))
+    → Going next values prefix start path' row' todo' out' × (length (left next path' row' todo') < length (left next path row todo))
+after_row values {next} s prefix start {path} {path'} {row} {row'} {todo} {mid} {todo'} {out} {out'} g some own mid_is rest_is way =
+  let make : (p : List ℕ) (r : ℕ) (t : List (ℕ × ℕ × ℕ)) → path' ≡ p → row' ≡ r → todo' ≡ t
+      → Going next values prefix start p r t out' × (length (left next p r t) < length (left next path row todo))
+      → Going next values prefix start path' row' todo' out' × (length (left next path' row' todo') < length (left next path row todo)) = λ p r t p_is r_is t_is it.
+    subst (λ p. Going next values prefix start p row' todo' out' × (length (left next p row' todo') < length (left next path row todo))) (sym p_is)
+      (subst (λ r. Going next values prefix start p r todo' out' × (length (left next p r todo') < length (left next path row todo))) (sym r_is)
+        (subst (λ t. Going next values prefix start p r t out' × (length (left next p r t) < length (left next path row todo))) (sym t_is) it)) in
+  elim way [
+      inl (e, at, p_is, r_is) ↦ (let rest = take (length mid - 1) mid in let is = sym mid_is ∙ popped mid e at in
+        make (take e.1 path ++ [ e.2 ]) e.0 rest p_is r_is rest_is (going_next values s prefix start g some own rest e is, fewer_next values s prefix start g some own rest e is))
+    | inr (size, p_is, r_is) ↦ (let none_ = nothing mid size in let is = sym mid_is ∙ none_ in
+        make path 0 [] p_is r_is (rest_is ∙ ap (λ m. take (length m - 1) m) none_) (going_end values s prefix start g some own is, fewer_end values s prefix start g some own is)) ]
+  where
+    nothing : (l : List (ℕ × ℕ × ℕ)) → length l ≡ 0 → l ≡ []
+    nothing [] _ = refl
+    nothing (x ∷ l) is = absurd (omega only (is))
+
+pub trie-impl-Trie-V-with_prefix-loop-row-preserved {𝓁} : needs.trie-impl-Trie-V-with_prefix-loop-row-preserved-goal {𝓁}
+trie-impl-Trie-V-with_prefix-loop-row-preserved g known =
+  let g_ = known.loop-row.invariant.1 in let s = known.invariant_of-self.sound in let next = known.fields_of-self.next in let values = known.fields_of-self.values in
+  let row = known.loop-row.row in let path = known.loop-row.path in let out = shown known.loop-row.out in let mid = known.borrow-add_steps.new in
+  let at : get_or values row None ≡ known.element-value.value = elem_or values row known.element-value.value None (subst (λ l. get_elem? l row ≡ Some known.element-value.value) known.deref-2.ensures.value known.element-value.is) in
+  let own : (o : Option g.V.Value) → get_or values row None ≡ o → (rest : List (List ℕ × g.V.Value)) → out ++ with_value path o rest ≡ shown known.after-match-deref.out ++ rest =
+    elim known.after-match-deref.branch [
+        inl way ↦ (let put : known.after-match-deref.out ≡ known.loop-row.out ++ [ (path, record { now = way.in-Some.field-0 }) ] = grind with_exact_clones in
+          own_some path out (shown known.after-match-deref.out) (get_or values row None) way.in-Some.field-0 (at ∙ way.in-Some.is)
+            (ap shown put ∙ map_last (λ (e : List ℕ × RefValue g.V.Value). (e.0, e.1.now)) known.loop-row.out (path, record { now = way.in-Some.field-0 })))
+      | inr way ↦ own_none path out (shown known.after-match-deref.out) (get_or values row None) (at ∙ way.in-None.is) (ap shown way.out-is) ] in
+  let done = after_row values s known.args.prefix.now (walk next 1 known.args.prefix.now) {path = path} {path' = known.match-pop.path} {row = row} {row' = known.match-pop.value}
+      {todo = known.loop-row.todo} {mid = mid} {todo' = known.borrow-pop.new} {out = out} {out' = shown known.after-match-deref.out} g_ known.loop-row-test.is own
+      (known.add_steps.ensures.value ∙ ap (λ l. known.loop-row.todo ++ steps l row known.len-2.result 256) known.deref-3.ensures.value ∙ ap (λ n. known.loop-row.todo ++ steps next row n 256) known.len-2.ensures.value) known.pop.ensures.rest
+      (elim known.match-pop.branch [
+          inl way ↦ inl (way.in-Some-pop.field-0, sym known.pop.ensures.last ∙ way.in-Some-pop.is,
+            way.path-is ∙ way.push-in-Some.ensures.value ∙ ap (λ p. p ++ [ way.in-Some-pop.field-0.2 ]) way.truncate.ensures.keeps, way.value-is)
+        | inr way ↦ inr (known.pop.ensures.some way.in-None-pop.is, way.path-is, way.value-is) ]) in
+  let small = known.if-len-limit.is in let count = known.len.ensures.value in
+  let fits : length known.after-match-deref.out ≤ known.args.limit = elim known.after-match-deref.branch [
+      inl way ↦ (let a = ap length (way.out-is ∙ way.push.ensures.value) in
+        let b = length-append known.loop-row.out [ (way.clone.result, record { now = way.in-Some.field-0 }) ] in omega only (a, b, small, count))
+    | inr way ↦ (let a = ap length way.out-is in omega only (a, small, count)) ] in
+  (fits, done.0)
+
+pub trie-impl-Trie-V-with_prefix-loop-row-smaller {𝓁} : needs.trie-impl-Trie-V-with_prefix-loop-row-smaller-goal {𝓁}
+trie-impl-Trie-V-with_prefix-loop-row-smaller g known =
+  let g_ = known.loop-row.invariant.1 in let s = known.invariant_of-self.sound in let next = known.fields_of-self.next in let values = known.fields_of-self.values in
+  let row = known.loop-row.row in let path = known.loop-row.path in let out = shown known.loop-row.out in let mid = known.borrow-add_steps.new in
+  let at : get_or values row None ≡ known.element-value.value = elem_or values row known.element-value.value None (subst (λ l. get_elem? l row ≡ Some known.element-value.value) known.deref-2.ensures.value known.element-value.is) in
+  let own : (o : Option g.V.Value) → get_or values row None ≡ o → (rest : List (List ℕ × g.V.Value)) → out ++ with_value path o rest ≡ shown known.after-match-deref.out ++ rest =
+    elim known.after-match-deref.branch [
+        inl way ↦ (let put : known.after-match-deref.out ≡ known.loop-row.out ++ [ (path, record { now = way.in-Some.field-0 }) ] = grind with_exact_clones in
+          own_some path out (shown known.after-match-deref.out) (get_or values row None) way.in-Some.field-0 (at ∙ way.in-Some.is)
+            (ap shown put ∙ map_last (λ (e : List ℕ × RefValue g.V.Value). (e.0, e.1.now)) known.loop-row.out (path, record { now = way.in-Some.field-0 })))
+      | inr way ↦ own_none path out (shown known.after-match-deref.out) (get_or values row None) (at ∙ way.in-None.is) (ap shown way.out-is) ] in
+  let done = after_row values s known.args.prefix.now (walk next 1 known.args.prefix.now) {path = path} {path' = known.match-pop.path} {row = row} {row' = known.match-pop.value}
+      {todo = known.loop-row.todo} {mid = mid} {todo' = known.borrow-pop.new} {out = out} {out' = shown known.after-match-deref.out} g_ known.loop-row-test.is own
+      (known.add_steps.ensures.value ∙ ap (λ l. known.loop-row.todo ++ steps l row known.len-2.result 256) known.deref-3.ensures.value ∙ ap (λ n. known.loop-row.todo ++ steps next row n 256) known.len-2.ensures.value) known.pop.ensures.rest
+      (elim known.match-pop.branch [
+          inl way ↦ inl (way.in-Some-pop.field-0, sym known.pop.ensures.last ∙ way.in-Some-pop.is,
+            way.path-is ∙ way.push-in-Some.ensures.value ∙ ap (λ p. p ++ [ way.in-Some-pop.field-0.2 ]) way.truncate.ensures.keeps, way.value-is)
+        | inr way ↦ inr (known.pop.ensures.some way.in-None-pop.is, way.path-is, way.value-is) ]) in
+  done.1
+
+pub trie-impl-Trie-V-with_prefix-returns-then-len-limit {𝓁} : needs.trie-impl-Trie-V-with_prefix-returns-then-len-limit-goal {𝓁}
+trie-impl-Trie-V-with_prefix-returns-then-len-limit g known =
+  let going = known.loop-row.invariant.1 in let fits = known.loop-row.invariant.0 in let next = known.fields_of-self.next in let values = known.fields_of-self.values in
+  let out = shown known.loop-row.out in let size = shown_length known.loop-row.out in
+  let count = known.len.ensures.value in let full = known.if-len-limit.is in let first = known.seek-row.ensures in
+  subst (λ map_. Listed map_ known.args.prefix.now known.args.limit out) (sym known.fields_of-self.is)
+    (listed values known.invariant_of-self.sound known.args.prefix.now known.args.limit out (found values (left next known.loop-row.path known.loop-row.row known.loop-row.todo))
+      known.invariant_of-self.nothing (omega only (size, fits)) (inr (omega only (size, fits, full, count))) going.is (subst (λ l. 16 * walk l 1 known.args.prefix.now < length l) known.deref.ensures.value (subst (λ r. 16 * r < length known.deref.result.now) first.value first.inside)))
+
+pub trie-impl-Trie-V-with_prefix-returns {𝓁} : needs.trie-impl-Trie-V-with_prefix-returns-goal {𝓁}
+trie-impl-Trie-V-with_prefix-returns g known =
+  let going = known.loop-row.invariant.1 in let fits = known.loop-row.invariant.0 in let next = known.fields_of-self.next in let values = known.fields_of-self.values in
+  let out = shown known.loop-row.out in let size = shown_length known.loop-row.out in
+  let first = known.seek-row.ensures in let row = known.loop-row-test.is in
+  let none_ : left next known.loop-row.path known.loop-row.row known.loop-row.todo ≡ [] = ap (λ t. left next known.loop-row.path known.loop-row.row t) (going.ends row)
+    ∙ ap (λ r. left next known.loop-row.path r []) row ∙ left_none values next known.loop-row.path in
+  subst (λ map_. Listed map_ known.args.prefix.now known.args.limit out) (sym known.fields_of-self.is)
+    (listed values known.invariant_of-self.sound known.args.prefix.now known.args.limit out [] known.invariant_of-self.nothing (omega only (size, fits)) (inl refl)
+      (going.is ∙ ap (λ l. out ++ l) (ap (found values) none_ ∙ found_none values)) (subst (λ l. 16 * walk l 1 known.args.prefix.now < length l) known.deref.ensures.value (subst (λ r. 16 * r < length known.deref.result.now) first.value first.inside)))

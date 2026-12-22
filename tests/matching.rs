@@ -1,6 +1,6 @@
 use crate::support::Random;
 use rattle_ds::graph::Graph;
-use rattle_ds::matching::maximum_matching;
+use rattle_ds::matching::{match_pairs, maximum_matching};
 
 /// The most pairs, by trying each choice for one number after another.
 fn most(graph: &Graph, u: usize, taken: u32) -> usize {
@@ -36,6 +36,10 @@ pub fn test() {
         let edges: Vec<(usize, usize, u64)> = (0..random.below(2 * size + 1)).map(|_| (random.below(size), random.below(size), 1)).collect();
         let graph = Graph::from_edges(size, &edges);
         assert_eq!(valid(&graph, &maximum_matching(&graph)), most(&graph, 0, 0));
+        let mut pairs: Vec<(usize, usize)> = edges.iter().map(|e| (e.0, e.1)).collect();
+        pairs.push((random.below(size), size + random.below(3)));
+        pairs.push((size, random.below(size)));
+        assert_eq!(valid(&graph, &match_pairs(size, &pairs)), most(&graph, 0, 0));
     }
     // A hidden perfect matching among many other arcs.
     let mut edges: Vec<(usize, usize, u64)> = (0..3000).map(|u| (u, (u * 7 + 5) % 3000, 1)).collect();

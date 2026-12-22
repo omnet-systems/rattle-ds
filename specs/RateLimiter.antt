@@ -1,6 +1,10 @@
 -- Limits on how often something may happen, and what they allow over any list of calls.
-from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, leb, length, ltb, max, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use ⊤, Bool, List, None, Option, Some, [], cond, false, leb, length, ltb, max, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total, then_total, total_on
+from Rattle.core.specs.Traits.Cmp use IsTotalOrder, Ordering, and_then, nat_cmp
+from Rattle.rattle_ds.specs.FlatMap use value_or
 from Rattle.rattle_ds.specs.RingBuffer use pushed
+from Rattle.std.specs.Collections.BTree use Ascends, has, lookup
 from native.List use get_or
 
 -- ---- Tokens
@@ -85,3 +89,55 @@ allowed_in it (now ∷ earlier) from to =
     cond (lets (later it earlier) now
         && (leb from (max (later it earlier).time now) && ltb (max (later it earlier).time now) to)) 1 0
       + allowed_in it earlier from to
+
+-- ---- A bucket for each caller
+
+-- `busy` has the callers without a full allowance, each with the time when it is full.
+pub record Callers (K : Type 0) : Type 0 where
+  pub burst : ℕ
+  pub interval : ℕ
+  pub capacity : ℕ
+  pub time : ℕ
+  pub busy : List (K × ℕ)
+
+-- When an allowance is full, seen from `time` on: at once if nothing says otherwise.
+abbrev pub since : (time : ℕ) → Option ℕ → ℕ
+since time full = max time (value_or 0 full)
+
+mod _ {K : Type 0} where
+  -- When the caller that is sought has a full allowance. It is the present time if it has.
+  abbrev pub full_at : (query : K → Ordering) → Callers K → ℕ
+  full_at query it = since it.time (lookup query it.busy)
+
+  -- The caller's own bucket.
+  abbrev pub bucket_of : (query : K → Ordering) → Callers K → Bucket
+  bucket_of query it = record { burst = it.burst; interval = it.interval; time = it.time; full = full_at query it }
+
+  -- In order of the times, and then of the callers.
+  abbrev pub by_refill : (cmp : K → K → Ordering) → (x y : ℕ × K) → Ordering
+  by_refill cmp x y = and_then (nat_cmp x.0 y.0) (cmp x.1 y.1)
+
+  pub by_refill_total : {cmp : K → K → Ordering} → IsTotalOrder cmp → IsTotalOrder (by_refill cmp)
+  by_refill_total order = then_total (total_on (λ (x : ℕ × K). x.0) nat_total) (total_on (λ (x : ℕ × K). x.1) order)
+
+  mod _ (cmp : K → K → Ordering) where
+    -- The same callers and times, by caller and by time.
+    pub record Agree (busy : List (K × ℕ)) (refills : List ((ℕ × K) × ⊤)) : Type 0 where
+      pub there : (key : K) (full : ℕ) → lookup (cmp key) busy ≡ Some full → has (by_refill cmp (full, key)) refills ≡ true
+      pub back : (key : K) (full : ℕ) → has (by_refill cmp (full, key)) refills ≡ true → lookup (cmp key) busy ≡ Some full
+
+    -- Each time is later than `time`, or at most `limit`.
+    abbrev pub Late : (time : ℕ) → List (K × ℕ) → Type 0
+    Late time busy = (key : K) (full : ℕ) → lookup (cmp key) busy ≡ Some full → time < full
+
+    abbrev pub Within : (limit : ℕ) → List (K × ℕ) → Type 0
+    Within limit busy = (key : K) (full : ℕ) → lookup (cmp key) busy ≡ Some full → full ≤ limit
+
+    -- What is left of `old` when some went out, all of which had a full allowance at `time`.
+    pub record Swept (time : ℕ) (old busy : List (K × ℕ)) (refills : List ((ℕ × K) × ⊤)) : Type 0 where
+      pub up : Ascends cmp busy
+      pub rising : Ascends (by_refill cmp) refills
+      pub agree : Agree busy refills
+      pub kept : (key : K) → since time (lookup (cmp key) busy) ≡ since time (lookup (cmp key) old)
+      pub some : (key : K) (full : ℕ) → lookup (cmp key) busy ≡ Some full → lookup (cmp key) old ≡ Some full
+      pub shorter : length busy ≤ length old

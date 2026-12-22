@@ -1,5 +1,6 @@
 use crate::support::Random;
-use rattle_ds::rate_limiter::{SlidingWindow, TokenBucket};
+use rattle_ds::rate_limiter::{CallerLimits, SlidingWindow, TokenBucket};
+use std::collections::BTreeMap;
 
 /// Against the whole list of what was allowed: each request is allowed just when every stretch of time that ends
 /// now has room for it.
@@ -46,6 +47,7 @@ pub fn test() {
             }
         }
     }
+    callers();
     let mut most = TokenBucket::new(u64::MAX, u64::MAX);
     assert!(most.allow(u64::MAX, u64::MAX) && !most.allow(u64::MAX, 1) && most.allow(0, 0));
     assert_eq!(most.when(0, 1), None);
@@ -53,4 +55,45 @@ pub fn test() {
     assert!(free.allow(0, u64::MAX) && free.available(0).is_none());
     let mut late = SlidingWindow::new(1, u64::MAX);
     assert!(late.allow(5) && !late.allow(u64::MAX) && late.when(9).is_none());
+}
+
+/// Against a `TokenBucket` for each caller that is never forgotten.
+fn callers() {
+    let mut random = Random::new(312);
+    for round in 0..300 {
+        let burst = random.below(6) as u64;
+        let interval = random.below(9) as u64;
+        let capacity = random.below(8);
+        let mut limits = CallerLimits::new(burst, interval, capacity);
+        let mut each: BTreeMap<u32, TokenBucket> = BTreeMap::new();
+        let (mut time, mut latest) = (0u64, 0u64);
+        for _ in 0..200 {
+            time += random.below(6) as u64;
+            let now = if round % 3 == 0 { time.saturating_sub(random.below(40) as u64) } else { time };
+            let key = random.below(10) as u32;
+            let count = random.below(4) as u64;
+            let own = each.entry(key).or_insert_with(|| TokenBucket::new(burst, interval));
+            // The one bucket hasn't seen the times of the others.
+            assert_eq!(limits.when(&key, latest, count), own.when(latest, count));
+            latest = latest.max(now);
+            own.allow(latest, 0);
+            let full = own.when(latest, burst) == Some(latest);
+            // Those that have less than a full allowance now.
+            let busy = each.values().filter(|it| it.when(latest, burst) != Some(latest)).count();
+            let own = each.get_mut(&key).unwrap();
+            let fits = own.available(latest).is_none_or(|most| count <= most);
+            let expected = fits && (count * interval == 0 || !full || busy < capacity);
+            assert_eq!(limits.allow(key, now, count), expected);
+            if expected {
+                own.allow(latest, count);
+            }
+            let busy = each.values().filter(|it| it.when(latest, burst) != Some(latest)).count();
+            assert_eq!(limits.len(), busy);
+            assert_eq!(limits.is_empty(), busy == 0);
+            assert!(busy <= capacity);
+        }
+    }
+    let mut late = CallerLimits::new(1, u64::MAX, 5);
+    assert!(late.allow("a", 0, 1) && !late.allow("a", 7, 1) && !late.allow("b", 7, 1) && late.allow("b", 7, 0));
+    assert_eq!(late.when(&"a", 7, 1), Some(u64::MAX));
 }

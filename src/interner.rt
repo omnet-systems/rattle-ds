@@ -1,0 +1,114 @@
+//! Gives names the numbers 0, 1, 2 and so on, and gets the names back: so that what has names, such as cities,
+//! tasks or users, can go into a graph, a grid, or a table, which want numbers.
+//!
+//! `number_of` and `find` take O(log n) comparisons for n names, and `name_of` takes constant time. Names must be
+//! `Copy`: a `&str`, a number, or an id. Each one is kept twice.
+//!
+//! ```
+//! let mut cities = Interner::new();
+//! cities.number_of("Oslo");         // 0
+//! cities.number_of("Rome");         // 1
+//! cities.number_of("Oslo");         // 0 again
+//! cities.find(&"Rome");             // Some(1)
+//! cities.find(&"Bern");             // None, and it gets no number
+//! cities.name_of(1);                // Some(&"Rome")
+//! cities.len();                     // 2: the numbers are those below this
+//! ```
+//!
+//! It is proved that a name keeps its number, that different names have different ones, and that no number is left
+//! out.
+
+use core::cmp::Ord;
+use core::marker::Model;
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+
+use crate::tree_map::TreeMap;
+
+ghost { from Rattle.std.specs.Collections.BTree use Ascends, is_some };
+ghost { from Rattle.rattle_ds.specs.Interner use Dense, Indexes, number };
+ghost { from Rattle.rattle_ds.specs.Reads use Reads };
+
+/// Names in the order in which they came. Contracts see them as this list.
+#[derive(Drop)]
+#[keyed_by(Ord)]
+pub struct Interner<T: Ord> {
+    index: TreeMap<T, usize>,
+    names: Vec<T>,
+    ghost ascends: { Ascends T-Ord.cmp index },
+    ghost indexes: { Indexes T-Ord.cmp index names },
+    ghost dense: { Dense T-Ord.cmp names },
+}
+
+impl<T: Ord> Model for Interner<T> {
+    ghost Value = { List T };
+    ghost Interner = { λ index names. names };
+}
+
+impl<T: Ord> Interner<T> {
+    /// No names yet.
+    pub fn new() -> Interner<T>
+        ensures { result ≡ [] }
+    {
+        Interner { index: TreeMap::new(), names: Vec::new() }
+    }
+
+    /// How many names there are. Their numbers are those less than this.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.names.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.names.len() == 0
+    }
+
+    /// The number of `name`. If it has none, it gets the next one, which is `len()`. All others keep theirs.
+    pub fn number_of(&mut self, name: T) -> usize
+    where
+        T: Copy + Drop,
+        ensures number { number (T-Ord.cmp name) self.new ≡ Some result }
+        ensures old { is_some (number (T-Ord.cmp name) self.old) ≡ true → self.new ≡ self.old }
+        ensures added { number (T-Ord.cmp name) self.old ≡ None → (self.new ≡ self.old ++ [ name ]) × (result ≡ length self.old) }
+    {
+        match self.index.get(&name) {
+            Some(number) => return *number,
+            None => {}
+        }
+        let number = self.names.len();
+        self.index.insert(name, number);
+        self.names.push(name);
+        number
+    }
+
+    /// The number of `name`, if it has one.
+    pub fn find(&self, name: &T) -> Option<usize>
+        ensures { result ≡ number (T-Ord.cmp name.now) self.now }
+    {
+        match self.index.get(name) {
+            Some(number) => Some(*number),
+            None => None,
+        }
+    }
+
+    /// The name that has this number. It is `None` only from `len()` on. `back` says that `find` leads back from each
+    /// name to its number.
+    pub fn name_of(&self, number: usize) -> Option<&T>
+        ensures name { Reads self.now number result }
+        ensures back { Dense T-Ord.cmp self.now }
+    {
+        self.names.get(number)
+    }
+
+    /// Every name, in order of the numbers.
+    pub fn as_slice(&self) -> &[T]
+        ensures names { result.now ≡ self.now }
+        ensures dense { Dense T-Ord.cmp self.now }
+    {
+        self.names.as_slice()
+    }
+}

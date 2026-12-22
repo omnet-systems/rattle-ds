@@ -31,10 +31,7 @@ impl Finder {
                 words.insert(word);
             }
             for &(word, _) in words.as_slice() {
-                match finder.with_word.get_mut(&word) {
-                    Some(list) => list.push(note),
-                    None => drop(finder.with_word.insert(word, vec![note])),
-                }
+                finder.with_word.get_or_insert(word, Vec::new()).push(note);
             }
             finder.counts.push(words);
         }
@@ -44,10 +41,8 @@ impl Finder {
     /// The word itself if a note has it, or else the nearest one that is at most 2 edits away.
     fn known(&self, asked: &str) -> Option<&'static str> {
         let mut near = Vec::new();
-        for rank in 0..self.with_word.len() {
-            if let Some(&(word, _)) = self.with_word.at(rank) {
-                near.push((edit_distance(asked.as_bytes(), word.as_bytes()), word));
-            }
+        for &(word, _) in self.with_word.slice(0, self.with_word.len()) {
+            near.push((edit_distance(asked.as_bytes(), word.as_bytes()), word));
         }
         let (edits, word) = *least(&near, 1).first()?;
         if edits <= 2 { Some(word) } else { None }

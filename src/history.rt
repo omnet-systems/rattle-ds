@@ -1,0 +1,124 @@
+//! Undo and redo: for a text field, a drawing, a form, or the moves of a game.
+//!
+//! It keeps whole values: the present one, those before it, and those that were undone. So it suits values that
+//! are small, or that share what they have in common. Every function takes constant time.
+//!
+//! ```
+//! let mut text = History::new("", 100);    // it can go back 100 steps
+//! text.change("a");
+//! text.change("ab");
+//! text.undo();                 // true
+//! text.current();              // &"a"
+//! text.redo();                 // true
+//! text.current();              // &"ab"
+//! text.undo();                 // true
+//! text.change("ax");           // "ab" can't be redone any more
+//! text.redo();                 // false
+//! ```
+//!
+//! It is proved that `undo` and `redo` turn each other round: a redo right after an undo brings everything back
+//! as it was, and so does an undo right after a redo.
+
+use core::marker::Model;
+use core::mem;
+use core::option::Option::{self, None, Some};
+use std::collections::VecDeque;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.History use Steps, Undone };
+ghost { from Rattle.rattle_ds.specs.RingBuffer use pushed };
+
+/// A value, what it was before, and what was undone.
+#[derive(Drop)]
+pub struct History<T> {
+    past: VecDeque<T>,
+    now: T,
+    future: Vec<T>,
+    limit: usize,
+    ghost fits: { length past + length future ≤ limit },
+}
+
+impl<T> Model for History<T> {
+    ghost Value = { Steps T };
+    ghost History = { λ past now future limit. record { past = past; now = now; future = future; limit = limit } };
+}
+
+impl<T> History<T> {
+    /// Starts with this value, and with nothing to undo. It will remember up to `limit` steps back.
+    pub fn new(first: T, limit: usize) -> History<T>
+        ensures { result ≡ record { past = []; now = first; future = []; limit = limit } }
+    {
+        History { past: VecDeque::new(), now: first, future: Vec::new(), limit }
+    }
+
+    /// The present value.
+    pub fn current(&self) -> &T
+        ensures { result.now ≡ self.now.now }
+    {
+        &self.now
+    }
+
+    /// Makes a step to a new value. What was undone before can't be redone any more. If there are more steps than
+    /// it remembers, it forgets the oldest one.
+    pub fn change(&mut self, value: T)
+    where
+        T: Drop,
+        ensures now { self.new.now ≡ value }
+        ensures past { self.new.past ≡ pushed self.old.limit self.old.past self.old.now }
+        ensures future { self.new.future ≡ [] }
+        ensures limit { self.new.limit ≡ self.old.limit }
+    {
+        self.future.clear();
+        let before = mem::replace(&mut self.now, value);
+        let full = self.past.len() >= self.limit;
+        self.past.push_back(before);
+        if full {
+            self.past.pop_front();
+        }
+    }
+
+    /// Goes one step back. It is false, and nothing changes, only if there is nothing to undo.
+    pub fn undo(&mut self) -> bool
+        ensures { Undone self.old self.new result }
+    {
+        match self.past.pop_back() {
+            Some(before) => {
+                let after = mem::replace(&mut self.now, before);
+                self.future.push(after);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Goes one step forward, to what the last undo left. It is false, and nothing changes, only if there is nothing
+    /// to redo: nothing was undone since the last change, or all of it was redone.
+    pub fn redo(&mut self) -> bool
+        ensures yes { result ≡ true → Undone self.new self.old true }
+        ensures no { result ≡ false → (self.old.future ≡ []) × (self.new ≡ self.old) }
+    {
+        match self.future.pop() {
+            Some(after) => {
+                let before = mem::replace(&mut self.now, after);
+                self.past.push_back(before);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// How many steps back there are, which is never more than the limit.
+    pub fn undo_count(&self) -> usize
+        ensures { result ≡ length self.now.past }
+        ensures fits { result ≤ self.now.limit }
+    {
+        self.past.len()
+    }
+
+    /// How many steps forward there are.
+    pub fn redo_count(&self) -> usize
+        ensures { result ≡ length self.now.future }
+    {
+        self.future.len()
+    }
+}

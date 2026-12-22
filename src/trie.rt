@@ -2,7 +2,8 @@
 //! routes of a server, the words of a tokenizer, or the prefixes of phone numbers.
 //!
 //! `get`, `insert`, `remove` and `longest_prefix` look at each byte of the key once, however many keys
-//! there are. To find all the keys with a given prefix, use `tree_map` and `rank` instead.
+//! there are. `with_prefix` finds the keys that begin with something, in order, as a search box does that completes
+//! what is typed.
 //!
 //! ```
 //! let mut routes = Trie::new();
@@ -11,6 +12,7 @@
 //! routes.longest_prefix(b"/api/users");    // Some((5, &2)), as "/api/" has 5 bytes
 //! routes.longest_prefix(b"/about");        // Some((1, &1))
 //! routes.get(b"/api");                     // None
+//! routes.with_prefix(b"/a", 10);           // [(b"/api/", &2)], and at most 10
 //! routes.remove(b"/api/");                 // Some(2)
 //! ```
 //!
@@ -23,8 +25,10 @@ use core::option::Option::{self, None, Some};
 use std::vec::Vec;
 
 ghost { from Rattle.std.specs.Collections.BTree use is_some, seen };
-ghost { from Rattle.rattle_ds.specs.Trie use Best, Grown, Led, LendsFor, Longest, Sound, byte, find, walk };
+ghost { from Rattle.rattle_ds.specs.Trie use Best, Grown, Led, LendsFor, Listed, Longest, Sound, byte, find, steps, walk };
 ghost { from native.List use get_or };
+ghost { from std.List use map };
+ghost { from RattleOwnership.References use RefValue };
 
 /// A key is followed from row 1, half a byte at a time. Row 0 is where strings end up that no key begins
 /// with.
@@ -118,6 +122,60 @@ impl<V> Trie<V> {
         match &values[best] {
             Some(value) => return Some((len, value)),
             None => return None,
+        }
+    }
+
+    /// The keys that begin with `prefix`, in order, each with its value, but no more than the first `limit`. The order
+    /// is that of the bytes, and a key comes before those that go on after it.
+    ///
+    /// It goes through what follows the prefix in the keys that were ever inserted, in order, until it has `limit`
+    /// keys. Each byte on the way takes 16 to 256 steps, and each key that it finds is copied.
+    pub fn with_prefix(&self, prefix: &[u8], limit: usize) -> Vec<(Vec<u8>, &V)>
+        ensures { Listed self.now prefix.now limit (map (λ (e : List ℕ × RefValue V). (e.0, e.1.now)) result) }
+    {
+        let mut out = Vec::new();
+        let mut row = seek(&self.next, prefix);
+        let mut path = prefix.to_vec();
+        let mut todo: Vec<(usize, usize, u8)> = Vec::new();
+        while row != 0 {
+            if out.len() >= limit {
+                return out;
+            }
+            if let Some(value) = &self.values[row] {
+                out.push((path.clone(), value));
+            }
+            add_steps(&self.next, row, path.len(), &mut todo);
+            row = match todo.pop() {
+                Some((next_row, depth, letter)) => {
+                    path.truncate(depth);
+                    path.push(letter);
+                    next_row
+                }
+                None => 0,
+            };
+        }
+        out
+    }
+}
+
+/// Adds the rows that each letter leads to from `row`, the last letter first, with `depth` and the letter.
+fn add_steps(next: &[usize], row: usize, depth: usize, todo: &mut Vec<(usize, usize, u8)>)
+    requires sound { Sound next.now }
+    requires inside { 16 * row < length next.now }
+    ensures { todo.new ≡ todo.old ++ steps next.now row depth 256 }
+{
+    let mut letter: usize = 256;
+    while letter > 0 {
+        let high = (letter - 1) / 16;
+        let half = next[16 * row + high];
+        if half == 0 {
+            letter = 16 * high;
+        } else {
+            letter -= 1;
+            let to = next[16 * half + letter % 16];
+            if to != 0 {
+                todo.push((to, depth, letter as u8));
+            }
         }
     }
 }

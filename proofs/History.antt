@@ -1,0 +1,57 @@
+from RattleGenerated.Prelude use ThisTarget
+mod History ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Rattle.rattle_ds.crate.proofs.HistoryLaws use last_off, nothing_last
+from Rattle.rattle_ds.specs.History use Steps, Undone
+from Rattle.std.contracts use collections-vec_deque-VecDeque-read-Hidden
+from RattleGenerated.Prelude use Bool, List, [], false, inl, inr, length, refl, take, true, ◌++◌, ◌-◌, ◌∷◌, ◌≡◌, ℕ
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {T : Type 0} where
+  still : (old new : Steps T) (answer : Bool) → answer ≡ false → old.past ≡ [] → new ≡ old → Undone old new answer
+  still old new false _ none same = (none, same)
+  still old new true not none same = absurd (grind_qf only (not))
+
+  -- A step back moves one value from the end of one list to the end of the other.
+  moves : (old new : Steps T) (past future : List T) (before after : T) (past' future' : List T) (limit : ℕ)
+      → old ≡ record { past = past; now = after; future = future; limit = limit }
+      → new ≡ record { past = past'; now = before; future = future'; limit = limit }
+      → past ≡ past' ++ (before ∷ []) → future' ≡ future ++ (after ∷ []) → Undone old new true
+  moves old new past future before after past' future' limit old_is new_is was next =
+    ( ap (λ (s : Steps T). s.past) old_is ∙ was ∙ sym (ap (λ (s : Steps T). s.past ++ (s.now ∷ [])) new_is)
+    , ap (λ (s : Steps T). s.future) new_is ∙ next ∙ sym (ap (λ (s : Steps T). s.future ++ (s.now ∷ [])) old_is)
+    , ap (λ (s : Steps T). s.limit) new_is ∙ sym (ap (λ (s : Steps T). s.limit) old_is))
+
+pub history-impl-History-T-undo-returns {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄ → needs.history-impl-History-T-undo-returns-goal {𝓁}
+history-impl-History-T-undo-returns g known =
+  let f = known.fields_of-self in let m = known.match-pop_back in let old = known.args.self.old in let new = known.args.self.new in
+  let last = known.pop_back.ensures.last in let rest = known.pop_back.ensures.rest in
+  elim m.branch [
+      inl w ↦ (
+        let x = w.in-Some.field-0 in
+        let now_is : m.self-now ≡ x = w.self-now-is ∙ w.replace-after.ensures.unnamed-2 in
+        subst (Undone old new) (sym w.value-is) (moves old new f.past f.future x f.now known.borrow-pop_back.new m.self-future f.limit f.is
+          (known.end-self ∙ ap (λ n. record { past = known.borrow-pop_back.new; now = n; future = m.self-future; limit = f.limit }) now_is)
+          (last_off f.past x (sym last ∙ w.in-Some.is) ∙ ap (λ l. l ++ (x ∷ [])) (sym rest))
+          (w.self-future-is ∙ w.push.ensures.value ∙ ap (λ a. f.future ++ (a ∷ [])) w.replace-after.ensures.value)))
+    | inr w ↦ (
+        let none = nothing_last f.past (sym last ∙ w.in-None.is) in
+        let past_is : known.borrow-pop_back.new ≡ f.past = rest ∙ ap (λ l. take (length l - 1) l) none ∙ sym none in
+        still old new m.value w.value-is (ap (λ (s : Steps g.T.Value). s.past) f.is ∙ none)
+          (known.end-self ∙ ap (λ p. record { past = p; now = m.self-now; future = m.self-future; limit = f.limit }) past_is
+            ∙ ap (λ n. record { past = f.past; now = n; future = m.self-future; limit = f.limit }) w.self-now-is
+            ∙ ap (λ n. record { past = f.past; now = f.now; future = n; limit = f.limit }) w.self-future-is ∙ sym f.is)) ]
+
+pub history-impl-History-T-redo-returns-clause-yes {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄ → needs.history-impl-History-T-redo-returns-clause-yes-goal {𝓁}
+history-impl-History-T-redo-returns-clause-yes g known yes' =
+  let f = known.fields_of-self in let m = known.match-pop in let old = known.args.self.old in let new = known.args.self.new in
+  elim m.branch [
+      inl w ↦ (
+        let x = w.in-Some.field-0 in
+        let now_is : m.self-now ≡ x = w.self-now-is ∙ w.replace-before.ensures.unnamed-2 in
+        moves new old m.self-past known.borrow-pop.new f.now x f.past f.future f.limit
+          (known.end-self ∙ ap (λ n. record { past = m.self-past; now = n; future = known.borrow-pop.new; limit = f.limit }) now_is) f.is
+          (w.self-past-is ∙ w.push_back.ensures.value ∙ ap (λ a. f.past ++ (a ∷ [])) w.replace-before.ensures.value)
+          (last_off f.future x (sym known.pop.ensures.last ∙ w.in-Some.is) ∙ ap (λ l. l ++ (x ∷ [])) (sym known.pop.ensures.rest)))
+    | inr w ↦ absurd (let no' = w.value-is in grind_qf only (yes', no')) ]

@@ -1,10 +1,15 @@
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ◌≡◌, ◌⊎◌, None, Option, Some, ThisTarget, cond, inl, inr, length, ⊤
 mod RateLimiter ⦃this_target : ThisTarget⦄ where
 
 use Rattle.rattle_ds.crate.needs as needs
-from Rattle.rattle_ds.crate.proofs.RateLimiterLaws use token_limit, token_needed, window_limit, window_needed
-from Rattle.rattle_ds.specs.RateLimiter use Window, allowed_in, later, lets
+from Rattle.rattle_ds.crate.proofs.RateLimiterLaws use Rest, agree_put, first_one, none_first, one_in, one_out, rest_cut, rest_none, sweep, token_limit, token_needed, unit_there, window_limit, window_needed
+from Rattle.rattle_ds.specs.RateLimiter use Agree, Late, Swept, Window, allowed_in, by_refill, by_refill_total, later, lets
 from RattleGenerated.Prelude use List, [], false, max, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Traits.Cmp use IsTotalOrder, Ordering, is_eq
+from Rattle.rattle_ds.specs.Reads use Reads
+from Rattle.std.specs.Collections.BTree use Alters, Ascends, altered, is_some, lookup
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from native.List use get_elem?
 from std.Path use ap, subst, sym, ◌∙◌
 
 pub rate_limiter-impl-TokenBucket-new-returns-clause-limit {𝓁} : needs.rate_limiter-impl-TokenBucket-new-returns-clause-limit-goal {𝓁}
@@ -29,3 +34,46 @@ rate_limiter-impl-SlidingWindow-new-returns-clause-needed known =
   subst (λ it. (calls : List ℕ) (now : ℕ) → lets (later it calls) now ≡ false
       → (from : ℕ) × (from ≤ max (later it calls).time now) × (max (later it calls).time now < from + span) × (allowed_in it calls from (from + span) ≡ limit))
     (sym is) (λ calls now. window_needed limit span calls now omega)
+
+-- ---- A bucket for each caller
+
+pub rate_limiter-forget-loop-left-preserved {𝓁} : needs.rate_limiter-forget-loop-left-preserved-goal {𝓁}
+rate_limiter-forget-loop-left-preserved g known =
+  let cmp = g.K-Ord.cmp in let (it, count) = known.loop-left.invariant in let busy = known.loop-left.busy in let refills = known.loop-left.refills in
+  let e = known.in-Some.field-0.now in let f = known.fields_of-first in
+  let at0 = subst (Reads refills 0) known.in-Some.is known.at.ensures.entry in let one = first_one g.K-Ord.total busy refills e it.agree at0 in
+  let same : e.0 ≡ (f.full, f.key) = f.is in
+  let here : lookup (cmp f.key) busy ≡ Some f.full = subst (λ (x : ℕ × g.K.Value). lookup (cmp x.1) busy ≡ Some x.0) same one.0 in
+  let gone = ap length known.remove.ensures.alters.1 in let less = one_out (by_refill cmp e.0) refills tt (unit_there (lookup (by_refill cmp e.0) refills) one.1) in
+  (sweep g.K-Ord.total known.args.time known.args.busy.old busy known.borrow-remove-2.new refills known.borrow-remove.new f.key f.full it known.if-full-time.is here
+    (subst (λ (x : ℕ × g.K.Value). Alters (by_refill cmp) refills known.borrow-remove.new (by_refill cmp x) None None) same known.remove.ensures.alters)
+    known.remove-2.ensures.alters, (let l = known.left.is in let c = count in omega only (gone, less, l, c)))
+
+pub rate_limiter-note-returns-clause-looks {𝓁} : needs.rate_limiter-note-returns-clause-looks-goal {𝓁}
+rate_limiter-note-returns-clause-looks g known other =
+  ap (lookup (g.K-Ord.cmp other)) known.insert.ensures.alters.1 ∙ lookup-inserted g.K-Ord.total known.args.key known.args.full other known.args.busy.old known.requires.up
+
+-- The refills of the others.
+others_left : {K : Type 0} {cmp : K → K → Ordering} (order : IsTotalOrder cmp) (busy : List (K × ℕ)) (old mid : List ((ℕ × K) × ⊤)) (key : K) (before : Option ℕ)
+    → Agree cmp busy old → Ascends (by_refill cmp) old → before ≡ lookup (cmp key) busy
+    → ((full : ℕ) × (before ≡ Some full) × Alters (by_refill cmp) old mid (by_refill cmp (full, key)) None None) ⊎ ((before ≡ None) × (mid ≡ old))
+    → Rest order busy key mid × Ascends (by_refill cmp) mid
+others_left order busy old mid key before it up is way = elim way [
+    inl (full, was, out) ↦ (subst (Rest order busy key) (sym out.1) (rest_cut order busy old key full it up (sym is ∙ was)), out.0.1.ascends)
+  | inr (none_, same) ↦ (subst (Rest order busy key) (sym same) (rest_none order busy old key it (sym is ∙ none_)), subst (Ascends (by_refill _)) (sym same) up) ]
+
+pub rate_limiter-note-returns-clause-agree {𝓁} : needs.rate_limiter-note-returns-clause-agree-goal {𝓁}
+rate_limiter-note-returns-clause-agree g known =
+  let cmp = g.K-Ord.cmp in let key = known.args.key in let busy = known.args.busy.old in let need = known.requires in let mid = known.after-match-before.refills in
+  let left = others_left g.K-Ord.total busy known.args.refills.old mid key known.args.before need.agree need.rising need.before (elim known.after-match-before.branch [
+      inl way ↦ inl (way.in-Some.field-0, way.in-Some.is, subst (λ m. Alters (by_refill cmp) known.args.refills.old m (by_refill cmp (way.in-Some.field-0, key)) None None) (sym way.refills-is) way.remove.ensures.alters)
+    | inr way ↦ inr (way.in-None.is, way.refills-is) ]) in
+  subst (Agree cmp known.args.busy.new) (sym known.insert-2.ensures.alters.1)
+    (agree_put g.K-Ord.total busy known.args.busy.new mid key known.args.full left.0 left.1
+      (λ k. ap (lookup (cmp k)) known.insert.ensures.alters.1 ∙ lookup-inserted g.K-Ord.total key known.args.full k busy need.up))
+
+pub rate_limiter-note-returns-clause-size {𝓁} : needs.rate_limiter-note-returns-clause-size-goal {𝓁}
+rate_limiter-note-returns-clause-size g known =
+  let cmp = g.K-Ord.cmp in let key = known.args.key in let busy = known.args.busy.old in
+  ap length known.insert.ensures.alters.1 ∙ one_in (cmp key) (key, known.args.full) known.args.full busy
+    ∙ ap (λ o. length busy + cond (is_some o) 0 1) (sym known.requires.before)

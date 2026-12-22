@@ -1,6 +1,8 @@
 -- Which server each key belongs to: the one that has the highest score for it.
-from Rattle.rattle_ds.specs.Hashing use scrambled
+from Rattle.core.specs.Traits.Cmp use nat_cmp
+from Rattle.rattle_ds.specs.Hashing use absorbed, scrambled
 from Rattle.rattle_ds.specs.LinkedOrder use holds
+from Rattle.std.specs.Collections.BTree use has, lookup
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], bit_xor, cond, eqb, false, ltb, true, ℕ, ◌&&◌, ◌∷◌, ◌||◌, ◌≡◌, ◌≢◌
 
 abbrev pub score : (key server : ℕ) → ℕ
@@ -24,3 +26,28 @@ abbrev pub IsBest : (key : ℕ) → List ℕ → Option ℕ → Type 0
 IsBest key servers (Some best) =
     (holds best servers ≡ true) × ((other : ℕ) → holds other servers ≡ true → other ≢ best → beats key best other ≡ true)
 IsBest key servers None = servers ≡ []
+
+-- ---- Servers with names
+
+abbrev pub digest : List ℕ → ℕ
+digest name = scrambled (absorbed 14695981039346656037 name)
+
+-- The digests of the names, in the order that they came, and the name of each.
+pub record Named : Type 0 where
+  pub ids : List ℕ
+  pub names : List (ℕ × List ℕ)
+
+abbrev pub name_of : List (ℕ × List ℕ) → Option ℕ → Option (List ℕ)
+name_of names None = None
+name_of names (Some id) = lookup (nat_cmp id) names
+
+-- The name of the server of a key.
+abbrev pub home : Named → (key : List ℕ) → Option (List ℕ)
+home it key = name_of it.names (chosen (digest key) it.ids)
+
+-- Each name is under its own digest.
+abbrev pub Tells : List (ℕ × List ℕ) → Type 0
+Tells names = (id : ℕ) (name : List ℕ) → lookup (nat_cmp id) names ≡ Some name → digest name ≡ id
+
+abbrev pub Holding : List ℕ → List (ℕ × List ℕ) → Type 0
+Holding ids names = (id : ℕ) → has (nat_cmp id) names ≡ holds id ids

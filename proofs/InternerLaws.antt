@@ -1,0 +1,63 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself
+from Rattle.core.specs.Traits.Cmp use Equal, IsTotalOrder, Ordering, is_eq
+from Rattle.std.specs.Collections.BTree use Ascends, altered, lookup
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from Rattle.rattle_ds.crate.proofs.BiMapLaws use tied
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed
+from Rattle.rattle_ds.specs.Interner use Dense, Indexes, next_one, number
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {T : Type 0} where
+  -- What is found stays when a name goes to the end.
+  pub end_old : (query : T → Ordering) (l : List T) (x : T) (i : ℕ) → number query l ≡ Some i → number query (l ++ (x ∷ [])) ≡ Some i
+  end_old query [] x i at = absurd (grind_qf only (at))
+  end_old query (y ∷ l) x i at = go (λ n is. end_old query l x n is) (is_eq (query y)) (number query l) refl i at
+    where
+      go : ((n : ℕ) → number query l ≡ Some n → number query (l ++ (x ∷ [])) ≡ Some n) → (b : Bool) (n : Option ℕ) → number query l ≡ n → (i : ℕ) → cond b (Some 0) (next_one n) ≡ Some i
+          → cond b (Some 0) (next_one (number query (l ++ (x ∷ [])))) ≡ Some i
+      go _ true n is i at = at
+      go _ false None is i at = absurd (grind_qf only (at))
+      go deeper false (Some n) is i at = ap next_one (deeper n is) ∙ at
+
+  -- What isn't is found only there.
+  pub end_new : (query : T → Ordering) (l : List T) (x : T) → number query l ≡ None
+      → number query (l ++ (x ∷ [])) ≡ cond (is_eq (query x)) (Some (length l)) None
+  end_new query [] x none = refl
+  end_new query (y ∷ l) x none = go (end_new query l x) (is_eq (query y)) (number query l) refl none
+    where
+      over : (b : Bool) (n : ℕ) → next_one (cond b (Some n) None) ≡ cond b (Some (suc n)) None
+      over true n = refl
+      over false n = refl
+      go : (number query l ≡ None → number query (l ++ (x ∷ [])) ≡ cond (is_eq (query x)) (Some (length l)) None) → (b : Bool) (n : Option ℕ) → number query l ≡ n → cond b (Some 0) (next_one n) ≡ None
+          → cond b (Some 0) (next_one (number query (l ++ (x ∷ [])))) ≡ cond (is_eq (query x)) (Some (suc (length l))) None
+      go _ true n is none = absurd (grind_qf only (none))
+      go _ false (Some n) is none = absurd (grind_qf only (none))
+      go deeper false None is none = ap next_one (deeper is) ∙ over (is_eq (query x)) (length l)
+
+mod _ {T : Type 0} {cmp : T → T → Ordering} (order : IsTotalOrder cmp) where
+  number_same : (x y : T) → cmp x y ≡ Equal → (l : List T) → number (cmp x) l ≡ number (cmp y) l
+  number_same x y same [] = refl
+  number_same x y same (z ∷ l) =
+    ap (λ o. cond (is_eq o) (Some 0) (next_one (number (cmp x) l))) (order.congr x y z same) ∙ ap (λ n. cond (is_eq (cmp y z)) (Some 0) (next_one n)) (number_same x y same l)
+
+  pub itself : (name : T) (l : List T) → number (cmp name) l ≡ None → number (cmp name) (l ++ (name ∷ [])) ≡ Some (length l)
+  itself name l none = end_new (cmp name) l name none ∙ ap (λ o. cond (is_eq o) (Some (length l)) None) (equals_itself order name)
+
+  pub indexes_next : (index : List (T × ℕ)) (names : List T) (name : T) → Ascends cmp index → Indexes cmp index names → number (cmp name) names ≡ None
+      → Indexes cmp (altered (cmp name) (Some (name, length names)) (Some (length names)) index) (names ++ (name ∷ []))
+  indexes_next index names name up same none key =
+    lookup-inserted order name (length names) key index up ∙ go (is_eq (cmp key name)) refl (number (cmp key) names) refl
+      where
+        go : (b : Bool) → is_eq (cmp key name) ≡ b → (n : Option ℕ) → number (cmp key) names ≡ n
+            → cond b (Some (length names)) (lookup (cmp key) index) ≡ number (cmp key) (names ++ (name ∷ []))
+        go true so n is = sym (end_new (cmp key) names name (number_same key name (tied (cmp key name) so) names ∙ none) ∙ ap (λ b. cond b (Some (length names)) None) so)
+        go false so (Some i) is = same key ∙ is ∙ sym (end_old (cmp key) names name i is)
+        go false so None is = same key ∙ is ∙ sym (end_new (cmp key) names name is ∙ ap (λ b. cond b (Some (length names)) None) so)
+
+  pub dense_next : (names : List T) (name : T) → Dense cmp names → number (cmp name) names ≡ None → Dense cmp (names ++ (name ∷ []))
+  dense_next names name dense none i x at = elim (at_pushed names name i x at) [
+      inl old ↦ end_old (cmp x) names name i (dense i x old.1)
+    | inr new ↦ subst (λ y. number (cmp y) (names ++ (name ∷ [])) ≡ Some i) (sym new.1) (itself name names none ∙ ap Some (sym new.0)) ]

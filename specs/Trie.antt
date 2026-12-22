@@ -1,9 +1,10 @@
 -- A table in which strings of bytes are followed half a byte at a time. Row 0 leads only to itself.
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
-from Rattle.std.specs.Collections.BTree use is_some
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Traits.Cmp use Less, list_cmp, nat_cmp
+from Rattle.std.specs.Collections.BTree use Ascends, Each, is_some
 from RattleOwnership.References use MutValue, RefValue
-from native.List use get_or, take
+from native.List use get_elem?, get_or, take
 
 -- Where half a byte leads from a row.
 abbrev pub step : (next : List ℕ) (node digit : ℕ) → ℕ
@@ -29,6 +30,7 @@ pub record Sound (next : List ℕ) : Type 0 where
   pub dead : (digit : ℕ) → step next 0 digit ≡ 0
   pub child : (node digit : ℕ) → step next node digit ≢ 0
       → (16 * step next node digit < length next) × (names (step next node digit) ≡ digit ∷ names node)
+  pub later : (node digit : ℕ) → step next node digit ≢ 0 → node < step next node digit
 
 mod _ {V : Type 0} where
   -- That there is now a way from `node` by `digit`, to `result`, while no key has another value.
@@ -71,3 +73,69 @@ mod _ {V : Type 0} where
     pub at : best ≢ 0 → best ≡ walk next 1 (take len text)
     pub some : best ≢ 0 → is_some (map (take len text)) ≡ true
     pub none : (n : ℕ) → (best ≢ 0 → len < n) → n ≤ seen_ → map (take n text) ≡ None
+
+  -- The keys with a prefix, in order, each with its value. If one is missing, then there are `limit` others, and it
+  -- comes after all of them.
+  pub record Listed (map_ : List ℕ → Option V) (prefix : List ℕ) (limit : ℕ) (result : List (List ℕ × V)) : Type 0 where
+    pub each : (i : ℕ) (key : List ℕ) (value : V) → get_elem? result i ≡ Some (key, value)
+        → (map_ key ≡ Some value) × (rest : List ℕ) × (key ≡ prefix ++ rest)
+    pub order : Ascends (list_cmp nat_cmp) result
+    pub size : length result ≤ limit
+    pub all : (rest : List ℕ) (value : V) → map_ (prefix ++ rest) ≡ Some value
+        → ((i : ℕ) × (get_elem? result i ≡ Some (prefix ++ rest, value)))
+          ⊎ ((length result ≡ limit)
+            × ((i : ℕ) (key : List ℕ) (other : V) → get_elem? result i ≡ Some (key, other) → list_cmp nat_cmp key (prefix ++ rest) ≡ Less))
+
+-- ---- The rows below a row
+
+-- The rows that the last `m` letters lead to, the last one first, each with where its letter stands in a key.
+unfoldable pub steps : (next : List ℕ) (row depth m : ℕ) → List (ℕ × ℕ × ℕ)
+steps next row depth zero = []
+steps next row depth (suc m) =
+    steps next row depth m ++ cond (eqb (byte next row (255 - m)) 0) [] [ (byte next row (255 - m), depth, 255 - m) ]
+
+mod _ (next : List ℕ) where
+  unfoldable pub kids : (below : List ℕ → ℕ → List (List ℕ × ℕ)) (key : List ℕ) (row m : ℕ) → List (List ℕ × ℕ)
+  kids below key row zero = []
+  kids below key row (suc m) =
+      cond (eqb (byte next row (255 - m)) 0) [] (below (key ++ [ 255 - m ]) (byte next row (255 - m))) ++ kids below key row m
+
+  -- A row and all those below it, each with its key, in the order of the keys.
+  unfoldable pub tree : (fuel : ℕ) (key : List ℕ) (row : ℕ) → List (List ℕ × ℕ)
+  tree zero key row = []
+  tree (suc fuel) key row = (key, row) ∷ kids (tree fuel) key row 256
+
+  abbrev pub every : (key : List ℕ) (row : ℕ) → List (List ℕ × ℕ)
+  every key row = tree (length next) key row
+
+  -- What is below the rows that wait, the last one first. The key of each begins like `path`.
+  unfoldable pub waiting : (path : List ℕ) → List (ℕ × ℕ × ℕ) → List (List ℕ × ℕ)
+  waiting path [] = []
+  waiting path (e ∷ l) = waiting path l ++ every (take e.1 path ++ [ e.2 ]) e.0
+
+  abbrev pub left : (path : List ℕ) (row : ℕ) → List (ℕ × ℕ × ℕ) → List (List ℕ × ℕ)
+  left path row todo = cond (eqb row 0) [] (every path row) ++ waiting path todo
+
+-- That each place is at most the next one, and the last at most `high`.
+abbrev pub Deep : (low : ℕ) → List (ℕ × ℕ × ℕ) → (high : ℕ) → Type 0
+Deep low [] high = low ≤ high
+Deep low (e ∷ l) high = (low ≤ e.1) × Deep e.1 l high
+
+mod _ {V : Type 0} where
+  abbrev pub with_value : (key : List ℕ) → Option V → List (List ℕ × V) → List (List ℕ × V)
+  with_value key None l = l
+  with_value key (Some value) l = (key, value) ∷ l
+
+  -- The keys that have a value.
+  unfoldable pub found : (values : List (Option V)) → List (List ℕ × ℕ) → List (List ℕ × V)
+  found values [] = []
+  found values (e ∷ l) = with_value e.0 (get_or values e.1 None) (found values l)
+
+  -- That a search from the row `start` has `out` so far, is at `row`, which is 0 at the end, and has `todo` left.
+  pub record Going (next : List ℕ) (values : List (Option V)) (prefix : List ℕ) (start : ℕ) (path : List ℕ) (row : ℕ)
+      (todo : List (ℕ × ℕ × ℕ)) (out : List (List ℕ × V)) : Type 0 where
+    pub is : found values (left next prefix start []) ≡ out ++ found values (left next path row todo)
+    pub good : Each (λ (e : ℕ × ℕ × ℕ). (e.0 ≢ 0) × (16 * e.0 < length next)) todo
+    pub deep : Deep 0 todo (length path)
+    pub inside : 16 * row < length next
+    pub ends : row ≡ 0 → todo ≡ []
