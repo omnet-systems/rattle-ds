@@ -9,7 +9,7 @@ from Rattle.core.specs.Traits.Cmp use Equal, IsAtMost, IsSorted, IsTotalOrder, G
 from Rattle.rattle_ds.crate.proofs.HeapLaws use at_most_by, at_most_of_less, last_first, same_item, which
 from Rattle.rattle_ds.crate.proofs.HeapSortLaws use elsewhere
 from Rattle.rattle_ds.crate.proofs.IndexedHeapLaws use appended
-from Rattle.rattle_ds.specs.Merge use Among, Has, Deduped, HasBefore, IsCut, IsNextOfA, IsNextOfB, IsPlaced, IsStrict, IsUpTo, Keeps, Left, Merging, Precedes, Pushed, Skips, Taken, Wanted
+from Rattle.rattle_ds.specs.Merge use Among, Has, Deduped, HasBefore, IsCut, IsFirst, IsNextOfA, IsNextOfB, IsPlaced, IsStrict, IsUpTo, Keeps, Left, Merging, Precedes, Pushed, Skips, Taken, Wanted
 from native.List use get_elem?, lengths, set, take-length
 use std.List.Perm
 from std.Path use ap, refl, subst, sym, ◌∙◌
@@ -256,7 +256,26 @@ mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
     only = λ m y at. let b = at_bound [] m at in absurd (omega b);
     strict = λ _ i j x y _ at. let b = at_bound [] i at in absurd (omega b);
     all = λ _ y h. absurd (omega (h.1));
+    first = λ _ m y at. let b = at_bound [] m at in absurd (omega b);
   }
+
+  -- What a push adds is the first of its kind, if all before it are less or have an equal element in `old`.
+  first_next : (items old new : List A) (i : ℕ) (x : A) → get_elem? items i ≡ Some x → Pushed cmp old x new → IsStrict cmp new
+      → ((j : ℕ) (w : A) → j < i → get_elem? items j ≡ Some w → (cmp w x ≡ Less) ⊎ Among cmp w old)
+      → ((m : ℕ) (y : A) → get_elem? old m ≡ Some y → IsFirst cmp items y)
+      → (m : ℕ) (y : A) → get_elem? new m ≡ Some y → IsFirst cmp items y
+  first_next items old new i x at_x push strict earlier firsts m y at =
+    let split : (m < length old) ⊎ (length old ≤ m) = omega in elim split [
+      inl inside ↦ let z = has_some old m inside in firsts m y (z.1 ∙ sym (push.kept m z.0 z.1) ∙ at)
+    | inr past ↦ elim (push.only m y at) [
+        inl before ↦ let b = at_bound old m before in absurd (omega (b, past))
+      | inr is ↦ (i, at_x ∙ ap Some (sym is), λ j w below at_w. subst (λ z. cmp w z ≡ Less) (sym is) (elim (earlier j w below at_w) [
+            inl less ↦ less
+          | inr a ↦ order.congr w a.item x a.equal
+              ∙ strict a.place m a.item x (let b = at_bound old a.place a.is in omega (b, past)) (push.kept a.place a.item a.is) (at ∙ ap Some is)
+          ]))
+      ]
+    ]
 
   pub dedup_next : (items old new : List A) (i : ℕ) (x : A) → get_elem? items i ≡ Some x → Pushed cmp old x new → Deduped cmp items i old → Deduped cmp items (i + 1) new
   dedup_next items old new i x at_x push d = record {
@@ -266,6 +285,8 @@ mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
         inl is ↦ among_by x y new is (push.has (up_to items old i x sorted at_x d.only))
       | inr before ↦ still_among y old new push.kept (d.all sorted y before)
       ];
+    first = λ sorted. first_next items old new i x at_x push (push.strict (d.strict sorted) (up_to items old i x sorted at_x d.only))
+      (λ j w below at_w. inr (d.all sorted w (j, below, at_w))) (d.first sorted);
   }
 
   pub none_kept : (shared : Bool) (a b : List A) → Keeps cmp shared a b 0 0 []
@@ -274,6 +295,7 @@ mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
     wanted = λ _ _ m y at. let b = at_bound [] m at in absurd (omega b);
     strict = λ _ i j x y _ at. let b = at_bound [] i at in absurd (omega b);
     all = λ _ _ y h. absurd (omega (h.1));
+    first = λ _ _ m y at. let b = at_bound [] m at in absurd (omega b);
     passed = λ _ t k w y none. absurd (omega none);
   }
 
@@ -318,6 +340,12 @@ mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
     | inr near ↦ less_then_at_most order w x y (skips t w near below at_w) (sorted i k x y omega at_x at_y)
     ]
 
+  -- What is equal to something wanted is wanted.
+  also_wanted : (shared : Bool) (w x : A) (b : List A) → cmp w x ≡ Equal → Wanted cmp shared x b → Wanted cmp shared w b
+  also_wanted true w x b same a = record { place = a.place; item = a.item; is = a.is; equal = order.congr w x a.item same ∙ a.equal; }
+  also_wanted false w x b same none =
+    λ a. none record { place = a.place; item = a.item; is = a.is; equal = sym (order.congr w x a.item same) ∙ a.equal; }
+
   pub keep_next : (a b old new : List A) (shared : Bool) (i j₀ j : ℕ) (x : A) → get_elem? a i ≡ Some x → Keeps cmp shared a b i j₀ old → Skips cmp b j₀ j x
       → (IsSorted cmp a → IsSorted cmp b → Wanted cmp shared x b) → Pushed cmp old x new → Keeps cmp shared a b (i + 1) j new
   keep_next a b old new shared i j₀ j x at_x keeps skips wanted push = record {
@@ -331,6 +359,11 @@ mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
         inl is ↦ among_by x y new is (push.has (up_to a old i x sorted_a at_x keeps.only))
       | inr before ↦ still_among y old new push.kept (keeps.all sorted_a sorted_b y before want)
       ];
+    first = λ sorted_a sorted_b. first_next a old new i x at_x push (push.strict (keeps.strict sorted_a) (up_to a old i x sorted_a at_x keeps.only))
+      (λ j w below at_w. by_ordering (cmp w x) inl
+        (λ same. inr (keeps.all sorted_a sorted_b w (j, below, at_w) (also_wanted shared w x b same (wanted sorted_a sorted_b))))
+        (λ more. absurd (sorted_a j i w x below at_w at_x more)))
+      (keeps.first sorted_a sorted_b);
     passed = passed_next a b old shared i j₀ j x at_x keeps skips;
   }
 
@@ -344,6 +377,7 @@ mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
         inl is ↦ absurd (unwanted sorted_a sorted_b (subst (λ z. Wanted cmp shared z b) is want))
       | inr before ↦ keeps.all sorted_a sorted_b y before want
       ];
+    first = keeps.first;
     passed = passed_next a b out shared i j₀ j x at_x keeps skips;
   }
 
@@ -383,6 +417,101 @@ mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
   among_among x all out a each =
     let b = each a.item record { place = a.place; is = a.is; } in
     record { place = b.place; item = b.item; is = b.is; equal = order.congr x a.item b.item a.equal ∙ b.equal; }
+
+-- No more than `n` numbers below `n` are all different.
+no_room : (n : ℕ) (f : ℕ → ℕ) → ((m : ℕ) → m < suc n → f m < n) → ((i j : ℕ) → i < j → j < suc n → f i ≢ f j) → ⊥
+no_room zero f low differ = let a = low 0 omega in absurd (omega a)
+no_room (suc n) f low differ = no_room n g
+    (λ m below. let a = low m (omega below) in let b = differ m (suc n) (omega below) omega in elim (which_side m) [
+        inl l ↦ let e = l.1 in let top = low (suc n) omega in omega (l.0, e, top)
+      | inr r ↦ let e = r.1 in omega (r.0, e, a, b)
+      ])
+    (λ i j before below same.
+      let a = differ i j before (omega below) in let b = differ i (suc n) (omega (before, below)) omega in let c = differ j (suc n) (omega below) omega in
+      elim (which_side i) [
+        inl l ↦ elim (which_side j) [
+            inl l' ↦ a (sym l.1 ∙ same ∙ l'.1)
+          | inr r' ↦ let e = l.1 in let e' = r'.1 in omega (l.0, r'.0, e, e', same, c)
+          ]
+      | inr r ↦ elim (which_side j) [
+            inl l' ↦ let e = r.1 in let e' = l'.1 in omega (r.0, l'.0, e, e', same, b)
+          | inr r' ↦ let e = r.1 in let e' = r'.1 in omega (r.0, r'.0, e, e', same, a, b, c)
+          ]
+      ])
+  where
+    last : ℕ
+    last = f (suc n)
+    -- What is above `last` moves down by one.
+    lower : (x : ℕ) → (y : ℕ) × (((x < last) × (y ≡ x)) ⊎ ((last ≤ x) × (y ≡ x - 1)))
+    lower x = let split : (x < last) ⊎ (last ≤ x) = omega in elim split [ inl l ↦ (x, inl (l, refl)) | inr r ↦ (x - 1, inr (r, refl)) ]
+    g : ℕ → ℕ
+    g m = (lower (f m)).0
+    which_side : (m : ℕ) → ((f m < last) × (g m ≡ f m)) ⊎ ((last ≤ f m) × (g m ≡ f m - 1))
+    which_side m = (lower (f m)).1
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
+  -- If all before `x` in a stably sorted list are less, then nothing before it in the old list was equal to it.
+  pub none_equal : (old new : List A) → length new ≡ length old → (stable : IsStable cmp record { old = old; new = new; }) (k : ℕ) (x : A)
+      → get_elem? new k ≡ Some x → ((j : ℕ) (y : A) → j < k → get_elem? new j ≡ Some y → cmp y x ≡ Less)
+      → (t : ℕ) (w : A) → t < stable.0 k → get_elem? old t ≡ Some w → cmp x w ≢ Equal
+  none_equal old new size stable k x at_x before t w earlier at_w same =
+    no_room (length old) f
+      (λ m below. elim (at_or_end m) [
+          inl l ↦ let z = has_some new m (omega (l.0, size)) in let b = at_bound old (source m) (stable.1 m z.0 z.1) in let e = l.1 in omega (b, e)
+        | inr r ↦ let b = at_bound old t at_w in let e = r.1 in omega (b, e)
+        ])
+      (λ i j below end is. elim (at_or_end i) [
+          inl l ↦ elim (at_or_end j) [
+              inl l' ↦ apart i j below (omega (l'.0, size)) (sym l.1 ∙ is ∙ l'.1)
+            | inr r' ↦ missed i (omega (l.0, size)) (sym l.1 ∙ is ∙ r'.1)
+            ]
+        | inr r ↦ omega (r.0, below, end)
+        ])
+    where
+      source : ℕ → ℕ
+      source = stable.0
+      pick_end : (m : ℕ) → (y : ℕ) × (((m < length old) × (y ≡ source m)) ⊎ ((length old ≤ m) × (y ≡ t)))
+      pick_end m = let split : (m < length old) ⊎ (length old ≤ m) = omega in elim split [ inl l ↦ (source m, inl (l, refl)) | inr r ↦ (t, inr (r, refl)) ]
+      f : ℕ → ℕ
+      f m = (pick_end m).0
+      at_or_end : (m : ℕ) → ((m < length old) × (f m ≡ source m)) ⊎ ((length old ≤ m) × (f m ≡ t))
+      at_or_end m = (pick_end m).1
+      apart : (i j : ℕ) → i < j → j < length new → source i ≢ source j
+      apart i j below inside is =
+        let y = has_some new i (omega (below, inside)) in let z = has_some new j inside in
+        let e : y.0 ≡ z.0 = same_item (stable.1 i y.0 y.1) (ap (get_elem? old) is ∙ stable.1 j z.0 z.1) in
+        let less = stable.2 i j y.0 z.0 below y.1 z.1 (subst (λ z. cmp y.0 z ≡ Equal) e (equals_itself order y.0)) in omega (less, is)
+      missed : (m : ℕ) → m < length new → source m ≢ t
+      missed m inside is =
+        let y = has_some new m inside in
+        let e : y.0 ≡ w = same_item (stable.1 m y.0 y.1) (ap (get_elem? old) is ∙ at_w) in
+        let cases : (m < k) ⊎ ((m ≡ k) ⊎ (k < m)) = omega in elim cases [
+          inl l ↦ let less = before m w l (y.1 ∙ ap Some e) in let back = flipped order less in absurd (grind only (back, same))
+        | inr rest ↦ elim rest [
+            inl here ↦ let s = ap source here in omega (s, is, earlier)
+          | inr later ↦ let s = stable.2 k m x w later at_x (y.1 ∙ ap Some e) same in omega (s, is, earlier)
+          ]
+        ]
+
+  -- The first of its kind in a merge is the first in `a`, or else in `b`.
+  pub first_of : (a b all : List A) → IsSorted cmp a → IsSorted cmp b → length all ≡ length (a ++ b) → IsStable cmp record { old = a ++ b; new = all; }
+      → (x : A) → IsFirst cmp all x → IsFirst cmp a x ⊎ (¬ (Among cmp x a) × IsFirst cmp b x)
+  first_of a b all sorted_a sorted_b size stable x first =
+    let p = stable.0 first.0 in let at = stable.1 first.0 x first.1 in
+    let none = none_equal (a ++ b) all size stable first.0 x first.1 first.2 in
+    elim (in_part order a b p at) [
+      inl l ↦ inl (p, l.1, λ j y below at_y.
+        let not_equal = none j y below (at_front a b j (at_bound a j at_y) ∙ at_y) in less_unless y x (sorted_a j p y x below at_y l.1) not_equal)
+    | inr r ↦ inr
+        ( (λ e. none e.place e.item (let k = at_bound a e.place e.is in omega (k, r.0)) (at_front a b e.place (at_bound a e.place e.is) ∙ e.is) e.equal)
+        , (p - length a, r.1, λ j y below at_y.
+            let not_equal = none (length a + j) y (omega (below, r.0)) (at_back a b (length a + j) j refl ∙ at_y) in
+            less_unless y x (sorted_b j (p - length a) y x below at_y r.1) not_equal) )
+    ]
+    where
+      less_unless : (y x : A) → IsAtMost cmp y x → cmp x y ≢ Equal → cmp y x ≡ Less
+      less_unless y x le not_equal = by_ordering (cmp y x) (λ e. e)
+        (λ e. let back = flipped order e in absurd (not_equal back)) (λ e. absurd (le e))
 
 pub agree : (x y : Bool) → beq x y ≡ true → x ≡ y
 agree true true _ = refl

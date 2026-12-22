@@ -1406,8 +1406,9 @@ The first index whose element is greater than `key`, or the length if there is n
     }
 
 pub fn equal_range<T: Ord>(items: &[T], key: &T) -> (usize, usize)
-Where the elements equal to `key` start and end. In sorted items, an element is equal to `key` just when its index is at least the first number and less than the second.
+Where the elements equal to `key` start and end. In sorted items, an element is equal to `key` just when its index is at least the first number and less than the second. The first is never greater than the second, even if the items aren't sorted, so `&items[start..end]` is always fine.
     ensures within { result.1 ≤ length items.now }
+    ensures order { result.0 ≤ result.1 }
     ensures inside {
         specs.IsSorted T-Ord.cmp items.now
         → (i : ℕ) (x : T) → result.0 ≤ i → i < result.1 → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≡ specs.Equal
@@ -1609,10 +1610,11 @@ All elements of `a` and `b`, in order if both were. Of equal ones, those of `a` 
     }
 
 pub fn dedup<T: Ord + Copy>(items: &[T]) -> Vec<T>
-The elements of `items`, which has to be sorted, without repetitions.
+The elements of `items`, which has to be sorted, without repetitions. Of equal elements it keeps the first.
     ensures strict { specs.IsSorted T-Ord.cmp items.now → IsStrict T-Ord.cmp result }
     ensures only { (x : T) → Has result x → Has items.now x }
     ensures all { specs.IsSorted T-Ord.cmp items.now → (x : T) → Has items.now x → Among T-Ord.cmp x result }
+    ensures first { specs.IsSorted T-Ord.cmp items.now → (x : T) → Has result x → IsFirst T-Ord.cmp items.now x }
 
 pub fn union<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
 What is in `a` or in `b`, both of which have to be sorted. Of equal elements it keeps the first one of `a`, or else of `b`.
@@ -1625,9 +1627,13 @@ What is in `a` or in `b`, both of which have to be sorted. Of equal elements it 
         specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
         → (x : T) → Has a.now x ⊎ Has b.now x → Among T-Ord.cmp x result
     }
+    ensures first {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has result x → IsFirst T-Ord.cmp a.now x ⊎ (¬ (Among T-Ord.cmp x a.now) × IsFirst T-Ord.cmp b.now x)
+    }
 
 pub fn intersection<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
-What is in `a` and has an equal element in `b`, both of which have to be sorted.
+What is in `a` and has an equal element in `b`, both of which have to be sorted. Of equal elements of `a` it keeps the first.
     ensures strict { specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now → IsStrict T-Ord.cmp result }
     ensures only {
         specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
@@ -1637,9 +1643,13 @@ What is in `a` and has an equal element in `b`, both of which have to be sorted.
         specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
         → (x : T) → Has a.now x → Among T-Ord.cmp x b.now → Among T-Ord.cmp x result
     }
+    ensures first {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has result x → IsFirst T-Ord.cmp a.now x
+    }
 
 pub fn difference<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
-What is in `a` and has no equal element in `b`, both of which have to be sorted.
+What is in `a` and has no equal element in `b`, both of which have to be sorted. Of equal elements of `a` it keeps the first.
     ensures strict { specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now → IsStrict T-Ord.cmp result }
     ensures only {
         specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
@@ -1648,6 +1658,10 @@ What is in `a` and has no equal element in `b`, both of which have to be sorted.
     ensures all {
         specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
         → (x : T) → Has a.now x → ¬ (Among T-Ord.cmp x b.now) → Among T-Ord.cmp x result
+    }
+    ensures first {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has result x → IsFirst T-Ord.cmp a.now x
     }
 
 ## rattle_ds::heap
@@ -1706,7 +1720,8 @@ Takes the least element out, then puts `value` in. This takes half the time of a
     ensures none { result ≡ None → (self.old ≡ []) × (self.new ≡ [ value ]) }
     ensures some {
         (least : T) → result ≡ Some least
-        → specs.Perm (least ∷ self.new) (value ∷ self.old) × IsLeast T-Ord.cmp self.old least
+        → (rest : List T) × specs.Perm (least ∷ rest) self.old × specs.Perm self.new (value ∷ rest)
+        × IsLeast T-Ord.cmp self.old least
     }
 
 MinHeap: pub fn clear(&mut self) where T: Drop,
@@ -1824,8 +1839,10 @@ Changes `items` to the next of its orders, as a dictionary would list them: each
     }
 
 pub fn inversions<T: Ord + Copy>(items: &[T]) -> u128
-How many pairs of elements are in the wrong order: the first is greater than the second. It is 0 for a sorted list, and it is how many swaps of neighbours it takes to sort the list.
-    ensures { result ≡ inversions_of T-Ord.cmp items.now }
+How many pairs of elements are in the wrong order: the first is greater than the second. It is 0 just when the list is sorted. It is also how many swaps of neighbours it takes to sort the list, which isn't proved here.
+    ensures counts { result ≡ inversions_of T-Ord.cmp items.now }
+    ensures none { result ≡ 0 → specs.IsSorted T-Ord.cmp items.now }
+    ensures sorted { specs.IsSorted T-Ord.cmp items.now → result ≡ 0 }
 
 # Answer questions about ranges
 

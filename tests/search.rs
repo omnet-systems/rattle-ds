@@ -19,4 +19,12 @@ pub fn test() {
             assert_eq!(find(&items, &key), if low < high { Some(low) } else { None });
         }
     }
+    // The range is valid even if the items aren't sorted.
+    for _ in 0..500 {
+        let items: Vec<u64> = (0..12).map(|_| random.next() % 10).collect();
+        for key in 0..11u64 {
+            let (start, end) = equal_range(&items, &key);
+            assert!(start <= end && end <= items.len());
+        }
+    }
 }

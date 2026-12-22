@@ -18,7 +18,7 @@ use std::vec::Vec;
 use crate::heap::less;
 
 ghost { from Rattle.core.specs.Sequences.Sort use IsStable };
-ghost { from Rattle.rattle_ds.specs.Merge use Among, Has, IsNextOfA, IsNextOfB, IsStrict, Merging, Pushed, Wanted };
+ghost { from Rattle.rattle_ds.specs.Merge use Among, Has, IsFirst, IsNextOfA, IsNextOfB, IsStrict, Merging, Pushed, Wanted };
 ghost { from native.List use get_elem? as item_at };
 
 /// All elements of `a` and `b`, in order if both were. Of equal ones, those of `a` come first, and otherwise
@@ -37,11 +37,12 @@ pub fn merge<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
     out
 }
 
-/// The elements of `items`, which has to be sorted, without repetitions.
+/// The elements of `items`, which has to be sorted, without repetitions. Of equal elements it keeps the first.
 pub fn dedup<T: Ord + Copy>(items: &[T]) -> Vec<T>
     ensures strict { specs.IsSorted T-Ord.cmp items.now → IsStrict T-Ord.cmp result }
     ensures only { (x : T) → Has result x → Has items.now x }
     ensures all { specs.IsSorted T-Ord.cmp items.now → (x : T) → Has items.now x → Among T-Ord.cmp x result }
+    ensures first { specs.IsSorted T-Ord.cmp items.now → (x : T) → Has result x → IsFirst T-Ord.cmp items.now x }
 {
     let mut out = Vec::new();
     let mut i = 0;
@@ -64,12 +65,17 @@ pub fn union<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
         specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
         → (x : T) → Has a.now x ⊎ Has b.now x → Among T-Ord.cmp x result
     }
+    ensures first {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has result x → IsFirst T-Ord.cmp a.now x ⊎ (¬ (Among T-Ord.cmp x a.now) × IsFirst T-Ord.cmp b.now x)
+    }
 {
     let all = merge(a, b);
     dedup(all.as_slice())
 }
 
-/// What is in `a` and has an equal element in `b`, both of which have to be sorted.
+/// What is in `a` and has an equal element in `b`, both of which have to be sorted. Of equal elements of `a` it
+/// keeps the first.
 pub fn intersection<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
     ensures strict { specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now → IsStrict T-Ord.cmp result }
     ensures only {
@@ -80,11 +86,16 @@ pub fn intersection<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
         specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
         → (x : T) → Has a.now x → Among T-Ord.cmp x b.now → Among T-Ord.cmp x result
     }
+    ensures first {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has result x → IsFirst T-Ord.cmp a.now x
+    }
 {
     keep(a, b, true)
 }
 
-/// What is in `a` and has no equal element in `b`, both of which have to be sorted.
+/// What is in `a` and has no equal element in `b`, both of which have to be sorted. Of equal elements of `a` it
+/// keeps the first.
 pub fn difference<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
     ensures strict { specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now → IsStrict T-Ord.cmp result }
     ensures only {
@@ -94,6 +105,10 @@ pub fn difference<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
     ensures all {
         specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
         → (x : T) → Has a.now x → ¬ (Among T-Ord.cmp x b.now) → Among T-Ord.cmp x result
+    }
+    ensures first {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has result x → IsFirst T-Ord.cmp a.now x
     }
 {
     keep(a, b, false)
@@ -109,6 +124,10 @@ fn keep<T: Ord + Copy>(a: &[T], b: &[T], shared: bool) -> Vec<T>
     ensures all {
         specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
         → (x : T) → Has a.now x → Wanted T-Ord.cmp shared x b.now → Among T-Ord.cmp x result
+    }
+    ensures first {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has result x → IsFirst T-Ord.cmp a.now x
     }
 {
     let mut out = Vec::new();

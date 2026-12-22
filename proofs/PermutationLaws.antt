@@ -355,3 +355,31 @@ mod _ {A : Type 0} (cmp : A → A → Ordering) where
           (turned_sorted order (drop i m) (drop_falls order i m (omega (inside, count)) still_falls)) apart)
         o (subst (AreAlike o) was (alike o old permutes)) (subst (AreAlike o) becomes (alike o new (Perm.trans permutes (Perm.symm moved))))
         (subst (λ a. Before cmp a o) was lower) (subst (Before cmp o) becomes upper)
+
+-- There are no inversions just when the list is sorted.
+mod _ {A : Type 0} (cmp : A → A → Ordering) where
+  least_if_none : (x : A) (rest : List A) → lesser cmp x rest ≡ 0 → (j : ℕ) (y : A) → get_elem? rest j ≡ Some y → IsAtMost cmp x y
+  least_if_none x [] none j y at = let b = at_bound [] j at in absurd (omega b)
+  least_if_none x (z ∷ rest) none zero y at =
+    λ more. let one = ap (one_if_greater cmp) (ap (cmp x) (same_item refl at) ∙ more) in absurd (omega (one, none))
+  least_if_none x (z ∷ rest) none (suc j) y at = least_if_none x rest (omega none) j y at
+
+  pub sorted_if_none : (list : List A) → inversions cmp list ≡ 0 → IsSorted cmp list
+  sorted_if_none [] none i j x y before at_x at_y = let b = at_bound [] i at_x in absurd (omega b)
+  sorted_if_none (z ∷ rest) none i zero x y before at_x at_y = absurd (omega before)
+  sorted_if_none (z ∷ rest) none zero (suc j) x y before at_x at_y =
+    subst (λ z. IsAtMost cmp z y) (same_item refl at_x) (least_if_none z rest (omega none) j y at_y)
+  sorted_if_none (z ∷ rest) none (suc i) (suc j) x y before at_x at_y = sorted_if_none rest (omega none) i j x y (omega before) at_x at_y
+
+  no_lesser : (x : A) (rest : List A) → ((j : ℕ) (y : A) → get_elem? rest j ≡ Some y → IsAtMost cmp x y) → lesser cmp x rest ≡ 0
+  no_lesser x [] least = refl
+  no_lesser x (z ∷ rest) least =
+    let tail = no_lesser x rest (λ j. least (suc j)) in
+    let head : one_if_greater cmp (cmp x z) ≡ 0 = by_ordering (cmp x z) (ap (one_if_greater cmp)) (ap (one_if_greater cmp)) (λ e. absurd (least 0 z refl e)) in
+    omega (head, tail)
+
+  pub none_if_sorted : (list : List A) → IsSorted cmp list → inversions cmp list ≡ 0
+  none_if_sorted [] sorted = refl
+  none_if_sorted (z ∷ rest) sorted =
+    let head = no_lesser z rest (λ j y at. sorted 0 (suc j) z y omega refl at) in
+    let tail = none_if_sorted rest (λ i j x y before. sorted (suc i) (suc j) x y (omega before)) in omega (head, tail)
