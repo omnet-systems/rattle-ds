@@ -13,6 +13,8 @@
 use core::cmp::{Ord, Ordering};
 use core::option::Option::{self, None, Some};
 
+use crate::heap::less;
+
 ghost { from native.List use get_elem? as item_at };
 
 /// The first index whose element is at least `key`, or the length if there is none. In sorted items, all
@@ -45,13 +47,15 @@ pub fn upper_bound<T: Ord>(items: &[T], key: &T) -> usize
     }
 {
     let mut low = 0;
-    let mut high = items.len();
-    while low < high {
-        let middle = low + (high - low) / 2;
-        match items[middle].cmp(key) {
-            Ordering::Greater => high = middle,
-            _ => low = middle + 1,
-        }
+    let mut size = items.len();
+    while size > 1 {
+        let half = size / 2;
+        let next = low + half;
+        low = if less(key, &items[next - 1]) { low } else { next };
+        size -= half;
+    }
+    if size == 1 && !less(key, &items[low]) {
+        return low + 1;
     }
     low
 }
@@ -148,14 +152,17 @@ fn lower_between<T: Ord>(items: &[T], key: &T, from: usize, to: usize) -> usize
         → (i : ℕ) (x : T) → result ≤ i → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≢ specs.Less
     }
 {
+    // Neither side of the test below makes a branch, as nobody can tell which one is next.
     let mut low = from;
-    let mut high = to;
-    while low < high {
-        let middle = low + (high - low) / 2;
-        match items[middle].cmp(key) {
-            Ordering::Less => low = middle + 1,
-            _ => high = middle,
-        }
+    let mut size = to - from;
+    while size > 1 {
+        let half = size / 2;
+        let next = low + half;
+        low = if less(&items[next - 1], key) { next } else { low };
+        size -= half;
+    }
+    if size == 1 && less(&items[low], key) {
+        return low + 1;
     }
     low
 }
