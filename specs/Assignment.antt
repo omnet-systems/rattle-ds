@@ -1,0 +1,75 @@
+-- One-to-one assignments of least cost, and the prices that prove them least.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, length, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌^◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Dijkstra use Done
+from Rattle.rattle_ds.specs.Grid use Table, at
+from native.List use get_elem?, get_or
+
+-- The cost in a row and a column, or 0 outside.
+abbrev pub price : Table ℕ → (row col : ℕ) → ℕ
+price it row col = elim (at it row col) [ Some x ↦ x | None ↦ 0 ]
+
+-- Every row has a column, and no two rows have the same.
+pub record IsAssignment (rows cols : ℕ) (jobs : List ℕ) : Type 0 where
+  pub long : length jobs ≡ rows
+  pub inside : (i j : ℕ) → get_elem? jobs i ≡ Some j → j < cols
+  pub once : (i k j : ℕ) → get_elem? jobs i ≡ Some j → get_elem? jobs k ≡ Some j → i ≡ k
+
+-- The sum of the costs, where the list is for the rows from `row` on.
+abbrev pub paid : (cost : ℕ → ℕ → ℕ) → (row : ℕ) → List ℕ → ℕ
+paid cost row [] = 0
+paid cost row (col ∷ rest) = cost row col + paid cost (suc row) rest
+
+abbrev pub val : List ℕ → ℕ → ℕ
+val list i = get_or list i 0
+
+-- ---- The prices. No row is paid more than any column asks from it, and just that by the column that it has. The rows below `count` have
+-- a column, but for `out`, and all columns but `hole` that nobody has are free.
+pub record Balanced (cost : ℕ → ℕ → ℕ) (rows cols count : ℕ) (jobs : List ℕ) (owners : List (Option ℕ)) (ups downs : List ℕ) (out hole : ℕ) : Type 0 where
+  pub long_jobs : length jobs ≡ rows
+  pub long_owners : length owners ≡ cols
+  pub long_ups : length ups ≡ rows
+  pub long_downs : length downs ≡ cols
+  pub fair : (i j : ℕ) → i < rows → j < cols → val ups i ≤ cost i j + val downs j
+  pub tight : (i j : ℕ) → j ≢ hole → get_elem? owners j ≡ Some (Some i)
+      → (i < count) × ((i ≢ out) × ((val jobs i ≡ j) × (val ups i ≡ cost i j + val downs j)))
+  pub owned : (i : ℕ) → i < count → i ≢ out → (val jobs i ≢ hole) × (get_elem? owners (val jobs i) ≡ Some (Some i))
+  pub free : (j : ℕ) → j ≢ hole → get_elem? owners j ≡ Some None → val downs j ≡ 0
+
+-- ---- The search for the cheapest way to give `root` a column. `crew` has the rows that it came to, `root` first, and `fars` how far
+-- off each is. For each column, `dist` has the least that it takes to get there from the crew, and `way` the place in the crew of the row
+-- to come from. The columns that are `used` belong to the crew.
+pub record Reaching (cost : ℕ → ℕ → ℕ) (cols count root : ℕ) (jobs : List ℕ) (owners : List (Option ℕ)) (ups downs dist way : List ℕ) (used : List Bool)
+    (crew fars : List ℕ) : Type 0 where
+  pub long_dist : length dist ≡ cols
+  pub long_way : length way ≡ cols
+  pub long_used : length used ≡ cols
+  pub long_fars : length fars ≡ length crew
+  pub some : 0 < length crew
+  pub start : (val crew 0 ≡ root) × (val fars 0 ≡ 0)
+  pub member : (k : ℕ) → 0 < k → k < length crew → (val crew k < count) × (Done used (val jobs (val crew k)) × ((get_elem? owners (val jobs (val crew k)) ≡ Some (Some (val crew k)))
+      × ((val dist (val jobs (val crew k)) ≡ val fars k) × (val way (val jobs (val crew k)) < k))))
+  pub mine : (j : ℕ) → Done used j → (k : ℕ) × ((0 < k) × ((k < length crew) × (get_elem? owners j ≡ Some (Some (val crew k)))))
+  pub once : (j k : ℕ) → j < length crew → k < length crew → val crew j ≡ val crew k → j ≡ k
+  pub near : (k j : ℕ) → k < length crew → j < cols → val dist j + val ups (val crew k) ≤ val fars k + cost (val crew k) j + val downs j
+  pub real : (j : ℕ) → j < cols → (val way j < length crew)
+      × (val dist j + val ups (val crew (val way j)) ≡ val fars (val way j) + cost (val crew (val way j)) j + val downs j)
+  pub low : (k j : ℕ) → k < length crew → get_elem? used j ≡ Some false → val fars k ≤ val dist j
+  pub small : (k j : ℕ) → k < length crew → cost (val crew k) j < 2 ^ 64
+
+-- `new` is `old` with `far - fars k` more at the place `spot k`, for each `k` from `from` to below `upto`.
+pub record Raised (spot : ℕ → ℕ) (fars : List ℕ) (far from upto : ℕ) (old new : List ℕ) : Type 0 where
+  pub long : length new ≡ length old
+  pub more : (k : ℕ) → from ≤ k → k < upto → val new (spot k) ≡ val old (spot k) + (far - val fars k)
+  pub rest : (i : ℕ) → ((k : ℕ) → from ≤ k → k < upto → spot k ≢ i) → val new i ≡ val old i
+
+-- The way back to `root` from the column `hole`: each row on it is paid just what the column asks that comes after.
+pub record Backing (cost : ℕ → ℕ → ℕ) (cols count root : ℕ) (start jobs : List ℕ) (ups downs way crew : List ℕ) (hole : ℕ) : Type 0 where
+  pub inside : hole < cols
+  pub near : val way hole < length crew
+  pub exact : val ups (val crew (val way hole)) ≡ cost (val crew (val way hole)) hole + val downs hole
+  pub first : val crew 0 ≡ root
+  pub back : (k : ℕ) → 0 < k → k < length crew → (val crew k < count) × ((val crew k ≢ root) × ((val way (val start (val crew k)) < k)
+      × (val ups (val crew (val way (val start (val crew k)))) ≡ cost (val crew (val way (val start (val crew k)))) (val start (val crew k)) + val downs (val start (val crew k)))))
+  pub same : (k : ℕ) → k ≤ val way hole → val jobs (val crew k) ≡ val start (val crew k)
+  pub once : (j k : ℕ) → j < length crew → k < length crew → val crew j ≡ val crew k → j ≡ k

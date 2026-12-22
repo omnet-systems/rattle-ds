@@ -1,0 +1,268 @@
+//! The cheapest way to give everyone a different task: a one-to-one assignment of least total cost.
+//!
+//! Use it to match drivers with orders, workers with shifts, or measurements with the objects that they come from.
+//!
+//! ```text
+//! // How long each of 2 drivers would take to each of 3 customers.
+//! let costs = Grid::from_vec(2, 3, vec![4, 1, 3, 2, 0, 5]).unwrap();
+//! assignment(&costs)             // Some((3, [1, 0])): the first goes to customer 1, the second to 0
+//! ```
+//!
+//! This is the Hungarian method. With `n` rows and `m` columns it takes time proportional to `n * n * m`, which is not
+//! part of what is proved. If only some pairs are possible and all cost the same, use `matching`.
+
+use crate::grid::Grid;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Assignment use Backing, Balanced, IsAssignment, Raised, Reaching, paid, price, val };
+ghost { from Rattle.rattle_ds.specs.Dijkstra use Done };
+ghost { from native.List use get_elem? as item_at, replicate, set };
+
+/// The least total cost, and for each row of `costs` the column that it gets. Proved: every row gets a column, no two get
+/// the same, the total is the sum of the costs in those cells, and no other such choice costs less. It is `None`
+/// just if there are fewer columns than rows.
+pub fn assignment(costs: &Grid<u64>) -> Option<(u128, Vec<usize>)>
+    ensures real {
+        (total : ℕ) (jobs : List ℕ) → result ≡ Some (total, jobs)
+        → IsAssignment costs.now.height costs.now.width jobs × (total ≡ paid (price costs.now) 0 jobs)
+    }
+    ensures least {
+        (total : ℕ) (jobs other : List ℕ) → result ≡ Some (total, jobs) → IsAssignment costs.now.height costs.now.width other
+        → total ≤ paid (price costs.now) 0 other
+    }
+    ensures none { result ≡ None → costs.now.width < costs.now.height }
+    ensures some { costs.now.width < costs.now.height → result ≡ None }
+{
+    let rows = costs.height();
+    let cols = costs.width();
+    if cols < rows {
+        return None;
+    }
+    let mut jobs = zeros(rows);
+    let mut owners = nobody(cols);
+    let mut ups = free(rows);
+    let mut downs = free(cols);
+    let mut row = 0;
+    while row < rows {
+        hire(costs, row, jobs.as_mut_slice(), owners.as_mut_slice(), ups.as_mut_slice(), downs.as_mut_slice());
+        row += 1;
+    }
+    let total = sum(costs, jobs.as_slice());
+    Some((total, jobs))
+}
+
+/// `count` times 0.
+fn zeros(count: usize) -> Vec<usize>
+    ensures { result ≡ replicate count 0 }
+{
+    vec![0; count]
+}
+
+/// `count` times the price 0.
+fn free(count: usize) -> Vec<u64>
+    ensures { result ≡ replicate count 0 }
+{
+    vec![0; count]
+}
+
+/// `count` times no owner.
+fn nobody(count: usize) -> Vec<Option<usize>>
+    ensures { result ≡ replicate count None }
+{
+    vec![None; count]
+}
+
+/// `count` times false.
+fn unused(count: usize) -> Vec<bool>
+    ensures { result ≡ replicate count false }
+{
+    vec![false; count]
+}
+
+/// What the rows pay in all.
+fn sum(costs: &Grid<u64>, jobs: &[usize]) -> u128
+    requires { IsAssignment costs.now.height costs.now.width jobs.now }
+    ensures { result ≡ paid (price costs.now) 0 jobs.now }
+{
+    let mut total: u128 = 0;
+    let mut i = 0;
+    while i < jobs.len() {
+        total += line(costs, i)[jobs[i]] as u128;
+        i += 1;
+    }
+    total
+}
+
+/// The costs of one row.
+#[inline]
+fn line(costs: &Grid<u64>, row: usize) -> &[u64]
+    requires { row < costs.now.height }
+    ensures long { length result.now ≡ costs.now.width }
+    ensures items { (j x : ℕ) → item_at result.now j ≡ Some x → price costs.now row j ≡ x }
+    ensures small { (j : ℕ) → price costs.now row j < 2 ^ 64 }
+{
+    match costs.row(row) {
+        Some(cells) => cells,
+        None => costs.as_slice(),
+    }
+}
+
+/// Gives `row` a column too, moving others to new columns if that is cheaper.
+fn hire(costs: &Grid<u64>, row: usize, jobs: &mut [usize], owners: &mut [Option<usize>], ups: &mut [u64], downs: &mut [u64])
+    requires row { row < costs.now.height }
+    requires fits { costs.now.height ≤ costs.now.width }
+    requires balanced { Balanced (price costs.now) costs.now.height costs.now.width row jobs.old owners.old ups.old downs.old costs.now.height costs.now.width }
+    ensures { Balanced (price costs.now) costs.now.height costs.now.width (row + 1) jobs.new owners.new ups.new downs.new costs.now.height costs.now.width }
+{
+    let cols = costs.width();
+    let mut dist = first(line(costs, row), ups[row], downs);
+    let mut way = zeros(cols);
+    let mut used = unused(cols);
+    let mut crew = Vec::new();
+    crew.push(row);
+    let mut fars = Vec::new();
+    fars.push(0);
+    loop {
+        let col = nearest(dist.as_slice(), used.as_slice());
+        let far = dist[col] as u64;
+        match owners[col] {
+            None => {
+                raise(crew.as_slice(), fars.as_slice(), far, jobs, ups, downs);
+                back(way.as_slice(), crew.as_slice(), col, jobs, owners);
+                return;
+            }
+            Some(next) => {
+                used[col] = true;
+                let place = crew.len();
+                crew.push(next);
+                fars.push(far);
+                relax(line(costs, next), place, far, ups[next], downs, used.as_slice(), dist.as_mut_slice(), way.as_mut_slice());
+            }
+        }
+    }
+}
+
+/// How far off a column is by a row that is `far` off, whose price is `up`.
+#[inline]
+fn through(far: u64, cost: u64, up: u64, down: u64) -> u128
+    requires { up ≤ cost + down }
+    ensures { result + up ≡ far + cost + down }
+{
+    far as u128 + cost as u128 + down as u128 - up as u128
+}
+
+/// How far off each column is from the first row.
+fn first(line: &[u64], up: u64, downs: &[u64]) -> Vec<u128>
+    requires long { length line.now ≡ length downs.now }
+    requires fair { (j : ℕ) → j < length line.now → up ≤ val line.now j + val downs.now j }
+    ensures long { length result ≡ length line.now }
+    ensures items { (j : ℕ) → j < length line.now → val result j + up ≡ val line.now j + val downs.now j }
+{
+    let mut dist = Vec::with_capacity(line.len());
+    let mut j = 0;
+    while j < line.len() {
+        dist.push(through(0, line[j], up, downs[j]));
+        j += 1;
+    }
+    dist
+}
+
+/// The nearest column that isn't used.
+fn nearest(dist: &[u128], used: &[bool]) -> usize
+    requires long { length dist.now ≡ length used.now }
+    requires some { (j : ℕ) × (item_at used.now j ≡ Some false) }
+    ensures fresh { item_at used.now result ≡ Some false }
+    ensures least { (j : ℕ) → item_at used.now j ≡ Some false → val dist.now result ≤ val dist.now j }
+{
+    let mut best = 0;
+    while used[best] {
+        best += 1;
+    }
+    let mut j = best + 1;
+    while j < dist.len() {
+        let col = j;
+        j += 1;
+        if used[col] {
+            continue;
+        }
+        if dist[col] < dist[best] {
+            best = col;
+        }
+    }
+    best
+}
+
+/// Lets the row at `place` in the crew look at every column that isn't used.
+fn relax(line: &[u64], place: usize, far: u64, up: u64, downs: &[u64], used: &[bool], dist: &mut [u128], way: &mut [usize])
+    requires long { (length line.now ≡ length downs.now) × ((length used.now ≡ length downs.now) × ((length dist.old ≡ length downs.now) × (length way.old ≡ length downs.now))) }
+    requires fair { (j : ℕ) → j < length line.now → up ≤ val line.now j + val downs.now j }
+    ensures items {
+        (j : ℕ) → j < length downs.now →
+          ((val dist.new j ≡ val dist.old j) × ((val way.new j ≡ val way.old j) × (Done used.now j ⊎ (val dist.old j + up ≤ far + val line.now j + val downs.now j))))
+          ⊎ ((item_at used.now j ≡ Some false) × ((val way.new j ≡ place) × ((val dist.new j ≤ val dist.old j) × (val dist.new j + up ≡ far + val line.now j + val downs.now j))))
+    }
+{
+    let mut j = 0;
+    while j < line.len() {
+        let col = j;
+        j += 1;
+        if used[col] {
+            continue;
+        }
+        let new = through(far, line[col], up, downs[col]);
+        if dist[col] <= new {
+            continue;
+        }
+        dist[col] = new;
+        way[col] = place;
+    }
+}
+
+/// Raises the prices of the crew and of its columns, so that a way of length `far` costs nothing more.
+fn raise(crew: &[usize], fars: &[u64], far: u64, jobs: &[usize], ups: &mut [u64], downs: &mut [u64])
+    requires some { (0 < length crew.now) × (length fars.now ≡ length crew.now) }
+    requires far { (k : ℕ) → k < length crew.now → val fars.now k ≤ far }
+    requires crew { (k : ℕ) → k < length crew.now → (val crew.now k < length ups.old) × ((val crew.now k < length jobs.now) × (val ups.old (val crew.now k) + (far - val fars.now k) < 2 ^ 64)) }
+    requires jobs { (k : ℕ) → 0 < k → k < length crew.now → (val jobs.now (val crew.now k) < length downs.old) × (val downs.old (val jobs.now (val crew.now k)) + (far - val fars.now k) < 2 ^ 64) }
+    requires once { (j k : ℕ) → j < length crew.now → k < length crew.now → val crew.now j ≡ val crew.now k → j ≡ k }
+    requires apart { (j k : ℕ) → 0 < j → 0 < k → j < length crew.now → k < length crew.now → val jobs.now (val crew.now j) ≡ val jobs.now (val crew.now k) → j ≡ k }
+    ensures ups { Raised (val crew.now) fars.now far 0 (length crew.now) ups.old ups.new }
+    ensures downs { Raised (λ k. val jobs.now (val crew.now k)) fars.now far 1 (length crew.now) downs.old downs.new }
+{
+    ups[crew[0]] += far - fars[0];
+    let mut k = 1;
+    while k < crew.len() {
+        let more = far - fars[k];
+        ups[crew[k]] += more;
+        downs[jobs[crew[k]]] += more;
+        k += 1;
+    }
+}
+
+/// Moves each row on the way back from `end` to the column after it.
+fn back(way: &[usize], crew: &[usize], end: usize, jobs: &mut [usize], owners: &mut [Option<usize>])
+    requires state {
+        (cost : ℕ → ℕ → ℕ) × ((count : ℕ) × ((root : ℕ) × ((ups downs : List ℕ) × ((root < count) × ((count ≤ length jobs.old) × ((length way.now ≡ length owners.old)
+        × (Balanced cost (length jobs.old) (length owners.old) count jobs.old owners.old ups downs root end
+          × Backing cost (length owners.old) count root jobs.old jobs.old ups downs way.now crew.now end)))))))
+    }
+    ensures {
+        (cost : ℕ → ℕ → ℕ) (count root : ℕ) (ups downs : List ℕ) → root < count → count ≤ length jobs.old
+        → Balanced cost (length jobs.old) (length owners.old) count jobs.old owners.old ups downs root end
+        → Backing cost (length owners.old) count root jobs.old jobs.old ups downs way.now crew.now end
+        → Balanced cost (length jobs.old) (length owners.old) count jobs.new owners.new ups downs (length jobs.old) (length owners.old)
+    }
+{
+    let mut col = end;
+    loop {
+        let place = way[col];
+        let row = crew[place];
+        let next = jobs[row];
+        jobs[row] = col;
+        owners[col] = Some(row);
+        if place == 0 {
+            return;
+        }
+        col = next;
+    }
+}

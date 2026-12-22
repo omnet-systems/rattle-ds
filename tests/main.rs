@@ -4,6 +4,7 @@ mod a_star;
 mod adler32;
 mod aho_corasick;
 mod ancestry;
+mod assignment;
 mod base64;
 mod bellman_ford;
 mod bfs;
@@ -106,6 +107,7 @@ fn main() {
     support::run("adler32", &only, adler32::test);
     support::run("aho_corasick", &only, aho_corasick::test);
     support::run("ancestry", &only, ancestry::test);
+    support::run("assignment", &only, assignment::test);
     support::run("base64", &only, base64::test);
     support::run("bellman_ford", &only, bellman_ford::test);
     support::run("bfs", &only, bfs::test);

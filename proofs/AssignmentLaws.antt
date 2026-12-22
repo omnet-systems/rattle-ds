@@ -1,0 +1,648 @@
+-- Why the prices prove an assignment least, and how the search for a column for one more row keeps them.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, has_some
+from Rattle.rattle_ds.crate.proofs.BfsLaws use none_labelled
+from Rattle.rattle_ds.crate.proofs.DijkstraLaws use done_or, none_done
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or, or_at, same_or
+from Rattle.rattle_ds.crate.proofs.PigeonLaws use pigeons
+from Rattle.rattle_ds.specs.Assignment use Backing, Balanced, IsAssignment, Raised, Reaching, paid, val
+from Rattle.rattle_ds.specs.Dijkstra use Done
+from native.List use get_elem?, get_elem?-eq-get_or, get_or-append, get_or-append_right, get_or-eq_default, get_or-replicate, get_or-set_same, get_or-set-ne, length-append, length-replicate, length-set, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub at_val : (l : List ℕ) (i : ℕ) → i < length l → get_elem? l i ≡ Some (val l i)
+at_val l i lt = get_elem?-eq-get_or l 0 lt
+
+pub one_owner : (o : Option (Option ℕ)) (i k : ℕ) → o ≡ Some (Some i) → o ≡ Some (Some k) → i ≡ k
+one_owner o i k a b = grind_qf only (a, b)
+
+owned_free : (o : Option (Option ℕ)) (i : ℕ) → o ≡ Some (Some i) → o ≡ Some None → ⊥
+owned_free o i a b = grind_qf only (a, b)
+
+true_false : (o : Option Bool) → o ≡ Some true → o ≡ Some false → ⊥
+true_false o a b = grind_qf only (a, b)
+
+pub same_val : (l : List ℕ) (i : ℕ) (x : ℕ) → get_elem? l i ≡ Some x → val l i ≡ x
+same_val l i x at = or_at l i x 0 at
+
+pub set_val : (l : List ℕ) (i x : ℕ) → i < length l → val (set l i x) i ≡ x
+set_val l i x lt = get_or-set_same l i x 0 lt
+
+pub other_val : (l : List ℕ) (i k x : ℕ) → k ≢ i → val (set l i x) k ≡ val l k
+other_val l i k x ne = get_or-set-ne l i k x 0 (λ e. ne (sym e))
+
+pub pushed_old : (l : List ℕ) (x k : ℕ) → k < length l → val (l ++ [ x ]) k ≡ val l k
+pushed_old l x k lt = get_or-append l [ x ] 0 k lt
+
+pub pushed_new : (l : List ℕ) (x k : ℕ) → k ≡ length l → val (l ++ [ x ]) k ≡ x
+pushed_new l x k is = let z : k - length l ≡ 0 = omega only (is) in get_or-append_right l [ x ] 0 k (omega only (is)) ∙ ap (λ i. val [ x ] i) z
+
+skipped : (y x : ℕ) (rest : List ℕ) → y ≢ x → ((k : ℕ) → k < length rest → val rest k ≢ x) → (k : ℕ) → k < suc (length rest) → val (y ∷ rest) k ≢ x
+skipped y x rest ne _ zero _ = ne
+skipped y x rest _ none (suc k) lt = none k (omega only (lt))
+
+pub zeros_val : (n i : ℕ) → val (replicate n 0) i ≡ 0
+zeros_val n i = elim (below_or i n) [
+    inl lt ↦ get_or-replicate 0 0 n lt
+  | inr far ↦ get_or-eq_default (replicate n 0) 0 (omega only (far, length-replicate {A = ℕ} n 0))
+  ]
+
+-- A place of `x` in a list, or none.
+pub find : (l : List ℕ) (x : ℕ) → ((k : ℕ) × ((k < length l) × (val l k ≡ x))) ⊎ ((k : ℕ) → k < length l → val l k ≢ x)
+find [] x = inr (λ k lt. absurd (omega only (lt)))
+find (y ∷ rest) x = elim (same_or y x) [
+    inl is ↦ inl (0, (omega, is))
+  | inr ne ↦ elim (find rest x) [
+        inl it ↦ inl (suc it.0, ((let lt = it.1.0 in omega only (lt)), it.1.1))
+      | inr none ↦ inr (skipped y x rest ne none)
+      ]
+  ]
+
+-- ---- Sums of prices.
+
+abbrev pub total : List ℕ → ℕ
+total [] = 0
+total (x ∷ rest) = x + total rest
+
+abbrev asks : List ℕ → List ℕ → ℕ
+asks downs [] = 0
+asks downs (j ∷ rest) = val downs j + asks downs rest
+
+abbrev Apart : List ℕ → Type 0
+Apart l = (i k j : ℕ) → get_elem? l i ≡ Some j → get_elem? l k ≡ Some j → i ≡ k
+
+total_without : (l : List ℕ) (j : ℕ) → total l ≡ val l j + total (set l j 0)
+total_without [] j = refl
+total_without (x ∷ rest) zero = omega
+total_without (x ∷ rest) (suc j) = let r = total_without rest j in omega only (r)
+
+total_zero : (l : List ℕ) → ((j : ℕ) → val l j ≡ 0) → total l ≡ 0
+total_zero [] _ = refl
+total_zero (x ∷ rest) zeros = let r = total_zero rest (λ j. zeros (suc j)) in let z : x ≡ 0 = zeros 0 in omega only (r, z)
+
+asks_without : (downs l : List ℕ) (j : ℕ) → ((i : ℕ) → get_elem? l i ≢ Some j) → asks (set downs j 0) l ≡ asks downs l
+asks_without downs [] j _ = refl
+asks_without downs (k ∷ rest) j un =
+  let r = asks_without downs rest j (λ i. un (suc i)) in let o = other_val downs j k 0 (λ e. un 0 (ap Some e)) in omega only (r, o)
+
+head_apart : (j : ℕ) (rest : List ℕ) → Apart (j ∷ rest) → (i : ℕ) → get_elem? rest i ≢ Some j
+head_apart j rest once i at = absurd (let e = once 0 (suc i) j refl at in omega only (e))
+
+rest_apart : (j : ℕ) (rest : List ℕ) → Apart (j ∷ rest) → Apart rest
+rest_apart j rest once i k v a b = let e = once (suc i) (suc k) v a b in omega only (e)
+
+asks_most : (downs l : List ℕ) → Apart l → asks downs l ≤ total downs
+asks_most downs [] _ = omega
+asks_most downs (j ∷ rest) once =
+  let r = asks_most (set downs j 0) rest (rest_apart j rest once) in let s = asks_without downs rest j (head_apart j rest once) in
+  let t = total_without downs j in omega only (r, s, t)
+
+asks_all : (downs l : List ℕ) → Apart l → ((j : ℕ) → val downs j ≢ 0 → (i : ℕ) × (get_elem? l i ≡ Some j)) → asks downs l ≡ total downs
+asks_all downs [] _ all = sym (total_zero downs (λ j. elim (same_or (val downs j) 0) [
+    inl is ↦ is | inr ne ↦ (let (i, at) = all j ne in absurd (grind_qf only (at))) ]))
+asks_all downs (j ∷ rest) once all =
+  let r = asks_all (set downs j 0) rest (rest_apart j rest once) all' in let s = asks_without downs rest j (head_apart j rest once) in
+  let t = total_without downs j in omega only (r, s, t)
+  where
+    zeroed : val (set downs j 0) j ≡ 0
+    zeroed = elim (below_or j (length downs)) [
+        inl lt ↦ set_val downs j 0 lt
+      | inr far ↦ get_or-eq_default (set downs j 0) 0 (omega only (far, length-set downs j 0)) ]
+    later : (k i : ℕ) → k ≢ j → get_elem? (j ∷ rest) i ≡ Some k → (i : ℕ) × (get_elem? rest i ≡ Some k)
+    later k zero ne at = absurd (ne (grind_qf only (at)))
+    later k (suc i) ne at = (i, at)
+    all' : (k : ℕ) → val (set downs j 0) k ≢ 0 → (i : ℕ) × (get_elem? rest i ≡ Some k)
+    all' k some =
+      let ne : k ≢ j = (λ e. some (ap (val (set downs j 0)) e ∙ zeroed)) in
+      let (i, at) = all k (λ z. some (other_val downs j k 0 ne ∙ z)) in later k i ne at
+
+mod _ (cost : ℕ → ℕ → ℕ) where
+  -- What the rows from `row` on are paid.
+  abbrev gets : List ℕ → (row : ℕ) → List ℕ → ℕ
+  gets ups row [] = 0
+  gets ups row (_ ∷ rest) = val ups row + gets ups (suc row) rest
+
+  gets_most : (ups downs : List ℕ) (l : List ℕ) (row : ℕ) → ((i j : ℕ) → get_elem? l i ≡ Some j → val ups (row + i) ≤ cost (row + i) j + val downs j)
+      → gets ups row l ≤ paid cost row l + asks downs l
+  gets_most ups downs [] row _ = omega
+  gets_most ups downs (j ∷ rest) row fair =
+    let r = gets_most ups downs rest (suc row) (λ i k at. let z : row + suc i ≡ suc row + i = omega in subst (λ n. val ups n ≤ cost n k + val downs k) z (fair (suc i) k at)) in
+    let z : row + 0 ≡ row = omega in let h = subst (λ n. val ups n ≤ cost n j + val downs j) z (fair 0 j refl) in omega only (r, h)
+
+  gets_just : (ups downs : List ℕ) (l : List ℕ) (row : ℕ) → ((i j : ℕ) → get_elem? l i ≡ Some j → val ups (row + i) ≡ cost (row + i) j + val downs j)
+      → gets ups row l ≡ paid cost row l + asks downs l
+  gets_just ups downs [] row _ = refl
+  gets_just ups downs (j ∷ rest) row fair =
+    let r = gets_just ups downs rest (suc row) (λ i k at. let z : row + suc i ≡ suc row + i = omega in subst (λ n. val ups n ≡ cost n k + val downs k) z (fair (suc i) k at)) in
+    let z : row + 0 ≡ row = omega in let h = subst (λ n. val ups n ≡ cost n j + val downs j) z (fair 0 j refl) in omega only (r, h)
+
+  gets_same : (ups : List ℕ) (l k : List ℕ) (row : ℕ) → length l ≡ length k → gets ups row l ≡ gets ups row k
+  gets_same ups [] [] row _ = refl
+  gets_same ups [] (_ ∷ _) row e = absurd (omega only (e))
+  gets_same ups (_ ∷ _) [] row e = absurd (omega only (e))
+  gets_same ups (_ ∷ l) (_ ∷ k) row e = ap (λ n. val ups row + n) (gets_same ups l k (suc row) (omega only (e)))
+
+  pub balanced_starts : (rows cols : ℕ) → Balanced cost rows cols 0 (replicate rows 0) (replicate cols None) (replicate rows 0) (replicate cols 0) rows cols
+  balanced_starts rows cols = record {
+    long_jobs = length-replicate rows 0; long_owners = length-replicate cols None;
+    long_ups = length-replicate rows 0; long_downs = length-replicate cols 0;
+    fair = λ i j _ _. let z = zeros_val rows i in omega only (z);
+    tight = λ i j _ own. absurd (none_labelled cols j i own);
+    owned = λ i lt _. absurd (omega only (lt));
+    free = λ j _ _. zeros_val cols j;
+  }
+
+  -- ---- The end: when all rows have a column.
+  mod _ (rows cols : ℕ) (jobs : List ℕ) (owners : List (Option ℕ)) (ups downs : List ℕ) (it : Balanced cost rows cols rows jobs owners ups downs rows cols) where
+    mine : (i j : ℕ) → get_elem? jobs i ≡ Some j → (i < rows) × ((j < cols) × (get_elem? owners j ≡ Some (Some i)))
+    mine i j at =
+      let lt : i < rows = (let b = at_bound jobs i at in let l = it.long_jobs in omega only (b, l)) in
+      let is = same_val jobs i j at in
+      let own = subst (λ j. get_elem? owners j ≡ Some (Some i)) is (it.owned i lt (omega only (lt))).1 in
+      (lt, ((let b = at_bound owners j own in let l = it.long_owners in omega only (b, l)), own))
+
+    pub is_one : IsAssignment rows cols jobs
+    is_one = record {
+      long = it.long_jobs;
+      inside = λ i j at. (mine i j at).1.0;
+      once = λ i k j a b. one_owner (get_elem? owners j) i k (mine i j a).1.1 (mine k j b).1.1;
+    }
+
+    pub least : (other : List ℕ) → IsAssignment rows cols other → paid cost 0 jobs ≤ paid cost 0 other
+    least other is =
+      let most = gets_most ups downs other 0 (λ i j at. let z : i ≡ 0 + i = omega in subst (λ n. val ups n ≤ cost n j + val downs j) z (it.fair i j (let b = at_bound other i at in let l = is.long in omega only (b, l)) (is.inside i j at))) in
+      let just = gets_just ups downs jobs 0 (λ i j at. let (_, (b, own)) = mine i j at in let z : i ≡ 0 + i = omega in
+        subst (λ n. val ups n ≡ cost n j + val downs j) z (it.tight i j (omega only (b)) own).1.1.1) in
+      let same = gets_same ups jobs other 0 (it.long_jobs ∙ sym is.long) in
+      let a = asks_most downs other is.once in
+      let b = asks_all downs jobs is_one.once (λ j some. has j some) in
+      omega only (most, just, same, a, b)
+      where
+        has : (j : ℕ) → val downs j ≢ 0 → (i : ℕ) × (get_elem? jobs i ≡ Some j)
+        has j some = elim (below_or j cols) [
+            inr far ↦ absurd (some (get_or-eq_default downs 0 (let l = it.long_downs in omega only (far, l))))
+          | inl lt ↦ (let (o, at) = has_some owners j (let l = it.long_owners in omega only (lt, l)) in go lt o at)
+          ]
+          where
+            go : j < cols → (o : Option ℕ) → get_elem? owners j ≡ Some o → (i : ℕ) × (get_elem? jobs i ≡ Some j)
+            go lt None at = absurd (some (it.free j (omega only (lt)) at))
+            go lt (Some i) at = let (small, (_, (is, _))) = it.tight i j (omega only (lt)) at in
+              (i, at_val jobs i (let l = it.long_jobs in omega only (small, l)) ∙ ap Some is)
+
+  -- ---- Raising prices.
+  pub raised_none : (spot : ℕ → ℕ) (fars : List ℕ) (far from : ℕ) (old : List ℕ) → Raised spot fars far from from old old
+  raised_none spot fars far from old = record { long = refl; more = λ k a b. absurd (omega only (a, b)); rest = λ i _. refl }
+
+  pub raised_one : (spot : ℕ → ℕ) (fars : List ℕ) (far from upto : ℕ) (old new : List ℕ) (x : ℕ) → Raised spot fars far from upto old new → from ≤ upto
+      → spot upto < length old → ((k : ℕ) → from ≤ k → k < upto → spot k ≢ spot upto) → x ≡ val new (spot upto) + (far - val fars upto)
+      → Raised spot fars far from (suc upto) old (set new (spot upto) x)
+  raised_one spot fars far from upto old new x it start small apart is = record {
+    long = length-set new (spot upto) x ∙ it.long;
+    more = λ k a b. elim (same_or k upto) [
+        inl e ↦ subst (λ k. val (set new (spot upto) x) (spot k) ≡ val old (spot k) + (far - val fars k)) (sym e)
+          (set_val new (spot upto) x (let l = it.long in omega only (small, l)) ∙ is ∙ ap (λ n. n + (far - val fars upto)) (it.rest (spot upto) apart))
+      | inr ne ↦ (let lt : k < upto = omega only (b, ne) in other_val new (spot upto) (spot k) x (apart k a lt) ∙ it.more k a lt)
+      ];
+    rest = λ i un. other_val new (spot upto) i x (λ e. un upto start (omega) (sym e)) ∙ it.rest i (λ k a b. un k a (omega only (b)));
+  }
+
+  -- ---- Somebody has no column yet, so some column is free.
+  mod _ (rows cols count : ℕ) (jobs : List ℕ) (owners : List (Option ℕ)) (ups downs : List ℕ) (it : Balanced cost rows cols count jobs owners ups downs rows cols) where
+    abbrev names : List (Option ℕ) → List ℕ
+    names [] = []
+    names (None ∷ rest) = 0 ∷ names rest
+    names (Some i ∷ rest) = i ∷ names rest
+
+    names_long : (l : List (Option ℕ)) → length (names l) ≡ length l
+    names_long [] = refl
+    names_long (None ∷ rest) = ap suc (names_long rest)
+    names_long (Some _ ∷ rest) = ap suc (names_long rest)
+
+    free_or : (l : List (Option ℕ)) → ((j : ℕ) × (get_elem? l j ≡ Some None)) ⊎ ((j i : ℕ) → get_elem? (names l) j ≡ Some i → get_elem? l j ≡ Some (Some i))
+    free_or [] = inr (λ j i at. absurd (grind_qf only (at)))
+    free_or (None ∷ rest) = inl (0, refl)
+    free_or (Some x ∷ rest) = elim (free_or rest) [
+        inl some ↦ inl (suc some.0, some.1)
+      | inr all ↦ inr (go all)
+      ]
+      where
+        go : ((j i : ℕ) → get_elem? (names rest) j ≡ Some i → get_elem? rest j ≡ Some (Some i))
+            → (j i : ℕ) → get_elem? (x ∷ names rest) j ≡ Some i → get_elem? (Some x ∷ rest) j ≡ Some (Some i)
+        go all zero i at = grind_qf only (at)
+        go all (suc j) i at = all j i at
+
+    pub some_free : count < cols → (j : ℕ) × (get_elem? owners j ≡ Some None)
+    some_free less = elim (free_or owners) [
+        inl some ↦ some
+      | inr all ↦
+          let wide = it.long_owners in let long = names_long owners in
+          let own : (j i : ℕ) → get_elem? (names owners) j ≡ Some i → (i < count) × (val jobs i ≡ j) = (λ j i at.
+            let a = all j i at in let b = at_bound owners j a in let (lt, (_, (is, _))) = it.tight i j (omega only (b, wide)) a in (lt, is)) in
+          let (i, j, v, lt, at_i, at_j) = pigeons (names owners) count (λ j i at. (own j i at).0) (omega only (less, wide, long)) in
+          absurd (let a = (own i v at_i).1 in let b = (own j v at_j).1 in omega only (lt, a, b))
+      ]
+
+  -- ---- The search.
+  mod _ (rows cols root : ℕ) (jobs : List ℕ) (owners : List (Option ℕ)) (ups downs : List ℕ) (it : Balanced cost rows cols root jobs owners ups downs rows cols)
+      (row_in : root < rows) where
+    pub reaching_starts : (dist : List ℕ) → length dist ≡ cols → ((j : ℕ) → j < cols → val dist j + val ups root ≡ cost root j + val downs j)
+        → ((j : ℕ) → cost root j < 2 ^ 64) → Reaching cost cols root root jobs owners ups downs dist (replicate cols 0) (replicate cols false) [ root ] [ 0 ]
+    reaching_starts dist long first small = record {
+      long_dist = long; long_way = length-replicate cols 0; long_used = length-replicate cols false; long_fars = refl; some = omega;
+      start = (refl, refl);
+      member = λ k a b. absurd (omega only (a, b));
+      mine = λ j done. absurd (none_done cols j done);
+      once = λ j k a b _. omega only (a, b);
+      near = λ k j a b. subst (λ k. val dist j + val ups (val [ root ] k) ≤ val [ 0 ] k + cost (val [ root ] k) j + val downs j) (sym (only k a))
+        (let e = first j b in omega only (e));
+      real = λ j lt. subst (λ w. (w < 1) × (val dist j + val ups (val [ root ] w) ≡ val [ 0 ] w + cost (val [ root ] w) j + val downs j)) (sym (zeros_val cols j))
+        (omega, (let e = first j lt in omega only (e)));
+      low = λ k j a _. let z : val [ 0 ] k ≡ 0 = ap (val [ 0 ]) (only k a) in omega only (z);
+      small = λ k j a. subst (λ k. cost (val [ root ] k) j < 2 ^ 64) (sym (only k a)) (small j);
+    }
+      where
+        only : (k : ℕ) → k < 1 → k ≡ 0
+        only k a = omega only (a)
+
+    mod _ (dist way : List ℕ) (used : List Bool) (crew fars : List ℕ) (now : Reaching cost cols root root jobs owners ups downs dist way used crew fars) where
+      -- Columns that nobody has aren't used.
+      pub free_unused : (j : ℕ) → get_elem? owners j ≡ Some None → get_elem? used j ≡ Some false
+      free_unused j free = elim (done_or used j (let a = at_bound owners j free in let b = it.long_owners in let c = now.long_used in omega only (a, b, c))) [
+          inr un ↦ un
+        | inl done ↦ (let (k, (_, (_, own))) = now.mine j done in absurd (owned_free (get_elem? owners j) (val crew k) own free))
+        ]
+
+      -- What is spent on the way to the nearest column is less than the cost in a cell.
+      pub far_small : (col free : ℕ) → get_elem? owners free ≡ Some None → val dist col ≤ val dist free → val dist col < 2 ^ 64
+      far_small col free un le =
+        let lt : free < cols = (let a = at_bound owners free un in let b = it.long_owners in omega only (a, b)) in
+        let a = now.near 0 free now.some lt in let z = now.start.1 in let d = it.free free (omega only (lt)) un in let s = now.small 0 free now.some in
+        omega only (a, z, d, s, le)
+
+      crew_in : (k : ℕ) → k < length crew → val crew k < rows
+      crew_in k lt = elim (same_or k 0) [
+          inl is ↦ (let a = ap (val crew) is ∙ now.start.0 in omega only (a, row_in))
+        | inr ne ↦ (let a = (now.member k (omega only (ne)) lt).0 in omega only (a, row_in))
+        ]
+
+      used_or : (j : ℕ) → j < cols → Done used j ⊎ (get_elem? used j ≡ Some false)
+      used_or j lt = done_or used j (let l = now.long_used in omega only (lt, l))
+
+      -- A used column is the one of its owner in the crew.
+      whose : (j : ℕ) → j < cols → Done used j → (k : ℕ) × ((0 < k) × ((k < length crew) × ((get_elem? owners j ≡ Some (Some (val crew k))) × (val jobs (val crew k) ≡ j))))
+      whose j lt done = let (k, (some, (small, own))) = now.mine j done in (k, (some, (small, (own, (it.tight (val crew k) j (omega only (lt)) own).1.1.0))))
+
+      mod _ (col next : ℕ) (fresh : get_elem? used col ≡ Some false) (least : (j : ℕ) → get_elem? used j ≡ Some false → val dist col ≤ val dist j)
+          (own : get_elem? owners col ≡ Some (Some next)) (dist' way' : List ℕ) (long_dist' : length dist' ≡ length dist) (long_way' : length way' ≡ length way)
+          (small : (j : ℕ) → cost next j < 2 ^ 64)
+          (items : (j : ℕ) → j < cols → ((val dist' j ≡ val dist j) × ((val way' j ≡ val way j)
+              × (Done (set used col true) j ⊎ (val dist j + val ups next ≤ val dist col + cost next j + val downs j))))
+            ⊎ ((get_elem? (set used col true) j ≡ Some false) × ((val way' j ≡ length crew) × ((val dist' j ≤ val dist j)
+              × (val dist' j + val ups next ≡ val dist col + cost next j + val downs j))))) where
+        col_in : col < cols
+        col_in = let a = at_bound used col fresh in let l = now.long_used in omega only (a, l)
+
+        his : (next < root) × ((next ≢ rows) × ((val jobs next ≡ col) × (val ups next ≡ cost next col + val downs col)))
+        his = it.tight next col (let a = col_in in omega only (a)) own
+
+        abbrev crew' : List ℕ
+        crew' = crew ++ [ next ]
+        abbrev fars' : List ℕ
+        fars' = fars ++ [ val dist col ]
+
+        crew_long : length crew' ≡ suc (length crew)
+        crew_long = let a = length-append crew [ next ] in omega only (a)
+        crew_old : (k : ℕ) → k < length crew → val crew' k ≡ val crew k
+        crew_old k lt = pushed_old crew next k lt
+        crew_new : val crew' (length crew) ≡ next
+        crew_new = pushed_new crew next (length crew) refl
+        fars_old : (k : ℕ) → k < length crew → val fars' k ≡ val fars k
+        fars_old k lt = pushed_old fars (val dist col) k (let l = now.long_fars in omega only (lt, l))
+        fars_new : val fars' (length crew) ≡ val dist col
+        fars_new = pushed_new fars (val dist col) (length crew) (sym now.long_fars)
+
+        still_used : (j : ℕ) → Done used j → Done (set used col true) j
+        still_used j done = at_set_other used col j true (λ e. true_false (get_elem? used col) (ap (get_elem? used) (sym e) ∙ done) fresh) ∙ done
+
+        unused_was : (j : ℕ) → get_elem? (set used col true) j ≡ Some false → (j ≢ col) × (get_elem? used j ≡ Some false)
+        unused_was j un =
+          let ne : j ≢ col = (λ e. true_false (get_elem? (set used col true) col) (at_set_same used col true (at_bound used col fresh)) (ap (get_elem? (set used col true)) (sym e) ∙ un)) in
+          (ne, sym (at_set_other used col j true ne) ∙ un)
+
+        dist_le : (j : ℕ) → j < cols → val dist' j ≤ val dist j
+        dist_le j lt = elim (items j lt) [ inl a ↦ (let e = a.0 in omega only (e)) | inr b ↦ b.1.1.0 ]
+
+        kept_used : (j : ℕ) → j < cols → Done (set used col true) j → (val dist' j ≡ val dist j) × (val way' j ≡ val way j)
+        kept_used j lt done = elim (items j lt) [
+            inl a ↦ (a.0, a.1.0)
+          | inr b ↦ absurd (true_false (get_elem? (set used col true) j) done b.0) ]
+
+        far_most : (j : ℕ) → j < cols → Done used j → val dist j ≤ val dist col
+        far_most j lt done = let (k, (some, (small, (_, job)))) = whose j lt done in
+          let a = ap (val dist) (sym job) ∙ (now.member k some small).1.1.1.0 in let b = now.low k col small fresh in omega only (a, b)
+
+        old_or : (k : ℕ) → k < length crew' → (k < length crew) ⊎ (k ≡ length crew)
+        old_or k lt = elim (same_or k (length crew)) [ inl e ↦ inr e | inr ne ↦ inl (let l = crew_long in omega only (lt, ne, l)) ]
+
+        not_new : (k : ℕ) → k < length crew → val crew k ≢ next
+        not_new k lt e = elim (same_or k 0) [
+            inl z ↦ (let a = ap (val crew) z ∙ now.start.0 in let b = his.0 in omega only (a, b, e))
+          | inr ne ↦ (let done = (now.member k (omega only (ne)) lt).1.0 in
+              true_false (get_elem? used col) (subst (λ j. Done used j) (ap (val jobs) e ∙ his.1.1.0) done) fresh)
+          ]
+
+        near_new : (j : ℕ) → j < cols → val dist' j + val ups next ≤ val dist col + cost next j + val downs j
+        near_new j lt = elim (items j lt) [
+            inr b ↦ (let e = b.1.1.1 in omega only (e))
+          | inl a ↦ elim a.1.1 [
+                inr le ↦ (let e = a.0 in omega only (e, le))
+              | inl done' ↦ (let e = a.0 in elim (used_or j lt) [
+                    inl done ↦ (let b = far_most j lt done in let f = it.fair next j (let h = his.0 in omega only (h, row_in)) lt in omega only (e, b, f))
+                  | inr un ↦ elim (same_or j col) [
+                        inl is ↦ (let f = it.fair next j (let h = his.0 in omega only (h, row_in)) lt in let d = ap (val dist) is in omega only (e, f, d))
+                      | inr ne ↦ absurd (true_false (get_elem? used j) (sym (at_set_other used col j true ne) ∙ done') un)
+                      ]
+                  ])
+              ]
+          ]
+
+        abbrev Member : (k r f : ℕ) → Type 0
+        Member k r f = (r < root) × (Done (set used col true) (val jobs r) × ((get_elem? owners (val jobs r) ≡ Some (Some r))
+          × ((val dist' (val jobs r) ≡ f) × (val way' (val jobs r) < k))))
+
+        abbrev Real : (j w : ℕ) → Type 0
+        Real j w = (w < length crew') × (val dist' j + val ups (val crew' w) ≡ val fars' w + cost (val crew' w) j + val downs j)
+
+        pub reaching_more : Reaching cost cols root root jobs owners ups downs dist' way' (set used col true) crew' fars'
+        reaching_more = record {
+          long_dist = long_dist' ∙ now.long_dist;
+          long_way = long_way' ∙ now.long_way;
+          long_used = length-set used col true ∙ now.long_used;
+          long_fars = (let a = length-append fars [ val dist col ] in let b = crew_long in let c = now.long_fars in omega only (a, b, c));
+          some = (let b = crew_long in omega only (b));
+          start = (crew_old 0 now.some ∙ now.start.0, fars_old 0 now.some ∙ now.start.1);
+          member = member';
+          mine = mine';
+          once = once';
+          near = λ k j small lt. elim (old_or k small) [
+              inl old ↦ (let a = now.near k j old lt in let b = dist_le j lt in
+                subst (λ r. val dist' j + val ups r ≤ val fars' k + cost r j + val downs j) (sym (crew_old k old))
+                  (subst (λ f. val dist' j + val ups (val crew k) ≤ f + cost (val crew k) j + val downs j) (sym (fars_old k old)) (omega only (a, b))))
+            | inr is ↦ subst (λ k. val dist' j + val ups (val crew' k) ≤ val fars' k + cost (val crew' k) j + val downs j) (sym is)
+                (subst (λ r. val dist' j + val ups r ≤ val fars' (length crew) + cost r j + val downs j) (sym crew_new)
+                  (subst (λ f. val dist' j + val ups next ≤ f + cost next j + val downs j) (sym fars_new) (near_new j lt)))
+            ];
+          real = real';
+          low = λ k j small un. let (ne, was) = unused_was j un in
+            let lt : j < cols = (let a = at_bound used j was in let l = now.long_used in omega only (a, l)) in
+            let more = least j was in elim (old_or k small) [
+              inl old ↦ (let f = now.low k j old was in let g = now.low k col old fresh in let e = fars_old k old in elim (items j lt) [
+                  inl a ↦ (let d = a.0 in omega only (f, e, d))
+                | inr b ↦ (let d = b.1.1.1 in let r = it.fair next j (let h = his.0 in omega only (h, row_in)) lt in omega only (e, g, d, r))
+                ])
+            | inr is ↦ (let e = ap (val fars') is ∙ fars_new in elim (items j lt) [
+                  inl a ↦ (let d = a.0 in omega only (more, e, d))
+                | inr b ↦ (let d = b.1.1.1 in let r = it.fair next j (let h = his.0 in omega only (h, row_in)) lt in omega only (e, d, r))
+                ])
+            ];
+          small = λ k j lt. elim (old_or k lt) [
+              inl old ↦ subst (λ r. cost r j < 2 ^ 64) (sym (crew_old k old)) (now.small k j old)
+            | inr is ↦ subst (λ r. cost r j < 2 ^ 64) (sym (ap (val crew') is ∙ crew_new)) (small j)
+            ];
+        }
+          where
+            member_old : (k : ℕ) → 0 < k → k < length crew → Member k (val crew k) (val fars k)
+            member_old k some lt =
+              let (small, (done, (own, (d, w)))) = now.member k some lt in let done' = still_used (val jobs (val crew k)) done in
+              let lt' : val jobs (val crew k) < cols = (let a = at_bound owners (val jobs (val crew k)) own in let l = it.long_owners in omega only (a, l)) in
+              let (same_d, same_w) = kept_used (val jobs (val crew k)) lt' done' in
+              (small, (done', (own, (same_d ∙ d, omega only (w, same_w)))))
+
+            member_new : Member (length crew) next (val dist col)
+            member_new = let (small, (_, (job, _))) = his in
+              let done' : Done (set used col true) col = at_set_same used col true (at_bound used col fresh) in
+              let (same_d, same_w) = kept_used col col_in done' in let w = (now.real col col_in).0 in
+              (small, subst (λ j. Done (set used col true) j × ((get_elem? owners j ≡ Some (Some next)) × ((val dist' j ≡ val dist col) × (val way' j < length crew)))) (sym job)
+                (done', (own, (same_d, omega only (w, same_w)))))
+
+            member' : (k : ℕ) → 0 < k → k < length crew' → Member k (val crew' k) (val fars' k)
+            member' k some lt = elim (old_or k lt) [
+                inl old ↦ subst (λ r. Member k r (val fars' k)) (sym (crew_old k old)) (subst (Member k (val crew k)) (sym (fars_old k old)) (member_old k some old))
+              | inr is ↦ subst (λ k. Member k (val crew' k) (val fars' k)) (sym is)
+                  (subst (λ r. Member (length crew) r (val fars' (length crew))) (sym crew_new) (subst (Member (length crew) next) (sym fars_new) member_new))
+              ]
+
+            mine' : (j : ℕ) → Done (set used col true) j → (k : ℕ) × ((0 < k) × ((k < length crew') × (get_elem? owners j ≡ Some (Some (val crew' k)))))
+            mine' j done = elim (same_or j col) [
+                inl is ↦ (length crew, (now.some, ((let l = crew_long in omega only (l)), ap (get_elem? owners) is ∙ own ∙ ap (λ r. Some (Some r)) (sym crew_new))))
+              | inr ne ↦ (let (k, (some, (lt, has))) = now.mine j (sym (at_set_other used col j true ne) ∙ done) in
+                  (k, (some, ((let l = crew_long in omega only (l, lt)), has ∙ ap (λ r. Some (Some r)) (sym (crew_old k lt))))))
+              ]
+
+            once' : (j k : ℕ) → j < length crew' → k < length crew' → val crew' j ≡ val crew' k → j ≡ k
+            once' j k a b is = elim (old_or j a) [
+                inl j_old ↦ elim (old_or k b) [
+                    inl k_old ↦ now.once j k j_old k_old (sym (crew_old j j_old) ∙ is ∙ crew_old k k_old)
+                  | inr k_new ↦ absurd (not_new j j_old (sym (crew_old j j_old) ∙ is ∙ ap (val crew') k_new ∙ crew_new))
+                  ]
+              | inr j_new ↦ elim (old_or k b) [
+                    inl k_old ↦ absurd (not_new k k_old (sym (crew_old k k_old) ∙ sym is ∙ ap (val crew') j_new ∙ crew_new))
+                  | inr k_new ↦ j_new ∙ sym k_new
+                  ]
+              ]
+
+            real' : (j : ℕ) → j < cols → Real j (val way' j)
+            real' j lt = elim (items j lt) [
+                inl a ↦ (let (w, e) = now.real j lt in let d = a.0 in
+                  subst (Real j) (sym a.1.0) ((let l = crew_long in omega only (l, w)),
+                    subst (λ r. val dist' j + val ups r ≡ val fars' (val way j) + cost r j + val downs j) (sym (crew_old (val way j) w))
+                      (let f = fars_old (val way j) w in omega only (d, e, f))))
+              | inr b ↦ (let d = b.1.1.1 in subst (Real j) (sym b.1.0) ((let l = crew_long in omega only (l)),
+                  subst (λ r. val dist' j + val ups r ≡ val fars' (length crew) + cost r j + val downs j) (sym crew_new)
+                    (let f = fars_new in omega only (d, f))))
+              ]
+
+      -- ---- A free column is the nearest: raise the prices, and turn the way there around.
+      mod _ (col : ℕ) (free : get_elem? owners col ≡ Some None) (least : (j : ℕ) → get_elem? used j ≡ Some false → val dist col ≤ val dist j) where
+        abbrev far : ℕ
+        far = val dist col
+
+        end_in : col < cols
+        end_in = let a = at_bound owners col free in let l = it.long_owners in omega only (a, l)
+
+        pub fars_le : (k : ℕ) → k < length crew → val fars k ≤ val dist col
+        fars_le k lt = now.low k col lt (free_unused col free)
+
+        pub ups_fit : (k : ℕ) → k < length crew → val ups (val crew k) + (val dist col - val fars k) < 2 ^ 64
+        ups_fit k lt = let a = now.near k col lt end_in in let b = fars_le k lt in let c = it.free col (let e = end_in in omega only (e)) free in let s = now.small k col lt in
+          omega only (a, b, c, s)
+
+        pub job_in : (k : ℕ) → 0 < k → k < length crew → val jobs (val crew k) < cols
+        job_in k some lt = let (_, (_, (own, _))) = now.member k some lt in let a = at_bound owners (val jobs (val crew k)) own in let l = it.long_owners in omega only (a, l)
+
+        -- What a member of the crew is paid for its column.
+        job_price : (k : ℕ) → 0 < k → k < length crew → val ups (val crew k) ≡ cost (val crew k) (val jobs (val crew k)) + val downs (val jobs (val crew k))
+        job_price k some lt = let (_, (_, (own, _))) = now.member k some lt in (it.tight (val crew k) (val jobs (val crew k)) (let a = job_in k some lt in omega only (a)) own).1.1.1
+
+        pub downs_fit : (k : ℕ) → 0 < k → k < length crew → val downs (val jobs (val crew k)) + (val dist col - val fars k) < 2 ^ 64
+        downs_fit k some lt = let a = job_price k some lt in let b = ups_fit k lt in omega only (a, b)
+
+        pub crew_wide : (k : ℕ) → k < length crew → val crew k < rows
+        crew_wide = crew_in
+
+        pub jobs_apart : (j k : ℕ) → 0 < j → 0 < k → j < length crew → k < length crew → val jobs (val crew j) ≡ val jobs (val crew k) → j ≡ k
+        jobs_apart j k a b c d is =
+          let x = (now.member j a c).1.1.0 in let y = (now.member k b d).1.1.0 in
+          now.once j k c d (one_owner (get_elem? owners (val jobs (val crew k))) (val crew j) (val crew k) (ap (get_elem? owners) (sym is) ∙ x) y)
+
+        mod _ (ups' downs' : List ℕ) (up : Raised (val crew) fars (val dist col) 0 (length crew) ups ups')
+            (down : Raised (λ k. val jobs (val crew k)) fars (val dist col) 1 (length crew) downs downs') where
+          down_unused : (j : ℕ) → get_elem? used j ≡ Some false → val downs' j ≡ val downs j
+          down_unused j un = down.rest j (λ k a b e. true_false (get_elem? used j) (subst (Done used) e (now.member k (omega only (a)) b).1.0) un)
+
+          down_more : (j : ℕ) → j < cols → val downs j ≤ val downs' j
+          down_more j lt = elim (used_or j lt) [
+              inr un ↦ (let a = down_unused j un in omega only (a))
+            | inl done ↦ (let (k, (some, (small, (_, job)))) = whose j lt done in let a = down.more k (omega only (some)) small in
+                subst (λ j. val downs j ≤ val downs' j) job (omega only (a)))
+            ]
+
+          fair' : (i j : ℕ) → i < rows → j < cols → val ups' i ≤ cost i j + val downs' j
+          fair' i j a b = elim (find crew i) [
+              inr out ↦ (let u = up.rest i (λ k _ lt. out k lt) in let d = down_more j b in let f = it.fair i j a b in omega only (u, d, f))
+            | inl member ↦ (let (k, (small, is)) = member in subst (λ i. val ups' i ≤ cost i j + val downs' j) is
+                (let u = up.more k (omega) small in let n = now.near k j small b in let l = fars_le k small in elim (used_or j b) [
+                    inr un ↦ (let d = down_unused j un in let m = least j un in omega only (u, n, l, d, m))
+                  | inl done ↦ (let (m, (some, (m_small, (_, job)))) = whose j b done in
+                      let d = ap (val downs') (sym job) ∙ down.more m (omega only (some)) m_small ∙ ap (λ j. val downs j + (val dist col - val fars m)) job in
+                      let e = ap (val dist) (sym job) ∙ (now.member m some m_small).1.1.1.0 in let l2 = fars_le m m_small in omega only (u, n, l, d, e, l2))
+                  ]))
+            ]
+
+          pub balanced_raised : Balanced cost rows cols (suc root) jobs owners ups' downs' root col
+          balanced_raised = record {
+            long_jobs = it.long_jobs; long_owners = it.long_owners;
+            long_ups = up.long ∙ it.long_ups; long_downs = down.long ∙ it.long_downs;
+            fair = fair';
+            tight = tight';
+            owned = λ i lt ne. let (_, own) = it.owned i (omega only (lt, ne)) (omega only (lt, row_in)) in
+              ((λ e. owned_free (get_elem? owners col) i (ap (get_elem? owners) (sym e) ∙ own) free), own);
+            free = λ j ne un. down_unused j (free_unused j un) ∙ it.free j (let a = at_bound owners j un in let l = it.long_owners in omega only (a, l)) un;
+          }
+            where
+              tight' : (i j : ℕ) → j ≢ col → get_elem? owners j ≡ Some (Some i) → (i < suc root) × ((i ≢ root) × ((val jobs i ≡ j) × (val ups' i ≡ cost i j + val downs' j)))
+              tight' i j _ own =
+                let lt : j < cols = (let a = at_bound owners j own in let l = it.long_owners in omega only (a, l)) in
+                let (small, (_, (job, price))) = it.tight i j (omega only (lt)) own in
+                (omega only (small), ((omega only (small)), (job, elim (used_or j lt) [
+                    inl done ↦ (let (k, (some, (k_small, (own_k, job_k)))) = whose j lt done in
+                      let is = one_owner (get_elem? owners j) (val crew k) i own_k own in
+                      let u = ap (val ups') (sym is) ∙ up.more k (omega) k_small ∙ ap (λ i. val ups i + (val dist col - val fars k)) is in
+                      let d = ap (val downs') (sym job_k) ∙ down.more k (omega only (some)) k_small ∙ ap (λ j. val downs j + (val dist col - val fars k)) job_k in
+                      omega only (u, d, price))
+                  | inr un ↦ (let d = down_unused j un in
+                      let u = up.rest i (λ k _ k_small e. elim (same_or k 0) [
+                          inl z ↦ (let a = sym e ∙ ap (val crew) z ∙ now.start.0 in omega only (a, small))
+                        | inr ne ↦ true_false (get_elem? used j) (subst (Done used) (ap (val jobs) e ∙ job) (now.member k (omega only (ne)) k_small).1.0) un
+                        ]) in omega only (u, d, price))
+                  ])))
+
+          -- The row that gives a column its distance is paid just what it asks, once the prices are raised.
+          exact : (j : ℕ) → j < cols → (x : ℕ) → val downs' j + val dist j ≡ val downs j + x → x ≡ val dist col
+              → val ups' (val crew (val way j)) ≡ cost (val crew (val way j)) j + val downs' j
+          exact j lt x d is = let (w, r) = now.real j lt in let u = up.more (val way j) (omega) w in let l = fars_le (val way j) w in omega only (d, is, r, u, l)
+
+          pub backing_raised : Backing cost cols (suc root) root jobs jobs ups' downs' way crew col
+          backing_raised = record {
+            inside = end_in;
+            near = (now.real col end_in).0;
+            exact = exact col end_in (val dist col) (ap (λ n. n + val dist col) (down_unused col (free_unused col free))) refl;
+            first = now.start.0;
+            back = λ k some lt. let (small, (_, (_, (d, w)))) = now.member k some lt in
+              (omega only (small), ((omega only (small)), (w, exact (val jobs (val crew k)) (job_in k some lt) (val dist col)
+                (let a = down.more k (omega only (some)) lt in let l = fars_le k lt in omega only (a, l, d)) refl)));
+            same = λ _ _. refl;
+            once = now.once;
+          }
+
+  -- ---- One step back: the row at `place` moves from its column to `hole`.
+  mod _ (rows cols count root : ℕ) (start jobs : List ℕ) (owners : List (Option ℕ)) (ups downs way crew : List ℕ) (hole : ℕ)
+      (it : Balanced cost rows cols count jobs owners ups downs root hole) (way_on : Backing cost cols count root start jobs ups downs way crew hole)
+      (root_in : root < count) (count_in : count ≤ rows) where
+    abbrev row : ℕ
+    row = val crew (val way hole)
+
+    pub row_small : val crew (val way hole) < count
+    row_small = elim (same_or (val way hole) 0) [
+        inl z ↦ (let a = ap (val crew) z ∙ way_on.first in omega only (a, root_in))
+      | inr ne ↦ (way_on.back (val way hole) (omega only (ne)) way_on.near).0
+      ]
+
+    moved : (out' hole' : ℕ) → row ≢ out' → hole ≢ hole' → ((i j : ℕ) → j ≢ hole → j ≢ hole' → get_elem? owners j ≡ Some (Some i) → (i ≢ row) × (i ≢ out'))
+        → ((i : ℕ) → i < count → i ≢ out' → i ≢ row → (i ≢ root) × (val jobs i ≢ hole'))
+        → Balanced cost rows cols count (set jobs row hole) (set owners hole (Some row)) ups downs out' hole'
+    moved out' hole' row_ne hole_ne theirs others = record {
+      long_jobs = length-set jobs row hole ∙ it.long_jobs; long_owners = length-set owners hole (Some row) ∙ it.long_owners;
+      long_ups = it.long_ups; long_downs = it.long_downs; fair = it.fair;
+      tight = λ i j ne own. elim (same_or j hole) [
+          inl is ↦ (let mine = one_owner (get_elem? (set owners hole (Some row)) hole) i row (ap (get_elem? (set owners hole (Some row))) (sym is) ∙ own) here in
+            subst (λ i. (i < count) × ((i ≢ out') × ((val (set jobs row hole) i ≡ j) × (val ups i ≡ cost i j + val downs j)))) (sym mine)
+              (subst (λ j. (row < count) × ((row ≢ out') × ((val (set jobs row hole) row ≡ j) × (val ups row ≡ cost row j + val downs j)))) (sym is)
+                (row_small, (row_ne, (set_val jobs row hole row_in, way_on.exact)))))
+        | inr apart ↦ (let own' = sym (at_set_other owners hole j (Some row) apart) ∙ own in let (small, (_, (job, price))) = it.tight i j apart own' in
+            let (not_row, not_out) = theirs i j apart ne own' in (small, (not_out, (other_val jobs row i hole not_row ∙ job, price))))
+        ];
+      owned = λ i small ne. elim (same_or i row) [
+          inl is ↦ (let a = ap (val (set jobs row hole)) is ∙ set_val jobs row hole row_in in
+            ((λ e. hole_ne (sym a ∙ e)), ap (get_elem? (set owners hole (Some row))) a ∙ here ∙ ap (λ r. Some (Some r)) (sym is)))
+        | inr apart ↦ (let (not_root, not_hole') = others i small ne apart in let (not_hole, own) = it.owned i small not_root in
+            let a = other_val jobs row i hole apart in
+            ((λ e. not_hole' (sym a ∙ e)), ap (get_elem? (set owners hole (Some row))) a ∙ at_set_other owners hole (val jobs i) (Some row) not_hole ∙ own))
+        ];
+      free = λ j ne none. elim (same_or j hole) [
+          inl is ↦ absurd (owned_free (get_elem? (set owners hole (Some row)) hole) row here (ap (get_elem? (set owners hole (Some row))) (sym is) ∙ none))
+        | inr apart ↦ it.free j apart (sym (at_set_other owners hole j (Some row) apart) ∙ none)
+        ];
+    }
+      where
+        row_in : row < length jobs
+        row_in = let a = row_small in let l = it.long_jobs in omega only (a, l, count_in)
+        here : get_elem? (set owners hole (Some row)) hole ≡ Some (Some row)
+        here = at_set_same owners hole (Some row) (let a = way_on.inside in let l = it.long_owners in omega only (a, l))
+
+    own_in : (i : ℕ) → i < count → i ≢ root → val jobs i < cols
+    own_in i small ne = let (_, own) = it.owned i small ne in let a = at_bound owners (val jobs i) own in let l = it.long_owners in omega only (a, l)
+
+    pub back_ends : val way hole ≡ 0 → Balanced cost rows cols count (set jobs (val crew (val way hole)) hole) (set owners hole (Some (val crew (val way hole)))) ups downs rows cols
+    back_ends z = let is : row ≡ root = ap (val crew) z ∙ way_on.first in let small = row_small in
+      moved rows cols (omega only (small, count_in)) (let a = way_on.inside in omega only (a))
+        (λ i j apart _ own. let (lt, (ne, _)) = it.tight i j apart own in ((λ e. ne (e ∙ is)), omega only (lt, count_in)))
+        (λ i lt _ apart. let ne : i ≢ root = (λ e. apart (e ∙ sym is)) in (ne, (let a = own_in i lt ne in omega only (a))))
+
+    mod _ (some : val way hole ≢ 0) where
+      spot : (val crew (val way hole) < count) × ((val crew (val way hole) ≢ root) × ((val way (val start (val crew (val way hole))) < val way hole)
+          × (val ups (val crew (val way (val start (val crew (val way hole))))) ≡ cost (val crew (val way (val start (val crew (val way hole))))) (val start (val crew (val way hole))) + val downs (val start (val crew (val way hole))))))
+      spot = way_on.back (val way hole) (omega only (some)) way_on.near
+
+      pub back_goes : Balanced cost rows cols count (set jobs (val crew (val way hole)) hole) (set owners hole (Some (val crew (val way hole)))) ups downs root (val jobs (val crew (val way hole)))
+      back_goes = let not_root = spot.1.0 in let (not_hole, own_row) = it.owned row row_small not_root in
+        moved root (val jobs row) not_root (λ e. not_hole (sym e))
+          (λ i j apart ne own. let (_, (not_root', (job, _))) = it.tight i j apart own in ((λ e. ne (sym job ∙ ap (val jobs) e)), not_root'))
+          (λ i lt ne apart. (ne, (λ e. let (_, own) = it.owned i lt ne in
+            apart (one_owner (get_elem? owners (val jobs row)) i row (ap (get_elem? owners) (sym e) ∙ own) own_row))))
+
+      pub back_way : Backing cost cols count root start (set jobs (val crew (val way hole)) hole) ups downs way crew (val jobs (val crew (val way hole)))
+      back_way = subst (λ h. Backing cost cols count root start (set jobs row hole) ups downs way crew h) (sym (way_on.same (val way hole) (omega))) record {
+        inside = subst (λ h. h < cols) (way_on.same (val way hole) (omega)) (own_in row row_small spot.1.0);
+        near = (let a = spot.1.1.0 in let b = way_on.near in omega only (a, b));
+        exact = spot.1.1.1;
+        first = way_on.first;
+        back = way_on.back;
+        same = λ k le. let less = spot.1.1.0 in let b = way_on.near in
+          other_val jobs row (val crew k) hole (λ e. let is = way_on.once k (val way hole) (omega only (le, less, b)) b e in omega only (is, le, less)) ∙ way_on.same k (omega only (le, less));
+        once = way_on.once;
+      }
+
+      pub back_less : val way (val jobs (val crew (val way hole))) < val way hole
+      back_less = subst (λ h. val way h < val way hole) (sym (way_on.same (val way hole) (omega))) spot.1.1.0
