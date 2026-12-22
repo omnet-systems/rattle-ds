@@ -1,0 +1,113 @@
+-- The recurrence gives the most items of any common subsequence, and what the program does to one entry.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, inl, inr, length, max, refl, true, ℕ,
+    ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_drop
+from Rattle.rattle_ds.specs.Kmp use Alike
+from Rattle.rattle_ds.specs.Lcs use IsCommon, IsMostCommon, most_common
+from native.List use drop, drop-drop, get_elem?, get_elem?-eq-none, length-drop
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- What a list that is known from `i` on has there.
+pub nil_at : {A : Type 0} (list : List A) (i : ℕ) → drop i list ≡ [] → length list ≤ i
+nil_at list i is = let e = ap length is in let l = length-drop i list in omega only (e, l)
+
+pub cons_at : {A : Type 0} (list : List A) (i : ℕ) (x : A) (rest : List A) → drop i list ≡ x ∷ rest
+    → (get_elem? list i ≡ Some x) × (drop (i + 1) list ≡ rest)
+cons_at list i x rest is = (sym (at_drop list i) ∙ ap (λ l. get_elem? l 0) is, sym (drop-drop 1 i list) ∙ ap (drop 1) is)
+
+no_pair : {A : Type 0} (eq : A → A → Bool) (one other : Option A) → (one ≡ None) ⊎ (other ≡ None) → Alike eq one other → ⊥
+no_pair eq None other _ is = is
+no_pair eq (Some x) None _ is = is
+no_pair eq (Some x) (Some y) none _ = elim none [ inl a ↦ grind_qf only a | inr b ↦ grind_qf only b ]
+
+pub no_common : {A : Type 0} (eq : A → A → Bool) (a : List A) → most_common eq a [] ≡ 0
+no_common eq [] = refl
+no_common eq (x ∷ a) = refl
+
+pub at_most_length : {A : Type 0} (eq : A → A → Bool) (a b : List A) → most_common eq a b ≤ length b
+at_most_length eq [] b = omega
+at_most_length eq (x ∷ a) [] = omega
+at_most_length eq (x ∷ a) (y ∷ b) =
+  let one = at_most_length eq a b in let two = at_most_length eq a (y ∷ b) in let three = at_most_length eq (x ∷ a) b in
+  omega only (either (eq x y) (most_common eq a b), one, two, three)
+  where
+    either : (t : Bool) (n : ℕ) → cond t (suc n) 0 ≤ suc n
+    either true n = omega
+    either false n = omega
+
+mod _ {A : Type 0} (eq : A → A → Bool) (a b : List A) where
+  weaker : (i j p q : ℕ) → i ≤ p → j ≤ q → (pairs : List (ℕ × ℕ)) → IsCommon eq a b p q pairs → IsCommon eq a b i j pairs
+  weaker i j p q le_i le_j [] _ = tt
+  weaker i j p q le_i le_j (pair ∷ rest) (one, two, same, more) = (omega only (one, le_i), omega only (two, le_j), same, more)
+
+  pub none_more : (from_a from_b : List A) (i j : ℕ) → drop i a ≡ from_a → drop j b ≡ from_b
+      → (pairs : List (ℕ × ℕ)) → IsCommon eq a b i j pairs → length pairs ≤ most_common eq from_a from_b
+  none_more _ _ i j _ _ [] _ = omega
+  none_more [] from_b i j is_a is_b (pair ∷ rest) (one, two, same, more) =
+    absurd (no_pair eq _ _ (inl (get_elem?-eq-none a (let e = nil_at a i is_a in omega only (e, one)))) same)
+  none_more (x ∷ from_a) [] i j is_a is_b (pair ∷ rest) (one, two, same, more) =
+    absurd (no_pair eq _ _ (inr (get_elem?-eq-none b (let e = nil_at b j is_b in omega only (e, two)))) same)
+  none_more (x ∷ from_a) (y ∷ from_b) i j is_a is_b (pair ∷ rest) (one, two, same, more) =
+    let (at_a, next_a) = cons_at a i x from_a is_a in let (at_b, next_b) = cons_at b j y from_b is_b in
+    let cases : ((i ≡ pair.0) × (j ≡ pair.1)) ⊎ ((i + 1 ≤ pair.0) ⊎ (j + 1 ≤ pair.1)) = omega only (one, two) in
+    elim cases [
+      inl here ↦
+        let equal : eq x y ≡ true = subst (λ o. Alike eq (Some x) o) (sym (ap (get_elem? b) here.1) ∙ at_b)
+          (subst (λ o. Alike eq o (get_elem? b pair.1)) (sym (ap (get_elem? a) here.0) ∙ at_a) same) in
+        let fits = none_more from_a from_b (i + 1) (j + 1) next_a next_b rest
+          (subst (λ p. IsCommon eq a b (p + 1) (j + 1) rest) (sym here.0) (subst (λ q. IsCommon eq a b (pair.0 + 1) (q + 1) rest) (sym here.1) more)) in
+        let counted = ap (λ t. cond t (suc (most_common eq from_a from_b)) 0) equal in omega only (fits, counted)
+    | inr later ↦ elim later [
+        inl after ↦ let fits = none_more from_a (y ∷ from_b) (i + 1) j next_a is_b (pair ∷ rest) (after, two, same, more) in omega only (fits)
+      | inr after ↦ let fits = none_more (x ∷ from_a) from_b i (j + 1) is_a next_b (pair ∷ rest) (one, after, same, more) in omega only (fits) ] ]
+
+  pub some_reach : (from_a from_b : List A) (i j : ℕ) → drop i a ≡ from_a → drop j b ≡ from_b
+      → (pairs : List (ℕ × ℕ)) × IsCommon eq a b i j pairs × (length pairs ≡ most_common eq from_a from_b)
+  some_reach [] from_b i j _ _ = ([], tt, refl)
+  some_reach (x ∷ from_a) [] i j _ _ = ([], tt, refl)
+  some_reach (x ∷ from_a) (y ∷ from_b) i j is_a is_b =
+    let (at_a, next_a) = cons_at a i x from_a is_a in let (at_b, next_b) = cons_at b j y from_b is_b in
+    let n = most_common eq (x ∷ from_a) (y ∷ from_b) in
+    let cases : (cond (eq x y) (suc (most_common eq from_a from_b)) 0 ≡ n)
+        ⊎ ((most_common eq from_a (y ∷ from_b) ≡ n) ⊎ (most_common eq (x ∷ from_a) from_b ≡ n)) = omega in
+    elim cases [
+      inl is ↦ taken (eq x y) refl at_a at_b (some_reach from_a from_b (i + 1) (j + 1) next_a next_b) is
+    | inr other ↦ elim other [
+        inl is ↦ let (pairs, all, count) = some_reach from_a (y ∷ from_b) (i + 1) j next_a is_b in
+          (pairs, weaker i j (i + 1) j omega omega pairs all, count ∙ is)
+      | inr is ↦ let (pairs, all, count) = some_reach (x ∷ from_a) from_b i (j + 1) is_a next_b in
+          (pairs, weaker i j i (j + 1) omega omega pairs all, count ∙ is) ] ]
+    where
+      taken : (t : Bool) → t ≡ eq x y → get_elem? a i ≡ Some x → get_elem? b j ≡ Some y
+          → (pairs : List (ℕ × ℕ)) × IsCommon eq a b (i + 1) (j + 1) pairs × (length pairs ≡ most_common eq from_a from_b)
+          → cond t (suc (most_common eq from_a from_b)) 0 ≡ most_common eq (x ∷ from_a) (y ∷ from_b)
+          → (pairs : List (ℕ × ℕ)) × IsCommon eq a b i j pairs × (length pairs ≡ most_common eq (x ∷ from_a) (y ∷ from_b))
+      taken true is at_a at_b (pairs, all, count) n =
+        ((i, j) ∷ pairs, (omega, omega,
+          subst (λ o. Alike eq o (get_elem? b j)) (sym at_a) (subst (Alike eq (Some x)) (sym at_b) (sym is)), all), ap suc count ∙ n)
+      taken false is _ _ _ n = ([], tt, n)
+
+  pub is_most : IsMostCommon eq a b (most_common eq a b)
+  is_most = (some_reach a b 0 0 refl refl, none_more a b 0 0 refl refl)
+
+-- One entry, from the three that it rests on.
+pub entry : (t : Bool) (diagonal below right first best : ℕ)
+    → ((right < below) × (first ≡ below)) ⊎ ((below ≤ right) × (first ≡ right))
+    → ((t ≡ true) × (((first ≤ diagonal) × (best ≡ diagonal + 1)) ⊎ ((diagonal < first) × (best ≡ first)))) ⊎ ((t ≡ false) × (best ≡ first))
+    → best ≡ max (cond t (suc diagonal) 0) (max below right)
+entry true diagonal below right first best one two =
+  elim two [ inl way ↦ let w = way.1 in omega only (one, w) | inr way ↦ absurd (grind_qf only (way.0)) ]
+entry false diagonal below right first best one two =
+  elim two [ inl way ↦ absurd (grind_qf only (way.0)) | inr way ↦ let w = way.1 in omega only (one, w) ]
+
+-- When neither list can give up its item, the two are equal, and are the next pair.
+pub is_taken : (t : Bool) (diagonal below right here : ℕ) → here ≡ max (cond t (suc diagonal) 0) (max below right)
+    → (below ≡ here → ⊥) → (right ≡ here → ⊥) → (t ≡ true) × (here ≡ suc diagonal)
+is_taken true diagonal below right here is not_below not_right =
+  (refl, (let cases : (below ≡ here) ⊎ ((right ≡ here) ⊎ (here ≡ suc diagonal)) = omega only (is) in
+    elim cases [ inl e ↦ absurd (not_below e) | inr rest ↦ elim rest [ inl e ↦ absurd (not_right e) | inr e ↦ e ] ]))
+is_taken false diagonal below right here is not_below not_right =
+  let cases : (below ≡ here) ⊎ (right ≡ here) = omega only (is) in
+  elim cases [ inl e ↦ absurd (not_below e) | inr e ↦ absurd (not_right e) ]

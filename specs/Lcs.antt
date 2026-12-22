@@ -1,0 +1,31 @@
+-- Common subsequences, as the pairs of indices at which the two lists have equal items.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, length, max, ℕ, ⊤, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use drop, get_elem?
+from Rattle.rattle_ds.specs.Kmp use Alike
+
+mod _ {A : Type 0} (eq : A → A → Bool) where
+  -- The first pair is at `i` and `j` or later in both, its items are equal, and all other pairs come after it.
+  abbrev pub IsCommon : (one other : List A) (i j : ℕ) (pairs : List (ℕ × ℕ)) → Type 0
+  IsCommon one other i j [] = ⊤
+  IsCommon one other i j (pair ∷ rest) =
+    (i ≤ pair.0) × (j ≤ pair.1) × Alike eq (get_elem? one pair.0) (get_elem? other pair.1)
+    × IsCommon one other (pair.0 + 1) (pair.1 + 1) rest
+
+  -- Some common subsequence has that many items, and none has more.
+  abbrev pub IsMostCommon : (one other : List A) (count : ℕ) → Type 0
+  IsMostCommon one other count =
+    ((pairs : List (ℕ × ℕ)) × IsCommon one other 0 0 pairs × (length pairs ≡ count))
+    × ((pairs : List (ℕ × ℕ)) → IsCommon one other 0 0 pairs → length pairs ≤ count)
+
+  -- The recurrence that the program computes. `LcsLaws` proves that it is the most.
+  abbrev pub most_common : (one other : List A) → ℕ
+  most_common [] b = 0
+  most_common (x ∷ a) [] = 0
+  most_common (x ∷ a) (y ∷ b) =
+    max (cond (eq x y) (suc (most_common a b)) 0) (max (most_common a (y ∷ b)) (most_common (x ∷ a) b))
+
+  -- Entry `k` is for what follows `k` in the other list.
+  abbrev pub IsRow : (one other : List A) (row : List ℕ) → Type 0
+  IsRow one other row = (length row ≡ length other + 1)
+    × ((k : ℕ) → k ≤ length other → get_elem? row k ≡ Some (most_common one (drop k other)))

@@ -1,0 +1,112 @@
+//! A longest common subsequence of two lists: the most items that both have in the same order, though not
+//! always next to each other. This is what `diff` shows as unchanged.
+//!
+//! Both functions take O(n m) steps for lists of n and m items. `lcs_length` needs memory for m + 1
+//! numbers, so give the shorter list second, and `lcs` for n rows of that size.
+//!
+//! ```text
+//! use rattle_ds::lcs::{lcs, lcs_length};
+//!
+//! lcs_length(b"nematode", b"empty")    // 3, for "emt"
+//! lcs(b"nematode", b"empty")           // [(1, 0), (2, 1), (4, 3)], the indices in both
+//! ```
+
+use core::cmp::Eq;
+use std::vec::Vec;
+
+ghost { from native.List use drop, get_elem? };
+ghost { from Rattle.rattle_ds.specs.Lcs use IsCommon, IsMostCommon, IsRow };
+
+/// How many items a longest common subsequence has.
+///
+/// Proved: some common subsequence has that many items, and none has more.
+pub fn lcs_length<T: Eq>(one: &[T], other: &[T]) -> usize
+    ensures most { IsMostCommon T-PartialEq.eq one.now other.now result }
+{
+    let mut row = zeros(other);
+    let mut i = one.len();
+    while i > 0 {
+        i -= 1;
+        step(one, i, other, row.as_mut_slice());
+    }
+    row[0]
+}
+
+/// A longest common subsequence, as the index of each of its items in the one list and in the other.
+///
+/// Proved: both indices ascend, the items at each pair are equal, and no common subsequence has more items.
+pub fn lcs<T: Eq>(one: &[T], other: &[T]) -> Vec<(usize, usize)>
+    ensures common { IsCommon T-PartialEq.eq one.now other.now 0 0 result }
+    ensures most { (pairs : List (ℕ × ℕ)) → IsCommon T-PartialEq.eq one.now other.now 0 0 pairs → length pairs ≤ length result }
+{
+    // `rows[k]` is the row for the last `k` items of the one list.
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut row = zeros(other);
+    rows.push(row.clone());
+    let mut left = one.len();
+    while left > 0 {
+        left -= 1;
+        step(one, left, other, row.as_mut_slice());
+        rows.push(row.clone());
+    }
+    let mut pairs = Vec::new();
+    let mut i = 0;
+    let mut j = 0;
+    while i < one.len() {
+        if j >= other.len() {
+            return pairs;
+        }
+        let here = rows[one.len() - i][j];
+        let below = rows[one.len() - i - 1][j];
+        if below == here {
+            i += 1;
+        } else if rows[one.len() - i][j + 1] == here {
+            j += 1;
+        } else {
+            pairs.push((i, j));
+            i += 1;
+            j += 1;
+        }
+    }
+    pairs
+}
+
+/// The row for no items.
+fn zeros<T>(other: &[T]) -> Vec<usize>
+    ensures size { length result ≡ length other.now + 1 }
+    ensures zero { (k : ℕ) → k ≤ length other.now → get_elem? result k ≡ Some 0 }
+{
+    let mut row = Vec::new();
+    for _k in 0..other.len() {
+        row.push(0);
+    }
+    row.push(0);
+    row
+}
+
+/// From the row for what follows item `i` of the one list, makes the row for what starts with it.
+fn step<T: Eq>(one: &[T], i: usize, other: &[T], row: &mut [usize])
+    requires inside { i < length one.now }
+    requires row { IsRow T-PartialEq.eq (drop (i + 1) one.now) other.now row.old }
+    ensures row { IsRow T-PartialEq.eq (drop i one.now) other.now row.new }
+{
+    let mut diagonal = 0;
+    let mut right = 0;
+    let mut j = other.len();
+    while j > 0 {
+        j -= 1;
+        let below = row[j];
+        let mut best = right;
+        if below > right {
+            best = below;
+        }
+        if one[i] == other[j] {
+            if diagonal >= best {
+                best = diagonal + 1;
+            }
+        }
+        right = best;
+        row[j] = right;
+        diagonal = below;
+    }
+}

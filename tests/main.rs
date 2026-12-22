@@ -15,6 +15,7 @@ mod heap_sort;
 mod indexed_heap;
 mod insertion_sort;
 mod kmp;
+mod lcs;
 mod max_subarray;
 mod min_queue;
 mod min_stack;
@@ -46,6 +47,7 @@ fn main() {
     support::run("indexed_heap", &only, indexed_heap::test);
     support::run("insertion_sort", &only, insertion_sort::test);
     support::run("kmp", &only, kmp::test);
+    support::run("lcs", &only, lcs::test);
     support::run("max_subarray", &only, max_subarray::test);
     support::run("min_queue", &only, min_queue::test);
     support::run("min_stack", &only, min_stack::test);

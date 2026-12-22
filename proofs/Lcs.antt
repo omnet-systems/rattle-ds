@@ -1,0 +1,243 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Lcs ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, inl, inr, length, max, refl, true, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use with_exact_clones
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, drop_next, has_some
+from Rattle.rattle_ds.crate.proofs.LcsLaws use at_most_length, entry, is_most, is_taken, no_common
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, below_or
+from Rattle.rattle_ds.specs.Kmp use Alike
+from Rattle.rattle_ds.specs.Lcs use IsCommon, IsMostCommon, IsRow, most_common
+from RattleLanguage.Target use address_space
+from native.List use drop, drop-length, drop_of_length-le, get_elem?, length-append, length-drop, length-set, set
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+one_more : (n : ℕ) (row : List ℕ) → length row ≡ n → ((k : ℕ) → k < n → get_elem? row k ≡ Some 0)
+    → (k : ℕ) → k < n + 1 → get_elem? (row ++ [ 0 ]) k ≡ Some 0
+one_more n row size zero k small = elim (below_or k n) [
+    inl less ↦ at_front row [ 0 ] k (omega only (less, size)) ∙ zero k less
+  | inr more ↦ ap (get_elem? (row ++ [ 0 ])) (let e : k ≡ length row = omega only (small, more, size) in e) ∙ at_end row 0 ]
+
+pub lcs-zeros-loop-_k-preserved {𝓁} : needs.lcs-zeros-loop-_k-preserved-goal {𝓁}
+lcs-zeros-loop-_k-preserved g known =
+  let old = known.loop-_k.invariant in let n = known.loop-_k._k in let row = known.loop-_k.row in
+  let next : (n + 1) % address_space known.target ≡ n + 1 = grind_qf in
+  let push = known.push.ensures.value in
+  (ap length push ∙ length-append row [ 0 ] ∙ ap (λ n. n + 1) old.0 ∙ sym next,
+   λ k small. ap (λ l. get_elem? l k) push ∙ one_more n row old.0 old.1 k (omega only (small, next)))
+
+pub lcs-zeros-returns-clause-zero {𝓁} : needs.lcs-zeros-returns-clause-zero-goal {𝓁}
+lcs-zeros-returns-clause-zero g known k small =
+  let old = known.loop-_k.invariant in let n = known.loop-_k._k in
+  ap (λ l. get_elem? l k) known.push-2.ensures.value
+    ∙ one_more n known.loop-_k.row old.0 old.1 k (omega only (small, known.loop-_k-test.is, known.len.ensures.value))
+
+pub lcs-step-loop-j-init {𝓁} : needs.lcs-step-loop-j-init-goal {𝓁}
+lcs-step-loop-j-init g known =
+  let eq = g.T-PartialEq.eq in let L = most_common eq in let a = known.args.one.now in let b = known.args.other.now in
+  let i = known.args.i in let w = known.len-j.result in let width : w ≡ length b = known.len-j.ensures.value in
+  let (size, row) = known.requires.row in
+  let rest : drop w b ≡ [] = ap (λ n. drop n b) width ∙ drop-length b in
+  let none : (l : List _) → 0 ≡ L l (drop w b) = λ l. sym (ap (L l) rest ∙ no_common eq l) in
+  (omega only (width), size, none (drop i a), none (drop (i + 1) a),
+   (λ k less. row k (omega only (less, width))),
+   (λ k more small. let e : w ≡ k = omega only (more, small, width) in
+     row k small ∙ ap Some (sym (none (drop (i + 1) a) ∙ ap (λ n. L (drop (i + 1) a) (drop n b)) e) ∙ (none (drop i a) ∙ ap (λ n. L (drop i a) (drop n b)) e))))
+
+pub lcs-step-overflow_add-best {𝓁} : needs.lcs-step-overflow_add-best-goal {𝓁}
+lcs-step-overflow_add-best g known =
+  let old = known.loop-j.invariant in let b = known.args.other.now in let j = known.loop-j.j in
+  let small = at_most_length g.T-PartialEq.eq (drop (known.args.i + 1) known.args.one.now) (drop j b) in
+  let is = length-drop j b in let range = known.ranges-loop-j.row-length in let size = old.1 in
+  omega only (old.3, small, is, range, size)
+
+pub lcs-step-loop-j-preserved {𝓁} : needs.lcs-step-loop-j-preserved-goal {𝓁}
+lcs-step-loop-j-preserved g known =
+  let eq = g.T-PartialEq.eq in let L = most_common eq in let a = known.args.one.now in let b = known.args.other.now in
+  let old = known.loop-j.invariant in let i = known.args.i in let row = known.loop-j.row in
+  let j = known.j.result in let best = known.if-eq.best in
+  let x = known.element-one.value in let y = known.element-other.value in
+  let was : known.loop-j.j ≡ j + 1 = omega only (known.j.is, known.loop-j-test.is) in
+  let from_a : drop i a ≡ x ∷ drop (i + 1) a = drop_next a i known.element-one.is in
+  let from_b : drop j b ≡ y ∷ drop (j + 1) b = drop_next b j known.element-other.is in
+  let below : known.element-row.value ≡ L (drop (i + 1) a) (drop j b) =
+    let e : Some known.element-row.value ≡ Some (L (drop (i + 1) a) (drop j b)) =
+      sym known.element-row.is ∙ old.4 j (omega only (was)) in grind_qf only e in
+  let diagonal : known.loop-j.diagonal ≡ L (drop (i + 1) a) (drop (j + 1) b) = old.3 ∙ ap (λ n. L (drop (i + 1) a) (drop n b)) was in
+  let right : known.loop-j.right ≡ L (drop i a) (drop (j + 1) b) = old.2 ∙ ap (λ n. L (drop i a) (drop n b)) was in
+  let made = entry (eq x y) known.loop-j.diagonal known.element-row.value known.loop-j.right known.if-below-right.best best
+    (elim known.if-below-right.branch [ inl way ↦ inl (way.if-below-right.is, way.best-is) | inr way ↦ inr (way.if-below-right.is, way.best-is) ])
+    (elim known.if-eq.branch [
+        inl way ↦ inl (sym known.eq.ensures.value ∙ way.if-eq.is, elim way.if-diagonal-best.branch [
+            inl more ↦ inl (more.if-diagonal-best.is, way.best-is ∙ more.best-is ∙ more.best.is)
+          | inr less ↦ inr (less.if-diagonal-best.is, way.best-is ∙ less.best-is) ])
+      | inr way ↦ inr (sym known.eq.ensures.value ∙ way.if-eq.is, way.best-is) ]) in
+  let value : best ≡ L (drop i a) (drop j b) =
+    made ∙ ap (λ d. max (cond (eq x y) (suc d) 0) (max known.element-row.value known.loop-j.right)) diagonal
+      ∙ ap (λ d. max (cond (eq x y) (suc (L (drop (i + 1) a) (drop (j + 1) b))) 0) (max d known.loop-j.right)) (below ∙ ap (L (drop (i + 1) a)) from_b)
+      ∙ ap (λ d. max (cond (eq x y) (suc (L (drop (i + 1) a) (drop (j + 1) b))) 0) (max (L (drop (i + 1) a) (y ∷ drop (j + 1) b)) d)) (right ∙ ap (λ l. L l (drop (j + 1) b)) from_a)
+      ∙ sym (ap (λ l. L l (drop j b)) from_a ∙ ap (L (x ∷ drop (i + 1) a)) from_b) in
+  (omega only (was, old.0), length-set row j best ∙ old.1, value, below,
+   (λ k less. at_set_other row j k best (omega only (less)) ∙ old.4 k (omega only (less, was))),
+   (λ k more small. let cases : (k ≡ j) ⊎ (j < k) = omega only (more) in elim cases [
+      inl e ↦ ap (get_elem? (set row j best)) e
+        ∙ at_set_same row j best (omega only (was, old.0, old.1)) ∙ ap Some (value ∙ ap (λ n. L (drop i a) (drop n b)) (sym e))
+    | inr after ↦ at_set_other row j k best (omega only (after)) ∙ old.5 k (omega only (after, was)) small ]))
+
+pub lcs-lcs_length-returns-clause-most {𝓁} : needs.lcs-lcs_length-returns-clause-most-goal {𝓁}
+lcs-lcs_length-returns-clause-most g known =
+  let eq = g.T-PartialEq.eq in let a = known.args.one.now in let b = known.args.other.now in
+  let old = known.loop-i.invariant in
+  let done : known.loop-i.i ≡ 0 = omega only (known.loop-i-test.is) in
+  let e : Some known.element-value.value ≡ Some (most_common eq a b) =
+    sym known.element-value.is ∙ ap (λ l. get_elem? l 0) known.deref.ensures.value ∙ old.1.1 0 omega ∙ ap (λ n. Some (most_common eq (drop n a) b)) done in
+  subst (IsMostCommon eq a b) (let f : most_common eq a b ≡ known.element-value.value = grind_qf only e in f) (is_most eq a b)
+
+-- The rows that are kept: row `k` is for the last `k` items.
+abbrev Kept : {A : Type 0} (eq : A → A → Bool) (a b : List A) (left : ℕ) (rows : List (List ℕ)) → Type 0
+Kept eq a b left rows = (k : ℕ) → k + left ≤ length a → (row : List ℕ) × (get_elem? rows k ≡ Some row) × IsRow eq (drop (length a - k) a) b row
+
+pub lcs-lcs-loop-left-init {𝓁} : needs.lcs-lcs-loop-left-init-goal {𝓁}
+lcs-lcs-loop-left-init g known =
+  let eq = g.T-PartialEq.eq in let a = known.args.one.now in let b = known.args.other.now in
+  let n = known.len-left.result in let whole : n ≡ length a = known.len-left.ensures.value in
+  let zeros = known.zeros-row.result in let copy : known.clone.result ≡ zeros = grind with_exact_clones in
+  let row : IsRow eq (drop (length a) a) b zeros = subst (λ l. IsRow eq l b zeros) (sym (drop-length a)) (known.zeros-row.ensures.size, known.zeros-row.ensures.zero) in
+  let rows : known.borrow-push.new ≡ [ zeros ] =
+    known.push.ensures.value ∙ ap (λ l. l ++ [ known.clone.result ]) known.new-rows.ensures.value ∙ ap (λ r. [ r ]) copy in
+  (omega only (whole), subst (λ n. IsRow eq (drop n a) b zeros) (sym whole) row,
+   (let e : 1 + n ≡ length a + 1 = omega only (whole) in ap (λ l. length l + n) rows ∙ e),
+   (λ k small. let e : 0 ≡ k = omega only (small, whole) in
+     (zeros, ap (λ l. get_elem? l k) rows ∙ ap (get_elem? [ zeros ]) (sym e),
+      subst (λ n. IsRow eq (drop n a) b zeros) (let f : length a ≡ length a - k = omega only (e) in f) row)))
+
+pub lcs-lcs-loop-left-preserved {𝓁} : needs.lcs-lcs-loop-left-preserved-goal {𝓁}
+lcs-lcs-loop-left-preserved g known =
+  let eq = g.T-PartialEq.eq in let a = known.args.one.now in let b = known.args.other.now in
+  let old = known.loop-left.invariant in let n = known.left.result in let rows = known.loop-left.rows in
+  let now = known.borrow-as_mut_slice.new in let copy : known.clone-2.result ≡ now = grind with_exact_clones in
+  let was : known.loop-left.left ≡ n + 1 = omega only (known.left.is, known.loop-left-test.is) in
+  let row : IsRow eq (drop n a) b now =
+    subst (IsRow eq (drop n a) b) (sym (known.as_mut_slice.ensures.after ∙ known.end-value)) known.step.ensures.row in
+  let pushed : known.borrow-push-2.new ≡ rows ++ [ now ] = known.push-2.ensures.value ∙ ap (λ r. rows ++ [ r ]) copy in
+  let size = ap length pushed ∙ length-append rows [ now ] in
+  (omega only (was, old.0), row, omega only (size, was, old.2),
+   (λ k small. let cases : (k + known.loop-left.left ≤ length a) ⊎ (k ≡ length rows) = omega only (small, was, old.2) in elim cases [
+      inl before ↦ let (r, at, is) = old.3 k before in
+        (r, ap (λ l. get_elem? l k) pushed ∙ at_front rows [ now ] k (at_bound rows k at) ∙ at, is)
+    | inr last ↦ (now, ap (λ l. get_elem? l k) pushed ∙ ap (get_elem? (rows ++ [ now ])) last ∙ at_end rows now,
+        subst (λ m. IsRow eq (drop m a) b now) (let e : n ≡ length a - k = omega only (last, was, old.2, old.0) in e) row) ]))
+
+-- An entry of a kept row.
+kept_entry : {A : Type 0} (eq : A → A → Bool) (a b : List A) (left : ℕ) (rows : List (List ℕ)) → left ≤ 0 → Kept eq a b left rows
+    → (k i j : ℕ) (row : List ℕ) (value : ℕ) → k + i ≡ length a → j ≤ length b → get_elem? rows k ≡ Some row → get_elem? row j ≡ Some value
+    → value ≡ most_common eq (drop i a) (drop j b)
+kept_entry eq a b left rows done kept k i j row value is small at_row at_value =
+  let (r, at, (_, all)) = kept k (omega only (done, is)) in
+  let same : row ≡ r = grind_qf only (at_row, at) in
+  let e : Some value ≡ Some (most_common eq (drop (length a - k) a) (drop j b)) = sym at_value ∙ ap (λ l. get_elem? l j) same ∙ all j small in
+  let f : value ≡ most_common eq (drop (length a - k) a) (drop j b) = grind_qf only e in
+  f ∙ ap (λ n. most_common eq (drop n a) (drop j b)) (let e : length a - k ≡ i = omega only (is) in e)
+
+pub lcs-lcs-loop-i-preserved {𝓁} : needs.lcs-lcs-loop-i-preserved-goal {𝓁}
+lcs-lcs-loop-i-preserved g known =
+  let eq = g.T-PartialEq.eq in let L = most_common eq in let a = known.args.one.now in let b = known.args.other.now in
+  let kept = known.loop-left.invariant.3 in let rows = known.loop-left.rows in let done = known.loop-left-test.is in
+  let old = known.loop-i.invariant in let i = known.loop-i.i in let j = known.loop-i.j in let pairs = known.loop-i.pairs in
+  let in_a : i < length a = omega only (known.loop-i-test.is, known.len.ensures.value) in
+  let in_b : j < length b = omega only (known.if-j-len.is, known.len-2.ensures.value) in
+  let here : known.element-value-2.value ≡ L (drop i a) (drop j b) =
+    kept_entry eq a b known.loop-left.left rows done kept (known.len-3.result - i) i j known.element-value.value known.element-value-2.value
+      (omega only (known.len-3.ensures.value, in_a)) (omega only (in_b))
+      (ap (λ l. get_elem? l (known.len-3.result - i)) (sym known.deref.ensures.value) ∙ known.element-value.is)
+      (ap (λ l. get_elem? l j) (sym known.deref-here.ensures.value) ∙ known.element-value-2.is) in
+  let below : known.element-value-4.value ≡ L (drop (i + 1) a) (drop j b) =
+    kept_entry eq a b known.loop-left.left rows done kept (known.len-4.result - i - 1) (i + 1) j known.element-value-3.value known.element-value-4.value
+      (omega only (known.len-4.ensures.value, in_a)) (omega only (in_b))
+      (ap (λ l. get_elem? l (known.len-4.result - i - 1)) (sym known.deref-2.ensures.value) ∙ known.element-value-3.is)
+      (ap (λ l. get_elem? l j) (sym known.deref-below.ensures.value) ∙ known.element-value-4.is) in
+  elim known.if-below-here.branch [
+    inl way ↦
+      let same : L (drop (i + 1) a) (drop j b) ≡ L (drop i a) (drop j b) = sym below ∙ way.if-below-here.is ∙ here in
+      let to_i : known.if-below-here.i ≡ i + 1 = way.i-is ∙ way.i.is in
+      walked eq a b known.if-below-here.pairs known.if-below-here.i known.if-below-here.j pairs (i + 1) j way.pairs-is to_i way.j-is
+        (omega only (in_a), omega only (in_b), ap (λ n. length pairs + n) same ∙ old.2,
+         λ more common. old.3 more (earlier eq a b i j (i + 1) j omega omega more common))
+  | inr way ↦
+      let not_below : L (drop (i + 1) a) (drop j b) ≡ L (drop i a) (drop j b) → ⊥ = λ e. way.if-below-here.is (below ∙ e ∙ sym here) in
+      let right : way.element-value-6.value ≡ L (drop i a) (drop (j + 1) b) =
+        kept_entry eq a b known.loop-left.left rows done kept (way.len-else-below-here.result - i) i (j + 1) way.element-value-5.value way.element-value-6.value
+          (omega only (way.len-else-below-here.ensures.value, in_a)) (omega only (in_b))
+          (ap (λ l. get_elem? l (way.len-else-below-here.result - i)) (sym way.deref-else-below-here.ensures.value) ∙ way.element-value-5.is)
+          (ap (λ l. get_elem? l (j + 1)) (sym way.deref-else-below-here-2.ensures.value) ∙ way.element-value-6.is) in
+      elim way.if-deref-here.branch [
+        inl on ↦
+          let same : L (drop i a) (drop (j + 1) b) ≡ L (drop i a) (drop j b) = sym right ∙ on.if-deref-here.is ∙ here in
+          walked eq a b known.if-below-here.pairs known.if-below-here.i known.if-below-here.j pairs i (j + 1)
+            (way.pairs-is ∙ on.pairs-is) (way.i-is ∙ on.i-is) (way.j-is ∙ on.j-is ∙ on.j.is)
+            (omega only (in_a), omega only (in_b), ap (λ n. length pairs + n) same ∙ old.2,
+             λ more common. old.3 more (earlier eq a b i j i (j + 1) omega omega more common))
+      | inr on ↦
+          let not_right : L (drop i a) (drop (j + 1) b) ≡ L (drop i a) (drop j b) → ⊥ = λ e. on.if-deref-here.is (right ∙ e ∙ sym here) in
+          let (x, at_x) = has_some a i in_a in let (y, at_y) = has_some b j in_b in
+          let from_a : drop i a ≡ x ∷ drop (i + 1) a = drop_next a i at_x in
+          let from_b : drop j b ≡ y ∷ drop (j + 1) b = drop_next b j at_y in
+          let is : L (drop i a) (drop j b) ≡ max (cond (eq x y) (suc (L (drop (i + 1) a) (drop (j + 1) b))) 0) (max (L (drop (i + 1) a) (drop j b)) (L (drop i a) (drop (j + 1) b))) =
+            ap (λ l. L l (drop j b)) from_a ∙ ap (L (x ∷ drop (i + 1) a)) from_b
+              ∙ ap (λ l. max (cond (eq x y) (suc (L (drop (i + 1) a) (drop (j + 1) b))) 0) (max (L (drop (i + 1) a) l) (L (x ∷ drop (i + 1) a) (drop (j + 1) b)))) (sym from_b)
+              ∙ ap (λ l. max (cond (eq x y) (suc (L (drop (i + 1) a) (drop (j + 1) b))) 0) (max (L (drop (i + 1) a) (drop j b)) (L l (drop (j + 1) b)))) (sym from_a) in
+          let (equal, count) = is_taken (eq x y) _ _ _ _ is not_below not_right in
+          let fits : Alike eq (get_elem? a i) (get_elem? b j) = subst (λ o. Alike eq o (get_elem? b j)) (sym at_x) (subst (Alike eq (Some x)) (sym at_y) equal) in
+          let size = length-append pairs [ (i, j) ] in let total = old.2 in
+          walked eq a b known.if-below-here.pairs known.if-below-here.i known.if-below-here.j (pairs ++ [ (i, j) ]) (i + 1) (j + 1)
+            (way.pairs-is ∙ on.pairs-is ∙ on.push-else-deref-here.ensures.value) (way.i-is ∙ on.i-is ∙ on.i.is) (way.j-is ∙ on.j-is ∙ on.j.is)
+            (omega only (in_a), omega only (in_b), omega only (size, total, count),
+             λ more common. subst (IsCommon eq a b 0 0) (sym (append_assoc pairs [ (i, j) ] more))
+               (old.3 ((i, j) ∷ more) (omega, omega, fits, common)))
+      ]
+  ]
+  where
+    earlier : {A : Type 0} (eq : A → A → Bool) (a b : List A) (i j p q : ℕ) → i ≤ p → j ≤ q → (pairs : List (ℕ × ℕ)) → IsCommon eq a b p q pairs → IsCommon eq a b i j pairs
+    earlier eq a b i j p q le_i le_j [] _ = tt
+    earlier eq a b i j p q le_i le_j (pair ∷ rest) (one, two, same, more) = (omega only (one, le_i), omega only (two, le_j), same, more)
+
+    State : {A : Type 0} (eq : A → A → Bool) (a b : List A) (pairs : List (ℕ × ℕ)) (i j : ℕ) → Type 0
+    State eq a b pairs i j = (i ≤ length a) × (j ≤ length b) × (length pairs + most_common eq (drop i a) (drop j b) ≡ most_common eq a b)
+      × ((more : List (ℕ × ℕ)) → IsCommon eq a b i j more → IsCommon eq a b 0 0 (pairs ++ more))
+
+    walked : {A : Type 0} (eq : A → A → Bool) (a b : List A) (pairs : List (ℕ × ℕ)) (i j : ℕ) (pairs' : List (ℕ × ℕ)) (i' j' : ℕ)
+      → pairs ≡ pairs' → i ≡ i' → j ≡ j' → State eq a b pairs' i' j' → State eq a b pairs i j
+    walked eq a b pairs i j pairs' i' j' p x y state =
+      subst (λ l. State eq a b l i j) (sym p) (subst (λ n. State eq a b pairs' n j) (sym x) (subst (State eq a b pairs' i') (sym y) state))
+
+-- When either list has nothing left, the pairs are as many as there can be.
+finished : {A : Type 0} (eq : A → A → Bool) (a b : List A) (pairs : List (ℕ × ℕ)) (i j : ℕ) → (length a ≤ i) ⊎ (length b ≤ j)
+    → length pairs + most_common eq (drop i a) (drop j b) ≡ most_common eq a b
+    → (other : List (ℕ × ℕ)) → IsCommon eq a b 0 0 other → length other ≤ length pairs
+finished eq a b pairs i j way total other common =
+  let none : most_common eq (drop i a) (drop j b) ≡ 0 = elim way [
+      inl end ↦ ap (λ l. most_common eq l (drop j b)) (drop_of_length-le a end)
+    | inr end ↦ ap (most_common eq (drop i a)) (drop_of_length-le b end) ∙ no_common eq (drop i a) ] in
+  let most = (is_most eq a b).1 other common in omega only (none, total, most)
+
+pub lcs-lcs-returns-then-j-len-clause-common {𝓁} : needs.lcs-lcs-returns-then-j-len-clause-common-goal {𝓁}
+lcs-lcs-returns-then-j-len-clause-common g known =
+  subst (IsCommon g.T-PartialEq.eq known.args.one.now known.args.other.now 0 0) (append-nil known.loop-i.pairs) (known.loop-i.invariant.3 [] tt)
+
+pub lcs-lcs-returns-then-j-len-clause-most {𝓁} : needs.lcs-lcs-returns-then-j-len-clause-most-goal {𝓁}
+lcs-lcs-returns-then-j-len-clause-most g known =
+  finished g.T-PartialEq.eq known.args.one.now known.args.other.now known.loop-i.pairs known.loop-i.i known.loop-i.j
+    (inr (omega only (known.if-j-len.is, known.len-2.ensures.value))) known.loop-i.invariant.2
+
+pub lcs-lcs-returns-clause-common {𝓁} : needs.lcs-lcs-returns-clause-common-goal {𝓁}
+lcs-lcs-returns-clause-common g known =
+  subst (IsCommon g.T-PartialEq.eq known.args.one.now known.args.other.now 0 0) (append-nil known.loop-i.pairs) (known.loop-i.invariant.3 [] tt)
+
+pub lcs-lcs-returns-clause-most {𝓁} : needs.lcs-lcs-returns-clause-most-goal {𝓁}
+lcs-lcs-returns-clause-most g known =
+  finished g.T-PartialEq.eq known.args.one.now known.args.other.now known.loop-i.pairs known.loop-i.i known.loop-i.j
+    (inl (omega only (known.loop-i-test.is, known.len.ensures.value))) known.loop-i.invariant.2
