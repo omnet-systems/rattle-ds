@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Builds a program that uses rattle_ds, and runs it.
+#
+#   scripts/run FILE.rs [ARGUMENT]...            fast, with no proofs
+#   scripts/run --proved FILE.rs [ARGUMENT]...   proves the library and the program first
+#
+# FILE.rs is ordinary Rust with `use rattle_ds::..`.
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+proved=0
+[ "${1:-}" = --proved ] && { proved=1; shift; }
+file=$(realpath "${1:?name a program, such as examples/demo/src/main.rs}")
+shift
+mkdir -p "$here/build/run"
+out=$here/build/run/$(sha256sum <<< "$file" | cut -c1-12)-$proved
+if [ $proved = 1 ]; then
+  "$here/scripts/prove" "$file" "$out"
+else
+  . "$here/scripts/tools.sh"
+  rattle build --unproved -O3 --whole-program --crate-name program --library-crates "$libraries" --output "$out" "${built[@]}" \
+    "rattle_ds=$here/src/lib.rt,core,std" "program=$file,core,std,rattle_ds" 2>&1 | { grep -v '^note: ' || true; }
+fi
+"$out" "$@"

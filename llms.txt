@@ -1,0 +1,334 @@
+# rattle-ds: proved data structures and algorithms for Rattle
+
+You are reading the whole public interface. Rattle is Anthropic's Rust-like language with proofs.
+
+How to use it:
+- Write ordinary Rust in a `.rs` file and `use rattle_ds::MODULE::NAME;`. You need no proofs: no public function has a precondition, so any arguments are safe.
+- Nothing here panics or runs forever. Out-of-range input gives the answer that the contract states, such as `None`, `false` or no change.
+- Pick a module by the problem: sections below are grouped by kind. Combine modules by passing one's plain result (`Vec`, slice, number) to the next.
+- `scripts/run FILE.rs` builds and runs a program. `scripts/run --proved FILE.rs` proves it as well.
+
+How to read a contract:
+- `result` is what the function returns. `x.now` is what `x: &T` points to. For `x: &mut T`, `x.old` is before the call and `x.new` after it.
+- `≡` is equals, `×` is and, `⊎` is or, `→` is implies, `(i : ℕ) →` is for every number `i`.
+- `T-Ord.cmp a b ≡ specs.Less` says that `a < b`. `specs.NAME` is defined in `specs/`.
+
+# Hold things
+
+## rattle_ds::ring_buffer
+
+A queue of fixed size. When it is full, a new item pushes out the oldest one.
+
+Use it for the last `n` of something: recent log lines, samples for a moving average, undo steps.
+Each operation takes constant time, but for `clear`.
+
+```
+let mut recent = RingBuffer::new(2);
+recent.push('a');              // None
+recent.push('b');              // None
+recent.push('c');              // Some('a')
+recent.get(0);                 // Some(&'b'), the oldest
+recent.newest();               // Some(&'c')
+```
+
+pub struct RingBuffer<T>
+At most `capacity` items, from the oldest to the newest.
+
+RingBuffer: pub fn new(capacity: usize) -> RingBuffer<T>
+An empty buffer that holds up to `capacity` items. It takes memory only as items come.
+    ensures empty { result.items ≡ [] }
+    ensures capacity { result.capacity ≡ capacity }
+
+RingBuffer: pub fn capacity(&self) -> usize
+How many items it can hold.
+    ensures { result ≡ self.now.capacity }
+
+RingBuffer: pub fn len(&self) -> usize
+How many items it holds, which is never more than its capacity.
+    ensures value { result ≡ length self.now.items }
+    ensures fits { result ≤ self.now.capacity }
+
+RingBuffer: pub fn is_empty(&self) -> bool
+Whether it holds nothing.
+    ensures { result ≡ eqb (length self.now.items) 0 }
+
+RingBuffer: pub fn is_full(&self) -> bool
+Whether the next `push` gives an item back.
+    ensures { result ≡ eqb (length self.now.items) self.now.capacity }
+
+RingBuffer: pub fn push(&mut self, value: T) -> Option<T>
+Adds the newest item. If the buffer was full, this gives back the oldest one, which is `value` itself if the capacity is 0.
+    ensures items { self.new.items ≡ pushed self.old.capacity self.old.items value }
+    ensures evicts { result ≡ evicted self.old.capacity self.old.items value }
+    ensures capacity { self.new.capacity ≡ self.old.capacity }
+
+RingBuffer: pub fn pop(&mut self) -> Option<T>
+Takes the oldest item out.
+    ensures first { result ≡ item_at self.old.items 0 }
+    ensures rest { self.new.items ≡ drop 1 self.old.items }
+    ensures capacity { self.new.capacity ≡ self.old.capacity }
+
+RingBuffer: pub fn get(&self, index: usize) -> Option<&T>
+The item at `index`, counting from the oldest at 0, or `None` if there are fewer.
+    ensures { Reads self.now.items index result }
+
+RingBuffer: pub fn oldest(&self) -> Option<&T>
+The item that `pop` would take.
+    ensures { Reads self.now.items 0 result }
+
+RingBuffer: pub fn newest(&self) -> Option<&T>
+The item that was pushed last.
+    ensures { Reads self.now.items (length self.now.items - 1) result }
+
+RingBuffer: pub fn as_slices(&self) -> (&[T], &[T])
+The items in two pieces, which follow one another from the oldest to the newest.
+    ensures { result.0.now ++ result.1.now ≡ self.now.items }
+
+RingBuffer: pub fn clear(&mut self) where T: Drop,
+Drops every item. The capacity stays.
+    ensures empty { self.new.items ≡ [] }
+    ensures capacity { self.new.capacity ≡ self.old.capacity }
+
+## rattle_ds::min_stack
+
+A stack that always knows its least item.
+
+Every operation takes constant time. It needs one extra `usize` for each item, and never copies one.
+
+```
+let mut stack = MinStack::new();
+stack.push(3);
+stack.push(1);
+stack.push(2);
+stack.min();                   // Some(&1)
+stack.pop();                   // Some(2)
+stack.pop();                   // Some(1)
+stack.min();                   // Some(&3)
+```
+
+pub struct MinStack<T: Ord>
+Items in the order that they were pushed. `lows[i]` is where the least of the first `i + 1` is.
+
+MinStack: pub fn new() -> MinStack<T>
+A stack of nothing.
+    ensures { result ≡ [] }
+
+MinStack: pub fn len(&self) -> usize
+How many items there are.
+    ensures { result ≡ length self.now }
+
+MinStack: pub fn is_empty(&self) -> bool
+Whether there are none.
+    ensures { result ≡ eqb (length self.now) 0 }
+
+MinStack: pub fn push(&mut self, value: T)
+Puts `value` on top.
+    ensures { self.new ≡ self.old ++ [ value ] }
+
+MinStack: pub fn pop(&mut self) -> Option<T>
+Takes the top item off.
+    ensures last { result ≡ item_at self.old (length self.old - 1) }
+    ensures rest { self.new ≡ take (length self.old - 1) self.old }
+
+MinStack: pub fn top(&self) -> Option<&T>
+The item on top.
+    ensures { Reads self.now (length self.now - 1) result }
+
+MinStack: pub fn min(&self) -> Option<&T>
+The least item: it is in the stack, and none is less. Of equal ones, it is the one that was pushed first. There is none only if the stack is empty.
+    ensures { IsLeast T-Ord.cmp self.now result }
+
+# Put things in order
+
+## rattle_ds::search
+
+Binary search over sorted slices, for any type with an order.
+
+Each search takes O(log n) comparisons. None of them needs the caller to prove anything: if the items
+aren't sorted, the answer is still a valid position, but it promises nothing more.
+
+```text
+let items = [2u64, 3, 3, 7];
+lower_bound(&items, &3)  // 1, the first 3
+upper_bound(&items, &3)  // 3, just past the last 3
+find(&items, &7)         // Some(3)
+```
+
+pub fn lower_bound<T: Ord>(items: &[T], key: &T) -> usize
+The first index whose element is at least `key`, or the length if there is none. In sorted items, all that come before it are less than `key`, and none from it on are.
+    ensures within { result ≤ length items.now }
+    ensures below {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → i < result → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≡ specs.Less
+    }
+    ensures above {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → result ≤ i → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≢ specs.Less
+    }
+
+pub fn upper_bound<T: Ord>(items: &[T], key: &T) -> usize
+The first index whose element is greater than `key`, or the length if there is none. In sorted items, none that come before it are greater than `key`, and all from it on are.
+    ensures within { result ≤ length items.now }
+    ensures below {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → i < result → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≢ specs.Greater
+    }
+    ensures above {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → result ≤ i → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≡ specs.Greater
+    }
+
+pub fn equal_range<T: Ord>(items: &[T], key: &T) -> (usize, usize)
+Where the elements equal to `key` start and end. In sorted items, an element is equal to `key` just when its index is at least the first number and less than the second.
+    ensures within { result.1 ≤ length items.now }
+    ensures inside {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → result.0 ≤ i → i < result.1 → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≡ specs.Equal
+    }
+    ensures outside {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → (i < result.0) ⊎ (result.1 ≤ i) → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≢ specs.Equal
+    }
+
+pub fn find<T: Ord>(items: &[T], key: &T) -> Option<usize>
+The index of the first element equal to `key`. An index that it gives always has an equal element, even if the items aren't sorted. If they are, `None` means that there is no such element.
+    ensures found {
+        (i : ℕ) → result ≡ Some i → (x : T) × (item_at items.now i ≡ Some x) × (T-Ord.cmp x key.now ≡ specs.Equal)
+    }
+    ensures first {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) → result ≡ Some i → (j : ℕ) (x : T) → j < i → item_at items.now j ≡ Some x → T-Ord.cmp x key.now ≡ specs.Less
+    }
+    ensures missing {
+        specs.IsSorted T-Ord.cmp items.now
+        → result ≡ None → (i : ℕ) (x : T) → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≢ specs.Equal
+    }
+
+pub fn exponential_search<T: Ord>(items: &[T], key: &T) -> usize
+The same as `lower_bound`, but it looks near the front first. It takes O(log i) comparisons, where `i` is the answer, so it is faster if the answer is close to the start of long items.
+    ensures within { result ≤ length items.now }
+    ensures below {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → i < result → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≡ specs.Less
+    }
+    ensures above {
+        specs.IsSorted T-Ord.cmp items.now
+        → (i : ℕ) (x : T) → result ≤ i → item_at items.now i ≡ Some x → T-Ord.cmp x key.now ≢ specs.Less
+    }
+
+# Answer questions about ranges
+
+## rattle_ds::prefix_sum
+
+Sums of any range of a list that doesn't change.
+
+Building one takes one pass, and then each sum takes constant time. If the items change, use
+`fenwick`.
+
+```text
+let sums = PrefixSum::new(&[3, 1, 4, 1, 5]);
+sums.sum(1, 4) // Some(6), which is 1 + 4 + 1
+```
+
+Sums are exact modulo 2^64, so one that is less than 2^64 is the true sum.
+
+pub struct PrefixSum
+Contracts see it as the list of its items.
+
+PrefixSum: pub fn new(items: &[u64]) -> PrefixSum
+Proved to hold just these items.
+    ensures { result ≡ items.now }
+
+PrefixSum: pub fn len(&self) -> usize
+How many items there are.
+    ensures { result ≡ length self.now }
+
+PrefixSum: pub fn is_empty(&self) -> bool
+Whether there are no items.
+    ensures { result ≡ eqb (length self.now) 0 }
+
+PrefixSum: pub fn sum(&self, from: usize, to: usize) -> Option<u64>
+The sum of the items at `from` and after it but before `to`, modulo 2^64. It is `None` if `from` is past `to`, or `to` past the end.
+    ensures inside { from ≤ to → to ≤ length self.now → result ≡ Some (sum (part self.now from to) % 2 ^ 64) }
+    ensures outside { (to < from) ⊎ (length self.now < to) → result ≡ None }
+
+PrefixSum: pub fn get(&self, index: usize) -> Option<u64>
+The item at `index`, or `None` past the end.
+    ensures { result ≡ get_elem? self.now index }
+
+# Graphs
+
+## rattle_ds::union_find
+
+Disjoint sets of the numbers `0..n`, which can be joined but not split.
+
+pub struct UnionFind
+Every number belongs to one group, and the group's least number stands for it.
+
+UnionFind: pub fn new(len: usize) -> UnionFind
+`len` groups of one number each.
+    ensures size { result.size ≡ len }
+    ensures alone { (x : ℕ) → result.root x ≡ x }
+
+UnionFind: pub fn len(&self) -> usize
+How many numbers there are.
+    ensures { result ≡ self.now.size }
+
+UnionFind: pub fn find(&mut self, x: usize) -> usize
+The least number of `x`'s group, or `x` itself if it isn't in `0..len`. It shortens the path to it, which changes no group.
+    ensures value { result ≡ self.old.root x }
+    ensures root { self.old.root result ≡ result }
+    ensures bound { x < self.old.size → result < self.old.size }
+    ensures size { self.new.size ≡ self.old.size }
+    ensures same { (y : ℕ) → self.new.root y ≡ self.old.root y }
+
+UnionFind: pub fn union(&mut self, x: usize, y: usize) -> bool
+Joins the groups of `x` and `y`. It is false, and nothing changes, if they were one group already or if either isn't in `0..len`.
+    ensures size { self.new.size ≡ self.old.size }
+    ensures value { x < self.old.size → y < self.old.size → result ≡ not (eqb (self.old.root x) (self.old.root y)) }
+    ensures joins {
+        x < self.old.size → y < self.old.size
+        → (z : ℕ) → self.new.root z ≡ joined (self.old.root x) (self.old.root y) (self.old.root z)
+    }
+    ensures outside {
+        (self.old.size ≤ x) ⊎ (self.old.size ≤ y)
+        → (result ≡ false) × ((z : ℕ) → self.new.root z ≡ self.old.root z)
+    }
+
+UnionFind: pub fn same(&mut self, x: usize, y: usize) -> bool
+Whether `x` and `y` are in one group. A number that isn't in `0..len` is in a group of its own.
+    ensures value { result ≡ eqb (self.old.root x) (self.old.root y) }
+    ensures size { self.new.size ≡ self.old.size }
+    ensures same { (z : ℕ) → self.new.root z ≡ self.old.root z }
+
+# Numbers
+
+## rattle_ds::gcd
+
+Greatest common divisor and least common multiple.
+
+`gcd` takes O(log n) divisions (Euclid's algorithm).
+
+```text
+use rattle_ds::gcd::{gcd, lcm};
+
+gcd(12, 18)              // 6
+lcm(4, 6)                // Some(12)
+lcm(u64::MAX, u64::MAX - 1)   // None: it doesn't fit
+```
+
+pub fn gcd(a: u64, b: u64) -> u64
+The greatest number that divides both. `gcd(0, 0)` is 0, which every number divides.  Proved: the result divides `a` and `b`, and every number that divides both divides the result.
+    ensures left { Divides result a }
+    ensures right { Divides result b }
+    ensures greatest { (d : ℕ) → Divides d a → Divides d b → Divides d result }
+
+pub fn coprime(a: u64, b: u64) -> bool
+Whether no number but 1 divides both.
+    ensures { (result ≡ true) ↔ ((d : ℕ) → Divides d a → Divides d b → d ≡ 1) }
+
+pub fn lcm(a: u64, b: u64) -> Option<u64>
+The least number that both divide, or `None` if it doesn't fit in a `u64`.  Proved: a `Some` is a multiple of both that divides every other one, and a `None` means that every common multiple but 0 is too large.
+    ensures multiple { (m : ℕ) → result ≡ Some m → (Divides a m) × (Divides b m) }
+    ensures least { (m k : ℕ) → result ≡ Some m → Divides a k → Divides b k → Divides m k }
+    ensures too_large { result ≡ None → (k : ℕ) → Divides a k → Divides b k → 0 < k → 2 ^ 64 ≤ k }

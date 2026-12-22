@@ -1,26 +1,17 @@
 #!/usr/bin/env bash
 # Rechecks the library's proofs after an edit, in seconds. It gives no verdict: scripts/prove does.
 #
-#   scripts/check [--only PREFIX]...
-#
-# RATTLE_ROOT is the rattle/ folder of a Rattle checkout. STD_PROOFS is the folder where scripts/prove
-# leaves the proved standard library (default: build/proof).
+#   scripts/check [--only MODULE]...
 set -euo pipefail
-shopt -s globstar nullglob
-export LC_ALL=C
 here=${DS_HERE:-$(cd "$(dirname "$0")/.." && pwd)}
-root=$(realpath "${RATTLE_ROOT:?set RATTLE_ROOT to a Rattle checkout with build/rattle}")
-std=$(realpath "${STD_PROOFS:-$here/build/proof}")
+. "$(dirname "$0")/tools.sh"
 state=${CHECK_STATE:-$here/build/check}
 mkdir -p "$state"
-exec 9> "$state/lock"; flock 9
-export GLIBC_TUNABLES=glibc.malloc.top_pad=67108864:glibc.malloc.hugetlb=1:glibc.malloc.tcache_count=1000
-words=()
-while read -r name folder; do words+=(--logic "$name=$folder"); done < "$std/logic.words"
-for c in core os access heap global alloc std; do words+=(--contracts "$std/$c.contracts" --records "$std/$c.contracts.records"); done
-for f in "$here"/specs/**/*.antt; do words+=(--spec "${f#"$here/specs/"}=$f"); done
-for f in "$here"/proofs/**/*.antt; do words+=(--antt "${f#"$here/proofs/"}=$f"); done
-nice -n 10 "$root/build/rattle" theorem --trial --threads "${RATTLE_THREADS:-6}" "$@" --untracked --output "$state/theorem" \
-  --crate-name rattle_ds --checked-logic "$std/checked_logic" --logic-hashes "$std/logic.hashes" \
-  --interface "$std/core.rti" --interface "$std/std.rti" "${words[@]}" "$here/src/lib.rt"
+exec 9> "$state/lock"
+flock 9
+mapfile -t specs < <(files --spec specs)
+mapfile -t proofs < <(files --antt proofs)
+mapfile -t records < <(each --records contracts.records)
+rattle theorem --trial --threads "$threads" "$@" --untracked --output "$state/theorem" --crate-name rattle_ds \
+  "${logic[@]}" "${interfaces[@]}" "${contracts[@]}" "${records[@]}" "${specs[@]}" "${proofs[@]}" "$here/src/lib.rt"
 echo "check: passed"

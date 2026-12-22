@@ -1,0 +1,34 @@
+# Catalog
+
+6 modules with 37 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+
+## Hold things
+
+| Module | What it does | Functions |
+|---|---|---|
+| [`ring_buffer`](src/ring_buffer.rt) | A queue of fixed size. | `new`, `capacity`, `len`, `is_empty`, `is_full`, `push`, `pop`, `get`, `oldest`, `newest`, `as_slices`, `clear` |
+| [`min_stack`](src/min_stack.rt) | A stack that always knows its least item. | `new`, `len`, `is_empty`, `push`, `pop`, `top`, `min` |
+
+## Put things in order
+
+| Module | What it does | Functions |
+|---|---|---|
+| [`search`](src/search.rt) | Binary search over sorted slices, for any type with an order. | `lower_bound`, `upper_bound`, `equal_range`, `find`, `exponential_search` |
+
+## Answer questions about ranges
+
+| Module | What it does | Functions |
+|---|---|---|
+| [`prefix_sum`](src/prefix_sum.rt) | Sums of any range of a list that doesn't change. | `new`, `len`, `is_empty`, `sum`, `get` |
+
+## Graphs
+
+| Module | What it does | Functions |
+|---|---|---|
+| [`union_find`](src/union_find.rt) | Disjoint sets of the numbers `0..n`, which can be joined but not split. | `new`, `len`, `find`, `union`, `same` |
+
+## Numbers
+
+| Module | What it does | Functions |
+|---|---|---|
+| [`gcd`](src/gcd.rt) | Greatest common divisor and least common multiple. | `gcd`, `coprime`, `lcm` |

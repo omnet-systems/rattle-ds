@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Writes CATALOG.md, for people, and llms.txt, for AI assistants, from the comments and contracts in src/.
+
+    scripts/catalog          write them
+    scripts/catalog --check  fail if they are out of date
+"""
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(__file__).resolve().parent.parent
+KINDS = [
+    ("Hold things", "ring_buffer bit_set slab sparse_set flat_map flat_set multiset bi_map lru_cache gap_buffer min_stack min_queue grid persistent_stack persistent_vector bloom_filter count_min hyper_log_log"),
+    ("Put things in order", "search insertion_sort merge_sort heap_sort quick_sort counting_sort radix_sort select merge heap indexed_heap permutation"),
+    ("Answer questions about ranges", "prefix_sum difference fenwick segment_tree lazy_segment_tree sparse_table interval_set"),
+    ("Trees", "avl_map treap trie ancestors"),
+    ("Graphs", "graph bfs dfs components bipartite topological_sort strong_components bridges dijkstra bellman_ford floyd_warshall union_find spanning_tree max_flow matching"),
+    ("Text", "kmp z_function rolling_hash aho_corasick palindrome suffix_array edit_distance lcs"),
+    ("Numbers", "gcd mod_pow sieve primality binomial"),
+    ("Best choices", "max_subarray increasing knapsack coin_change scheduling"),
+]
+
+
+def items(text):
+    """Each public type, trait, function and method, as (owner, docs, signature, contract lines)."""
+    lines = text.split("\n")
+    found, docs, owner, i = [], [], "", 0
+    while i < len(lines):
+        line = lines[i]
+        bare = line.strip()
+        if bare.startswith("///"):
+            docs.append(bare[3:].strip())
+        elif bare.startswith("#["):
+            pass
+        elif re.match(r"impl\b", line):
+            head = line
+            while "{" not in head and i + 1 < len(lines):
+                i += 1
+                head += " " + lines[i].strip()
+            made = re.match(r"impl(?:<[^>]*>)?\s+(?:.*\bfor\s+)?([A-Za-z_]\w*)", head)
+            owner = "" if " for " in head else made.group(1) if made else ""
+            docs = []
+        elif line.startswith("}"):
+            owner, docs = "", []
+        elif re.match(r"pub (const )?fn\b", bare):
+            start = i
+            block = [bare]
+            # The body is the first line that is just `{`, or the end of a one-line function.
+            while not (lines[i].strip() == "{" or lines[i].rstrip().endswith("{") and i == start and "ensures" not in bare):
+                i += 1
+                if lines[i].strip() == "{":
+                    break
+                block.append(lines[i].strip())
+            clauses = [n for n, part in enumerate(block) if re.match(r"(ensures|requires)\b", part)]
+            cut = clauses[0] if clauses else len(block)
+            signature = " ".join(block[:cut]).rstrip(" {")
+            signature = re.sub(r"\(\s+", "(", re.sub(r",?\s+\)", ")", signature))
+            found.append((owner, " ".join(docs), signature, block[cut:]))
+            docs = []
+        elif re.match(r"pub (struct|enum|trait|type)\b", line):
+            name = re.sub(r"\s*[{;(].*", "", line)
+            found.append(("", " ".join(docs), name, []))
+            docs = []
+        elif bare:
+            docs = []
+        i += 1
+    return found
+
+
+def module(name):
+    text = (root / f"src/{name}.rt").read_text()
+    about = "\n".join(l[3:].strip(" ") if not l[3:].startswith("     ") else l[4:] for l in text.split("\n") if l.startswith("//!"))
+    return about.strip(), items(text)
+
+
+def first(text):
+    made = re.match(r"(.+?[.!?])(\s|$)", text)
+    return made.group(1) if made else text
+
+
+def fence(contract):
+    out, depth = [], 0
+    for line in contract:
+        out.append("    " * (depth + 1) + line if not line.startswith("}") else "    " * depth + line)
+        depth += line.count("{") - line.count("}")
+    return "\n".join(out)
+
+
+here = {f.stem for f in (root / "src").glob("*.rt")} - {"lib"}
+known = {m for _, ms in KINDS for m in ms.split()}
+if here - known:
+    KINDS.append(("More", " ".join(sorted(here - known))))
+
+count = 0
+people = []
+machines = []
+for kind, names in KINDS:
+    names = [n for n in names.split() if n in here]
+    if not names:
+        continue
+    people.append(f"\n## {kind}\n\n| Module | What it does | Functions |\n|---|---|---|\n")
+    machines.append(f"\n# {kind}\n")
+    for name in names:
+        about, found = module(name)
+        summary = first(" ".join(about.split("\n\n")[0].split("\n")))
+        calls = []
+        machines.append(f"\n## rattle_ds::{name}\n\n{about}\n")
+        for owner, docs, signature, contract in found:
+            made = re.match(r"pub (?:const )?fn (\w+)", signature)
+            if any(c.startswith("requires") for c in contract):
+                sys.exit(f"scripts/catalog: {name}: {signature} has a precondition, which no public function may")
+            if made:
+                count += 1
+                calls.append(f"`{made.group(1)}`")
+            title = (owner + ": " if owner else "") + signature
+            machines.append(f"\n{title}\n{docs}\n" + (fence(contract) + "\n" if contract else ""))
+        people.append(f"| [`{name}`](src/{name}.rt) | {summary} | {', '.join(dict.fromkeys(calls))} |\n")
+
+rules = (root / "scripts/llms.head").read_text()
+made = {
+    "CATALOG.md": f"# Catalog\n\n{len(here)} modules with {count} public functions. Each function is proved never to panic, "
+    "to finish, and to do what its contract says. Written by `scripts/catalog` from the source.\n" + "".join(people),
+    "llms.txt": rules + "".join(machines),
+}
+stale = [p for p, t in made.items() if not (root / p).exists() or (root / p).read_text() != t]
+if "--check" in sys.argv:
+    sys.exit(f"out of date: {stale}; run scripts/catalog" if stale else 0)
+for path, text in made.items():
+    (root / path).write_text(text)
+print(f"{len(here)} modules, {count} functions")
