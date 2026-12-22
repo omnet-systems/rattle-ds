@@ -1,0 +1,301 @@
+-- The steps of a breadth-first search keep what `Search` says, and its end gives `Explored`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, length, refl, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_set_other, at_set_same, drop_next, has_some, same_or_not
+from Rattle.core.specs.Traits.Clone use AreClones, Relation
+from Rattle.rattle_ds.crate.proofs.GraphPaths use Settled, amount, amount_length, bounded, extended
+from Rattle.rattle_ds.specs.Bfs use Comes, Explored, Labelled, Search, Within, blanks
+from Rattle.rattle_ds.specs.Graph use Fewest, Joins, Leads, Net, Shortest, Unreachable, stops
+from native.List use drop, get_elem?, get_or, length-append, length-replicate, length-set, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub same_label : (l : List (Option ℕ)) (v d e : ℕ) → Labelled l v d → Labelled l v e → d ≡ e
+same_label l v d e one other = grind_qf only (one, other)
+
+pub same_item : (l : List ℕ) (k a b : ℕ) → get_elem? l k ≡ Some a → get_elem? l k ≡ Some b → a ≡ b
+same_item l k a b one other = grind_qf only (one, other)
+
+pub blanks_none : (n : ℕ) → blanks (replicate n None) ≡ n
+unfolding replicate
+blanks_none zero = refl
+blanks_none (suc n) = ap suc (blanks_none n)
+
+pub none_labelled : (n v d : ℕ) → Labelled (replicate n None) v d → ⊥
+unfolding replicate
+none_labelled zero v d at = grind_qf only (at)
+none_labelled (suc n) zero d at = grind_qf only (at)
+none_labelled (suc n) (suc v) d at = none_labelled n v d at
+
+pub none_at : (n v : ℕ) → v < n → get_elem? (replicate {A = Option ℕ} n None) v ≡ Some None
+unfolding replicate
+none_at zero v lt = absurd (omega only (lt))
+none_at (suc n) zero _ = refl
+none_at (suc n) (suc v) lt = none_at n v (omega only (lt))
+
+pub blanks_set : (l : List (Option ℕ)) (v d : ℕ) → get_elem? l v ≡ Some None → suc (blanks (set l v (Some d))) ≡ blanks l
+blanks_set [] v d at = grind_qf only (at)
+blanks_set (None ∷ rest) zero d at = refl
+blanks_set (Some x ∷ rest) zero d at = absurd (grind_qf only (at))
+blanks_set (None ∷ rest) (suc v) d at = ap suc (blanks_set rest v d at)
+blanks_set (Some x ∷ rest) (suc v) d at = blanks_set rest v d at
+
+-- Labelling a node that has none.
+mod _ (l : List (Option ℕ)) (t d : ℕ) (blank : get_elem? l t ≡ Some None) where
+  abbrev pub after : List (Option ℕ)
+  after = set l t (Some d)
+
+  pub not_it : (v e : ℕ) → Labelled l v e → v ≢ t
+  not_it v e at is = let same = ap (get_elem? l) is in grind_qf only (at, same, blank)
+
+  pub kept : (v e : ℕ) → Labelled l v e → Labelled after v e
+  kept v e at = at_set_other l t v (Some d) (not_it v e at) ∙ at
+
+  pub itself : Labelled after t d
+  itself = at_set_same l t (Some d) (at_bound l t blank)
+
+  pub was : (v e : ℕ) → Labelled after v e → ((v ≡ t) × (e ≡ d)) ⊎ Labelled l v e
+  was v e at = elim (same_or_not v t) [
+      inl is ↦ inl (is, same_label after t e d (subst (λ v. Labelled after v e) is at) itself)
+    | inr other ↦ inr (sym (at_set_other l t v (Some d) other) ∙ at)
+    ]
+
+  pub still : (v e : ℕ) → Within l v e → Within after v e
+  still v e (f, at, le) = (f, kept v f at, le)
+
+  pub before_it : (v e f : ℕ) → Labelled l v e → Labelled after v f → Labelled l v f
+  before_it v e f at new = elim (was v f new) [ inl is ↦ absurd (not_it v e at is.0) | inr old ↦ old ]
+
+pub pushed : (q : List ℕ) (t k v : ℕ) → get_elem? (q ++ [ t ]) k ≡ Some v
+    → (get_elem? q k ≡ Some v) ⊎ ((k ≡ length q) × (v ≡ t))
+pushed [] t zero v at = inr (refl, grind_qf only (at))
+pushed [] t (suc k) v at = absurd (grind_qf only (at))
+pushed (x ∷ q) t zero v at = inl at
+pushed (x ∷ q) t (suc k) v at = elim (pushed q t k v at) [ inl old ↦ inl old | inr new ↦ inr (ap suc new.0, new.1) ]
+
+pub was_there : (q : List ℕ) (t k v : ℕ) → get_elem? q k ≡ Some v → get_elem? (q ++ [ t ]) k ≡ Some v
+was_there q t k v at = at_front q [ t ] k (at_bound q k at) ∙ at
+
+pub at_end : (q : List ℕ) (t : ℕ) → get_elem? (q ++ [ t ]) (length q) ≡ Some t
+at_end [] t = refl
+at_end (x ∷ q) t = at_end q t
+
+-- ---- The steps of the search.
+
+mod _ (net : Net) (source : ℕ) (steps : List (Option ℕ)) (before queue : List ℕ) (head : ℕ) where
+
+  -- The next arc leads to a node that has a label.
+  pub search_seen : (upto v d t w e : ℕ) → Search net source steps before queue head upto
+      → get_elem? queue head ≡ Some v → Labelled steps v d → get_elem? (net.row v) upto ≡ Some (t, w) → Labelled steps t e
+      → Search net source steps before queue head (upto + 1)
+  search_seen upto v d t w e it here label arc_at there = record {
+    long = it.long; wide = it.wide; full = it.full; begins = it.begins; zeroth = it.zeroth; back = it.back;
+    queued = it.queued; found = it.found; rising = it.rising; near = it.near; done = it.done;
+    part = λ x f x_at x_label i arc lt at. elim (same_or_not i upto) [
+        inr other ↦ it.part x f x_at x_label i arc (omega only (lt, other)) at
+      | inl is ↦
+          let x_is = same_item queue head x v x_at here in
+          let same : arc ≡ (t, w) = (let a = ap (λ i. get_elem? (net.row x) i) is in let b = ap (λ x. get_elem? (net.row x) upto) x_is in
+            grind_qf only (a, b, at, arc_at)) in
+          let e_le = it.near v t d e here label there in
+          let f_is = same_label steps v f d (subst (λ x. Labelled steps x f) x_is x_label) label in
+          (e, subst (λ a. Labelled steps a.0 e) (sym same) there, omega only (e_le, f_is))
+      ];
+  }
+
+  -- The next arc leads to a node that has none.
+  pub search_new : (upto v d t w : ℕ) → Search net source steps before queue head upto
+      → get_elem? queue head ≡ Some v → Labelled steps v d → get_elem? (net.row v) upto ≡ Some (t, w) → get_elem? steps t ≡ Some None
+      → Search net source (set steps t (Some (suc d))) (set before t v) (queue ++ [ t ]) head (upto + 1)
+  search_new upto v d t w it here label arc_at blank = record {
+    long = length-set steps t (Some (suc d)) ∙ it.long;
+    wide = length-set before t v ∙ it.wide;
+    full = omega (it.full, blanks_set steps t (suc d) blank, length-append queue [ t ]);
+    begins = keep source 0 it.begins;
+    zeroth = λ x at. elim (split x 0 at) [ inl is ↦ absurd (omega only (is.1)) | inr old ↦ it.zeroth x old ];
+    back = λ x f at. elim (split x (suc f) at) [
+        inl is ↦ (v, w,
+          ap (get_elem? (set before t v)) is.0 ∙ at_set_same before t v t_small,
+          keep v f (subst (Labelled steps v) (omega only (is.1)) label),
+          (upto, arc_at ∙ ap (λ t. Some (t, w)) (sym is.0)))
+      | inr old ↦ let (p, u, p_at, p_label, joins) = it.back x f old in
+          (p, u, at_set_other before t x v (other x (suc f) old) ∙ p_at, keep p f p_label, joins)
+      ];
+    queued = λ k x at. elim (pushed queue t k x at) [
+        inl old ↦ stay x k (it.queued k x old)
+      | inr new ↦ (suc d, subst (λ x. Labelled (set steps t (Some (suc d))) x (suc d)) (sym new.1) new_label, omega only (new.0, d_small, head_small))
+      ];
+    found = λ x f at. elim (split x f at) [
+        inl is ↦ (length queue, at_end queue t ∙ ap Some (sym is.0))
+      | inr old ↦ let (k, k_at) = it.found x f old in (k, was_there queue t k x k_at)
+      ];
+    rising = λ j k a b f g le j_at k_at a_label b_label. elim (pushed queue t j a j_at) [
+        inl j_old ↦ let (f', a_old, _) = it.queued j a j_old in let a_was = back_to a f' f a_old a_label in
+          elim (pushed queue t k b k_at) [
+            inl k_old ↦ let (g', b_old, _) = it.queued k b k_old in
+              it.rising j k a b f g le j_old k_old a_was (back_to b g' g b_old b_label)
+          | inr k_new ↦ let g_is = same_label (set steps t (Some (suc d))) t g (suc d) (subst (λ x. Labelled (set steps t (Some (suc d))) x g) k_new.1 b_label) new_label in
+              omega only (g_is, it.near v a d f here label a_was)
+          ]
+      | inr j_new ↦ elim (pushed queue t k b k_at) [
+            inl k_old ↦ absurd (omega only (at_bound queue k k_old, j_new.0, le))
+          | inr k_new ↦ let same = same_label (set steps t (Some (suc d))) t f g (subst (λ x. Labelled (set steps t (Some (suc d))) x f) j_new.1 a_label)
+              (subst (λ x. Labelled (set steps t (Some (suc d))) x g) k_new.1 b_label) in omega only (same)
+          ]
+      ];
+    near = λ a b f g at a_label b_label.
+      let a_is = same_item (queue ++ [ t ]) head a v at (was_there queue t head v here) in
+      let f_is = same_label (set steps t (Some (suc d))) v f d (subst (λ x. Labelled (set steps t (Some (suc d))) x f) a_is a_label) (keep v d label) in
+      elim (split b g b_label) [
+        inl is ↦ omega only (is.1, f_is)
+      | inr old ↦ omega only (it.near v b d g here label old, f_is)
+      ];
+    done = λ k x f lt at x_label i arc arc_is. elim (pushed queue t k x at) [
+        inl old ↦ let (f', x_old, _) = it.queued k x old in
+          stay arc.0 (suc f) (it.done k x f lt old (back_to x f' f x_old x_label) i arc arc_is)
+      | inr new ↦ absurd (omega only (new.0, lt, head_small))
+      ];
+    part = λ x f at x_label i arc lt arc_is.
+      let x_is = same_item (queue ++ [ t ]) head x v at (was_there queue t head v here) in
+      let v_label = subst (λ x. Labelled (set steps t (Some (suc d))) x f) x_is x_label in
+      let f_is = same_label (set steps t (Some (suc d))) v f d v_label (keep v d label) in
+      let v_arc = subst (λ x. get_elem? (net.row x) i ≡ Some arc) x_is arc_is in
+      elim (same_or_not i upto) [
+        inr differs ↦ stay arc.0 (suc f) (it.part v f here (back_to v d f label v_label) i arc (omega only (lt, differs)) v_arc)
+      | inl is ↦
+          let same : arc ≡ (t, w) = (let a = ap (λ i. get_elem? (net.row v) i) is in grind_qf only (a, v_arc, arc_at)) in
+          (suc d, subst (λ a. Labelled (set steps t (Some (suc d))) a.0 (suc d)) (sym same) new_label, omega only (f_is))
+      ];
+  }
+    where
+      t_small : t < length before
+      t_small = omega (at_bound steps t blank, it.long, it.wide)
+      head_small : head < length queue
+      head_small = at_bound queue head here
+      d_small : d ≤ head
+      d_small = let (e, at, le) = it.queued head v here in omega only (same_label steps v d e label at, le)
+      keep : (x e : ℕ) → Labelled steps x e → Labelled (set steps t (Some (suc d))) x e
+      keep = kept steps t (suc d) blank
+      split : (x e : ℕ) → Labelled (set steps t (Some (suc d))) x e → ((x ≡ t) × (e ≡ suc d)) ⊎ Labelled steps x e
+      split = was steps t (suc d) blank
+      new_label : Labelled (set steps t (Some (suc d))) t (suc d)
+      new_label = itself steps t (suc d) blank
+      stay : (x e : ℕ) → Within steps x e → Within (set steps t (Some (suc d))) x e
+      stay = still steps t (suc d) blank
+      other : (x e : ℕ) → Labelled steps x e → x ≢ t
+      other = not_it steps t (suc d) blank
+      back_to : (x e f : ℕ) → Labelled steps x e → Labelled (set steps t (Some (suc d))) x f → Labelled steps x f
+      back_to = before_it steps t (suc d) blank
+
+  -- All the arcs of the node at `head` are done.
+  pub search_turn : (upto v : ℕ) → Search net source steps before queue head upto
+      → get_elem? queue head ≡ Some v → length (net.row v) ≤ upto
+      → Search net source steps before queue (head + 1) 0
+  search_turn upto v it here all = record {
+    long = it.long; wide = it.wide; full = it.full; begins = it.begins; zeroth = it.zeroth; back = it.back;
+    queued = it.queued; found = it.found; rising = it.rising;
+    near = λ a b d e at a_label b_label. let (f, v_label, _) = it.queued head v here in
+      omega only (it.near v b f e here v_label b_label, it.rising head (head + 1) v a f d omega here at v_label a_label);
+    done = λ k x d lt at x_label i arc arc_is. elim (same_or_not k head) [
+        inr other ↦ it.done k x d (omega only (lt, other)) at x_label i arc arc_is
+      | inl is ↦ let here' = subst (λ k. get_elem? queue k ≡ Some x) is at in
+          let x_is = same_item queue head x v here' here in
+          let row_same = ap (λ x. length (net.row x)) x_is in
+          it.part x d here' x_label i arc (omega only (at_bound (net.row x) i arc_is, row_same, all)) arc_is
+      ];
+    part = λ v d at label i arc lt arc_is. absurd (omega only (lt));
+  }
+
+  -- A label is as many steps as some path has.
+  pub search_real : Search net source steps before queue head 0
+      → (d v : ℕ) → Labelled steps v d → (path : List (ℕ × ℕ)) × Leads net source path v × (length path ≡ d)
+  search_real it zero v at = ([], sym (it.zeroth v at), refl)
+  search_real it (suc d) v at =
+    let (p, w, _, p_label, joins) = it.back v d at in
+    let (path, leads, long) = search_real it d p p_label in
+    (path ++ [ (v, w) ], extended net source path p v w leads joins, omega (length-append path [ (v, w) ], long))
+
+  pub search_ends : Search net source steps before queue head 0 → length queue ≤ head → Explored net source steps before
+  search_ends it all = record {
+    long = it.long; zeroth = it.zeroth; back = it.back;
+    small = λ v d at. let (k, k_at) = it.found v d at in let (e, label, le) = it.queued k v k_at in
+      omega (at_bound queue k k_at, same_label steps v d e at label, le, it.full);
+    exact = λ v answer at. answers v answer at;
+  }
+    where
+      settled : Settled net (λ _. 1) steps
+      settled v d label i arc at = let (k, k_at) = it.found v d label in
+        let (e, there, le) = it.done k v d (omega only (at_bound queue k k_at, all)) k_at label i arc at in
+        (e, there, omega only (le))
+      least : (v : ℕ) (path : List (ℕ × ℕ)) → Leads net source path v → Within steps v (length path)
+      least v path leads = let (e, label, le) = bounded net (λ _. 1) steps settled source path v 0 leads it.begins in
+        (e, label, omega only (le, amount_length path))
+      answers : (v : ℕ) (answer : Option ℕ) → get_elem? steps v ≡ Some answer → Fewest net source v answer
+      answers v None at = λ path leads. let (e, label, _) = least v path leads in grind_qf only (at, label)
+      answers v (Some d) at = let (path, leads, long) = search_real it d v at in
+        (path, (leads, λ other also. let (e, label, le) = least v other also in
+          omega only (same_label steps v d e at label, le, long)), long)
+
+-- Where the search begins.
+pub search_starts : (net : Net) (source : ℕ) (before : List ℕ) → source < net.size → length before ≡ net.size
+    → Search net source (set (replicate net.size None) source (Some 0)) before [ source ] 0 0
+search_starts net source before small wide = record {
+  long = length-set (replicate net.size None) source (Some 0) ∙ length-replicate net.size None; wide = wide;
+  full = omega (blanks_set (replicate net.size None) source 0 blank, blanks_none net.size);
+  begins = itself (replicate net.size None) source 0 blank;
+  zeroth = λ v at. (only_one v 0 at).0;
+  back = λ v d at. absurd (omega only ((only_one v (suc d) at).1));
+  queued = λ k v at. let (k_is, v_is) = one k v at in
+    (0, subst (λ v. Labelled (set (replicate net.size None) source (Some 0)) v 0) (sym v_is) (itself (replicate net.size None) source 0 blank), omega only (k_is));
+  found = λ v d at. (0, ap Some (sym (only_one v d at).0));
+  rising = λ j k a b d e _ _ _ a_at b_at. omega only ((only_one a d a_at).1, (only_one b e b_at).1);
+  near = λ a b d e _ _ b_at. omega only ((only_one b e b_at).1);
+  done = λ k v d lt. absurd (omega only (lt));
+  part = λ v d _ _ i arc lt. absurd (omega only (lt));
+}
+  where
+    blank : get_elem? (replicate {A = Option ℕ} net.size None) source ≡ Some None
+    blank = none_at net.size source small
+    only_one : (v d : ℕ) → Labelled (set (replicate net.size None) source (Some 0)) v d → (v ≡ source) × (d ≡ 0)
+    only_one v d at = elim (was (replicate net.size None) source 0 blank v d at) [ inl is ↦ is | inr old ↦ absurd (none_labelled net.size v d old) ]
+    one : (k v : ℕ) → get_elem? [ source ] k ≡ Some v → (k ≡ 0) × (v ≡ source)
+    one zero v at = (refl, grind_qf only (at))
+    one (suc k) v at = absurd (grind_qf only (at))
+
+-- From outside the graph, no node can be reached.
+pub outside : (net : Net) (source : ℕ) (before : List ℕ) → net.size ≤ source → net.row source ≡ []
+    → Explored net source (replicate net.size None) before
+outside net source before far empty = record {
+  long = length-replicate net.size None;
+  zeroth = λ v at. absurd (none_labelled net.size v 0 at);
+  back = λ v d at. absurd (none_labelled net.size v (suc d) at);
+  small = λ v d at. absurd (none_labelled net.size v d at);
+  exact = λ v answer at. answers v answer at;
+}
+  where
+    nowhere : (v : ℕ) → get_elem? (replicate {A = Option ℕ} net.size None) v ≡ Some None → (path : List (ℕ × ℕ)) → Leads net source path v → ⊥
+    nowhere v at [] is = omega (at_bound (replicate {A = Option ℕ} net.size None) v at, length-replicate {A = Option ℕ} net.size None, is, far)
+    nowhere v at (arc ∷ rest) (first, _) = let found = first.1 in
+      let e = ap (λ r. get_elem? r first.0) empty in grind_qf only (e, found)
+    answers : (v : ℕ) (answer : Option ℕ) → get_elem? (replicate net.size None) v ≡ Some answer → Fewest net source v answer
+    answers v None at = λ path leads. nowhere v at path leads
+    answers v (Some d) at = absurd (none_labelled net.size v d at)
+
+pub clones_none : {R : Relation (Option ℕ)} → ((c : Option ℕ) → R None c → c ≡ None)
+    → (n : ℕ) (l : List (Option ℕ)) → AreClones R (replicate n None) l → l ≡ replicate n None
+unfolding replicate
+clones_none same zero [] _ = refl
+clones_none same zero (x ∷ l) never = absurd never
+clones_none same (suc n) [] never = absurd never
+clones_none {R = R} same (suc n) (x ∷ l) (first, rest) = ap (λ x. x ∷ l) (same x first) ∙ ap (λ l. None ∷ l) (clones_none {R = R} same n l rest)
+
+-- ---- Tracing a path back.
+
+pub drop_past_set : (l : List ℕ) (i v : ℕ) → drop (suc i) (set l i v) ≡ drop (suc i) l
+drop_past_set [] i v = refl
+drop_past_set (x ∷ l) zero v = refl
+drop_past_set (x ∷ l) (suc i) v = drop_past_set l i v
+
+pub filled_from : (l : List ℕ) (i v : ℕ) → i < length l → drop i (set l i v) ≡ v ∷ drop (i + 1) l
+filled_from l i v small = let up : i + 1 ≡ suc i = omega in
+  drop_next (set l i v) i (at_set_same l i v small)
+    ∙ ap (λ j. v ∷ drop j (set l i v)) up ∙ ap (λ r. v ∷ r) (drop_past_set l i v) ∙ ap (λ j. v ∷ drop j l) (sym up)

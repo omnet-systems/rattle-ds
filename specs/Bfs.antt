@@ -1,0 +1,48 @@
+-- What a breadth-first search holds while it runs, and when it is done.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, [], length, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
+from Rattle.rattle_ds.specs.Graph use Fewest, Joins, Net
+from native.List use get_elem?
+
+-- The node `v` has the label `d`.
+abbrev pub Labelled : List (Option ℕ) → ℕ → ℕ → Type 0
+Labelled labels v d = get_elem? labels v ≡ Some (Some d)
+
+-- ... a label of at most `d`.
+abbrev pub Within : List (Option ℕ) → ℕ → ℕ → Type 0
+Within labels v d = (e : ℕ) × Labelled labels v e × (e ≤ d)
+
+-- How many nodes have no label.
+abbrev pub blanks : List (Option ℕ) → ℕ
+blanks [] = 0
+blanks (None ∷ rest) = suc (blanks rest)
+blanks (Some _ ∷ rest) = blanks rest
+
+-- `before` names a node one step nearer, with an arc to `v`.
+abbrev pub Comes : Net → List (Option ℕ) → List ℕ → (v d : ℕ) → Type 0
+Comes net steps before v d = (p w : ℕ) × (get_elem? before v ≡ Some p) × Labelled steps p d × Joins net p v w
+
+pub record Explored (net : Net) (source : ℕ) (steps : List (Option ℕ)) (before : List ℕ) : Type 0 where
+  pub long : length steps ≡ net.size
+  pub zeroth : (v : ℕ) → Labelled steps v 0 → v ≡ source
+  pub back : (v d : ℕ) → Labelled steps v (suc d) → Comes net steps before v d
+  pub small : (v d : ℕ) → Labelled steps v d → d < net.size
+  pub exact : (v : ℕ) (answer : Option ℕ) → get_elem? steps v ≡ Some answer → Fewest net source v answer
+
+-- The nodes of `queue` before `head` are done, and so are the first `upto` arcs of the one at `head`.
+pub record Search (net : Net) (source : ℕ) (steps : List (Option ℕ)) (before queue : List ℕ) (head upto : ℕ) : Type 0 where
+  pub long : length steps ≡ net.size
+  pub wide : length before ≡ net.size
+  pub full : blanks steps + length queue ≡ net.size
+  pub begins : Labelled steps source 0
+  pub zeroth : (v : ℕ) → Labelled steps v 0 → v ≡ source
+  pub back : (v d : ℕ) → Labelled steps v (suc d) → Comes net steps before v d
+  pub queued : (k v : ℕ) → get_elem? queue k ≡ Some v → Within steps v k
+  pub found : (v d : ℕ) → Labelled steps v d → (k : ℕ) × (get_elem? queue k ≡ Some v)
+  pub rising : (j k a b d e : ℕ) → j ≤ k → get_elem? queue j ≡ Some a → get_elem? queue k ≡ Some b
+      → Labelled steps a d → Labelled steps b e → d ≤ e
+  pub near : (a b d e : ℕ) → get_elem? queue head ≡ Some a → Labelled steps a d → Labelled steps b e → e ≤ suc d
+  pub done : (k v d : ℕ) → k < head → get_elem? queue k ≡ Some v → Labelled steps v d
+      → (i : ℕ) (arc : ℕ × ℕ) → get_elem? (net.row v) i ≡ Some arc → Within steps arc.0 (suc d)
+  pub part : (v d : ℕ) → get_elem? queue head ≡ Some v → Labelled steps v d
+      → (i : ℕ) (arc : ℕ × ℕ) → i < upto → get_elem? (net.row v) i ≡ Some arc → Within steps arc.0 (suc d)

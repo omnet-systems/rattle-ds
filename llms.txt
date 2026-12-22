@@ -531,14 +531,48 @@ The graph of the nodes `0..len` and an arc for each edge `(from, to, weight)`. A
     ensures rows { (u : ℕ) → result.row u ≡ leaving len u edges.now }
 
 Graph: pub fn len(&self) -> usize
-How many nodes there are.
-    ensures { result ≡ self.now.size }
+How many nodes there are. Arcs lead to nodes only, and leave nodes only.
+    ensures value { result ≡ self.now.size }
+    ensures closed { Closed self.now }
 
 Graph: pub fn arcs(&self, u: usize) -> &[(usize, u64)]
 The arcs that leave `u`: where each leads, and its weight. There are none if `u` isn't a node.
     ensures value { result.now ≡ self.now.row u }
     ensures inside { (k : ℕ) (arc : ℕ × ℕ) → item_at (self.now.row u) k ≡ Some arc → arc.0 < self.now.size }
     ensures outside { self.now.size ≤ u → self.now.row u ≡ [] }
+
+## rattle_ds::bfs
+
+Breadth-first search: what can be reached in a graph, and the fewest steps to get there.
+
+Every function takes time proportional to the graph's nodes and arcs. Weights play no part.
+
+```text
+let graph = Graph::from_edges(4, &[(0, 1, 1), (1, 2, 1), (0, 2, 1)]);
+steps_from(&graph, 0)          // [Some(0), Some(1), Some(1), None]
+shortest_path(&graph, 0, 2)    // Some([0, 2])
+reaches(&graph, 2, 0)          // false
+```
+
+pub fn steps_from(graph: &Graph, source: usize) -> Vec<Option<usize>>
+The fewest steps from `source` to each node, or `None` for a node that can't be reached. Proved over every path: one with that many arcs exists, and none has fewer; or there is no path at all.
+    ensures size { length result ≡ graph.now.size }
+    ensures steps {
+        (v : ℕ) (answer : Option ℕ) → item_at result v ≡ Some answer → Fewest graph.now source v answer
+    }
+
+pub fn shortest_path(graph: &Graph, from: usize, to: usize) -> Option<Vec<usize>>
+A path with the fewest arcs, as the nodes it visits, both ends included. `None` if no path leads from `from` to `to`, or if `to` isn't a node.
+    ensures path {
+        (nodes : List ℕ) → result ≡ Some nodes
+        → (path : List (ℕ × ℕ)) × Shortest graph.now from path to × (nodes ≡ from ∷ stops path)
+    }
+    ensures none { result ≡ None → to < graph.now.size → Unreachable graph.now from to }
+
+pub fn reaches(graph: &Graph, from: usize, to: usize) -> bool
+Whether a path leads from `from` to `to`. A `to` that isn't a node can't be reached.
+    ensures yes { result ≡ true → Reaches graph.now from to }
+    ensures no { result ≡ false → to < graph.now.size → Unreachable graph.now from to }
 
 ## rattle_ds::union_find
 

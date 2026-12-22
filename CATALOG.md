@@ -1,6 +1,6 @@
 # Catalog
 
-16 modules with 87 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+17 modules with 90 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -30,6 +30,7 @@
 | Module | What it does | Functions |
 |---|---|---|
 | [`graph`](src/graph.rt) | Compact directed graphs with weights, for the graph algorithms in this library. | `from_edges`, `len`, `arcs` |
+| [`bfs`](src/bfs.rt) | Breadth-first search: what can be reached in a graph, and the fewest steps to get there. | `steps_from`, `shortest_path`, `reaches` |
 | [`union_find`](src/union_find.rt) | Disjoint sets of the numbers `0..n`, which can be joined but not split. | `new`, `len`, `find`, `union`, `same` |
 
 ## Text

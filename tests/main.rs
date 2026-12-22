@@ -1,5 +1,6 @@
 // Written by scripts/index.
 mod support;
+mod bfs;
 mod bit_set;
 mod difference;
 mod fenwick;
@@ -19,6 +20,7 @@ mod union_find;
 
 fn main() {
     let only = std::env::args().nth(1);
+    support::run("bfs", &only, bfs::test);
     support::run("bit_set", &only, bit_set::test);
     support::run("difference", &only, difference::test);
     support::run("fenwick", &only, fenwick::test);

@@ -1,0 +1,154 @@
+//! Breadth-first search: what can be reached in a graph, and the fewest steps to get there.
+//!
+//! Every function takes time proportional to the graph's nodes and arcs. Weights play no part.
+//!
+//! ```text
+//! let graph = Graph::from_edges(4, &[(0, 1, 1), (1, 2, 1), (0, 2, 1)]);
+//! steps_from(&graph, 0)          // [Some(0), Some(1), Some(1), None]
+//! shortest_path(&graph, 0, 2)    // Some([0, 2])
+//! reaches(&graph, 2, 0)          // false
+//! ```
+
+use crate::graph::Graph;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Graph use Fewest, Leads, Reaches, Shortest, Unreachable, stops };
+ghost { from Rattle.rattle_ds.specs.Bfs use Explored, Search, blanks };
+ghost { from native.List use get_elem? as item_at, replicate, set };
+
+/// The fewest steps from `source` to each node, or `None` for a node that can't be reached. Proved over every
+/// path: one with that many arcs exists, and none has fewer; or there is no path at all.
+pub fn steps_from(graph: &Graph, source: usize) -> Vec<Option<usize>>
+    ensures size { length result ≡ graph.now.size }
+    ensures steps {
+        (v : ℕ) (answer : Option ℕ) → item_at result v ≡ Some answer → Fewest graph.now source v answer
+    }
+{
+    let (steps, _) = explore(graph, source);
+    steps
+}
+
+/// A path with the fewest arcs, as the nodes it visits, both ends included. `None` if no path leads from `from`
+/// to `to`, or if `to` isn't a node.
+pub fn shortest_path(graph: &Graph, from: usize, to: usize) -> Option<Vec<usize>>
+    ensures path {
+        (nodes : List ℕ) → result ≡ Some nodes
+        → (path : List (ℕ × ℕ)) × Shortest graph.now from path to × (nodes ≡ from ∷ stops path)
+    }
+    ensures none { result ≡ None → to < graph.now.size → Unreachable graph.now from to }
+{
+    let (steps, before) = explore(graph, from);
+    if to >= steps.len() {
+        return None;
+    }
+    match steps[to] {
+        None => None,
+        Some(total) => {
+            let mut nodes = filled(total + 1, 0);
+            trace(graph, from, to, total, steps.as_slice(), before.as_slice(), nodes.as_mut_slice());
+            Some(nodes)
+        }
+    }
+}
+
+/// Whether a path leads from `from` to `to`. A `to` that isn't a node can't be reached.
+pub fn reaches(graph: &Graph, from: usize, to: usize) -> bool
+    ensures yes { result ≡ true → Reaches graph.now from to }
+    ensures no { result ≡ false → to < graph.now.size → Unreachable graph.now from to }
+{
+    let (steps, _) = explore(graph, from);
+    if to >= steps.len() {
+        return false;
+    }
+    match steps[to] {
+        None => false,
+        Some(_) => true,
+    }
+}
+
+/// Fills `nodes` with the path that `before` holds, from its end.
+fn trace(graph: &Graph, from: usize, to: usize, total: usize, steps: &[Option<usize>], before: &[usize], nodes: &mut [usize])
+    requires explored { Explored graph.now from steps.now before.now }
+    requires total { item_at steps.now to ≡ Some (Some total) }
+    requires long { length nodes.old ≡ total + 1 }
+    ensures {
+        (path : List (ℕ × ℕ)) × Leads graph.now from path to × (length path ≡ total) × (nodes.new ≡ from ∷ stops path)
+    }
+{
+    let mut at = to;
+    let mut left = total;
+    while left > 0 {
+        nodes[left] = at;
+        at = before[at];
+        left -= 1;
+    }
+    nodes[0] = at;
+}
+
+/// `count` times no label.
+fn unlabelled(count: usize) -> Vec<Option<usize>>
+    ensures { result ≡ replicate count None }
+{
+    vec![None; count]
+}
+
+/// `count` times `value`.
+fn filled(count: usize, value: usize) -> Vec<usize>
+    ensures { result ≡ replicate count value }
+{
+    vec![value; count]
+}
+
+/// The steps to each node, and the node before it on a shortest path.
+fn explore(graph: &Graph, source: usize) -> (Vec<Option<usize>>, Vec<usize>)
+    ensures { Explored graph.now source result.0 result.1 }
+{
+    let size = graph.len();
+    let mut steps = unlabelled(size);
+    let mut before = filled(size, 0);
+    if source >= size {
+        return (steps, before);
+    }
+    let mut queue = Vec::with_capacity(size);
+    queue.push(source);
+    begin(source, steps.as_mut_slice());
+    let mut head = 0;
+    while head < queue.len() {
+        visit(graph, source, head, steps.as_mut_slice(), before.as_mut_slice(), &mut queue);
+        head += 1;
+    }
+    (steps, before)
+}
+
+/// The source is no steps from itself.
+fn begin(source: usize, steps: &mut [Option<usize>])
+    requires { source < length steps.old }
+    ensures { steps.new ≡ set steps.old source (Some 0) }
+{
+    steps[source] = Some(0);
+}
+
+/// Labels the nodes one arc away from the one at `head` in the queue, and puts them in the queue.
+fn visit(graph: &Graph, source: usize, head: usize, steps: &mut [Option<usize>], before: &mut [usize], queue: &mut Vec<usize>)
+    requires head { head < length queue.old }
+    requires search { Search graph.now source steps.old before.old queue.old head 0 }
+    ensures { Search graph.now source steps.new before.new queue.new (head + 1) 0 }
+{
+    let node = queue[head];
+    let far = match steps[node] {
+        Some(far) => far,
+        None => return,
+    };
+    let arcs = graph.arcs(node);
+    let mut upto = 0;
+    while upto < arcs.len() {
+        let next = arcs[upto].0;
+        upto += 1;
+        if steps[next].is_some() {
+            continue;
+        }
+        steps[next] = Some(far + 1);
+        before[next] = node;
+        queue.push(next);
+    }
+}

@@ -1,0 +1,46 @@
+-- Paths, and labels that bound them.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, [], length, refl, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
+from Rattle.rattle_ds.specs.Bfs use Labelled, Within
+from Rattle.rattle_ds.specs.Graph use Joins, Leads, Net, cost
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Two paths that meet make one.
+pub joined : (net : Net) (a : ℕ) (p : List (ℕ × ℕ)) (b : ℕ) (q : List (ℕ × ℕ)) (c : ℕ)
+    → Leads net a p b → Leads net b q c → Leads net a (p ++ q) c
+joined net a [] b q c is other = subst (λ x. Leads net x q c) (sym is) other
+joined net a (arc ∷ rest) b q c one other = (one.0, joined net arc.0 rest b q c one.1 other)
+
+-- One more arc at the end.
+pub extended : (net : Net) (a : ℕ) (p : List (ℕ × ℕ)) (b c w : ℕ) → Leads net a p b → Joins net b c w
+    → Leads net a (p ++ [ (c, w) ]) c
+extended net a p b c w one arc = joined net a p b [ (c, w) ] c one (arc, refl)
+
+-- The sum over a path of what each arc weighs.
+abbrev pub amount : (ℕ × ℕ → ℕ) → List (ℕ × ℕ) → ℕ
+amount weigh [] = 0
+amount weigh (arc ∷ rest) = weigh arc + amount weigh rest
+
+pub amount_length : (path : List (ℕ × ℕ)) → amount (λ _. 1) path ≡ length path
+amount_length [] = refl
+amount_length (_ ∷ rest) = omega (amount_length rest)
+
+pub amount_cost : (path : List (ℕ × ℕ)) → amount (λ arc. arc.1) path ≡ cost path
+amount_cost [] = refl
+amount_cost (arc ∷ rest) = ap (λ n. arc.1 + n) (amount_cost rest)
+
+-- No arc leads from a labelled node to one that has no label, or one that is too large.
+abbrev pub Settled : Net → (ℕ × ℕ → ℕ) → List (Option ℕ) → Type 0
+Settled net weigh labels = (v d : ℕ) → Labelled labels v d
+    → (i : ℕ) (arc : ℕ × ℕ) → get_elem? (net.row v) i ≡ Some arc → Within labels arc.0 (d + weigh arc)
+
+-- Then every path from a labelled node leads to one, and weighs at least the difference.
+pub bounded : (net : Net) (weigh : ℕ × ℕ → ℕ) (labels : List (Option ℕ)) → Settled net weigh labels
+    → (from : ℕ) (path : List (ℕ × ℕ)) (to d : ℕ) → Leads net from path to → Labelled labels from d
+    → Within labels to (d + amount weigh path)
+bounded net weigh labels settled from [] to d is at = (d, subst (λ v. Labelled labels v d) is at, omega)
+bounded net weigh labels settled from (arc ∷ rest) to d (first, more) at =
+  let (e, there, le) = settled from d at first.0 arc first.1 in
+  let (f, end, less) = bounded net weigh labels settled arc.0 rest to e more there in
+  (f, end, omega only (le, less))
