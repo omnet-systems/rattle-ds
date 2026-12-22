@@ -1,0 +1,80 @@
+//! Pays an amount in the fewest coins, when there are as many of each coin as needed.
+//!
+//! It takes O(n a) steps for n kinds of coin and an amount of a, and memory for 2 a numbers.
+//!
+//! ```text
+//! use rattle_ds::coin_change::fewest_coins;
+//!
+//! fewest_coins(&[1, 5, 12], 15)    // Some([5, 5, 5]), where taking the largest first needs four
+//! fewest_coins(&[4, 6], 7)         // None
+//! ```
+
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+
+ghost { from native.List use get_elem? };
+ghost { from Rattle.rattle_ds.specs.CoinChange use IsPayment, IsStep };
+
+/// The fewest coins that add up to `amount`, or `None` if none do. A coin of 0 is never used.
+///
+/// Proved: each is one of the coins, they add up to the amount, and no other payment has fewer. With `None`,
+/// no payment adds up to it.
+pub fn fewest_coins(coins: &[usize], amount: usize) -> Option<Vec<usize>>
+    ensures fewest {
+        elim result [
+          Some paid ↦ IsPayment coins.now amount paid
+            × ((other : List ℕ) → IsPayment coins.now amount other → length paid ≤ length other)
+        | None ↦ (other : List ℕ) → IsPayment coins.now amount other → ⊥
+        ]
+    }
+{
+    let mut counts: Vec<usize> = Vec::new();
+    let mut last: Vec<usize> = Vec::new();
+    counts.push(0);
+    last.push(0);
+    for _k in 0..amount {
+        let (count, coin) = next(coins, counts.as_slice());
+        counts.push(count);
+        last.push(coin);
+    }
+    if counts[amount] == usize::MAX {
+        return None;
+    }
+    let mut paid = Vec::new();
+    let mut left = amount;
+    while left > 0 {
+        let coin = last[left];
+        paid.push(coin);
+        left -= coin;
+    }
+    Some(paid)
+}
+
+/// The fewest coins for the next amount after those that `counts` has, and one of the coins.
+fn next(coins: &[usize], counts: &[usize]) -> (usize, usize)
+    ensures best {
+        (k coin before : ℕ) → get_elem? coins.now k ≡ Some coin → 0 < coin → coin ≤ length counts.now
+          → get_elem? counts.now (length counts.now - coin) ≡ Some before → before < 2 ^ 64 - 1 → result.0 ≤ before + 1
+    }
+    ensures step { IsStep coins.now counts.now (2 ^ 64 - 1) (length counts.now) result.0 result.1 }
+{
+    let amount = counts.len();
+    let mut best = usize::MAX;
+    let mut last = 0;
+    for k in 0..coins.len() {
+        let coin = coins[k];
+        if coin > 0 {
+            if coin <= amount {
+                let before = counts[amount - coin];
+                if before < best {
+                    best = before;
+                    last = coin;
+                }
+            }
+        }
+    }
+    if best < usize::MAX {
+        best += 1;
+    }
+    (best, last)
+}

@@ -1,0 +1,73 @@
+-- Any payment uses a coin that isn't 0, and one more amount gets its count.
+from RattleGenerated.Prelude use
+    List, Some, [], inl, inr, length, refl, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or
+from Rattle.rattle_ds.specs.CoinChange use HasCounts, IsCoin, IsFewest, IsPayment, IsStep
+from native.List use get_elem?, length-append
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ (coins : List ℕ) where
+  -- A payment without one of its coins that isn't 0.
+  pub first_use : (amount : ℕ) (paid : List ℕ) → 0 < amount → IsPayment coins amount paid
+      → (coin : ℕ) × IsCoin coins coin × (0 < coin) × (coin ≤ amount)
+        × ((rest : List ℕ) × IsPayment coins (amount - coin) rest × (length rest + 1 ≤ length paid))
+  first_use amount [] some none = absurd (omega only (some, none))
+  first_use amount (coin ∷ paid) some (is, small, pays) = elim (let c : (0 < coin) ⊎ (coin ≡ 0) = omega in c) [
+      inl more ↦ (coin, is, more, small, (paid, pays, omega))
+    | inr zero ↦
+        let same : amount - coin ≡ amount = omega only (zero) in
+        let (c, c_is, c_more, c_small, (rest, rest_pays, fewer)) = first_use amount paid some (subst (λ n. IsPayment coins n paid) same pays) in
+        (c, c_is, c_more, c_small, (rest, rest_pays, omega only (fewer))) ]
+
+  mod _ (none : ℕ) (counts last : List ℕ) (count coin : ℕ) where
+    pub next_count : HasCounts coins none counts last → 0 < length counts → length counts + 1 < none
+        → ((k coin before : ℕ) → get_elem? coins k ≡ Some coin → 0 < coin → coin ≤ length counts
+            → get_elem? counts (length counts - coin) ≡ Some before → before < none → count ≤ before + 1)
+        → IsStep coins counts none (length counts) count coin
+        → HasCounts coins none (counts ++ [ count ]) (last ++ [ coin ])
+    next_count (sizes, fewest, steps) some room best step = (
+      length-append last [ coin ] ∙ ap (λ n. n + 1) sizes ∙ sym (length-append counts [ count ]),
+      (λ a small. elim (below_or a (length counts)) [
+          inl less ↦ let (c, at, is) = fewest a less in (c, at_front counts [ count ] a less ∙ at, is)
+        | inr more ↦
+            let is : a ≡ length counts = let l = length-append counts [ count ] in omega only (small, more, l) in
+            (count, ap (get_elem? (counts ++ [ count ])) is ∙ at_end counts count, subst (λ n. IsFewest coins none n count) (sym is) (least, fits)) ]),
+      (λ a c l some at_c at_l. elim (below_or a (length counts)) [
+          inl less ↦
+            let old = steps a c l some (sym (at_front counts [ count ] a less) ∙ at_c) (sym (at_front last [ coin ] a (omega only (less, sizes))) ∙ at_l) in
+            grown a c l (omega only (less)) old
+        | inr more ↦
+            let is : a ≡ length counts = let l = length-append counts [ count ] in let b = at_bound (counts ++ [ count ]) a at_c in omega only (b, more, l) in
+            let same_c : count ≡ c = let e = sym (at_end counts count) ∙ ap (get_elem? (counts ++ [ count ])) (sym is) ∙ at_c in grind_qf only e in
+            let same_l : coin ≡ l = let e = sym (at_end last coin) ∙ ap (get_elem? (last ++ [ coin ])) (sizes ∙ sym is) ∙ at_l in grind_qf only e in
+            subst (λ n. IsStep coins (counts ++ [ count ]) none n c l) (sym is)
+              (subst (λ c. IsStep coins (counts ++ [ count ]) none (length counts) c l) same_c
+                (subst (IsStep coins (counts ++ [ count ]) none (length counts) count) same_l (grown (length counts) count coin omega step))) ]))
+      where
+        grown : (a c l : ℕ) → a ≤ length counts → IsStep coins counts none a c l → IsStep coins (counts ++ [ count ]) none a c l
+        grown a c l small old less =
+          let (is, more, fits, (before, at, one)) = old less in
+          (is, more, fits, (before, at_front counts [ count ] (a - l) (at_bound counts (a - l) at) ∙ at, one))
+
+        fits : count < none → count ≤ length counts
+        fits less =
+          let (is, more, small, (before, at, one)) = step less in
+          let (c, at_c, (_, few)) = fewest (length counts - coin) (omega only (more, small, some)) in
+          let same : before ≡ c = grind_qf only (at, at_c) in
+          let f = few (omega only (same, one, less)) in omega only (f, same, one, more, small)
+
+        least : (paid : List ℕ) → IsPayment coins (length counts) paid → (count < none) × (count ≤ length paid)
+        least paid pays =
+          let (c, (k, at_k), more, small, (rest, rest_pays, fewer)) = first_use (length counts) paid some pays in
+          let (before, at, (all, few)) = fewest (length counts - c) (omega only (more, small, some)) in
+          let (less, short) = all rest rest_pays in
+          let f = few less in let b = best k c before at_k more small at less in
+          (omega only (b, f, room), omega only (b, short, fewer))
+
+-- With just the amount 0, no coins are needed.
+pub first_count : (coins : List ℕ) (none : ℕ) → 0 < none → HasCounts coins none [ 0 ] [ 0 ]
+first_count coins none some = (refl,
+  (λ a small. let is : 0 ≡ a = omega only (small) in
+    (0, ap (get_elem? [ 0 ]) (sym is), ((λ paid _. (some, omega)), (λ _. omega)))),
+  (λ a count coin more at _. let b = at_bound [ 0 ] a at in absurd (omega only (b, more))))

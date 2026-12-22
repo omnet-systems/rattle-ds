@@ -2,6 +2,7 @@
 mod support;
 mod bfs;
 mod bit_set;
+mod coin_change;
 mod components;
 mod difference;
 mod dijkstra;
@@ -44,6 +45,7 @@ fn main() {
     let only = std::env::args().nth(1);
     support::run("bfs", &only, bfs::test);
     support::run("bit_set", &only, bit_set::test);
+    support::run("coin_change", &only, coin_change::test);
     support::run("components", &only, components::test);
     support::run("difference", &only, difference::test);
     support::run("dijkstra", &only, dijkstra::test);
