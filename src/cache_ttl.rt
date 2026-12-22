@@ -1,0 +1,172 @@
+//! A cache whose entries expire: for sessions, for answers of another service, or for names that were looked
+//! up, which are good for some time only.
+//!
+//! Every entry has a time until which it is good, and each question says what time it is now, by any clock
+//! that you like. It is proved that an entry is never given at that time or later. When the cache is full,
+//! the entry that was not used for longest makes room, as in `lru_cache`.
+//!
+//! `get`, `insert` and `remove` take O(log n) comparisons for n entries. An entry that has expired is taken
+//! out when `get` finds it, or when it is the one that was not used for longest and room is needed. Until then
+//! it takes up a place and counts in `len`. Keys must be `Copy`: numbers, a `&str`, or an id.
+//!
+//! ```
+//! let mut sessions = CacheTtl::new(1000);
+//! sessions.insert(7, "ada", now + 60_000);
+//! sessions.get(&7, now);              // Some(&"ada")
+//! sessions.get(&7, now + 59_999);     // Some(&"ada")
+//! sessions.get(&7, now + 60_000);     // None: it has expired
+//! ```
+
+use core::cmp::Ord;
+use core::marker::Model;
+use core::option::Option::{self, None, Some};
+
+use crate::lru_cache::LruCache;
+
+ghost { from Rattle.std.specs.Collections.BTree use is_some, seen };
+ghost { from Rattle.rattle_ds.specs.CacheTtl use Expiring, Until, good };
+ghost { from Rattle.rattle_ds.specs.LruCache use found, others, used };
+ghost { from RattleGenerated.Prelude use min };
+
+/// A value, and the first time when it isn't good any more.
+#[derive(Drop)]
+struct Timed<V> {
+    value: V,
+    until: u64,
+}
+
+impl<V> Model for Timed<V> {
+    ghost Value = { Until V };
+    ghost Timed = { λ value until. record { value = value; until = until } };
+}
+
+/// Entries that expire. Contracts see them as a list, the one that was used last first.
+#[derive(Drop)]
+#[keyed_by(Ord)]
+pub struct CacheTtl<K: Ord, V> {
+    cache: LruCache<K, Timed<V>>,
+}
+
+impl<K: Ord, V> Model for CacheTtl<K, V> {
+    ghost Value = { Expiring {K = K} {V = V} };
+    ghost CacheTtl = { λ cache. record { entries = cache.entries; capacity = cache.capacity } };
+}
+
+impl<K: Ord, V> CacheTtl<K, V> {
+    /// A cache of nothing, which has room for `capacity` entries. (The most that one can have is two less
+    /// than 2 to the number of bits of a `usize`, far more than fit in memory.)
+    pub fn new(capacity: usize) -> CacheTtl<K, V>
+        ensures entries { result.entries ≡ [] }
+        ensures capacity { result.capacity ≡ min capacity (2 ^ usize_bits - 2) }
+    {
+        CacheTtl { cache: LruCache::new(capacity) }
+    }
+
+    /// How many entries take up a place, which is never more than there is room for. Some of them may have
+    /// expired.
+    pub fn len(&self) -> usize
+        ensures count { result ≡ length self.now.entries }
+        ensures fits { result ≤ self.now.capacity }
+    {
+        self.cache.len()
+    }
+
+    /// Whether no entry takes up a place.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.entries) 0 }
+    {
+        self.cache.is_empty()
+    }
+
+    /// How many entries there is room for.
+    pub fn capacity(&self) -> usize
+        ensures { result ≡ self.now.capacity }
+    {
+        self.cache.capacity()
+    }
+
+    /// Whether there is an entry for `key` that is still good at the time `now`. This doesn't count as a use.
+    pub fn contains_key(&self, key: &K, now: u64) -> bool
+        ensures { result ≡ is_some (good now (found (K-Ord.cmp key.now) self.now.entries)) }
+    {
+        self.peek(key, now).is_some()
+    }
+
+    /// The value for `key`, if there is one that is still good at the time `now`. This doesn't count as a use.
+    pub fn peek(&self, key: &K, now: u64) -> Option<&V>
+        ensures { seen result ≡ good now (found (K-Ord.cmp key.now) self.now.entries) }
+    {
+        match self.cache.peek(key) {
+            Some(timed) => {
+                if now < timed.until {
+                    return Some(&timed.value);
+                }
+                return None;
+            }
+            None => return None,
+        }
+    }
+
+    /// The value for `key`, if there is one that is still good at the time `now`. Its entry is now the one that
+    /// was used last. One that has expired is taken out.
+    pub fn get(&mut self, key: &K, now: u64) -> Option<&V>
+    where
+        K: Drop,
+        V: Drop,
+        ensures value { seen result ≡ good now (found (K-Ord.cmp key.now) self.old.entries) }
+        ensures entries {
+            self.new.entries
+                ≡ cond (is_some (good now (found (K-Ord.cmp key.now) self.old.entries)))
+                    (used (K-Ord.cmp key.now) self.old.entries)
+                    (others (K-Ord.cmp key.now) self.old.entries)
+        }
+        ensures capacity { self.new.capacity ≡ self.old.capacity }
+    {
+        let is_good = match self.cache.peek(key) {
+            Some(timed) => now < timed.until,
+            None => return None,
+        };
+        if !is_good {
+            self.cache.remove(key);
+            return None;
+        }
+        match self.cache.get(key) {
+            Some(timed) => return Some(&timed.value),
+            None => return None,
+        }
+    }
+
+    /// Puts an entry in, as the one that was used last, which is good at every time before `until`. An older
+    /// entry for `key` goes out, or else, if the cache was full, the one that was not used for longest. With
+    /// no room for anything, the new one doesn't go in.
+    pub fn insert(&mut self, key: K, value: V, until: u64)
+    where
+        K: Copy + Drop,
+        V: Drop,
+        ensures entries {
+            self.new.entries
+                ≡ take self.old.capacity
+                    ((key, record { value = value; until = until }) ∷ others (K-Ord.cmp key) self.old.entries)
+        }
+        ensures there {
+            0 < self.old.capacity
+            → found (K-Ord.cmp key) self.new.entries ≡ Some (key, record { value = value; until = until })
+        }
+        ensures capacity { self.new.capacity ≡ self.old.capacity }
+    {
+        self.cache.insert(key, Timed { value, until });
+    }
+
+    /// Takes out the entry for `key`, and says whether there was one. It may have expired.
+    pub fn remove(&mut self, key: &K) -> bool
+    where
+        K: Drop,
+        V: Drop,
+        ensures was { result ≡ is_some (found (K-Ord.cmp key.now) self.old.entries) }
+        ensures entries { self.new.entries ≡ others (K-Ord.cmp key.now) self.old.entries }
+        ensures gone { found (K-Ord.cmp key.now) self.new.entries ≡ None }
+        ensures capacity { self.new.capacity ≡ self.old.capacity }
+    {
+        self.cache.remove(key).is_some()
+    }
+}

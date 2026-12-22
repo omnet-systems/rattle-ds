@@ -3526,6 +3526,87 @@ The values that are kept, the greatest first, in O(k log k) comparisons.
     ensures contents { specs.Perm result self.items }
     ensures sorted { Descends T-Ord.cmp result }
 
+## rattle_ds::cache_ttl
+
+A cache whose entries expire: for sessions, for answers of another service, or for names that were looked
+up, which are good for some time only.
+
+Every entry has a time until which it is good, and each question says what time it is now, by any clock
+that you like. It is proved that an entry is never given at that time or later. When the cache is full,
+the entry that was not used for longest makes room, as in `lru_cache`.
+
+`get`, `insert` and `remove` take O(log n) comparisons for n entries. An entry that has expired is taken
+out when `get` finds it, or when it is the one that was not used for longest and room is needed. Until then
+it takes up a place and counts in `len`. Keys must be `Copy`: numbers, a `&str`, or an id.
+
+```
+let mut sessions = CacheTtl::new(1000);
+sessions.insert(7, "ada", now + 60_000);
+sessions.get(&7, now);              // Some(&"ada")
+sessions.get(&7, now + 59_999);     // Some(&"ada")
+sessions.get(&7, now + 60_000);     // None: it has expired
+```
+
+pub struct CacheTtl<K: Ord, V>
+Entries that expire. Contracts see them as a list, the one that was used last first.
+
+CacheTtl: pub fn new(capacity: usize) -> CacheTtl<K, V>
+A cache of nothing, which has room for `capacity` entries. (The most that one can have is two less than 2 to the number of bits of a `usize`, far more than fit in memory.)
+    ensures entries { result.entries ≡ [] }
+    ensures capacity { result.capacity ≡ min capacity (2 ^ usize_bits - 2) }
+
+CacheTtl: pub fn len(&self) -> usize
+How many entries take up a place, which is never more than there is room for. Some of them may have expired.
+    ensures count { result ≡ length self.now.entries }
+    ensures fits { result ≤ self.now.capacity }
+
+CacheTtl: pub fn is_empty(&self) -> bool
+Whether no entry takes up a place.
+    ensures { result ≡ eqb (length self.now.entries) 0 }
+
+CacheTtl: pub fn capacity(&self) -> usize
+How many entries there is room for.
+    ensures { result ≡ self.now.capacity }
+
+CacheTtl: pub fn contains_key(&self, key: &K, now: u64) -> bool
+Whether there is an entry for `key` that is still good at the time `now`. This doesn't count as a use.
+    ensures { result ≡ is_some (good now (found (K-Ord.cmp key.now) self.now.entries)) }
+
+CacheTtl: pub fn peek(&self, key: &K, now: u64) -> Option<&V>
+The value for `key`, if there is one that is still good at the time `now`. This doesn't count as a use.
+    ensures { seen result ≡ good now (found (K-Ord.cmp key.now) self.now.entries) }
+
+CacheTtl: pub fn get(&mut self, key: &K, now: u64) -> Option<&V> where K: Drop, V: Drop,
+The value for `key`, if there is one that is still good at the time `now`. Its entry is now the one that was used last. One that has expired is taken out.
+    ensures value { seen result ≡ good now (found (K-Ord.cmp key.now) self.old.entries) }
+    ensures entries {
+        self.new.entries
+        ≡ cond (is_some (good now (found (K-Ord.cmp key.now) self.old.entries)))
+        (used (K-Ord.cmp key.now) self.old.entries)
+        (others (K-Ord.cmp key.now) self.old.entries)
+    }
+    ensures capacity { self.new.capacity ≡ self.old.capacity }
+
+CacheTtl: pub fn insert(&mut self, key: K, value: V, until: u64) where K: Copy + Drop, V: Drop,
+Puts an entry in, as the one that was used last, which is good at every time before `until`. An older entry for `key` goes out, or else, if the cache was full, the one that was not used for longest. With no room for anything, the new one doesn't go in.
+    ensures entries {
+        self.new.entries
+        ≡ take self.old.capacity
+        ((key, record { value = value; until = until }) ∷ others (K-Ord.cmp key) self.old.entries)
+    }
+    ensures there {
+        0 < self.old.capacity
+        → found (K-Ord.cmp key) self.new.entries ≡ Some (key, record { value = value; until = until })
+    }
+    ensures capacity { self.new.capacity ≡ self.old.capacity }
+
+CacheTtl: pub fn remove(&mut self, key: &K) -> bool where K: Drop, V: Drop,
+Takes out the entry for `key`, and says whether there was one. It may have expired.
+    ensures was { result ≡ is_some (found (K-Ord.cmp key.now) self.old.entries) }
+    ensures entries { self.new.entries ≡ others (K-Ord.cmp key.now) self.old.entries }
+    ensures gone { found (K-Ord.cmp key.now) self.new.entries ≡ None }
+    ensures capacity { self.new.capacity ≡ self.old.capacity }
+
 # Encode and compress
 
 ## rattle_ds::hex
