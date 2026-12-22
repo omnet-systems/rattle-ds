@@ -1,0 +1,73 @@
+# rattle-ds
+
+**Data structures and algorithms that are proved correct.** Written in [Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like language with machine-checked proofs.
+
+For every public function here, a proof checker has accepted that it:
+
+- **gives the right answer**, as its contract states it, for every input and not just the tested ones;
+- **never panics**, overflows or reads out of bounds;
+- **always finishes**.
+
+You need no proofs to use it. No function has a precondition, so ordinary Rust-style code can call anything with any arguments:
+
+```rust
+use rattle_ds::union_find::UnionFind;
+
+fn main() {
+    let mut network = UnionFind::new(8);
+    network.union(0, 1);
+    network.union(1, 4);
+    println!("0 reaches 4: {}", network.same(0, 4)); // true
+    println!("0 reaches 99: {}", network.same(0, 99)); // false, and no crash
+}
+```
+
+**[See everything that is in it →](CATALOG.md)** What is planned is in the [roadmap](ROADMAP.md).
+
+## Try it
+
+You need x86-64 Linux with AVX2, and Rattle. [rattleup](https://github.com/mikamika06/rattleup) installs an unofficial prebuilt compiler, so you can skip Rattle's own build of several hours:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mikamika06/rattleup/main/install.sh | sh
+git clone https://github.com/omnet-systems/rattle-ds && cd rattle-ds
+
+scripts/run examples/demo/src/main.rs            # build and run, in under a second
+scripts/run --proved examples/demo/src/main.rs   # prove the library and the program, then run it
+```
+
+`scripts/run` takes any `.rs` file of yours that says `use rattle_ds::..`.
+
+## With an AI assistant
+
+Give it [`llms.txt`](llms.txt). That one file has the whole public interface: what each module is for, every signature, and every contract. Then describe your problem:
+
+> Read llms.txt in this folder. Solve my problem in steps with rattle_ds, in one file, and run it with `scripts/run --proved`.
+
+An assistant can't misuse a function in a way that crashes, and it can check from the contract that a function does what the step needs.
+
+## What a contract looks like
+
+This is `find` from [`union_find`](src/union_find.rt):
+
+```rattle
+/// The least number of `x`'s group, or `x` itself if it isn't in `0..len`.
+pub fn find(&mut self, x: usize) -> usize
+    ensures value { result ≡ self.old.root x }
+    ensures same { (y : ℕ) → self.new.root y ≡ self.old.root y }
+```
+
+The first clause says what it returns. The second says that the shortcuts it leaves behind change no number's group. The proof is in [`proofs/`](proofs/), and you don't have to read it: the checker does.
+
+## What is and isn't proved
+
+- **Proved:** each contract, for the code as Rattle's compiler sees it. `scripts/prove` then gives a verdict for a whole program, which covers the executable. There are no axioms and no skipped proofs, and [a clean machine proves it all again](.github/workflows/proofs.yml) on every push.
+- **Tested too:** each structure is compared with a plain model on random inputs, to check that the contracts describe what really runs.
+- **Speed is measured, not proved.** The costs in the comments, such as "about log n steps", are ordinary claims.
+- **Memory can still run out.** A program that exhausts the heap or the stack stops.
+- **You trust** Rattle's proof checker, its model of the processor and Linux, and the prebuilt standard library's proofs that the installation contains. Rattle is a research preview that Anthropic doesn't maintain or recommend for production, and this library is as young as it is.
+- **A verdict for your program** says that it has no undefined behavior. What your own code computes is up to you, unless you write contracts for it.
+
+## Adding to it
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how a structure is laid out, specified and proved. MIT licensed. This project is independent of Anthropic.
