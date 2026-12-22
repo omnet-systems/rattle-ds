@@ -1,0 +1,57 @@
+//! Bits packed into bytes, eight to each, to store or send what a [`crate::huffman`] code gives.
+//!
+//! The first bit is the highest one of the first byte. Both ways take time proportional to the number of bits.
+//!
+//! ```text
+//! pack(&[true, false, true])         // [0b1010_0000]
+//! unpack(&[0b1010_0000], 3)          // Some([true, false, true])
+//! unpack(&[0b1010_0000], 9)          // None: there are only 8
+//! ```
+
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Bits use bit_at, bits_from };
+ghost { from native.List use get_or };
+
+/// The bits in as few bytes as hold them. What is left of the last byte is 0. The number of bits isn't kept: store
+/// it too, as [`unpack`] needs it. With it, unpacking is proved to give these bits back.
+pub fn pack(bits: &[bool]) -> Vec<u8>
+    ensures size { length result ≡ (length bits.now + 7) / 8 }
+    ensures back { bits_from result 0 (length bits.now) ≡ bits.now }
+    ensures rest { (i : ℕ) → length bits.now ≤ i → bit_at result i ≡ false }
+{
+    let count = bits.len() / 8 + if bits.len() % 8 == 0 { 0 } else { 1 };
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        out.push(byte(bits, i * 8));
+    }
+    out
+}
+
+/// The first `count` bits of the bytes, or `None` if there aren't that many.
+pub fn unpack(bytes: &[u8], count: usize) -> Option<Vec<bool>>
+    ensures some { count ≤ 8 * length bytes.now → result ≡ Some (bits_from bytes.now 0 count) }
+    ensures none { 8 * length bytes.now < count → result ≡ None }
+{
+    if count / 8 > bytes.len() || (count / 8 == bytes.len() && count % 8 > 0) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        out.push((bytes[i / 8] >> (7 - i % 8)) % 2 == 1);
+    }
+    Some(out)
+}
+
+/// The eight bits from `start` on.
+fn byte(bits: &[bool], start: usize) -> u8
+    ensures {
+        (j : ℕ) → j < 8 → eqb (result / 2 ^ (7 - j) % 2) 1 ≡ get_or bits.now (start + j) false
+    }
+{
+    let mut byte = 0;
+    for j in 0..8 {
+        byte = 2 * byte + if start < bits.len() && j < bits.len() - start && bits[start + j] { 1 } else { 0 };
+    }
+    byte
+}

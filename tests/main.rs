@@ -10,6 +10,7 @@ mod bi_map;
 mod binomial;
 mod bipartite;
 mod bit_set;
+mod bits;
 mod bloom_filter;
 mod bridges;
 mod coin_change;
@@ -98,6 +99,7 @@ fn main() {
     support::run("binomial", &only, binomial::test);
     support::run("bipartite", &only, bipartite::test);
     support::run("bit_set", &only, bit_set::test);
+    support::run("bits", &only, bits::test);
     support::run("bloom_filter", &only, bloom_filter::test);
     support::run("bridges", &only, bridges::test);
     support::run("coin_change", &only, coin_change::test);

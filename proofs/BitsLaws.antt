@@ -1,0 +1,80 @@
+-- The bits of bytes that are made a bit at a time.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], eqb, false, inl, inr, length, refl, true, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌^◌, ◌⊎◌
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or, same_or
+from Rattle.rattle_ds.specs.Bits use bit_at, bits_from
+from native.List use drop, get_elem?, get_or, length-append
+from native.Nat use div-div-eq-div-mul, pow-add
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The lowest `j` bits of `byte` are those from `start` on, and the others are 0.
+abbrev pub Holds : (bits : List Bool) (start j byte : ℕ) → Type 0
+Holds bits start j byte =
+  (byte < 2 ^ j) × ((k : ℕ) → k < j → eqb (byte / 2 ^ (j - 1 - k) % 2) 1 ≡ get_or bits (start + k) false)
+
+pub holds_none : (bits : List Bool) (start : ℕ) → Holds bits start 0 0
+holds_none bits start = (omega, λ k less. absurd (omega only (less)))
+
+pub holds_more : (bits : List Bool) (start j byte low : ℕ) → low < 2 → eqb low 1 ≡ get_or bits (start + j) false
+    → Holds bits start j byte → Holds bits start (j + 1) (2 * byte + low)
+holds_more bits start j byte low small is (bound, holds) =
+  ((let e = pow-add 2 j 1 in omega only (e, bound, small)),
+    λ k less. elim (same_or k j) [
+        inl e ↦
+          let one : 2 ^ (j + 1 - 1 - k) ≡ 1 = ap (λ n. 2 ^ n) {x = j + 1 - 1 - k} {y = 0} (omega only (e)) in
+          let whole : (2 * byte + low) / 2 ^ (j + 1 - 1 - k) % 2 ≡ low = ap (λ d. (2 * byte + low) / d % 2) one ∙ omega only (small) in
+          ap (λ n. eqb n 1) whole ∙ is ∙ ap (λ k. get_or bits (start + k) false) (sym e)
+      | inr other ↦
+          let two : 2 ^ (j + 1 - 1 - k) ≡ 2 * 2 ^ (j - 1 - k) = ap (λ n. 2 ^ n) {x = j + 1 - 1 - k} {y = 1 + (j - 1 - k)} (omega only (less, other)) ∙ pow-add 2 1 (j - 1 - k) in
+          let half : (2 * byte + low) / 2 ≡ byte = omega only (small) in
+          ap (λ d. eqb ((2 * byte + low) / d % 2) 1) two
+            ∙ ap (λ n. eqb (n % 2) 1) (sym (div-div-eq-div-mul (2 * byte + low) 2 (2 ^ (j - 1 - k))) ∙ ap (λ n. n / 2 ^ (j - 1 - k)) half)
+            ∙ holds k (omega only (less, other)) ])
+
+or_after : {A : Type 0} (list : List A) (i : ℕ) (other : A) → length list ≤ i → get_or list i other ≡ other
+or_after [] i other _ = refl
+or_after (x ∷ list) zero other past = absurd (omega only (past))
+or_after (x ∷ list) (suc i) other past = or_after list i other (omega only (past))
+
+pub or_front : {A : Type 0} (list : List A) (x : A) (i : ℕ) (other : A) → i < length list → get_or (list ++ [ x ]) i other ≡ get_or list i other
+or_front [] x i other less = absurd (omega only (less))
+or_front (y ∷ list) x zero other _ = refl
+or_front (y ∷ list) x (suc i) other less = or_front list x i other (omega only (less))
+
+pub or_end : {A : Type 0} (list : List A) (x : A) (i : ℕ) (other : A) → i ≡ length list → get_or (list ++ [ x ]) i other ≡ x
+or_end [] x zero other _ = refl
+or_end [] x (suc i) other is = absurd (omega only (is))
+or_end (y ∷ list) x zero other is = absurd (omega only (is))
+or_end (y ∷ list) x (suc i) other is = or_end list x i other (omega only (is))
+
+mod _ (bits : List Bool) (bytes : List ℕ) (long : length bits ≤ 8 * length bytes)
+    (each : (b : ℕ) → b < length bytes → Holds bits (b * 8) 8 (get_or bytes b 0)) where
+  pub bits_are : (i : ℕ) → bit_at bytes i ≡ get_or bits i false
+  bits_are i = elim (below_or (i / 8) (length bytes)) [
+      inl less ↦
+        ap (λ n. eqb (get_or bytes (i / 8) 0 / 2 ^ n % 2) 1) {x = 7 - i % 8} {y = 8 - 1 - i % 8} omega
+          ∙ (each (i / 8) less).1 (i % 8) omega ∙ ap (λ i. get_or bits i false) {x = i / 8 * 8 + i % 8} {y = i} omega
+    | inr past ↦
+        ap (λ n. eqb (n / 2 ^ (7 - i % 8) % 2) 1) (or_after bytes (i / 8) 0 past) ∙ nothing (2 ^ (7 - i % 8))
+          ∙ sym (or_after bits i false (omega only (past, long))) ]
+    where
+      nothing : (d : ℕ) → eqb (0 / d % 2) 1 ≡ false
+      nothing d = grind
+
+  pub bits_after : (i : ℕ) → length bits ≤ i → bit_at bytes i ≡ false
+  bits_after i past = bits_are i ∙ or_after bits i false past
+
+pub bits_back : (bytes : List ℕ) (bits : List Bool) (i : ℕ) → ((k : ℕ) → k < length bits → bit_at bytes (i + k) ≡ get_or bits k false)
+    → bits_from bytes i (length bits) ≡ bits
+bits_back bytes [] i _ = refl
+bits_back bytes (bit ∷ bits) i each =
+  ap (λ b. b ∷ bits_from bytes (suc i) (length bits)) (ap (bit_at bytes) {x = i} {y = i + 0} omega ∙ each 0 omega)
+    ∙ ap (λ l. bit ∷ l) (bits_back bytes bits (suc i) (λ k less. ap (bit_at bytes) {x = suc i + k} {y = i + suc k} omega ∙ each (suc k) (omega only (less))))
+
+pub bits_longer : (bytes : List ℕ) (i count : ℕ) → bits_from bytes i (count + 1) ≡ bits_from bytes i count ++ [ bit_at bytes (i + count) ]
+bits_longer bytes i count = ap (bits_from bytes i) {x = count + 1} {y = suc count} omega ∙ go i count
+  where
+    go : (i count : ℕ) → bits_from bytes i (suc count) ≡ bits_from bytes i count ++ [ bit_at bytes (i + count) ]
+    go i zero = ap (λ k. [ bit_at bytes k ]) {x = i} {y = i + 0} omega
+    go i (suc count) = ap (λ l. bit_at bytes i ∷ l) (go (suc i) count
+      ∙ ap (λ k. bits_from bytes (suc i) count ++ [ bit_at bytes k ]) {x = suc i + count} {y = i + suc count} omega)

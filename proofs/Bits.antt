@@ -1,0 +1,43 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Bits ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use [], eqb, false, inl, inr, length, refl, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌%◌, ◌*◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌^◌
+from Rattle.rattle_ds.crate.proofs.BitsLaws use Holds, bits_are, bits_back, bits_longer, or_end, or_front
+from Rattle.rattle_ds.crate.proofs.ListLaws use or_at, same_or
+from Rattle.rattle_ds.specs.Bits use bit_at, bits_from
+from RattleLanguage.Target use address_space
+from native.List use get_or, length-append
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub bits-pack-loop-i-preserved {𝓁} : needs.bits-pack-loop-i-preserved-goal {𝓁}
+bits-pack-loop-i-preserved known =
+  let bits = known.args.bits.now in let i = known.loop-i.i in let out = known.loop-i.out in let byte = known.byte.result in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let size = known.loop-i.invariant.0 in let pushed = known.push.ensures.value in
+  (ap length pushed ∙ length-append out [ byte ] ∙ omega (size, next),
+    λ b less. subst (λ l. Holds bits (b * 8) 8 (get_or l b 0)) (sym pushed) (elim (same_or b i) [
+        inl e ↦ subst (Holds bits (b * 8) 8) (sym (or_end out byte b 0 (omega (e, size))))
+          (known.byte.range, λ j small. ap (λ n. eqb (byte / 2 ^ n % 2) 1) {x = 8 - 1 - j} {y = 7 - j} omega ∙ known.byte.ensures.value j small
+            ∙ ap (λ b. get_or bits (b * 8 + j) false) (sym e))
+      | inr other ↦ subst (Holds bits (b * 8) 8) (sym (or_front out byte b 0 (omega (less, other, next, size))))
+          (known.loop-i.invariant.1 b (omega (less, other, next))) ]))
+
+pub bits-pack-returns-clause-back {𝓁} : needs.bits-pack-returns-clause-back-goal {𝓁}
+bits-pack-returns-clause-back known =
+  let bits = known.args.bits.now in let out = known.loop-i.out in
+  let size : length out ≡ known.count.result = omega (known.loop-i.invariant.0, known.loop-i.is-between, known.loop-i-test.is) in
+  let long : length bits ≤ 8 * length out = elim known.if-len-eq0.branch [
+      inl b ↦ omega (size, known.count.is, b.value-is, b.if-len-eq0.is, known.len.ensures.value, known.len-2.ensures.value)
+    | inr b ↦ omega (size, known.count.is, b.value-is, known.len.ensures.value) ] in
+  bits_back out bits 0 (λ k _. ap (bit_at out) {x = 0 + k} {y = k} omega
+    ∙ bits_are bits out long (λ b less. known.loop-i.invariant.1 b (omega (less, known.loop-i.invariant.0))) k)
+
+pub bits-unpack-loop-i-preserved {𝓁} : needs.bits-unpack-loop-i-preserved-goal {𝓁}
+bits-unpack-loop-i-preserved known =
+  let bytes = known.args.bytes.now in let i = known.loop-i.i in let byte = known.element-bytes.value in
+  let here : eqb (byte / 2 ^ (7 - i % 8) % 2) 1 ≡ bit_at bytes (0 + i) =
+    ap (λ n. eqb (n / 2 ^ (7 - i % 8) % 2) 1) (sym (or_at bytes (i / 8) byte 0 known.element-bytes.is)) ∙ ap (bit_at bytes) {x = i} {y = 0 + i} omega in
+  subst (λ n. known.borrow-push.new ≡ bits_from bytes 0 n) {x = i + 1} {y = (i + 1) % address_space known.target} grind_qf
+    (known.push.ensures.value ∙ ap (λ b. known.loop-i.out ++ [ b ]) here ∙ ap (λ l. l ++ [ bit_at bytes (0 + i) ]) known.loop-i.invariant
+      ∙ sym (bits_longer bytes 0 i))

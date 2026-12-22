@@ -1,6 +1,6 @@
 # Catalog
 
-87 modules with 408 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+88 modules with 410 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -142,4 +142,5 @@
 | Module | What it does | Functions |
 |---|---|---|
 | [`act`](src/act.rt) | Changes that apply to a whole range at once, for `lazy_segment_tree`. |  |
+| [`bits`](src/bits.rt) | Bits packed into bytes, eight to each, to store or send what a [`crate::huffman`] code gives. | `pack`, `unpack` |
 | [`combine`](src/combine.rt) | Ways to combine two values into one, for the structures that answer questions about ranges. | `one` |
