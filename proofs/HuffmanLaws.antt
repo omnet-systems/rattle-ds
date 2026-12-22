@@ -1,0 +1,425 @@
+-- Putting the two lightest trees together keeps the code free and the cost least, whatever is above them.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, inl, inr, length, ltb, refl, true, ℕ, ⊤, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌^◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Lists use at_replicate
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same
+from Rattle.core.specs.Traits.Cmp use Perm
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, below_or, same_or
+from Rattle.rattle_ds.crate.proofs.PrefixLaws use apart_of, costs_moved, free_of, from_less, joined, least_total, pairs_moved, From
+from Rattle.rattle_ds.specs.Huffman use IsPrefixFree, coded, cost_of
+from Rattle.rattle_ds.specs.HuffmanTree use
+    Against, Begins, Costs, Differ, Follows, Forest, IsTree, Joined, Pairs, Parted, Separate, named, numbered, price, sums, weighs
+from native.List use Perm-length-eq, drop, get_elem?, get_or, length-append, length-replicate, length-set, lengths, replicate, set, take
+from std.HLevel use Unit-prop, ×_prop, ¬_prop, ⊥_prop
+from std.List use Mem, Mem-prop, Permᴰ, append-nil, append_assoc, eq-or-mem_of_mem-cons, mem-cons_of_mem, mem-cons_self, not-mem-nil
+use std.List.Perm
+use std.List.Permᴰ
+from std.Logic use ∥∥₁_elim
+use std.Logic.Or
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- beginnings
+
+-- Of two beginnings of one list, one is a beginning of the other.
+pub compare : (one other a b : List Bool) → one ++ a ≡ other ++ b → Begins one other ⊎ Begins other one
+compare [] other a b _ = inl (other, refl)
+compare (x ∷ one) [] a b _ = inr (x ∷ one, refl)
+compare (x ∷ one) (y ∷ other) a b is =
+  let same : (x ≡ y) × (one ++ a ≡ other ++ b) = grind only (is) in
+  elim (compare one other a b same.1) [
+      inl (rest, e) ↦ inl (rest, grind only (e, same.0))
+    | inr (rest, e) ↦ inr (rest, grind only (e, same.0)) ]
+
+pub turned : (one other : List Bool) → Separate one other → Separate other one
+turned one other (a, b) = (b, a)
+
+longer : (one other : List Bool) (bit : Bool) → Separate one other → Separate (one ++ [ bit ]) other
+longer one other bit (left, right) =
+  ((λ (rest, is). left (bit ∷ rest, is ∙ append_assoc one [ bit ] rest)),
+    (λ (rest, is). elim (compare one other [ bit ] rest is) [ inl b ↦ left b | inr b ↦ right b ]))
+
+siblings : (word : List Bool) → Separate (word ++ [ false ]) (word ++ [ true ])
+siblings word = (apart word false true (λ e. grind only (e)), apart word true false (λ e. grind only (e)))
+  where
+    apart : (word : List Bool) (x y : Bool) → x ≢ y → Begins (word ++ [ x ]) (word ++ [ y ]) → ⊥
+    apart [] x y differ (rest, is) = differ (grind only (is))
+    apart (z ∷ word) x y differ (rest, is) = apart word x y differ (rest, (grind only (is)))
+
+-- ---- pairs
+
+mod _ {A : Type 0} (R : A → A → Type 0) where
+  all_against : (item : A) (list : List A) → ((other : A) → Mem other list → R item other) → Against R item list
+  all_against item [] _ = _
+  all_against item (other ∷ list) each = (each other mem-cons_self, all_against item list (λ o m. each o (mem-cons_of_mem other m)))
+
+  mod _ (prop : (a b : A) → IsProp (R a b)) where
+    against_all : (item : A) (list : List A) → Against R item list → (other : A) → Mem other list → R item other
+    against_all item [] _ other member = absurd (not-mem-nil member)
+    against_all item (x ∷ list) (one, more) other member = Or.elim (prop item other) (eq-or-mem_of_mem-cons member)
+      (λ same. subst (R item) (sym same) one) (λ later. against_all item list more other later)
+
+    against_prop : (item : A) (list : List A) → IsProp (Against R item list)
+    against_prop item [] = Unit-prop
+    against_prop item (other ∷ list) = ×_prop (prop item other) (against_prop item list)
+
+    pairs_prop : (list : List A) → IsProp (Pairs R list)
+    pairs_prop [] = Unit-prop
+    pairs_prop (item ∷ list) = ×_prop (against_prop item list) (pairs_prop list)
+
+    pairs_perm : (turn : (a b : A) → R a b → R b a) {old new : List A} → Perm old new → Pairs R old → Pairs R new
+    pairs_perm turn {new} moves all = ∥∥₁_elim moves (pairs_prop new) (λ d. pairs_moved R turn d all)
+
+differ_prop : (a b : ℕ × ℕ) → IsProp (Differ a b)
+differ_prop a b = ¬_prop
+
+parted_prop : (word : ℕ → List Bool) (a b : ℕ × ℕ) → IsProp (Parted word a b)
+parted_prop word a b = ×_prop ¬_prop ¬_prop
+
+-- ---- the order of the trees doesn't matter
+
+mod _ {P : Type 0} (there : ∥ P ∥₁) where
+  le_there : (a b : ℕ) → (P → a ≤ b) → a ≤ b
+  le_there a b f = elim (below_or b a) [
+      inl more ↦ absurd (∥∥₁_elim there ⊥_prop (λ p. let le = f p in omega only (le, more)))
+    | inr le ↦ le ]
+
+  is_there : (a b : ℕ) → (P → a ≡ b) → a ≡ b
+  is_there a b f = let one = le_there a b (λ p. omega only (f p)) in let two = le_there b a (λ p. omega only (f p)) in omega only (one, two)
+
+weighs_moved : {old new : List (ℕ × ℕ)} → Permᴰ old new → Permᴰ (weighs old) (weighs new)
+weighs_moved Permᴰ.nil = Permᴰ.nil
+weighs_moved (Permᴰ.cons head tail) = Permᴰ.cons (ap (λ (t : ℕ × ℕ). t.0) head) (weighs_moved tail)
+weighs_moved (Permᴰ.swap a b) = Permᴰ.swap (ap (λ (t : ℕ × ℕ). t.0) a) (ap (λ (t : ℕ × ℕ). t.0) b)
+weighs_moved (Permᴰ.trans first second) = Permᴰ.trans (weighs_moved first) (weighs_moved second)
+
+sums_moved : {old new : List (ℕ × ℕ)} → Permᴰ old new → sums old ≡ sums new
+sums_moved Permᴰ.nil = refl
+sums_moved (Permᴰ.cons head tail) = let a = ap (λ (t : ℕ × ℕ). t.0) head in let b = sums_moved tail in omega only (a, b)
+sums_moved (Permᴰ.swap a b) = let a = ap (λ (t : ℕ × ℕ). t.0) a in let b = ap (λ (t : ℕ × ℕ). t.0) b in omega only (a, b)
+sums_moved (Permᴰ.trans first second) = sums_moved first ∙ sums_moved second
+
+price_moved : (word : ℕ → List Bool) {old new : List (ℕ × ℕ)} → Permᴰ old new → price word old ≡ price word new
+price_moved word Permᴰ.nil = refl
+price_moved word (Permᴰ.cons head tail) =
+  let a = ap (λ (t : ℕ × ℕ). t.0 * length (word t.1)) head in let b = price_moved word tail in omega only (a, b)
+price_moved word (Permᴰ.swap a b) =
+  let a = ap (λ (t : ℕ × ℕ). t.0 * length (word t.1)) a in let b = ap (λ (t : ℕ × ℕ). t.0 * length (word t.1)) b in omega only (a, b)
+price_moved word (Permᴰ.trans first second) = price_moved word first ∙ price_moved word second
+
+pub moved : (weights : List ℕ) {old new : List (ℕ × ℕ)} (kids : List (ℕ × ℕ)) (up : List (ℕ × Bool)) → Perm old new
+    → Forest weights old kids up → Forest weights new kids up
+moved weights {old} {new} kids up moves it = record {
+    count = (let e = Perm-length-eq moves in omega only (e, it.count));
+    size = it.size;
+    roots = λ tree member. it.roots tree ((Perm.mem_iff moves).1 member);
+    loose = λ v bit at. let (weight, member) = it.loose v bit at in (weight, (Perm.mem_iff moves).0 member);
+    differ = pairs_perm Differ differ_prop (λ a b d e. d (sym e)) moves it.differ;
+    rises = it.rises;
+    falls = it.falls;
+    light = (let e = is_there moves (sums old) (sums new) sums_moved in omega only (e, it.light));
+    spent = it.spent;
+    lower = λ c costs. it.lower c (λ m ls size up fits. le_there moves c _
+      (λ d. costs_moved (weighs_moved (Permᴰ.symm d)) c costs m ls size up fits));
+    free = λ word follows all. it.free word follows
+      (pairs_perm (Parted word) (parted_prop word) (λ a b. turned (word a.1) (word b.1)) (Perm.symm moves) all);
+    costs = λ word follows. it.costs word follows ∙ ap (λ n. n + it.spent) (is_there moves (price word old) (price word new) (price_moved word));
+  }
+
+-- ---- no two trees are together yet
+
+numbered_length : (i : ℕ) (weights : List ℕ) → length (numbered i weights) ≡ length weights
+numbered_length i [] = refl
+numbered_length i (_ ∷ weights) = ap suc (numbered_length (suc i) weights)
+
+numbered_at : (i : ℕ) (weights : List ℕ) (v : ℕ) → v < length weights → (weight : ℕ) × Mem (weight, i + v) (numbered i weights)
+numbered_at i [] v less = absurd (omega only (less))
+numbered_at i (weight ∷ weights) zero _ = (weight, subst (λ v. Mem (weight, v) (numbered i (weight ∷ weights))) {x = i} {y = i + 0} omega mem-cons_self)
+numbered_at i (weight ∷ weights) (suc v) less =
+  let (w, member) = numbered_at (suc i) weights v (omega only (less)) in
+  (w, subst (λ v. Mem (w, v) (numbered i (weight ∷ weights))) {x = suc i + v} {y = i + suc v} omega (mem-cons_of_mem (weight, i) member))
+
+numbered_in : (i : ℕ) (weights : List ℕ) (tree : ℕ × ℕ) → Mem tree (numbered i weights) → (i ≤ tree.1) × (tree.1 < i + length weights)
+numbered_in i [] tree member = absurd (not-mem-nil member)
+numbered_in i (weight ∷ weights) tree member =
+  (le_there (eq-or-mem_of_mem-cons member) i tree.1 (λ it. elim it [
+        inl e ↦ let f = ap (λ (t : ℕ × ℕ). t.1) e in omega only (f)
+      | inr later ↦ let f = (numbered_in (suc i) weights tree later).0 in omega only (f) ]),
+    le_there (eq-or-mem_of_mem-cons member) (suc tree.1) (i + length (weight ∷ weights)) (λ it. elim it [
+        inl e ↦ let f = ap (λ (t : ℕ × ℕ). t.1) e in omega only (f)
+      | inr later ↦ let f = (numbered_in (suc i) weights tree later).1 in omega only (f) ]))
+
+numbered_differ : (i : ℕ) (weights : List ℕ) → Pairs Differ (numbered i weights)
+numbered_differ i [] = _
+numbered_differ i (weight ∷ weights) =
+  (all_against Differ (weight, i) (numbered (suc i) weights) (λ other member e.
+      let low = (numbered_in (suc i) weights other member).0 in omega only (e, low)),
+    numbered_differ (suc i) weights)
+
+numbered_weighs : (i : ℕ) (weights : List ℕ) → weighs (numbered i weights) ≡ weights
+numbered_weighs i [] = refl
+numbered_weighs i (weight ∷ weights) = ap (λ l. weight ∷ l) (numbered_weighs (suc i) weights)
+
+numbered_price : (word : ℕ → List Bool) (i : ℕ) (weights : List ℕ) → cost_of weights (named word i weights) ≡ price word (numbered i weights)
+numbered_price word i [] = refl
+numbered_price word i (weight ∷ weights) = ap (λ n. weight * length (word i) + n) (numbered_price word (suc i) weights)
+
+numbered_free : (word : ℕ → List Bool) (i : ℕ) (weights : List ℕ) → Pairs (Parted word) (numbered i weights) → Pairs Separate (named word i weights)
+numbered_free word i [] _ = _
+numbered_free word i (weight ∷ weights) (one, more) = (against (suc i) weights one, numbered_free word (suc i) weights more)
+  where
+    against : (j : ℕ) (weights : List ℕ) → Against (Parted word) (weight, i) (numbered j weights) → Against Separate (word i) (named word j weights)
+    against j [] _ = _
+    against j (_ ∷ weights) (one, more) = (one, against (suc j) weights more)
+
+at_filled : {A : Type 0} (n : ℕ) (x y : A) (i : ℕ) → get_elem? (replicate n x) i ≡ Some y → x ≡ y
+at_filled n x y i at =
+  let less = at_bound (replicate n x) i at in let e = length-replicate n x in
+  let f = at_replicate n i x (omega only (less, e)) in grind only (f, at)
+
+pub starts : (weights : List ℕ) → sums (numbered 0 weights) < 2 ^ 128
+    → Forest weights (numbered 0 weights) [] (replicate (length weights) (0, false))
+starts weights light = record {
+    count = (let e = numbered_length 0 weights in omega only (e));
+    size = length-replicate (length weights) (0, false) ∙ omega;
+    roots = λ tree member. at_replicate (length weights) tree.1 (0, false) (let i = (numbered_in 0 weights tree member).1 in omega only (i));
+    loose = λ v bit at. subst (λ i. (weight : ℕ) × Mem (weight, i) (numbered 0 weights)) {x = 0 + v} {y = v} omega
+      (numbered_at 0 weights v (let b = at_bound (replicate (length weights) (0, false)) v at in
+        let e = length-replicate {0} {A = ℕ × Bool} (length weights) (0, false) in omega only (b, e)));
+    differ = numbered_differ 0 weights;
+    rises = λ v p bit at more. absurd (let e = ap (λ (t : ℕ × Bool). t.0) (at_filled (length weights) (0, false) (p, bit) v at) in omega only (e, more));
+    falls = λ k l r at. absurd (let b = at_bound [] k at in omega only (b));
+    light = light;
+    spent = 0;
+    lower = λ c costs. subst (λ c. Costs weights c) {x = c} {y = c + 0} omega (subst (λ w. Costs w c) (numbered_weighs 0 weights) costs);
+    free = λ word _ all. numbered_free word 0 weights all;
+    costs = λ word _. numbered_price word 0 weights ∙ omega;
+  }
+
+-- ---- the two lightest trees are put together
+
+last_root : (weights : List ℕ) (heap : List (ℕ × ℕ)) (kids : List (ℕ × ℕ)) (up : List (ℕ × Bool)) → Forest weights heap kids up
+    → (v : ℕ) → v + 1 ≡ length up → (weight : ℕ) × Mem (weight, v) heap
+last_root weights heap kids up it v is = look (get_elem? up v) refl
+  where
+    look : (r : Option (ℕ × Bool)) → get_elem? up v ≡ r → (weight : ℕ) × Mem (weight, v) heap
+    look None at = absurd (present up v (omega only (is)) at)
+      where
+        present : (list : List (ℕ × Bool)) (i : ℕ) → i < length list → get_elem? list i ≢ None
+        present [] i less _ = absurd (omega only (less))
+        present (x ∷ list) zero _ at = grind only (at)
+        present (x ∷ list) (suc i) less at = present list i (omega only (less)) at
+    look (Some (zero, bit)) at = it.loose v bit at
+    look (Some (suc p, bit)) at = absurd (let r = it.rises v (suc p) bit at omega in omega only (r, is))
+
+mod _ (weights : List ℕ) (s t : ℕ × ℕ) (rest kids : List (ℕ × ℕ)) (up : List (ℕ × Bool)) (it : Forest weights (s ∷ t ∷ rest) kids up) where
+  abbrev pub joined_up : List (ℕ × Bool)
+  joined_up = set (set up s.1 (length up, false)) t.1 (length up, true) ++ [ (0, false) ]
+
+  abbrev pub joined_heap : List (ℕ × ℕ)
+  joined_heap = (s.0 + t.0, length up) ∷ rest
+
+  pub s_in : s.1 < length up
+  s_in = at_bound up s.1 (it.roots s mem-cons_self)
+
+  pub t_in : t.1 < length up
+  t_in = at_bound up t.1 (it.roots t (mem-cons_of_mem s mem-cons_self))
+
+  some_nodes : 0 < length up
+  some_nodes = omega only (s_in)
+
+  apart : s.1 ≢ t.1
+  apart = it.differ.0.0
+
+  long : length (set (set up s.1 (length up, false)) t.1 (length up, true)) ≡ length up
+  long = length-set (set up s.1 (length up, false)) t.1 (length up, true) ∙ length-set up s.1 (length up, false)
+
+  longer_up : length joined_up ≡ length up + 1
+  longer_up = length-append (set (set up s.1 (length up, false)) t.1 (length up, true)) [ (0, false) ] ∙ ap (λ n. n + 1) long
+
+  at_s : get_elem? joined_up s.1 ≡ Some (length up, false)
+  at_s = at_front (set (set up s.1 (length up, false)) t.1 (length up, true)) [ (0, false) ] s.1 (omega only (long, s_in))
+    ∙ at_set_other (set up s.1 (length up, false)) t.1 s.1 (length up, true) apart ∙ at_set_same up s.1 (length up, false) s_in
+
+  at_t : get_elem? joined_up t.1 ≡ Some (length up, true)
+  at_t = at_front (set (set up s.1 (length up, false)) t.1 (length up, true)) [ (0, false) ] t.1 (omega only (long, t_in))
+    ∙ at_set_same (set up s.1 (length up, false)) t.1 (length up, true) (let e = length-set up s.1 (length up, false) in omega only (e, t_in))
+
+  at_node : get_elem? joined_up (length up) ≡ Some (0, false)
+  at_node = subst (λ i. get_elem? joined_up i ≡ Some (0, false)) long
+    (at_end (set (set up s.1 (length up, false)) t.1 (length up, true)) (0, false))
+
+  at_other : (v : ℕ) → v ≢ s.1 → v ≢ t.1 → v < length up → get_elem? joined_up v ≡ get_elem? up v
+  at_other v a b less = at_front (set (set up s.1 (length up, false)) t.1 (length up, true)) [ (0, false) ] v (omega only (long, less))
+    ∙ at_set_other (set up s.1 (length up, false)) t.1 v (length up, true) b ∙ at_set_other up s.1 v (length up, false) a
+
+  -- What a node holds now.
+  now : (P : Type 0) (v p : ℕ) (bit : Bool) → get_elem? joined_up v ≡ Some (p, bit)
+      → (v ≡ s.1 → p ≡ length up → P) → (v ≡ t.1 → p ≡ length up → P) → (v ≡ length up → p ≡ 0 → P)
+      → (v ≢ s.1 → v ≢ t.1 → v < length up → get_elem? up v ≡ Some (p, bit) → P) → P
+  now P v p bit at is_s is_t is_node is_other = elim (same_or v s.1) [
+      inl e ↦ is_s e (same (p, bit) (length up, false) (sym at ∙ ap (get_elem? joined_up) e ∙ at_s))
+    | inr a ↦ elim (same_or v t.1) [
+        inl e ↦ is_t e (same (p, bit) (length up, true) (sym at ∙ ap (get_elem? joined_up) e ∙ at_t))
+      | inr b ↦ elim (same_or v (length up)) [
+          inl e ↦ is_node e (same (p, bit) (0, false) (sym at ∙ ap (get_elem? joined_up) e ∙ at_node))
+        | inr c ↦ let less : v < length up = (let d = at_bound joined_up v at in omega only (d, c, longer_up)) in
+            is_other a b less (sym (at_other v a b less) ∙ at) ] ] ]
+    where
+      same : (one other : ℕ × Bool) → Some one ≡ Some other → one.0 ≡ other.0
+      same one other e = grind only (e)
+
+  -- A node with a parent keeps it.
+  kept : (v p : ℕ) (bit : Bool) → get_elem? up v ≡ Some (p, bit) → 0 < p → get_elem? joined_up v ≡ Some (p, bit)
+  kept v p bit at more = at_other v (λ e. other s (it.roots s mem-cons_self) e)
+      (λ e. other t (it.roots t (mem-cons_of_mem s mem-cons_self)) e) (at_bound up v at) ∙ at
+    where
+      other : (tree : ℕ × ℕ) → get_elem? up tree.1 ≡ Some (0, false) → v ≢ tree.1
+      other tree root e = let f = ap (get_elem? up) e in let g : p ≡ 0 = grind only (f, at, root) in omega only (g, more)
+
+  before : (word : ℕ → List Bool) → Follows word joined_up → Follows word up
+  before word follows v p bit at more = follows v p bit (kept v p bit at more) more
+
+  mod _ (word : ℕ → List Bool) (follows : Follows word joined_up) where
+    word_s : word s.1 ≡ word (length up) ++ [ false ]
+    word_s = follows s.1 (length up) false at_s some_nodes
+
+    word_t : word t.1 ≡ word (length up) ++ [ true ]
+    word_t = follows t.1 (length up) true at_t some_nodes
+
+    free_before : Pairs (Parted word) joined_heap → Pairs (Parted word) (s ∷ t ∷ rest)
+    free_before (one, more) =
+      ((subst (λ a. Separate a (word t.1)) (sym word_s) (subst (Separate (word (length up) ++ [ false ])) (sym word_t) (siblings (word (length up)))),
+          under s false word_s rest one),
+        (under t true word_t rest one, more))
+      where
+        under : (tree : ℕ × ℕ) (bit : Bool) → word tree.1 ≡ word (length up) ++ [ bit ] → (rest : List (ℕ × ℕ))
+            → Against (Parted word) (s.0 + t.0, length up) rest → Against (Parted word) tree rest
+        under tree bit is [] _ = _
+        under tree bit is (other ∷ rest) (one, more) =
+          (subst (λ a. Separate a (word other.1)) (sym is) (longer (word (length up)) (word other.1) bit one), under tree bit is rest more)
+
+    price_before : price word (s ∷ t ∷ rest) ≡ price word joined_heap + (s.0 + t.0)
+    price_before =
+      let n = length (word (length up)) in
+      let a : length (word s.1) ≡ n + 1 = ap length word_s ∙ length-append (word (length up)) [ false ] in
+      let b : length (word t.1) ≡ n + 1 = ap length word_t ∙ length-append (word (length up)) [ true ] in
+      let c = ap (λ l. s.0 * l) a in let d = ap (λ l. t.0 * l) b in
+      let e : s.0 * (n + 1) + t.0 * (n + 1) ≡ (s.0 + t.0) * n + (s.0 + t.0) = grind in
+      omega only (c, d, e)
+
+  falls_next : (k l r : ℕ) → get_elem? (kids ++ [ (s.1, t.1) ]) k ≡ Some (l, r)
+      → (l < length weights + k) × (r < length weights + k)
+        × (get_elem? joined_up l ≡ Some (length weights + k, false)) × (get_elem? joined_up r ≡ Some (length weights + k, true))
+  falls_next k l r at = elim (at_pushed kids (s.1, t.1) k (l, r) at) [
+      inl (_, old) ↦ let (a, b, c, d) = it.falls k l r old in
+        (a, b, kept l (length weights + k) false c (omega only (a)), kept r (length weights + k) true d (omega only (a)))
+    | inr (k_is, is) ↦
+        let l_is : l ≡ s.1 = ap (λ (t : ℕ × ℕ). t.0) is in let r_is : r ≡ t.1 = ap (λ (t : ℕ × ℕ). t.1) is in
+        let node : length up ≡ length weights + k = it.size ∙ ap (λ k. length weights + k) (sym k_is) in
+        (omega only (l_is, s_in, node), omega only (r_is, t_in, node),
+          ap (get_elem? joined_up) l_is ∙ at_s ∙ ap (λ n. Some (n, false)) node, ap (get_elem? joined_up) r_is ∙ at_t ∙ ap (λ n. Some (n, true)) node) ]
+
+  pub joins : s.0 ≤ t.0 → From t.0 (weighs rest) → Forest weights joined_heap (kids ++ [ (s.1, t.1) ]) joined_up
+  joins less least = record {
+      count = (let e = length-append kids [ (s.1, t.1) ] in let c = it.count in omega only (e, c));
+      size = (let e = length-append kids [ (s.1, t.1) ] in let c = it.size in omega only (e, c, longer_up));
+      roots = λ tree member. elim (same_or tree.1 (length up)) [
+          inl e ↦ ap (get_elem? joined_up) e ∙ at_node
+        | inr other ↦
+            let later = without tree (s.0 + t.0, length up) rest other member in
+            let old = it.roots tree (mem-cons_of_mem s (mem-cons_of_mem t later)) in
+            at_other tree.1 (λ e. against_all Differ differ_prop s rest it.differ.0.1 tree later (sym e))
+              (λ e. against_all Differ differ_prop t rest it.differ.1.0 tree later (sym e)) (at_bound up tree.1 old) ∙ old ];
+      loose = λ v bit at. now ((weight : ℕ) × Mem (weight, v) joined_heap) v 0 bit at
+        (λ _ e. absurd (omega only (e, some_nodes))) (λ _ e. absurd (omega only (e, some_nodes)))
+        (λ e _. (s.0 + t.0, subst (λ v. Mem (s.0 + t.0, v) joined_heap) (sym e) mem-cons_self))
+        (λ a b _ old. let (weight, member) = it.loose v bit old in
+          (weight, mem-cons_of_mem (s.0 + t.0, length up) (without (weight, v) t rest b (without (weight, v) s (t ∷ rest) a member))));
+      differ = (all_against Differ (s.0 + t.0, length up) rest (λ other member e.
+          let b = at_bound up other.1 (it.roots other (mem-cons_of_mem s (mem-cons_of_mem t member))) in omega only (b, e)), it.differ.1.1);
+      rises = λ v p bit at more. now ((v < p) × (p < length joined_up)) v p bit at
+        (λ a b. (omega only (a, b, s_in), omega only (b, longer_up))) (λ a b. (omega only (a, b, t_in), omega only (b, longer_up)))
+        (λ _ b. absurd (omega only (b, more)))
+        (λ _ _ _ old. let r = it.rises v p bit old more in (r.0, omega only (r, longer_up)));
+      falls = falls_next;
+      light = (let l = it.light in omega only (l));
+      spent = s.0 + t.0 + it.spent;
+      lower = λ c costs. subst (λ n. Costs weights n) {x = c + (s.0 + t.0) + it.spent} {y = c + (s.0 + t.0 + it.spent)} omega
+        (it.lower (c + (s.0 + t.0)) (joined s.0 t.0 c (weighs rest) less least costs));
+      free = λ word follows all. it.free word (before word follows) (free_before word follows all);
+      costs = λ word follows. let a = it.costs word (before word follows) in let b = price_before word follows in omega only (a, b);
+    }
+    where
+      without : (one other : ℕ × ℕ) (list : List (ℕ × ℕ)) → one.1 ≢ other.1 → Mem one (other ∷ list) → Mem one list
+      without one other list differ member = Or.elim Mem-prop (eq-or-mem_of_mem-cons member)
+        (λ e. absurd (differ (ap (λ (t : ℕ × ℕ). t.1) e))) (λ later. later)
+
+-- ---- one tree is left
+
+pub ends : (weights : List ℕ) (heap kids : List (ℕ × ℕ)) (up : List (ℕ × Bool)) → Forest weights heap kids up → length heap ≤ 1
+    → Joined weights kids up
+ends weights heap kids up it one = record {
+    few = few heap it.count one (λ v is. last_root weights heap kids up it v is);
+    size = it.size;
+    rises = it.rises;
+    falls = it.falls;
+    root = λ v bit at.
+      let small = at_bound up v at in
+      let (a, here) = it.loose v bit at in let (b, last) = last_root weights heap kids up it (length up - 1) (omega only (small)) in
+      let e = only heap one (a, v) (b, length up - 1) here last in omega only (e, small);
+    free = λ word follows. apart_of (named word 0 weights) (it.free word follows (alone word heap one));
+    least = λ word follows root other size free.
+      let a = it.costs word follows in
+      let b = cheap word root heap one (λ tree member. 
+          let small = at_bound up tree.1 (it.roots tree member) in
+          let (b, last) = last_root weights heap kids up it (length up - 1) (omega only (small)) in
+          let e = only heap one tree (b, length up - 1) member last in omega only (e, small)) in
+      let c = least_total weights (0 + it.spent) (it.lower 0 (λ m ls size up fits. omega)) other size free in omega only (a, b, c);
+  }
+  where
+    few : (heap : List (ℕ × ℕ)) → length heap + length kids ≡ length weights → length heap ≤ 1
+        → ((v : ℕ) → v + 1 ≡ length up → (weight : ℕ) × Mem (weight, v) heap)
+        → (length kids + 1 ≡ length weights) ⊎ ((length kids ≡ 0) × (length weights ≡ 0))
+    few [] count _ last = elim (below_or 0 (length up)) [
+        inl more ↦ absurd (not-mem-nil (last (length up - 1) (omega only (more))).1)
+      | inr none ↦ let e = it.size in inr (omega only (e, none), omega only (e, none)) ]
+    few (_ ∷ []) count _ _ = inl (omega only (count))
+    few (_ ∷ _ ∷ _) _ one _ = absurd (omega only (one))
+
+    only : (heap : List (ℕ × ℕ)) → length heap ≤ 1 → (a b : ℕ × ℕ) → Mem a heap → Mem b heap → a.1 ≡ b.1
+    only [] _ a b here _ = absurd (not-mem-nil here)
+    only (tree ∷ []) _ a b here there = is a here ∙ sym (is b there)
+      where
+        is : (a : ℕ × ℕ) → Mem a [ tree ] → a.1 ≡ tree.1
+        is a here = is_there (eq-or-mem_of_mem-cons here) a.1 tree.1 (λ it. elim it [
+            inl e ↦ ap (λ (t : ℕ × ℕ). t.1) e
+          | inr later ↦ absurd (not-mem-nil later) ])
+    only (_ ∷ _ ∷ _) one _ _ _ _ = absurd (omega only (one))
+
+    alone : (word : ℕ → List Bool) (heap : List (ℕ × ℕ)) → length heap ≤ 1 → Pairs (Parted word) heap
+    alone word [] _ = _
+    alone word (_ ∷ []) _ = _
+    alone word (_ ∷ _ ∷ _) one = absurd (omega only (one))
+
+    cheap : (word : ℕ → List Bool) → ((v : ℕ) → v + 1 ≡ length up → word v ≡ []) → (heap : List (ℕ × ℕ)) → length heap ≤ 1
+        → ((tree : ℕ × ℕ) → Mem tree heap → tree.1 + 1 ≡ length up) → price word heap ≡ 0
+    cheap word root [] _ _ = refl
+    cheap word root (tree ∷ []) _ last = let e = ap length (root tree.1 (last tree mem-cons_self)) in
+      let f = ap (λ n. tree.0 * n) e in omega only (f)
+    cheap word root (_ ∷ _ ∷ _) one _ = absurd (omega only (one))
+
+-- ---- weights
+
+pub weighs_from : (least : ℕ) (heap : List (ℕ × ℕ)) → ((tree : ℕ × ℕ) → Mem tree heap → least ≤ tree.0) → From least (weighs heap)
+weighs_from least [] _ = _
+weighs_from least (tree ∷ heap) each = (each tree mem-cons_self, weighs_from least heap (λ other m. each other (mem-cons_of_mem tree m)))
+
+pub sums_small : (i : ℕ) (weights : List ℕ) → length weights < 2 ^ 64 → ((k w : ℕ) → get_elem? weights k ≡ Some w → w < 2 ^ 64)
+    → sums (numbered i weights) < 2 ^ 128
+sums_small i weights short each = let s = go i weights each in omega (s, short)
+  where
+    go : (i : ℕ) (weights : List ℕ) → ((k w : ℕ) → get_elem? weights k ≡ Some w → w < 2 ^ 64) → sums (numbered i weights) ≤ length weights * 18446744073709551616
+    go i [] _ = omega
+    go i (weight ∷ weights) each =
+      let one = each 0 weight refl in let more = go (suc i) weights (λ k. each (suc k)) in omega (one, more)

@@ -1,0 +1,346 @@
+-- Words spelled by a tree, and reading them again.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, inl, inr, length, ltb, refl, true, ℕ, ⊤, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from Rattle.rattle_ds.crate.proofs.HuffmanLaws use compare
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_dropped, below_or, or_at, same_or, same_some
+from Rattle.rattle_ds.specs.Huffman use IsPrefixFree, both, coded, cost_of
+from Rattle.rattle_ds.specs.HuffmanTree use Begins, Decoded, Follows, IsTree, Joined, Spelled, Walked, named
+from native.List use drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, length-append, length-set, length-take, set, take, take-append-drop, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub next : {A : Type 0} (list : List A) (i : ℕ) (other : A) → i < length list → drop i list ≡ get_or list i other ∷ drop (suc i) list
+next [] i other less = absurd (omega only (less))
+next (x ∷ list) zero other less = refl
+next (x ∷ list) (suc i) other less = next list i other (omega only (less))
+
+pub next_at : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → drop i list ≡ x ∷ drop (i + 1) list
+next_at list i x at = next list i x (at_bound list i at) ∙ ap (λ y. y ∷ drop (suc i) list) (or_at list i x x at) ∙ ap (λ n. x ∷ drop n list) {x = suc i} {y = i + 1} omega
+
+pub all_taken : {A : Type 0} (a b : List A) → take (length a) (a ++ b) ≡ a
+all_taken [] b = refl
+all_taken (x ∷ a) b = ap (λ l. x ∷ l) (all_taken a b)
+
+pub all_dropped : {A : Type 0} (a b : List A) → drop (length a) (a ++ b) ≡ b
+all_dropped [] b = refl
+all_dropped (x ∷ a) b = all_dropped a b
+
+-- ---- spelling
+
+or_set_other : (words : List (List Bool)) (i v : ℕ) (word : List Bool) → v ≢ i → get_or (set words i word) v [] ≡ get_or words v []
+or_set_other [] i v word other = refl
+or_set_other (x ∷ words) zero zero word other = absurd (other refl)
+or_set_other (x ∷ words) zero (suc v) word other = refl
+or_set_other (x ∷ words) (suc i) zero word other = refl
+or_set_other (x ∷ words) (suc i) (suc v) word other = or_set_other words i v word (λ e. other (ap suc e))
+
+or_set_same : (words : List (List Bool)) (i : ℕ) (word : List Bool) → i < length words → get_or (set words i word) i [] ≡ word
+or_set_same words i word less = or_at (set words i word) i word [] (at_set_same words i word less)
+
+mod _ (up : List (ℕ × Bool))
+    (rises : (v p : ℕ) (bit : Bool) → get_elem? up v ≡ Some (p, bit) → 0 < p → (v < p) × (p < length up)) where
+  -- The node at `left` has a parent.
+  pub spelled_word : (words : List (List Bool)) (left p : ℕ) (bit : Bool) → get_elem? up left ≡ Some (p, bit) → 0 < p
+      → Spelled up words (left + 1) → Spelled up (set words left (get_or words p [] ++ [ bit ])) left
+  spelled_word words left p bit at more (size, done, rest) =
+    let word = get_or words p [] ++ [ bit ] in
+    (length-set words left word ∙ size,
+      (λ v q b at_v from. elim (same_or v left) [
+          inl e ↦
+            let here : (q ≡ p) × (b ≡ bit) = let f = ap (get_elem? up) e in grind only (f, at, at_v) in
+            let still : get_or (set words left word) q [] ≡ get_or words p [] =
+              ap (λ q. get_or (set words left word) q []) here.0 ∙ or_set_other words left p word (let r = rises left p bit at more in omega only (r)) in
+            ap (λ v. get_or (set words left word) v []) e
+              ∙ or_set_same words left word (let b = at_bound up left at in omega only (b, size))
+              ∙ sym (positive q b (omega only (here, more)) ∙ ap (λ l. l ++ [ b ]) still ∙ ap (λ b. get_or words p [] ++ [ b ]) here.1)
+        | inr other ↦
+            let old = done v q b at_v (omega only (other, from)) in
+            or_set_other words left v word other ∙ old ∙ elim (below_or 0 q) [
+                inl some ↦ positive' words q b some
+                  ∙ ap (λ l. l ++ [ b ]) (sym (or_set_other words left q word (let r = rises v q b at_v some in omega only (r, from))))
+                  ∙ sym (positive q b some)
+              | inr none ↦ zeroth q b (omega only (none)) ] ]),
+      (λ v less. or_set_other words left v word (omega only (less)) ∙ rest v (omega only (less))))
+    where
+      positive' : (words : List (List Bool)) (q : ℕ) (b : Bool) → 0 < q → cond (ltb 0 q) (get_or words q [] ++ [ b ]) [] ≡ get_or words q [] ++ [ b ]
+      positive' words zero b some = absurd (omega only (some))
+      positive' words (suc q) b some = grind
+
+      positive : (q : ℕ) (b : Bool) → 0 < q → cond (ltb 0 q) (get_or (set words left (get_or words p [] ++ [ bit ])) q [] ++ [ b ]) []
+          ≡ get_or (set words left (get_or words p [] ++ [ bit ])) q [] ++ [ b ]
+      positive q b some = positive' (set words left (get_or words p [] ++ [ bit ])) q b some
+
+      zeroth : (q : ℕ) (b : Bool) → q ≡ 0 → cond (ltb 0 q) (get_or words q [] ++ [ b ]) []
+          ≡ cond (ltb 0 q) (get_or (set words left (get_or words p [] ++ [ bit ])) q [] ++ [ b ]) []
+      zeroth zero b _ = refl
+      zeroth (suc q) b e = absurd (omega only (e))
+
+  -- It has none.
+  pub spelled_root : (words : List (List Bool)) (left p : ℕ) (bit : Bool) → get_elem? up left ≡ Some (p, bit) → p ≡ 0
+      → Spelled up words (left + 1) → Spelled up words left
+  spelled_root words left p bit at none (size, done, rest) =
+    (size,
+      (λ v q b at_v from. elim (same_or v left) [
+          inl e ↦
+            let here : q ≡ 0 = let f = ap (get_elem? up) e in grind only (f, at, at_v, none) in
+            rest v (omega only (e)) ∙ sym (zeroth q b here)
+        | inr other ↦ done v q b at_v (omega only (other, from)) ]),
+      (λ v less. rest v (omega only (less))))
+    where
+      zeroth : (q : ℕ) (b : Bool) → q ≡ 0 → cond (ltb 0 q) (get_or words q [] ++ [ b ]) [] ≡ []
+      zeroth zero b _ = refl
+      zeroth (suc q) b e = absurd (omega only (e))
+
+-- ---- the tree that the words are of
+
+mod _ (weights : List ℕ) (kids : List (ℕ × ℕ)) (up : List (ℕ × Bool)) (it : Joined weights kids up) (words : List (List Bool))
+    (spelled : Spelled up words 0) where
+  abbrev at_node : ℕ → List Bool
+  at_node v = get_or words v []
+
+  follows : Follows at_node up
+  follows v p bit at more = spelled.1 v p bit at omega ∙ positive p more
+    where
+      positive : (p : ℕ) → 0 < p → cond (ltb 0 p) (at_node p ++ [ bit ]) [] ≡ at_node p ++ [ bit ]
+      positive zero more = absurd (omega only (more))
+      positive (suc p) more = grind
+
+  root : (v : ℕ) → v + 1 ≡ length up → at_node v ≡ []
+  root v is =
+    let less : v < length up = omega only (is) in
+    let (p, bit) = get_or up v (0, false) in
+    look (get_or up v (0, false)) (get_elem?-eq-get_or up (0, false) less)
+    where
+      look : (one : ℕ × Bool) → get_elem? up v ≡ Some one → at_node v ≡ []
+      look (zero, bit) at = spelled.1 v 0 bit at omega
+      look (suc p, bit) at = absurd (let r = it.rises v (suc p) bit at omega in omega only (r, is))
+
+  named_is : (i : ℕ) (weights : List ℕ) → i + length weights ≤ length words → take (length weights) (drop i words) ≡ named at_node i weights
+  named_is i [] _ = refl
+  named_is i (_ ∷ weights) small =
+    ap (take (suc (length weights))) (next words i [] (omega only (small))) ∙ ap (λ l. at_node i ∷ l) (named_is (suc i) weights (omega only (small)))
+
+  size : length words ≡ length weights + length kids
+  size = spelled.0 ∙ it.size
+
+  pub words_are : take (length weights) words ≡ named at_node 0 weights
+  words_are = named_is 0 weights (omega only (size))
+
+  pub words_size : length (take (length weights) words) ≡ length weights
+  words_size = length-take (length weights) words ∙ omega only (size)
+
+  pub words_free : IsPrefixFree (take (length weights) words)
+  words_free = subst IsPrefixFree (sym words_are) (it.free at_node follows)
+
+  pub words_least : (other : List (List Bool)) → length other ≡ length weights → IsPrefixFree other
+      → cost_of weights (take (length weights) words) ≤ cost_of weights other
+  words_least other same free = subst (λ l. cost_of weights l ≤ cost_of weights other) (sym words_are) (it.least at_node follows root other same free)
+
+  pub tree_is : IsTree (take (length weights) words) kids
+  tree_is = record {
+      few = (let e = words_size in subst (λ n. (length kids + 1 ≡ n) ⊎ ((length kids ≡ 0) × (n ≡ 0))) (sym words_size) it.few);
+      word = at_node;
+      leaves = λ v one at. or_at words v one [] (sym (front v (let b = at_bound (take (length weights) words) v at in omega only (b, words_size))) ∙ at);
+      root = λ v is. root v (omega only (is, words_size, it.size));
+      falls = λ k l r at. let (a, b, c, d) = it.falls k l r at in
+        let some : 0 < length weights + k = omega only (a) in
+        subst (λ n. (l < n + k) × (r < n + k) × (at_node l ≡ at_node (n + k) ++ [ false ]) × (at_node r ≡ at_node (n + k) ++ [ true ])) (sym words_size)
+          (a, b, follows l (length weights + k) false c some, follows r (length weights + k) true d some);
+      free = words_free;
+    }
+    where
+      front : (v : ℕ) → v < length weights → get_elem? (take (length weights) words) v ≡ get_elem? words v
+      front v less = go (length weights) words v less
+        where
+          go : {A : Type 0} (n : ℕ) (list : List A) (v : ℕ) → v < n → get_elem? (take n list) v ≡ get_elem? list v
+          go zero list v less = absurd (omega only (less))
+          go (suc n) [] v less = refl
+          go (suc n) (x ∷ list) zero less = refl
+          go (suc n) (x ∷ list) (suc v) less = go n list v (omega only (less))
+
+-- ---- reading one word
+
+longer_take : (bits : List Bool) (start at : ℕ) (bit : Bool) → start ≤ at → get_elem? bits at ≡ Some bit
+    → take (at + 1 - start) (drop start bits) ≡ take (at - start) (drop start bits) ++ [ bit ]
+longer_take bits start at bit order here =
+  ap (λ n. take n (drop start bits)) {x = at + 1 - start} {y = suc (at - start)} (omega only (order))
+    ∙ one_more (drop start bits) (at - start) bit (at_dropped bits start (at - start) ∙ ap (get_elem? bits) {x = start + (at - start)} {y = at} (omega only (order)) ∙ here)
+  where
+    one_more : (list : List Bool) (n : ℕ) (bit : Bool) → get_elem? list n ≡ Some bit → take (suc n) list ≡ take n list ++ [ bit ]
+    one_more [] n bit at = absurd (let b = at_bound [] n at in omega only (b))
+    one_more (x ∷ list) zero bit at = ap (λ y. [ y ]) (same_some x bit at)
+    one_more (x ∷ list) (suc n) bit at = ap (λ l. x ∷ l) (one_more list n bit at)
+
+mod _ (words : List (List Bool)) (kids : List (ℕ × ℕ)) (tree : IsTree words kids) where
+  -- Every node leads to a symbol.
+  leads : (fuel node : ℕ) → node < fuel → node < length words + length kids
+      → (v : ℕ) × (rest : List Bool) × (v < length words) × (tree.word v ≡ tree.word node ++ rest) × (length words ≤ node → 0 < length rest)
+  leads zero node less _ = absurd (omega only (less))
+  leads (suc fuel) node less inside = elim (below_or node (length words)) [
+      inl leaf ↦ (node, [], leaf, sym (append-nil (tree.word node)), λ e. absurd (omega only (e, leaf)))
+    | inr internal ↦
+        let k = node - length words in
+        let (l, r) = get_or kids k (0, 0) in
+        let (a, _, c, _) = tree.falls k (get_or kids k (0, 0)).0 (get_or kids k (0, 0)).1 (get_elem?-eq-get_or kids (0, 0) (omega only (inside, internal))) in
+        let node_is : length words + k ≡ node = omega only (internal) in
+        let (v, rest, small, is, _) = leads fuel (get_or kids k (0, 0)).0 (omega only (a, node_is, less)) (omega only (a, node_is, inside)) in
+        (v, false ∷ rest, small,
+          is ∙ ap (λ w. w ++ rest) (c ∙ ap (λ n. tree.word n ++ [ false ]) node_is) ∙ append_assoc (tree.word node) [ false ] rest, λ _. omega) ]
+
+  -- Words that start one text are one.
+  one_word : (v w : ℕ) (a b text c d : List Bool) → get_elem? words v ≡ Some a → get_elem? words w ≡ Some b → text ≡ a ++ c → text ≡ b ++ d
+      → (v ≡ w) × (a ≡ b)
+  one_word v w a b text c d at_v at_w left right = elim (same_or v w) [
+      inl e ↦ (e, same_some a b (sym at_v ∙ ap (get_elem? words) e ∙ at_w))
+    | inr other ↦ absurd (elim (compare a b c d (sym left ∙ right)) [
+          inl (rest, is) ↦ tree.free v w a b rest at_v at_w other is
+        | inr (rest, is) ↦ tree.free w v b a rest at_w at_v (λ e. other (sym e)) is ]) ]
+
+  mod _ (bits : List Bool) (start : ℕ) (inside : start ≤ length bits) where
+    size_left : length (drop start bits) ≡ length bits - start
+    size_left = let e = ap length (take-append-drop start bits) in let f = length-append (take start bits) (drop start bits) in
+      let g = length-take start bits in omega only (e, f, g, inside)
+
+    pub walk_starts : (node : ℕ) → node + 1 ≡ length words + length kids → Walked words kids bits start start node
+    walk_starts node is = (omega, inside, omega only (is), λ tree. tree.root node is ∙ ap (λ n. take n (drop start bits)) {x = 0} {y = start - start} omega)
+
+    pub walk_goes : (at node l r : ℕ) (bit : Bool) → Walked words kids bits start at node → length words ≤ node
+        → get_elem? kids (node - length words) ≡ Some (l, r) → get_elem? bits at ≡ Some bit → Walked words kids bits start (at + 1) (cond bit r l)
+    walk_goes at node l r bit (order, _, small, is) internal kid here =
+      (omega only (order), (let b = at_bound bits at here in omega only (b)), less bit,
+        λ tree. word tree bit ∙ ap (λ w. w ++ [ bit ]) (is tree) ∙ sym (longer_take bits start at bit order here))
+      where
+        node_is : length words + (node - length words) ≡ node
+        node_is = omega only (internal)
+
+        less : (bit : Bool) → cond bit r l < length words + length kids
+        less false = let f = tree.falls (node - length words) l r kid in omega only (f.0, node_is, small)
+        less true = let f = tree.falls (node - length words) l r kid in omega only (f.1, node_is, small)
+
+        word : (tree : IsTree words kids) (bit : Bool) → tree.word (cond bit r l) ≡ tree.word node ++ [ bit ]
+        word tree false = (tree.falls (node - length words) l r kid).2 ∙ ap (λ n. tree.word n ++ [ false ]) node_is
+        word tree true = (tree.falls (node - length words) l r kid).3 ∙ ap (λ n. tree.word n ++ [ true ]) node_is
+
+    pub walk_ends : (at node : ℕ) → Walked words kids bits start at node → node < length words
+        → get_elem? words node ≡ Some (take (at - start) (drop start bits))
+    walk_ends at node (_, _, _, is) leaf =
+      let here = get_elem?-eq-get_or words [] leaf in
+      here ∙ ap Some (sym (tree.leaves node (get_or words node []) here) ∙ is tree)
+
+    pub walk_only : (at node : ℕ) → Walked words kids bits start at node → node < length words
+        → (symbol : ℕ) (word rest : List Bool) → get_elem? words symbol ≡ Some word → drop start bits ≡ word ++ rest
+        → ◌≡◌ {A = Option (ℕ × ℕ)} (Some (node, at)) (Some (symbol, start + length word))
+    walk_only at node walked leaf symbol word rest here is =
+      let there = walk_ends at node walked leaf in
+      let (a, b) = one_word node symbol (take (at - start) (drop start bits)) word (drop start bits) (drop (at - start) (drop start bits)) rest there here
+        (sym (take-append-drop (at - start) (drop start bits))) is in
+      let long = sym (length-take (at - start) (drop start bits)) ∙ ap length b in
+      let at_is : at ≡ start + length word = omega only (long, walked.0, walked.1, size_left) in
+      ap (λ v. Some (v, at)) a ∙ ap (λ at. Some (symbol, at)) at_is
+
+    pub walk_stops : (at node : ℕ) → Walked words kids bits start at node → length words ≤ node → length bits ≤ at
+        → (symbol : ℕ) (word rest : List Bool) → get_elem? words symbol ≡ Some word → drop start bits ≢ word ++ rest
+    walk_stops at node walked internal over symbol word rest here is =
+      let (v, more, leaf, long, some) = leads (suc node) node omega walked.2 in
+      let all : take (at - start) (drop start bits) ≡ drop start bits =
+        take_of_length-le (drop start bits) {i = at - start} (omega only (size_left, over, walked.0)) in
+      let there = get_elem?-eq-get_or words [] leaf in
+      let text : get_or words v [] ≡ (word ++ rest) ++ more =
+        sym (tree.leaves v (get_or words v []) there) ∙ long ∙ ap (λ l. l ++ more) (walked.3 tree ∙ all ∙ is) in
+      let (_, same) = one_word v symbol (get_or words v []) word (get_or words v []) [] (rest ++ more) there here
+        (sym (append-nil (get_or words v []))) (text ∙ append_assoc word rest more) in
+      let a = ap length same in let b = ap length text in let c = length-append (word ++ rest) more in let d = length-append word rest in
+      let e = some internal in omega only (a, b, c, d, e)
+
+-- ---- all words
+
+both_some : (one other : Option (List Bool)) (word : List Bool) → both one other ≡ Some word
+    → (a b : List Bool) × (one ≡ Some a) × (other ≡ Some b) × (word ≡ a ++ b)
+both_some (Some a) (Some b) word is = (a, b, refl, refl, sym (same_some (a ++ b) word is))
+both_some (Some a) None word is = absurd (grind only (is))
+both_some None other word is = absurd (grind only (is))
+
+pub both_more : (out word : List Bool) (rest : Option (List Bool)) → both (Some out) (both (Some word) rest) ≡ both (Some (out ++ word)) rest
+both_more out word None = refl
+both_more out word (Some rest) = ap Some (sym (append_assoc out word rest))
+
+pub both_end : (out : List Bool) → both (Some out) (Some []) ≡ Some out
+both_end out = ap Some (append-nil out)
+
+coded_more : (words : List (List Bool)) (symbols : List ℕ) (symbol : ℕ) (out word : List Bool) → coded words symbols ≡ Some out
+    → get_elem? words symbol ≡ Some word → coded words (symbols ++ [ symbol ]) ≡ Some (out ++ word)
+coded_more words [] symbol out word before at =
+  ap (λ o. both o (Some [])) at ∙ both_end word ∙ ap (λ o. Some (o ++ word)) (same_some [] out before)
+coded_more words (first ∷ symbols) symbol out word before at =
+  let (a, b, at_first, rest, is) = both_some (get_elem? words first) (coded words symbols) out before in
+  ap (both (get_elem? words first)) (coded_more words symbols symbol b word rest at) ∙ ap (λ o. both o (Some (b ++ word))) at_first
+    ∙ ap Some (sym (append_assoc a b word) ∙ ap (λ l. l ++ word) (sym is))
+
+pub decode_starts : (words : List (List Bool)) (bits : List Bool) (count : ℕ) → Decoded words bits count [] 0
+decode_starts words bits count = (omega, omega, refl, λ all word rest _ is text. (all, word, refl, is, text))
+
+mod _ (words : List (List Bool)) (bits : List Bool) (count : ℕ) (symbols : List ℕ) (at : ℕ) (it : Decoded words bits count symbols at) where
+  pub decode_goes : (symbol next : ℕ) → length symbols < count → at ≤ next → next ≤ length bits
+      → get_elem? words symbol ≡ Some (take (next - at) (drop at bits))
+      → ((other : ℕ) (word rest : List Bool) → get_elem? words other ≡ Some word → drop at bits ≡ word ++ rest
+          → ◌≡◌ {A = Option (ℕ × ℕ)} (Some (symbol, next)) (Some (other, at + length word)))
+      → Decoded words bits count (symbols ++ [ symbol ]) next
+  decode_goes symbol next less order inside here only =
+    (inside, (let e = length-append symbols [ symbol ] in omega only (e, less)),
+      coded_more words symbols symbol (take at bits) (take (next - at) (drop at bits)) it.2 here ∙ ap Some (joined at next bits order),
+      λ all word rest size is text. let (more, later, all_is, more_is, left) = it.3 all word rest size is text in go all rest size more later all_is more_is left)
+    where
+      joined : (at next : ℕ) (bits : List Bool) → at ≤ next → take at bits ++ take (next - at) (drop at bits) ≡ take next bits
+      joined zero next bits order = ap (λ n. take n bits) {x = next - 0} {y = next} omega
+      joined (suc at) zero bits order = absurd (omega only (order))
+      joined (suc at) (suc next) [] order = nothing (suc next - suc at)
+        where
+          nothing : (n : ℕ) → take {A = Bool} n (drop (suc at) []) ≡ []
+          nothing zero = refl
+          nothing (suc n) = refl
+      joined (suc at) (suc next) (x ∷ bits) order =
+        ap (λ n. x ∷ (take at bits ++ take n (drop at bits))) {x = suc next - suc at} {y = next - at} omega ∙ ap (λ l. x ∷ l) (joined at next bits (omega only (order)))
+
+      go : (all : List ℕ) (rest : List Bool) → length all ≡ count → (more : List ℕ) (later : List Bool) → all ≡ symbols ++ more → coded words more ≡ Some later
+          → drop at bits ≡ later ++ rest
+          → (more' : List ℕ) × (later' : List Bool) × (all ≡ (symbols ++ [ symbol ]) ++ more') × (coded words more' ≡ Some later') × (drop next bits ≡ later' ++ rest)
+      go all rest size [] later all_is _ _ = absurd (let e = ap length all_is in let f = length-append symbols [] in omega only (e, f, size, less))
+      go all rest size (other ∷ more) later all_is more_is left =
+        let (a, b, at_other, others, later_is) = both_some (get_elem? words other) (coded words more) later more_is in
+        let text : drop at bits ≡ a ++ (b ++ rest) = left ∙ ap (λ l. l ++ rest) later_is ∙ append_assoc a b rest in
+        let same = same_some (symbol, next) (other, at + length a) (only other a (b ++ rest) at_other text) in
+        let symbol_is : symbol ≡ other = ap (λ (t : ℕ × ℕ). t.0) same in
+        let next_is : next ≡ at + length a = ap (λ (t : ℕ × ℕ). t.1) same in
+        (more, b, all_is ∙ ap (λ s. symbols ++ (s ∷ more)) (sym symbol_is) ∙ sym (append_assoc symbols [ symbol ] more), others,
+          ap (λ n. drop n bits) next_is ∙ sym (dropped at (length a) bits) ∙ ap (drop (length a)) text ∙ all_dropped a (b ++ rest))
+        where
+          dropped : (n k : ℕ) (list : List Bool) → drop k (drop n list) ≡ drop (n + k) list
+          dropped n k list = drop-drop k n list
+
+  pub decode_stops : length symbols < count
+      → ((other : ℕ) (word rest : List Bool) → get_elem? words other ≡ Some word → drop at bits ≢ word ++ rest)
+      → (all : List ℕ) (word rest : List Bool) → length all ≡ count → coded words all ≡ Some word → bits ≢ word ++ rest
+  decode_stops less none all word rest size is text =
+    let (more, later, all_is, more_is, left) = it.3 all word rest size is text in go more later all_is more_is left
+    where
+      go : (more : List ℕ) (later : List Bool) → all ≡ symbols ++ more → coded words more ≡ Some later → drop at bits ≢ later ++ rest
+      go [] later all_is _ _ = let e = ap length all_is in let f = length-append symbols [] in omega only (e, f, size, less)
+      go (other ∷ more) later all_is more_is left =
+        let (a, b, at_other, others, later_is) = both_some (get_elem? words other) (coded words more) later more_is in
+        none other a (b ++ rest) at_other (left ∙ ap (λ l. l ++ rest) later_is ∙ append_assoc a b rest)
+
+  pub decode_ends : count ≤ length symbols → (all : List ℕ) (word rest : List Bool) → length all ≡ count → coded words all ≡ Some word → bits ≡ word ++ rest
+      → ◌≡◌ {A = Option (List ℕ × ℕ)} (Some (symbols, at)) (Some (all, length word))
+  decode_ends full all word rest size is text =
+    let (more, later, all_is, more_is, left) = it.3 all word rest size is text in
+    let none : length more ≡ 0 = (let e = ap length all_is in let f = length-append symbols more in omega only (e, f, size, full)) in
+    let same : all ≡ symbols = all_is ∙ ap (λ m. symbols ++ m) (empty more none) ∙ append-nil symbols in
+    let word_is : word ≡ take at bits = same_some word (take at bits) (sym is ∙ ap (coded words) same ∙ it.2) in
+    let long : length word ≡ at = ap length word_is ∙ length-take at bits ∙ omega only (it.0) in
+    ap (λ s. Some (s, at)) (sym same) ∙ ap (λ n. Some (all, n)) (sym long)
+    where
+      empty : {A : Type 0} (list : List A) → length list ≡ 0 → list ≡ []
+      empty [] _ = refl
+      empty (_ ∷ _) e = absurd (omega only (e))

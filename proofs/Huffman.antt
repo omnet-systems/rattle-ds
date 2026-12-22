@@ -1,0 +1,301 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Huffman ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use Bool, List, None, cond, ltb, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌%◌, ◌∷◌, ◌^◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use with_exact_clones
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Traits.Cmp use IsAtMost, Ordering, Perm
+from Rattle.rattle_ds.crate.proofs.ListLaws use or_at
+from Rattle.rattle_ds.crate.proofs.RunLengthLaws use replicate_more
+from Rattle.rattle_ds.specs.Heap use Takes
+from Rattle.rattle_ds.crate.proofs.HuffmanLaws use ends, joins, moved, s_in, starts, sums_small, t_in, weighs_from
+from Rattle.rattle_ds.crate.proofs.HuffmanReadLaws use
+    both_end, both_more, decode_ends, decode_goes, decode_starts, decode_stops, next_at, spelled_root, spelled_word, tree_is,
+    walk_ends, walk_goes, walk_only, walk_starts, walk_stops, words_free, words_least, words_size
+from Rattle.rattle_ds.specs.Huffman use IsPrefixFree, both, coded, cost_of
+from Rattle.rattle_ds.specs.HuffmanTree use Decoded, Forest, IsTree, Spelled, Walked, numbered, sums
+from native.List use Perm-length-eq, drop, drop_of_length-le, get_elem?, get_elem?-eq-none, get_or, replicate, set, take
+from std.List use Mem, append_assoc, append-nil, mem-cons_self, mem-cons_of_mem
+use std.List.Perm
+from RattleLanguage.Target use address_space
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- join
+
+pub huffman-join-loop-heap-init {𝓁} : needs.huffman-join-loop-heap-init-goal {𝓁}
+huffman-join-loop-heap-init known =
+  let weights = known.args.weights.now in
+  let heap : Perm (numbered 0 weights) known.from_vec-heap.result =
+    Perm.symm (subst (Perm known.from_vec-heap.result) known.leaves.ensures.value known.from_vec-heap.ensures.value) in
+  subst (λ k. Forest weights known.from_vec-heap.result k known.rootless-up.result) (sym known.new-kids.ensures.value)
+    (subst (Forest weights known.from_vec-heap.result []) (ap (λ n. replicate n (0, false)) (sym known.len.ensures.value) ∙ sym known.rootless-up.ensures.value)
+      (moved weights [] (replicate (length weights) (0, false)) heap (starts weights (sums_small 0 weights (omega (known.ranges.weights-length)) known.ranges.weights-items))))
+
+least_in : {cmp : ℕ × ℕ → ℕ × ℕ → Ordering} (old new : List (ℕ × ℕ)) (r : Option (ℕ × ℕ)) (it : ℕ × ℕ) → Takes cmp old r new
+    → r ≡ Some it → (x : ℕ × ℕ) → Mem x old → IsAtMost cmp it x
+least_in {cmp} old new r it takes is = (subst (λ r. Takes cmp old r new) is takes).1
+
+-- The trees after two are taken out.
+opened : (weights : List ℕ) (heap one two : List (ℕ × ℕ)) (kids : List (ℕ × ℕ)) (up : List (ℕ × Bool)) (s t : ℕ × ℕ) → Forest weights heap kids up
+    → Perm (s ∷ one) heap → Perm (t ∷ two) one → Forest weights (s ∷ t ∷ two) kids up
+opened weights heap one two kids up s t it first second = moved weights kids up (Perm.symm (Perm.trans (Perm.cons s second) first)) it
+
+pub huffman-join-in_bounds-value {𝓁} : needs.huffman-join-in_bounds-value-goal {𝓁}
+huffman-join-in_bounds-value known =
+  let s = known.in-Some.field-0 in let t = known.in-Some-lightest.field-0 in
+  let two = known.borrow-lightest-in-Some.new in
+  let it = opened known.args.weights.now known.loop-heap.heap known.borrow-lightest.new two known.loop-heap.kids known.loop-heap.up s t known.loop-heap.invariant
+    (known.lightest.ensures.contents s known.in-Some.is) (known.lightest-in-Some.ensures.contents t known.in-Some-lightest.is) in
+  subst (λ l. s.1 < length l) (sym known.deref_mut.ensures.before) (s_in known.args.weights.now s t two known.loop-heap.kids known.loop-heap.up it)
+
+pub huffman-join-in_bounds-value-2 {𝓁} : needs.huffman-join-in_bounds-value-2-goal {𝓁}
+huffman-join-in_bounds-value-2 known =
+  let s = known.in-Some.field-0 in let t = known.in-Some-lightest.field-0 in
+  let two = known.borrow-lightest-in-Some.new in
+  let it = opened known.args.weights.now known.loop-heap.heap known.borrow-lightest.new two known.loop-heap.kids known.loop-heap.up s t known.loop-heap.invariant
+    (known.lightest.ensures.contents s known.in-Some.is) (known.lightest-in-Some.ensures.contents t known.in-Some-lightest.is) in
+  let small = t_in known.args.weights.now s t two known.loop-heap.kids known.loop-heap.up it in
+  let a = ap length known.deref_mut.ensures.before in let b = ap length known.deref_mut.ensures.after in let c = ap length known.deref_mut-in-Some.ensures.before in
+  omega (small, a, b, c, known.deref_mut.range-last_length)
+
+pub huffman-join-overflow_add-one {𝓁} : needs.huffman-join-overflow_add-one-goal {𝓁}
+huffman-join-overflow_add-one known =
+  let s = known.in-Some.field-0 in let t = known.in-Some-lightest.field-0 in
+  let two = known.borrow-lightest-in-Some.new in
+  let it = opened known.args.weights.now known.loop-heap.heap known.borrow-lightest.new two known.loop-heap.kids known.loop-heap.up s t known.loop-heap.invariant
+    (known.lightest.ensures.contents s known.in-Some.is) (known.lightest-in-Some.ensures.contents t known.in-Some-lightest.is) in
+  let l = it.light in omega (l)
+
+pub huffman-join-loop-heap-preserved {𝓁} : needs.huffman-join-loop-heap-preserved-goal {𝓁}
+huffman-join-loop-heap-preserved known =
+  let weights = known.args.weights.now in let heap = known.loop-heap.heap in let up = known.loop-heap.up in let kids = known.loop-heap.kids in
+  let s = known.in-Some.field-0 in let t = known.in-Some-lightest.field-0 in
+  let one = known.borrow-lightest.new in let two = known.borrow-lightest-in-Some.new in
+  let first = known.lightest.ensures.contents s known.in-Some.is in let second = known.lightest-in-Some.ensures.contents t known.in-Some-lightest.is in
+  let it = opened weights heap one two kids up s t known.loop-heap.invariant first second in
+  let inner = λ (x : ℕ × ℕ) (m : Mem x one). Perm.subset first x (mem-cons_of_mem s m) in
+  let less = known.lightest.ensures.least s t known.in-Some.is (inner t (Perm.subset second t mem-cons_self)) in
+  let least = weighs_from t.0 two (λ x m. known.lightest-in-Some.ensures.least t x known.in-Some-lightest.is (Perm.subset second x (mem-cons_of_mem t m))) in
+  let done = joins weights s t two kids up it less least in
+  let node : known.len-node.result ≡ length up = known.len-node.ensures.value in
+  let up_is : known.borrow-push.new ≡ set (set up s.1 (length up, false)) t.1 (length up, true) ++ [ (0, false) ] =
+    known.push.ensures.value ∙ ap (λ l. l ++ [ (0, false) ])
+      (sym known.deref_mut-in-Some.ensures.after ∙ known.end-value-2 ∙ ap (λ n. set known.deref_mut-in-Some.result.old t.1 (n, true)) node
+        ∙ ap (λ l. set l t.1 (length up, true)) (known.deref_mut-in-Some.ensures.before ∙ sym known.deref_mut.ensures.after ∙ known.end-value
+          ∙ ap (λ n. set known.deref_mut.result.old s.1 (n, false)) node ∙ ap (λ l. set l s.1 (length up, false)) known.deref_mut.ensures.before)) in
+  moved weights known.borrow-push-in-Some.new known.borrow-push.new
+    (Perm.symm (subst (λ n. Perm known.borrow-push-in-Some-2.new ((s.0 + t.0, n) ∷ two)) node known.push-in-Some-2.ensures.value))
+    (subst (λ k. Forest weights ((s.0 + t.0, length up) ∷ two) k known.borrow-push.new) (sym known.push-in-Some.ensures.value)
+      (subst (Forest weights ((s.0 + t.0, length up) ∷ two) (kids ++ [ (s.1, t.1) ])) (sym up_is) done))
+
+pub huffman-join-loop-heap-smaller {𝓁} : needs.huffman-join-loop-heap-smaller-goal {𝓁}
+huffman-join-loop-heap-smaller known =
+  let a = Perm-length-eq (known.lightest.ensures.contents known.in-Some.field-0 known.in-Some.is) in
+  let b = Perm-length-eq (known.lightest-in-Some.ensures.contents known.in-Some-lightest.field-0 known.in-Some-lightest.is) in
+  let c = Perm-length-eq known.push-in-Some-2.ensures.value in omega (a, b, c)
+
+pub huffman-join-returns-in-None {𝓁} : needs.huffman-join-returns-in-None-goal {𝓁}
+huffman-join-returns-in-None known =
+  let a = Perm-length-eq (known.lightest.ensures.contents known.in-Some.field-0 known.in-Some.is) in
+  let b = ap length (known.lightest-in-Some.ensures.none known.in-None-lightest.is).0 in
+  ends known.args.weights.now known.loop-heap.heap known.loop-heap.kids known.loop-heap.up known.loop-heap.invariant (omega (a, b))
+
+pub huffman-join-returns {𝓁} : needs.huffman-join-returns-goal {𝓁}
+huffman-join-returns known =
+  let b = ap length (known.lightest.ensures.none known.in-None.is).0 in
+  ends known.args.weights.now known.loop-heap.heap known.loop-heap.kids known.loop-heap.up known.loop-heap.invariant (omega (b))
+
+pub huffman-lightest-returns-clause-least {𝓁} : needs.huffman-lightest-returns-clause-least-goal {𝓁}
+huffman-lightest-returns-clause-least known it other is member =
+  let le = least_in known.args.heap.old known.args.heap.new known.pop.result it known.pop.ensures.value is other member in
+  grind
+
+pub huffman-leaves-loop-i-preserved {𝓁} : needs.huffman-leaves-loop-i-preserved-goal {𝓁}
+huffman-leaves-loop-i-preserved known =
+  let weights = known.args.weights.now in let i = known.loop-i.i in let w = known.element-weights.value in
+  let step = known.loop-i.invariant ∙ ap (λ l. known.loop-i.out ++ numbered i l) (next_at weights i w known.element-weights.is)
+    ∙ sym (append_assoc known.loop-i.out [ (w, i) ] (numbered (suc i) (drop (i + 1) weights))) ∙ ap (λ l. l ++ numbered (suc i) (drop (i + 1) weights)) (sym known.push.ensures.value) in
+  subst (λ n. numbered 0 weights ≡ known.borrow-push.new ++ numbered n (drop n weights)) {x = i + 1} {y = (i + 1) % address_space known.target} grind_qf
+    (subst (λ n. numbered 0 weights ≡ known.borrow-push.new ++ numbered n (drop (i + 1) weights)) {x = suc i} {y = i + 1} omega step)
+
+pub huffman-leaves-returns {𝓁} : needs.huffman-leaves-returns-goal {𝓁}
+huffman-leaves-returns known =
+  let weights = known.args.weights.now in let i = known.loop-i.i in
+  sym (known.loop-i.invariant ∙ ap (λ l. known.loop-i.out ++ numbered i l) (drop_of_length-le weights {i = i} (omega (known.loop-i-test.is, known.len-2.ensures.value)))
+    ∙ append-nil known.loop-i.out)
+
+pub huffman-rootless-returns {𝓁} : needs.huffman-rootless-returns-goal {𝓁}
+huffman-rootless-returns known = grind with_exact_clones
+
+pub huffman-unspelled-loop-i-preserved {𝓁} : needs.huffman-unspelled-loop-i-preserved-goal {𝓁}
+huffman-unspelled-loop-i-preserved known =
+  let i = known.loop-i.i in
+  subst (λ n. known.borrow-push.new ≡ replicate n []) {x = i + 1} {y = (i + 1) % address_space known.target} grind_qf
+    (known.push.ensures.value ∙ ap (λ w. known.loop-i.words ++ [ w ]) known.new.ensures.value ∙ ap (λ l. l ++ [ [] ]) known.loop-i.invariant
+      ∙ sym (replicate_more i []))
+
+-- ---- spell
+
+pub huffman-spell-loop-left-preserved {𝓁} : needs.huffman-spell-loop-left-preserved-goal {𝓁}
+huffman-spell-loop-left-preserved known =
+  let up = known.args.up.now in let words = known.loop-left.words in let left = known.left.result in
+  let p = known.element-up.value.0 in let bit = known.element-up.value.1 in
+  let up_is : known.loop-left.left ≡ left + 1 = omega (known.left.is, known.loop-left-test.is) in
+  let before = subst (Spelled up words) up_is known.loop-left.invariant.1 in
+  let after : Spelled up known.if-parent-gt0.words left = elim known.if-parent-gt0.branch [
+      inl b ↦
+        let word : b.element-value.value ≡ get_or words p [] =
+          sym (or_at words p b.element-value.value [] (ap (λ l. get_elem? l p) (sym b.deref.ensures.value) ∙ b.element-value.is)) in
+        let longer : b.longer-word.result ≡ get_or words p [] ++ [ bit ] =
+          b.longer-word.ensures.value ∙ ap (λ w. w ++ [ bit ]) (b.as_slice.ensures.value ∙ word) in
+        let is : known.if-parent-gt0.words ≡ set words left (get_or words p [] ++ [ bit ]) =
+          b.words-is ∙ sym b.deref_mut.ensures.after ∙ b.end-value ∙ ap (λ l. set l left b.longer-word.result) b.deref_mut.ensures.before
+            ∙ ap (set words left) longer in
+        subst (λ w. Spelled up w left) (sym is) (spelled_word up known.requires.rises words left p bit known.element-up.is b.if-parent-gt0.is before)
+    | inr b ↦ subst (λ w. Spelled up w left) (sym b.words-is)
+        (spelled_root up known.requires.rises words left p bit known.element-up.is (omega (b.if-parent-gt0.is)) before) ] in
+  (omega (known.loop-left.invariant.0, up_is), after)
+
+-- ---- a code
+
+spelled : (words : List (List Bool)) (up up' : List (ℕ × Bool)) → up' ≡ up → length words ≡ length up'
+    → ((v p : ℕ) (bit : Bool) → get_elem? up' v ≡ Some (p, bit) → get_or words v [] ≡ cond (ltb 0 p) (get_or words p [] ++ [ bit ]) [])
+    → Spelled up words 0
+spelled words up up' same size each =
+  subst (λ up. Spelled up words 0) same (size, (λ v p bit at _. each v p bit at), λ v less. absurd (omega (less)))
+
+pub huffman-impl-Huffman-new-invariant_of-result {𝓁} : needs.huffman-impl-Huffman-new-invariant_of-result-goal {𝓁}
+huffman-impl-Huffman-new-invariant_of-result known =
+  let weights = known.args.weights.now in let kids = known.join-kids.result.0 in let up = known.join-kids.result.1 in let words = known.spell-words.result in
+  let it = known.join-kids.ensures.value in
+  let all = spelled words up known.as_slice.result.now known.as_slice.ensures.value known.spell-words.ensures.size known.spell-words.ensures.words in
+  let cut : known.borrow-truncate.new ≡ take (length weights) words = known.truncate.ensures.keeps ∙ ap (λ n. take n words) known.len.ensures.value in
+  let size = words_size weights kids up it words all in
+  let long = ap length cut in
+  record {
+    tree = subst (λ w. IsTree w kids) (sym cut) (tree_is weights kids up it words all);
+    top = λ some. elim known.if-len-eq0.branch [
+        inl b ↦ absurd (omega (some, long, size, it.size, b.if-len-eq0.is, known.len-2.ensures.value))
+      | inr b ↦ omega (some, long, size, it.size, b.root.is, b.root-is, b.len-else-len-eq0.ensures.value) ];
+  }
+
+pub huffman-impl-Huffman-new-returns-clause-free {𝓁} : needs.huffman-impl-Huffman-new-returns-clause-free-goal {𝓁}
+huffman-impl-Huffman-new-returns-clause-free known =
+  let weights = known.args.weights.now in let kids = known.join-kids.result.0 in let up = known.join-kids.result.1 in let words = known.spell-words.result in
+  let all = spelled words up known.as_slice.result.now known.as_slice.ensures.value known.spell-words.ensures.size known.spell-words.ensures.words in
+  let cut : known.borrow-truncate.new ≡ take (length weights) words = known.truncate.ensures.keeps ∙ ap (λ n. take n words) known.len.ensures.value in
+  subst IsPrefixFree (sym cut) (words_free weights kids up known.join-kids.ensures.value words all)
+
+pub huffman-impl-Huffman-new-returns-clause-least {𝓁} : needs.huffman-impl-Huffman-new-returns-clause-least-goal {𝓁}
+huffman-impl-Huffman-new-returns-clause-least known other size free =
+  let weights = known.args.weights.now in let kids = known.join-kids.result.0 in let up = known.join-kids.result.1 in let words = known.spell-words.result in
+  let all = spelled words up known.as_slice.result.now known.as_slice.ensures.value known.spell-words.ensures.size known.spell-words.ensures.words in
+  let cut : known.borrow-truncate.new ≡ take (length weights) words = known.truncate.ensures.keeps ∙ ap (λ n. take n words) known.len.ensures.value in
+  subst (λ w. cost_of weights w ≤ cost_of weights other) (sym cut) (words_least weights kids up known.join-kids.ensures.value words all other size free)
+
+pub huffman-impl-Huffman-word-returns-then-symbol-len-clause-some {𝓁} : needs.huffman-impl-Huffman-word-returns-then-symbol-len-clause-some-goal {𝓁}
+huffman-impl-Huffman-word-returns-then-symbol-len-clause-some known word at =
+  absurd (let b = at_bound known.fields_of-self.words known.args.symbol (ap (λ l. get_elem? l known.args.symbol) (sym known.fields_of-self.is) ∙ at) in
+    omega (b, known.if-symbol-len.is, known.len.ensures.value))
+
+-- ---- step
+
+pub huffman-step-loop-node-init {𝓁} : needs.huffman-step-loop-node-init-goal {𝓁}
+huffman-step-loop-node-init known =
+  walk_starts known.args.words.now known.args.kids.now known.requires.tree known.args.bits.now known.args.start known.requires.inside
+    known.args.root (known.requires.top (omega (known.if-symbols-eq0.is, known.len-symbols.ensures.value)))
+
+pub huffman-step-returns-then-at-len-clause-complete {𝓁} : needs.huffman-step-returns-then-at-len-clause-complete-goal {𝓁}
+huffman-step-returns-then-at-len-clause-complete known symbol word rest here is =
+  absurd (walk_stops known.args.words.now known.args.kids.now known.requires.tree known.args.bits.now known.args.start known.requires.inside
+    known.loop-node.at known.loop-node.node known.loop-node.invariant (omega (known.loop-node-test.is, known.len-symbols.ensures.value))
+    (omega (known.if-at-len.is, known.len.ensures.value)) symbol word rest here is)
+
+pub huffman-step-loop-node-preserved {𝓁} : needs.huffman-step-loop-node-preserved-goal {𝓁}
+huffman-step-loop-node-preserved known =
+  let words = known.args.words.now in let kids = known.args.kids.now in let bits = known.args.bits.now in
+  let l = known.element-kids.value.0 in let r = known.element-kids.value.1 in let node = known.loop-node.node in
+  let went = walk_goes words kids known.requires.tree bits known.args.start known.requires.inside known.loop-node.at node l r known.element-bits.value
+    known.loop-node.invariant (omega (known.loop-node-test.is, known.len-symbols.ensures.value))
+    (ap (λ n. get_elem? kids (node - n)) (sym known.len-symbols.ensures.value) ∙ known.element-kids.is) known.element-bits.is in
+  let node_is : cond known.element-bits.value r l ≡ known.if-bits.value = elim known.if-bits.branch [
+      inl b ↦ ap (λ b. cond b r l) b.if-bits.is ∙ sym b.value-is
+    | inr b ↦ ap (λ b. cond b r l) b.if-bits.is ∙ sym b.value-is ] in
+  subst (λ at. Walked words kids bits known.args.start at known.if-bits.value) (sym known.at.is)
+    (subst (Walked words kids bits known.args.start (known.loop-node.at + 1)) node_is went)
+
+pub huffman-step-returns-clause-right {𝓁} : needs.huffman-step-returns-clause-right-goal {𝓁}
+huffman-step-returns-clause-right known symbol next is =
+  let walked = known.loop-node.invariant in
+  let here = walk_ends known.args.words.now known.args.kids.now known.requires.tree known.args.bits.now known.args.start known.requires.inside
+    known.loop-node.at known.loop-node.node walked (omega (known.loop-node-test.is, known.len-symbols.ensures.value)) in
+  let same : (known.loop-node.node ≡ symbol) × (known.loop-node.at ≡ next) = grind only (is) in
+  subst (λ at. (known.args.start ≤ at) × (at ≤ length known.args.bits.now) × (get_elem? known.args.words.now symbol ≡ Some (take (at - known.args.start) (drop known.args.start known.args.bits.now)))) same.1
+    (walked.0, walked.1, ap (get_elem? known.args.words.now) (sym same.0) ∙ here)
+
+pub huffman-step-returns-clause-complete {𝓁} : needs.huffman-step-returns-clause-complete-goal {𝓁}
+huffman-step-returns-clause-complete known symbol word rest here is =
+  walk_only known.args.words.now known.args.kids.now known.requires.tree known.args.bits.now known.args.start known.requires.inside
+    known.loop-node.at known.loop-node.node known.loop-node.invariant (omega (known.loop-node-test.is, known.len-symbols.ensures.value)) symbol word rest here is
+
+-- ---- encode and decode
+
+code_next : (words : List (List Bool)) (symbols : List ℕ) (i symbol : ℕ) (out : List Bool) → get_elem? symbols i ≡ Some symbol
+    → coded words symbols ≡ both (Some out) (coded words (drop i symbols))
+    → coded words symbols ≡ both (Some out) (both (get_elem? words symbol) (coded words (drop (i + 1) symbols)))
+code_next words symbols i symbol out at is = is ∙ ap (λ l. both (Some out) (coded words l)) (next_at symbols i symbol at)
+
+pub huffman-impl-Huffman-encode-returns-then-symbol-len {𝓁} : needs.huffman-impl-Huffman-encode-returns-then-symbol-len-goal {𝓁}
+huffman-impl-Huffman-encode-returns-then-symbol-len known =
+  let words = known.args.self.now in let symbols = known.args.symbols.now in let symbol = known.element-symbols.value in
+  let step = code_next words symbols known.loop-i.i symbol known.loop-i.out known.element-symbols.is known.loop-i.invariant in
+  let none : get_elem? words symbol ≡ None = get_elem?-eq-none words
+    (omega (known.if-symbol-len.is, known.len-2.ensures.value, ap length known.fields_of-self.is)) in
+  sym (step ∙ ap (λ o. both (Some known.loop-i.out) (both o (coded words (drop (known.loop-i.i + 1) symbols)))) none)
+
+pub huffman-impl-Huffman-encode-loop-i-preserved {𝓁} : needs.huffman-impl-Huffman-encode-loop-i-preserved-goal {𝓁}
+huffman-impl-Huffman-encode-loop-i-preserved known =
+  let words = known.args.self.now in let symbols = known.args.symbols.now in let symbol = known.element-symbols.value in
+  let i = known.loop-i.i in let out = known.loop-i.out in let word = known.element-value.value in
+  let step = code_next words symbols i symbol out known.element-symbols.is known.loop-i.invariant in
+  let here : get_elem? words symbol ≡ Some word = ap (λ l. get_elem? l symbol) (known.fields_of-self.is ∙ sym known.deref.ensures.value) ∙ known.element-value.is in
+  let out_is : known.borrow-extend_from_slice.new ≡ out ++ word = grind with_exact_clones in
+  subst (λ n. coded words symbols ≡ both (Some known.borrow-extend_from_slice.new) (coded words (drop n symbols)))
+    {x = i + 1} {y = (i + 1) % address_space known.target} grind_qf
+    (step ∙ ap (λ o. both (Some out) (both o (coded words (drop (i + 1) symbols)))) here ∙ both_more out word (coded words (drop (i + 1) symbols))
+      ∙ ap (λ o. both (Some o) (coded words (drop (i + 1) symbols))) (sym out_is))
+
+pub huffman-impl-Huffman-encode-returns {𝓁} : needs.huffman-impl-Huffman-encode-returns-goal {𝓁}
+huffman-impl-Huffman-encode-returns known =
+  let words = known.args.self.now in let symbols = known.args.symbols.now in
+  sym (known.loop-i.invariant ∙ ap (λ l. both (Some known.loop-i.out) (coded words l))
+      (drop_of_length-le symbols {i = known.loop-i.i} (omega (known.loop-i-test.is, known.len.ensures.value)))
+    ∙ both_end known.loop-i.out)
+
+pub huffman-impl-Huffman-decode-loop-symbols-preserved {𝓁} : needs.huffman-impl-Huffman-decode-loop-symbols-preserved-goal {𝓁}
+huffman-impl-Huffman-decode-loop-symbols-preserved known =
+  let words = known.args.self.now in let bits = known.args.bits.now in let count = known.args.count in
+  let symbols = known.loop-symbols.symbols in let at = known.loop-symbols.at in
+  let s = known.in-Some.field-0.0 in let n = known.in-Some.field-0.1 in
+  let same : known.as_slice.result.now ≡ words = known.as_slice.ensures.value ∙ sym known.fields_of-self.is in
+  let (order, inside, here) = known.step.ensures.right s n known.in-Some.is in
+  subst (λ l. Decoded words bits count l n) (sym known.push.ensures.value)
+    (decode_goes words bits count symbols at known.loop-symbols.invariant s n (omega (known.loop-symbols-test.is, known.len.ensures.value)) order inside
+      (ap (λ l. get_elem? l s) (sym same) ∙ here)
+      (λ other word rest is text. sym known.in-Some.is ∙ known.step.ensures.complete other word rest (ap (λ l. get_elem? l other) same ∙ is) text))
+
+pub huffman-impl-Huffman-decode-returns-in-None-clause-complete {𝓁} : needs.huffman-impl-Huffman-decode-returns-in-None-clause-complete-goal {𝓁}
+huffman-impl-Huffman-decode-returns-in-None-clause-complete known all word rest size is text =
+  let words = known.args.self.now in
+  absurd (decode_stops words known.args.bits.now known.args.count known.loop-symbols.symbols known.loop-symbols.at known.loop-symbols.invariant
+    (omega (known.loop-symbols-test.is, known.len.ensures.value))
+    (λ other word rest is text. let some = known.step.ensures.complete other word rest (ap (λ l. get_elem? l other) (known.as_slice.ensures.value ∙ sym known.fields_of-self.is) ∙ is) text in
+      let none = known.in-None.is in grind only (some, none))
+    all word rest size is text)
+
+pub huffman-impl-Huffman-decode-returns-clause-complete {𝓁} : needs.huffman-impl-Huffman-decode-returns-clause-complete-goal {𝓁}
+huffman-impl-Huffman-decode-returns-clause-complete known all word rest size is text =
+  decode_ends known.args.self.now known.args.bits.now known.args.count known.loop-symbols.symbols known.loop-symbols.at known.loop-symbols.invariant
+    (omega (known.loop-symbols-test.is, known.len.ensures.value)) all word rest size is text

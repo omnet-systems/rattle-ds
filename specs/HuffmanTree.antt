@@ -1,0 +1,142 @@
+-- What holds while a Huffman tree is built, and of the tree that comes out. Not part of what users read: see specs/Huffman.antt.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, length, ltb, true, ℕ, ⊤, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌^◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Huffman use IsPrefixFree, both, coded, cost_of
+from native.List use drop, get_elem?, get_or, take
+from std.List use Mem
+
+-- ---- what lengths cost
+
+abbrev pub dot : (weights lengths : List ℕ) → ℕ
+dot [] _ = 0
+dot (_ ∷ _) [] = 0
+dot (w ∷ ws) (l ∷ ls) = w * l + dot ws ls
+
+-- How many of the `2 ^ m` words of length `m` go on from a word of one of the lengths.
+abbrev pub share : (m : ℕ) (lengths : List ℕ) → ℕ
+share m [] = 0
+share m (l ∷ ls) = 2 ^ (m - l) + share m ls
+
+abbrev pub UpTo : (most : ℕ) (list : List ℕ) → Type 0
+UpTo most [] = ⊤
+UpTo most (l ∷ ls) = (l ≤ most) × UpTo most ls
+
+-- However lengths are given to the weights, if there is room for words of these lengths, then the cost is at least `c`.
+abbrev pub Costs : (weights : List ℕ) (c : ℕ) → Type 0
+Costs weights c = (m : ℕ) (ls : List ℕ) → length ls ≡ length weights → UpTo m ls → share m ls ≤ 2 ^ m → c ≤ dot weights ls
+
+-- ---- pairs of items
+
+mod _ {A : Type 0} (R : A → A → Type 0) where
+  abbrev pub Against : (item : A) (list : List A) → Type 0
+  Against item [] = ⊤
+  Against item (other ∷ list) = R item other × Against item list
+
+  abbrev pub Pairs : (list : List A) → Type 0
+  Pairs [] = ⊤
+  Pairs (item ∷ list) = Against item list × Pairs list
+
+abbrev pub Begins : (one other : List Bool) → Type 0
+Begins one other = (rest : List Bool) × (other ≡ one ++ rest)
+
+abbrev pub Separate : (one other : List Bool) → Type 0
+Separate one other = (Begins one other → ⊥) × (Begins other one → ⊥)
+
+-- ---- a heap of trees, as the weight and the root of each
+
+abbrev pub weighs : (heap : List (ℕ × ℕ)) → List ℕ
+weighs [] = []
+weighs (tree ∷ heap) = tree.0 ∷ weighs heap
+
+abbrev pub sums : (heap : List (ℕ × ℕ)) → ℕ
+sums [] = 0
+sums (tree ∷ heap) = tree.0 + sums heap
+
+abbrev pub numbered : (i : ℕ) (weights : List ℕ) → List (ℕ × ℕ)
+numbered i [] = []
+numbered i (weight ∷ weights) = (weight, i) ∷ numbered (suc i) weights
+
+abbrev pub Differ : (one other : ℕ × ℕ) → Type 0
+Differ one other = one.1 ≢ other.1
+
+mod _ (word : ℕ → List Bool) where
+  -- `up` holds each node's parent, or 0, and the bit that leads from there to the node.
+  abbrev pub Follows : (up : List (ℕ × Bool)) → Type 0
+  Follows up = (v p : ℕ) (bit : Bool) → get_elem? up v ≡ Some (p, bit) → 0 < p → word v ≡ word p ++ [ bit ]
+
+  abbrev pub price : (heap : List (ℕ × ℕ)) → ℕ
+  price [] = 0
+  price (tree ∷ heap) = tree.0 * length (word tree.1) + price heap
+
+  abbrev pub Parted : (one other : ℕ × ℕ) → Type 0
+  Parted one other = Separate (word one.1) (word other.1)
+
+  abbrev pub named : (i : ℕ) (weights : List ℕ) → List (List Bool)
+  named i [] = []
+  named i (_ ∷ weights) = word i ∷ named (suc i) weights
+
+-- The trees of `heap` are made of the symbols, whose nodes come first, and of a node for each of `kids`.
+pub record Forest (weights : List ℕ) (heap : List (ℕ × ℕ)) (kids : List (ℕ × ℕ)) (up : List (ℕ × Bool)) : Type 0 where
+  pub count : length heap + length kids ≡ length weights
+  pub size : length up ≡ length weights + length kids
+  pub roots : (tree : ℕ × ℕ) → Mem tree heap → get_elem? up tree.1 ≡ Some (0, false)
+  pub loose : (v : ℕ) (bit : Bool) → get_elem? up v ≡ Some (0, bit) → (weight : ℕ) × Mem (weight, v) heap
+  pub differ : Pairs Differ heap
+  pub rises : (v p : ℕ) (bit : Bool) → get_elem? up v ≡ Some (p, bit) → 0 < p → (v < p) × (p < length up)
+  pub falls : (k l r : ℕ) → get_elem? kids k ≡ Some (l, r)
+      → (l < length weights + k) × (r < length weights + k)
+        × (get_elem? up l ≡ Some (length weights + k, false)) × (get_elem? up r ≡ Some (length weights + k, true))
+  pub light : sums heap < 2 ^ 128
+  pub spent : ℕ
+  pub lower : (c : ℕ) → Costs (weighs heap) c → Costs weights (c + spent)
+  pub free : (word : ℕ → List Bool) → Follows word up → Pairs (Parted word) heap → Pairs Separate (named word 0 weights)
+  pub costs : (word : ℕ → List Bool) → Follows word up → cost_of weights (named word 0 weights) ≡ price word heap + spent
+
+-- One tree is left. Its root is the last node.
+pub record Joined (weights : List ℕ) (kids : List (ℕ × ℕ)) (up : List (ℕ × Bool)) : Type 0 where
+  pub few : (length kids + 1 ≡ length weights) ⊎ ((length kids ≡ 0) × (length weights ≡ 0))
+  pub size : length up ≡ length weights + length kids
+  pub rises : (v p : ℕ) (bit : Bool) → get_elem? up v ≡ Some (p, bit) → 0 < p → (v < p) × (p < length up)
+  pub falls : (k l r : ℕ) → get_elem? kids k ≡ Some (l, r)
+      → (l < length weights + k) × (r < length weights + k)
+        × (get_elem? up l ≡ Some (length weights + k, false)) × (get_elem? up r ≡ Some (length weights + k, true))
+  pub root : (v : ℕ) (bit : Bool) → get_elem? up v ≡ Some (0, bit) → v + 1 ≡ length up
+  pub free : (word : ℕ → List Bool) → Follows word up → IsPrefixFree (named word 0 weights)
+  pub least : (word : ℕ → List Bool) → Follows word up → ((v : ℕ) → v + 1 ≡ length up → word v ≡ [])
+      → (other : List (List Bool)) → length other ≡ length weights → IsPrefixFree other
+      → cost_of weights (named word 0 weights) ≤ cost_of weights other
+
+-- `kids` leads from the last node, whose word is empty, to the symbols, whose nodes come first.
+pub record IsTree (words : List (List Bool)) (kids : List (ℕ × ℕ)) : Type 0 where
+  pub few : (length kids + 1 ≡ length words) ⊎ ((length kids ≡ 0) × (length words ≡ 0))
+  pub word : ℕ → List Bool
+  pub leaves : (v : ℕ) (it : List Bool) → get_elem? words v ≡ Some it → word v ≡ it
+  pub root : (v : ℕ) → v + 1 ≡ length words + length kids → word v ≡ []
+  pub falls : (k l r : ℕ) → get_elem? kids k ≡ Some (l, r)
+      → (l < length words + k) × (r < length words + k)
+        × (word l ≡ word (length words + k) ++ [ false ]) × (word r ≡ word (length words + k) ++ [ true ])
+  pub free : IsPrefixFree words
+
+-- ---- loops
+
+-- The words of the nodes from `left` on are their parents' and one more bit, and the others are empty yet.
+abbrev pub Spelled : (up : List (ℕ × Bool)) (words : List (List Bool)) (left : ℕ) → Type 0
+Spelled up words left =
+  (length words ≡ length up)
+  × ((v p : ℕ) (bit : Bool) → get_elem? up v ≡ Some (p, bit) → left ≤ v
+      → get_or words v [] ≡ cond (ltb 0 p) (get_or words p [] ++ [ bit ]) [])
+  × ((v : ℕ) → v < left → get_or words v [] ≡ [])
+
+-- From the root, the bits from `start` to `at` lead to `node`.
+abbrev pub Walked : (words : List (List Bool)) (kids : List (ℕ × ℕ)) (bits : List Bool) (start at node : ℕ) → Type 0
+Walked words kids bits start at node =
+  (start ≤ at) × (at ≤ length bits) × (node < length words + length kids)
+  × ((tree : IsTree words kids) → tree.word node ≡ take (at - start) (drop start bits))
+
+-- `bits` starts with the words of `symbols`, and if it starts with those of `count` symbols, these begin with `symbols`.
+abbrev pub Decoded : (words : List (List Bool)) (bits : List Bool) (count : ℕ) (symbols : List ℕ) (at : ℕ) → Type 0
+Decoded words bits count symbols at =
+  (at ≤ length bits) × (length symbols ≤ count) × (coded words symbols ≡ Some (take at bits))
+  × ((all : List ℕ) (word rest : List Bool) → length all ≡ count → coded words all ≡ Some word → bits ≡ word ++ rest
+      → (more : List ℕ) × (later : List Bool) × (all ≡ symbols ++ more) × (coded words more ≡ Some later) × (drop at bits ≡ later ++ rest))

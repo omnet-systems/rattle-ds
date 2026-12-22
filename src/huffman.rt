@@ -1,0 +1,259 @@
+//! Huffman codes: words of bits for symbols, short for the frequent ones, to make data smaller.
+//!
+//! Symbols are the numbers from 0 up. Give each one's weight, such as how often it occurs, and get a word of bits
+//! for each, so that no word is the beginning of another one, which is why a coded text needs no marks between
+//! words. No such code makes the weighted sum of the lengths smaller.
+//!
+//! For `n` symbols, making a code takes time proportional to `n log n` plus the lengths of all words of the code.
+//! Encoding and decoding take time proportional to the number of symbols and bits. Bits are `bool`s, one to a byte:
+//! pack them with [`crate::bits`] to store or send them.
+//!
+//! ```text
+//! let code = Huffman::new(&[5, 1, 1]);           // symbol 0 is the most frequent
+//! code.word(0).unwrap().len()                    // 1, and 2 for the others
+//! let bits = code.encode(&[0, 2, 0]).unwrap();   // 4 bits
+//! code.decode(&bits, 3)                          // Some((vec![0, 2, 0], 4))
+//! ```
+
+use crate::heap::MinHeap;
+use core::marker::Model;
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.Huffman use IsPrefixFree, coded, cost_of };
+ghost { from Rattle.rattle_ds.specs.HuffmanTree use Forest, IsTree, Joined, numbered };
+ghost { from native.List use drop, get_elem? as item_at, get_or as item_or, replicate, take };
+ghost { from std.List use Mem };
+
+/// A code. Contracts see it as the list of the symbols' words.
+#[derive(Drop)]
+pub struct Huffman {
+    words: Vec<Vec<bool>>,
+    /// The two nodes under each node that isn't a symbol's.
+    kids: Vec<(usize, usize)>,
+    /// The node that is under no other one.
+    root: usize,
+    ghost tree: { IsTree words kids },
+    ghost top: { 0 < length words → root + 1 ≡ length words + length kids },
+}
+
+impl Model for Huffman {
+    ghost Value = { List (List Bool) };
+    ghost Huffman = { λ words _ _. words };
+}
+
+impl Huffman {
+    /// A code for the symbols that `weights` has a weight for. No word is the beginning of another one, or equal to
+    /// one. Proved best: every code like that for as many symbols has a weighted sum of lengths that is at least as
+    /// great. With one symbol only, its word is empty.
+    pub fn new(weights: &[u64]) -> Huffman
+        ensures size { length result ≡ length weights.now }
+        ensures free { IsPrefixFree result }
+        ensures least {
+            (other : List (List Bool)) → length other ≡ length weights.now → IsPrefixFree other
+            → cost_of weights.now result ≤ cost_of weights.now other
+        }
+        ensures single { length weights.now ≡ 1 → result ≡ [ [] ] }
+    {
+        let (kids, up) = join(weights);
+        let mut words = spell(up.as_slice());
+        words.truncate(weights.len());
+        let root = if up.len() == 0 { 0 } else { up.len() - 1 };
+        Huffman { words, kids, root }
+    }
+
+    /// The number of symbols.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.words.len()
+    }
+
+    /// Whether there are no symbols.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.words.len() == 0
+    }
+
+    /// The word of `symbol`, or `None` if there is no such symbol.
+    pub fn word(&self, symbol: usize) -> Option<&[bool]>
+        ensures some { (word : List Bool) → item_at self.now symbol ≡ Some word → (it : _) × (result ≡ Some it) × (it.now ≡ word) }
+        ensures none { length self.now ≤ symbol → result ≡ None }
+    {
+        if symbol >= self.words.len() {
+            return None;
+        }
+        Some(self.words[symbol].as_slice())
+    }
+
+    /// The words of `symbols`, one after another. `None` if one of them isn't a symbol of this code.
+    pub fn encode(&self, symbols: &[usize]) -> Option<Vec<bool>>
+        ensures { result ≡ coded self.now symbols.now }
+    {
+        let mut out = Vec::new();
+        for i in 0..symbols.len() {
+            let symbol = symbols[i];
+            if symbol >= self.words.len() {
+                return None;
+            }
+            out.extend_from_slice(self.words[symbol].as_slice());
+        }
+        Some(out)
+    }
+
+    /// The `count` symbols whose words `bits` starts with, and the number of bits in those words.
+    ///
+    /// Proved both ways: the words of the symbols in an answer are that many first bits, and if `bits` starts with
+    /// the words of any `count` symbols, these are the answer. So `None` means that it doesn't. An answer has `count`
+    /// symbols, even of a code with one symbol, whose word takes no bits: don't take `count` from a stranger without
+    /// a limit.
+    pub fn decode(&self, bits: &[bool], count: usize) -> Option<(Vec<usize>, usize)>
+        ensures right {
+            (symbols : List ℕ) (used : ℕ) → result ≡ Some (symbols, used)
+            → (length symbols ≡ count) × (used ≤ length bits.now) × (coded self.now symbols ≡ Some (take used bits.now))
+        }
+        ensures complete {
+            (symbols : List ℕ) (word rest : List Bool) → length symbols ≡ count → coded self.now symbols ≡ Some word
+            → bits.now ≡ word ++ rest → result ≡ Some (symbols, length word)
+        }
+    {
+        let mut symbols = Vec::new();
+        let mut at = 0;
+        while symbols.len() < count {
+            match step(self.words.as_slice(), self.kids.as_slice(), self.root, bits, at) {
+                None => return None,
+                Some((symbol, next)) => {
+                    symbols.push(symbol);
+                    at = next;
+                }
+            }
+        }
+        Some((symbols, at))
+    }
+}
+
+/// The symbol whose word is in `bits` from `start` on, and where the word ends.
+fn step(words: &[Vec<bool>], kids: &[(usize, usize)], root: usize, bits: &[bool], start: usize) -> Option<(usize, usize)>
+    requires tree { IsTree words.now kids.now }
+    requires top { 0 < length words.now → root + 1 ≡ length words.now + length kids.now }
+    requires inside { start ≤ length bits.now }
+    ensures right {
+        (symbol next : ℕ) → result ≡ Some (symbol, next)
+        → (start ≤ next) × (next ≤ length bits.now) × (item_at words.now symbol ≡ Some (take (next - start) (drop start bits.now)))
+    }
+    ensures complete {
+        (symbol : ℕ) (word rest : List Bool) → item_at words.now symbol ≡ Some word → drop start bits.now ≡ word ++ rest
+        → result ≡ Some (symbol, start + length word)
+    }
+{
+    let symbols = words.len();
+    if symbols == 0 {
+        return None;
+    }
+    let mut node = root;
+    let mut at = start;
+    while node >= symbols {
+        if at >= bits.len() {
+            return None;
+        }
+        let (zero, one) = kids[node - symbols];
+        node = if bits[at] { one } else { zero };
+        at += 1;
+    }
+    Some((node, at))
+}
+
+/// Puts the two lightest trees together until one is left.
+fn join(weights: &[u64]) -> (Vec<(usize, usize)>, Vec<(usize, bool)>)
+    ensures { Joined weights.now result.0 result.1 }
+{
+    let mut heap = MinHeap::from_vec(leaves(weights));
+    let mut up = rootless(weights.len());
+    let mut kids = Vec::new();
+    while let Some((one, x)) = lightest(&mut heap) {
+        match lightest(&mut heap) {
+            None => return (kids, up),
+            Some((other, y)) => {
+                let node = up.len();
+                up[x] = (node, false);
+                up[y] = (node, true);
+                up.push((0, false));
+                kids.push((x, y));
+                heap.push((one + other, node));
+            }
+        }
+    }
+    (kids, up)
+}
+
+/// Takes the lightest tree.
+fn lightest(heap: &mut MinHeap<(u128, usize)>) -> Option<(u128, usize)>
+    ensures none { result ≡ None → (heap.old ≡ []) × (heap.new ≡ []) }
+    ensures contents { (it : ℕ × ℕ) → result ≡ Some it → specs.Perm (it ∷ heap.new) heap.old }
+    ensures least { (it other : ℕ × ℕ) → result ≡ Some it → Mem other heap.old → it.0 ≤ other.0 }
+{
+    heap.pop()
+}
+
+/// Each weight with its symbol.
+fn leaves(weights: &[u64]) -> Vec<(u128, usize)>
+    ensures { result ≡ numbered 0 weights.now }
+{
+    let mut out = Vec::with_capacity(weights.len());
+    for i in 0..weights.len() {
+        out.push((weights[i] as u128, i));
+    }
+    out
+}
+
+/// Nodes without a parent, with room for the others.
+fn rootless(count: usize) -> Vec<(usize, bool)>
+    ensures { result ≡ replicate count (0, false) }
+{
+    vec![(0, false); count]
+}
+
+/// Each node's word: its parent's, and one more bit.
+fn spell(up: &[(usize, bool)]) -> Vec<Vec<bool>>
+    requires rises {
+        (v p : ℕ) (bit : Bool) → item_at up.now v ≡ Some (p, bit) → 0 < p → (v < p) × (p < length up.now)
+    }
+    ensures size { length result ≡ length up.now }
+    ensures words {
+        (v p : ℕ) (bit : Bool) → item_at up.now v ≡ Some (p, bit)
+        → item_or result v [] ≡ cond (ltb 0 p) (item_or result p [] ++ [ bit ]) []
+    }
+{
+    let mut words = unspelled(up.len());
+    let mut left = up.len();
+    while left > 0 {
+        left -= 1;
+        let (parent, bit) = up[left];
+        if parent > 0 {
+            let word = longer(words[parent].as_slice(), bit);
+            words[left] = word;
+        }
+    }
+    words
+}
+
+/// Empty words.
+fn unspelled(count: usize) -> Vec<Vec<bool>>
+    ensures { result ≡ replicate count [] }
+{
+    let mut words = Vec::with_capacity(count);
+    for i in 0..count {
+        words.push(Vec::new());
+    }
+    words
+}
+
+/// `word` and `bit` after it.
+fn longer(word: &[bool], bit: bool) -> Vec<bool>
+    ensures { result ≡ word.now ++ [ bit ] }
+{
+    let mut out = Vec::with_capacity(word.len() + 1);
+    out.extend_from_slice(word);
+    out.push(bit);
+    out
+}

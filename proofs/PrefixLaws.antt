@@ -1,0 +1,312 @@
+-- What the words of a prefix-free code must cost at least.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], false, inl, inr, length, refl, true, ℕ, ⊤, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌^◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Huffman use IsPrefixFree, cost_of
+from Rattle.rattle_ds.specs.HuffmanTree use Against, Begins, Costs, Pairs, Separate, UpTo, dot, share
+from native.List use get_elem?
+from native.Nat use mul-le-mul, pow-add, pow-le-pow_right
+from std.List use Permᴰ
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- lengths given to weights
+
+abbrev pub From : (least : ℕ) (list : List ℕ) → Type 0
+From least [] = ⊤
+From least (w ∷ ws) = (least ≤ w) × From least ws
+
+pub from_less : (a b : ℕ) (list : List ℕ) → a ≤ b → From b list → From a list
+from_less a b [] le _ = _
+from_less a b (w ∷ ws) le (one, more) = (omega only (le, one), from_less a b ws le more)
+
+up_more : (a b : ℕ) (list : List ℕ) → a ≤ b → UpTo a list → UpTo b list
+up_more a b [] le _ = _
+up_more a b (w ∷ ws) le (one, more) = (omega only (le, one), up_more a b ws le more)
+
+-- Of two weights, the lighter one takes the greater length.
+trade : (w x l m : ℕ) → w ≤ x → l ≤ m → w * m + x * l ≤ w * l + x * m
+trade w x l m less short =
+  let part = mul-le-mul {n₁ = x - w} {m₁ = l} {n₂ = x - w} {m₂ = m} (omega) short in
+  let x_is : x ≡ w + (x - w) = omega only (less) in
+  let one : x * l ≡ w * l + (x - w) * l = ap (λ x. x * l) x_is ∙ grind in
+  let two : x * m ≡ w * m + (x - w) * m = ap (λ x. x * m) x_is ∙ grind in
+  omega only (part, one, two)
+
+-- The least weight can take the greatest length.
+abbrev Deeper : (m w l : ℕ) (ws ls : List ℕ) → Type 0
+Deeper m w l ws ls =
+  (l' : ℕ) × (ls' : List ℕ) × (length ls' ≡ length ws) × UpTo l' ls' × (l ≤ l')
+  × (2 ^ (m - l') + share m ls' ≡ 2 ^ (m - l) + share m ls) × (w * l' + dot ws ls' ≤ w * l + dot ws ls)
+  × ((most : ℕ) → l ≤ most → UpTo most ls → (l' ≤ most) × UpTo most ls')
+
+deepest : (m w l : ℕ) (ws ls : List ℕ) → length ls ≡ length ws → From w ws → Deeper m w l ws ls
+deepest m w l [] [] _ _ = (l, [], refl, _, omega, refl, omega, λ most a b. (a, b))
+deepest m w l [] (_ ∷ _) e _ = absurd (omega only (e))
+deepest m w l (_ ∷ _) [] e _ = absurd (omega only (e))
+deepest m w l (x ∷ ws) (k ∷ ls) e (light, least) = elim (below k l) [
+    inl short ↦ let (l', ls', size, under, more, shares, cost, most) = deepest m w l ws ls (omega only (e)) least in
+      (l', k ∷ ls', omega only (size), (omega only (short, more), under), more, omega only (shares), omega only (cost),
+        λ b a up. let (one, two) = most b a up.1 in (one, (up.0, two)))
+  | inr long ↦ let (l', ls', size, under, more, shares, cost, most) = deepest m w k ws ls (omega only (e)) least in
+      let t = trade w x l k light (omega only (long)) in
+      (l', l ∷ ls', omega only (size), (omega only (long, more), under), omega only (long, more), omega only (shares), omega only (cost, t),
+        λ b a up. let (one, two) = most b up.0 up.1 in (one, (a, two))) ]
+  where
+    below : (k l : ℕ) → (k ≤ l) ⊎ (l < k)
+    below k l = omega
+
+-- Shares of lengths up to `b` are multiples of the share of `b`.
+multiple : (m b : ℕ) (ls : List ℕ) → b ≤ m → UpTo b ls → (q : ℕ) × (share m ls ≡ q * 2 ^ (m - b))
+multiple m b [] small _ = (0, omega)
+multiple m b (l ∷ ls) small (one, more) =
+  let (q, is) = multiple m b ls small more in
+  let split : 2 ^ (m - l) ≡ 2 ^ (b - l) * 2 ^ (m - b) = ap (λ n. 2 ^ n) (omega only (small, one)) ∙ pow-add 2 (b - l) (m - b) in
+  let u = 2 ^ (m - b) in let p = 2 ^ (b - l) in
+  let sum : p * u + q * u ≡ (p + q) * u = grind in
+  (p + q, omega only (split, is, sum))
+
+-- A multiple of `u` below another one leaves room for `u`.
+room : (u p q : ℕ) → q * u < p * u → q * u + u ≤ p * u
+room u p q less = elim (order p q) [
+    inl le ↦ let a = mul-le-mul {n₁ = p} {m₁ = u} {n₂ = q} {m₂ = u} le (omega) in absurd (omega only (a, less))
+  | inr more ↦ let a = mul-le-mul {n₁ = q + 1} {m₁ = u} {n₂ = p} {m₂ = u} (omega only (more)) (omega) in
+      let e : (q + 1) * u ≡ q * u + u = grind in omega only (a, e) ]
+  where
+    order : (p q : ℕ) → (p ≤ q) ⊎ (q < p)
+    order p q = omega
+
+-- With the two greatest lengths `la` and `lb`, the shorter one can lose its last bit if the longer one goes.
+shorter : (m la lb : ℕ) (ls : List ℕ) → lb ≤ la → la ≤ m → UpTo lb ls → 2 ^ (m - la) + (2 ^ (m - lb) + share m ls) ≤ 2 ^ m
+    → (0 < lb) × (2 ^ (m - (lb - 1)) + share m ls ≤ 2 ^ m)
+shorter m la lb ls order small under fits =
+  let (q, is) = multiple m lb ls (omega only (order, small)) under in
+  let u = 2 ^ (m - lb) in let v = 2 ^ lb in
+  let one = pow-le-pow_right {n = 2} omega {i = 0} {j = m - la} omega in
+  let whole : 2 ^ m ≡ v * u = ap (λ n. 2 ^ n) (omega only (order, small)) ∙ pow-add 2 lb (m - lb) in
+  let sum : u + q * u ≡ (1 + q) * u = grind in
+  let r = room u v (1 + q) (omega only (one, fits, is, whole, sum)) in
+  elim (some lb) [
+      inl none ↦ let e : 2 ^ (m - lb) ≡ 2 ^ m = ap (λ n. 2 ^ n) (omega only (none)) in absurd (omega only (e, one, fits))
+    | inr pos ↦
+      let double : 2 ^ (m - (lb - 1)) ≡ u * 2 ^ 1 = ap (λ n. 2 ^ n) (omega only (pos, order, small)) ∙ pow-add 2 (m - lb) 1 in
+      (pos, omega only (double, r, is, whole, sum)) ]
+  where
+    some : (l : ℕ) → (l ≡ 0) ⊎ (0 < l)
+    some l = omega
+
+-- Putting the two least weights together takes no more off the cost than their sum.
+pub joined : (a b c : ℕ) (ws : List ℕ) → a ≤ b → From b ws → Costs ((a + b) ∷ ws) c → Costs (a ∷ b ∷ ws) (c + (a + b))
+joined a b c ws less least costs m [] e _ _ = absurd (omega only (e))
+joined a b c ws less least costs m (_ ∷ []) e _ _ = absurd (omega only (e))
+joined a b c ws less least costs m (l ∷ k ∷ ls) e (up_l, (up_k, up)) fits =
+  let (la, ls', size, under, _, shares, cost, most) = deepest m a l (b ∷ ws) (k ∷ ls) (omega only (e)) (less, from_less a b ws less least) in
+  next la ls' size under shares cost (most m up_l (up_k, up))
+  where
+    next : (la : ℕ) (ls' : List ℕ) → length ls' ≡ length (b ∷ ws) → UpTo la ls'
+        → 2 ^ (m - la) + share m ls' ≡ 2 ^ (m - l) + share m (k ∷ ls) → a * la + dot (b ∷ ws) ls' ≤ a * l + dot (b ∷ ws) (k ∷ ls)
+        → (la ≤ m) × UpTo m ls' → c + (a + b) ≤ dot (a ∷ b ∷ ws) (l ∷ k ∷ ls)
+    next la [] size _ _ _ _ = absurd (omega only (size))
+    next la (k' ∷ rest) size under shares cost (small, up') =
+      let (lb, end, size', under', _, shares', cost', most') = deepest m b k' ws rest (omega only (size)) least in
+      let (order, _) = most' la under.0 under.1 in
+      let (_, up_end) = most' m up'.0 up'.1 in
+      let (pos, fits') = shorter m la lb end order small under' (omega only (fits, shares, shares')) in
+      let known = costs m ((lb - 1) ∷ end) (omega only (size')) (omega only (order, small), up_end) fits' in
+      let part = mul-le-mul {n₁ = a} {m₁ = lb} {n₂ = a} {m₂ = la} (omega) order in
+      let lb_is : lb ≡ (lb - 1) + 1 = omega only (pos) in
+      let sum : a * lb + b * lb ≡ (a + b) * (lb - 1) + (a + b) = ap (λ l. a * l + b * l) lb_is ∙ grind in
+      omega only (known, part, sum, cost, cost')
+
+-- ---- the order of the weights doesn't matter
+
+follow : {old new : List ℕ} → Permᴰ old new → (m : ℕ) (ls : List ℕ) → length ls ≡ length new
+    → (ls' : List ℕ) × (length ls' ≡ length old) × (dot old ls' ≡ dot new ls) × (share m ls' ≡ share m ls) × (UpTo m ls → UpTo m ls')
+follow Permᴰ.nil m ls size = (ls, size, refl, refl, λ up. up)
+follow (Permᴰ.cons _ _) m [] size = absurd (omega only (size))
+follow (Permᴰ.cons head tail) m (l ∷ ls) size =
+  let (ls', size', cost, shares, up) = follow tail m ls (omega only (size)) in
+  (l ∷ ls', omega only (size'), (let e = ap (λ w. w * l) head in omega only (e, cost)), omega only (shares), λ u. (u.0, up u.1))
+follow (Permᴰ.swap _ _) m [] size = absurd (omega only (size))
+follow (Permᴰ.swap _ _) m (_ ∷ []) size = absurd (omega only (size))
+follow (Permᴰ.swap one two) m (l ∷ k ∷ ls) size =
+  (k ∷ l ∷ ls, omega only (size), (let e = ap (λ w. w * k) one in let f = ap (λ w. w * l) two in omega only (e, f)), omega, λ u. (u.1.0, (u.0, u.1.1)))
+follow (Permᴰ.trans first second) m ls size =
+  let (ls', size', cost', shares', up') = follow second m ls size in
+  let (ls'', size'', cost'', shares'', up'') = follow first m ls' size' in
+  (ls'', size'', cost'' ∙ cost', shares'' ∙ shares', λ u. up'' (up' u))
+
+pub costs_moved : {old new : List ℕ} → Permᴰ old new → (c : ℕ) → Costs old c → Costs new c
+costs_moved moves c costs m ls size up fits =
+  let (ls', size', cost, shares, up') = follow moves m ls size in
+  subst (λ n. c ≤ n) cost (costs m ls' size' (up' up) (omega only (shares, fits)))
+
+-- ---- words
+
+abbrev pub Clear : (word : List Bool) (words : List (List Bool)) → Type 0
+Clear = Against Separate
+
+abbrev pub Free : (words : List (List Bool)) → Type 0
+Free = Pairs Separate
+
+abbrev pub sizes : (words : List (List Bool)) → List ℕ
+sizes [] = []
+sizes (word ∷ words) = length word ∷ sizes words
+
+abbrev AreLong : (words : List (List Bool)) → Type 0
+AreLong [] = ⊤
+AreLong (word ∷ words) = (0 < length word) × AreLong words
+
+-- What is after the first bit of the words that start with `bit`.
+abbrev under : (bit : Bool) (words : List (List Bool)) → List (List Bool)
+under _ [] = []
+under bit ([] ∷ words) = under bit words
+under false ((false ∷ word) ∷ words) = word ∷ under false words
+under false ((true ∷ word) ∷ words) = under false words
+under true ((false ∷ word) ∷ words) = under true words
+under true ((true ∷ word) ∷ words) = word ∷ under true words
+
+begins_more : (bit : Bool) {one other : List Bool} → Begins one other → Begins (bit ∷ one) (bit ∷ other)
+begins_more bit (rest, is) = (rest, ap (λ l. bit ∷ l) is)
+
+clear_under : (bit : Bool) (word : List Bool) (words : List (List Bool)) → Clear (bit ∷ word) words → Clear word (under bit words)
+clear_under bit word [] _ = _
+clear_under false word ([] ∷ words) (_, more) = clear_under false word words more
+clear_under true word ([] ∷ words) (_, more) = clear_under true word words more
+clear_under false word ((false ∷ other) ∷ words) ((one, two), more) =
+  (((λ b. one (begins_more false b)), (λ b. two (begins_more false b))), clear_under false word words more)
+clear_under false word ((true ∷ other) ∷ words) (_, more) = clear_under false word words more
+clear_under true word ((false ∷ other) ∷ words) (_, more) = clear_under true word words more
+clear_under true word ((true ∷ other) ∷ words) ((one, two), more) =
+  (((λ b. one (begins_more true b)), (λ b. two (begins_more true b))), clear_under true word words more)
+
+free_under : (bit : Bool) (words : List (List Bool)) → Free words → Free (under bit words)
+free_under bit [] _ = _
+free_under false ([] ∷ words) (_, more) = free_under false words more
+free_under true ([] ∷ words) (_, more) = free_under true words more
+free_under false ((false ∷ word) ∷ words) (one, more) = (clear_under false word words one, free_under false words more)
+free_under false ((true ∷ word) ∷ words) (_, more) = free_under false words more
+free_under true ((false ∷ word) ∷ words) (_, more) = free_under true words more
+free_under true ((true ∷ word) ∷ words) (one, more) = (clear_under true word words one, free_under true words more)
+
+short_under : (bit : Bool) (m : ℕ) (words : List (List Bool)) → UpTo (suc m) (sizes words) → UpTo m (sizes (under bit words))
+short_under bit m [] _ = _
+short_under false m ([] ∷ words) (_, more) = short_under false m words more
+short_under true m ([] ∷ words) (_, more) = short_under true m words more
+short_under false m ((false ∷ word) ∷ words) (one, more) = (omega only (one), short_under false m words more)
+short_under false m ((true ∷ word) ∷ words) (_, more) = short_under false m words more
+short_under true m ((false ∷ word) ∷ words) (_, more) = short_under true m words more
+short_under true m ((true ∷ word) ∷ words) (one, more) = (omega only (one), short_under true m words more)
+
+split : (m : ℕ) (words : List (List Bool)) → AreLong words
+    → share (suc m) (sizes words) ≡ share m (sizes (under false words)) + share m (sizes (under true words))
+split m [] _ = refl
+split m ([] ∷ words) (one, _) = absurd (omega only (one))
+split m ((false ∷ word) ∷ words) (_, more) = let e = split m words more in
+  let s : 2 ^ (suc m - length (false ∷ word)) ≡ 2 ^ (m - length word) = ap (λ n. 2 ^ n) omega in omega only (e, s)
+split m ((true ∷ word) ∷ words) (_, more) = let e = split m words more in
+  let s : 2 ^ (suc m - length (true ∷ word)) ≡ 2 ^ (m - length word) = ap (λ n. 2 ^ n) omega in omega only (e, s)
+
+-- The empty word is a code's only one.
+alone : (words : List (List Bool)) → Free words → (words ≡ [ [] ]) ⊎ AreLong words
+alone [] _ = inr _
+alone ([] ∷ []) _ = inl refl
+alone ([] ∷ word ∷ words) (((one, _), _), _) = absurd (one (word, refl))
+alone ((bit ∷ word) ∷ words) (clear, free) = elim (alone words free) [
+    inl is ↦ absurd ((subst (Clear (bit ∷ word)) is clear).0.1 (bit ∷ word, refl))
+  | inr long ↦ inr (omega, long) ]
+
+pub kraft : (m : ℕ) (words : List (List Bool)) → Free words → UpTo m (sizes words) → share m (sizes words) ≤ 2 ^ m
+kraft zero words free short = elim (alone words free) [
+    inl is ↦ subst (λ words. share 0 (sizes words) ≤ 2 ^ 0) (sym is) omega
+  | inr long ↦ none words long short ]
+  where
+    none : (words : List (List Bool)) → AreLong words → UpTo 0 (sizes words) → share 0 (sizes words) ≤ 2 ^ 0
+    none [] _ _ = omega
+    none (word ∷ words) (one, _) (two, _) = absurd (omega only (one, two))
+kraft (suc m) words free short = elim (alone words free) [
+    inl is ↦ let e = ap (λ n. 2 ^ n) {x = suc m - 0} {y = suc m} omega in
+        subst (λ words. share (suc m) (sizes words) ≤ 2 ^ (suc m)) (sym is) (omega only (e))
+  | inr long ↦
+    let one = kraft m (under false words) (free_under false words free) (short_under false m words short) in
+    let two = kraft m (under true words) (free_under true words free) (short_under true m words short) in
+    let e = split m words long in let d : 2 ^ suc m ≡ 2 ^ m * 2 ^ 1 = ap (λ n. 2 ^ n) {x = suc m} {y = m + 1} omega ∙ pow-add 2 m 1 in
+    omega only (one, two, e, d) ]
+
+pub free_of : (words : List (List Bool)) → IsPrefixFree words → Free words
+free_of [] _ = _
+free_of (word ∷ words) apart =
+  (clear words (λ j other at. ((λ b. apart 0 (suc j) word other b.0 refl at omega b.1), (λ b. apart (suc j) 0 other word b.0 at refl omega b.1))),
+    free_of words (λ i j one other rest at_i at_j away. apart (suc i) (suc j) one other rest at_i at_j (λ e. away (omega only (e)))))
+  where
+    clear : (words : List (List Bool)) → ((j : ℕ) (other : List Bool) → get_elem? words j ≡ Some other → (Begins word other → ⊥) × (Begins other word → ⊥))
+        → Clear word words
+    clear [] _ = _
+    clear (other ∷ words) each = let (one, two) = each 0 other refl in ((one, two), clear words (λ j. each (suc j)))
+
+held : {A : Type 0} {a b : A} → Some a ≡ Some b → a ≡ b
+held at = grind
+
+cleared : {word : List Bool} (words : List (List Bool)) → Clear word words → (j : ℕ) (other : List Bool) → get_elem? words j ≡ Some other
+    → (Begins word other → ⊥) × (Begins other word → ⊥)
+cleared [] _ j other at = absurd (nothing j at)
+  where
+    nothing : (j : ℕ) → get_elem? [] j ≢ Some other
+    nothing j at = grind
+cleared {word} (first ∷ words) ((one, two), more) zero other at =
+  subst (λ o. (Begins word o → ⊥) × (Begins o word → ⊥)) (held at) (one, two)
+cleared (first ∷ words) ((one, two), more) (suc j) other at = cleared words more j other at
+
+pub apart_of : (words : List (List Bool)) → Free words → IsPrefixFree words
+apart_of [] _ i j one other rest at_i _ _ _ = absurd (none i at_i)
+  where
+    none : (i : ℕ) → get_elem? [] i ≢ Some one
+    none i at = grind
+apart_of (word ∷ words) (clear, free) zero zero one other rest _ _ away _ = away refl
+apart_of (word ∷ words) (clear, free) zero (suc j) one other rest at_i at_j _ is =
+  (cleared words clear j other at_j).0 (rest, is ∙ ap (λ o. o ++ rest) (sym (held at_i)))
+apart_of (word ∷ words) (clear, free) (suc i) zero one other rest at_i at_j _ is =
+  (cleared words clear i one at_i).1 (rest, held at_j ∙ is)
+apart_of (word ∷ words) (clear, free) (suc i) (suc j) one other rest at_i at_j away is =
+  apart_of words free i j one other rest at_i at_j (λ e. away (ap suc e)) is
+
+-- No word is longer than this.
+abbrev pub longest : (words : List (List Bool)) → ℕ
+longest [] = 0
+longest (word ∷ words) = length word + longest words
+
+short : (words : List (List Bool)) → UpTo (longest words) (sizes words)
+short [] = _
+short (word ∷ words) = (omega, up_more (longest words) (longest (word ∷ words)) (sizes words) omega (short words))
+
+length-sizes : (words : List (List Bool)) → length (sizes words) ≡ length words
+length-sizes [] = refl
+length-sizes (_ ∷ words) = ap suc (length-sizes words)
+
+pub total_is : (weights : List ℕ) (words : List (List Bool)) → cost_of weights words ≡ dot weights (sizes words)
+total_is [] _ = refl
+total_is (_ ∷ _) [] = refl
+total_is (w ∷ weights) (word ∷ words) = ap (λ n. w * length word + n) (total_is weights words)
+
+pub least_total : (weights : List ℕ) (c : ℕ) → Costs weights c
+    → (other : List (List Bool)) → length other ≡ length weights → IsPrefixFree other → c ≤ cost_of weights other
+least_total weights c costs other size apart =
+  let m = longest other in
+  subst (λ n. c ≤ n) (sym (total_is weights other))
+    (costs m (sizes other) (length-sizes other ∙ size) (short other) (kraft m other (free_of other apart) (short other)))
+
+-- ---- the order of the items doesn't matter
+
+mod _ {A : Type 0} (R : A → A → Type 0) (turn : (a b : A) → R a b → R b a) where
+  against_moved : {old new : List A} → Permᴰ old new → (item : A) → Against R item old → Against R item new
+  against_moved Permᴰ.nil item _ = _
+  against_moved (Permᴰ.cons head tail) item (one, more) = (subst (R item) head one, against_moved tail item more)
+  against_moved (Permᴰ.swap a b) item (one, (two, more)) = (subst (R item) b two, (subst (R item) a one, more))
+  against_moved (Permᴰ.trans first second) item all = against_moved second item (against_moved first item all)
+
+  pub pairs_moved : {old new : List A} → Permᴰ old new → Pairs R old → Pairs R new
+  pairs_moved Permᴰ.nil _ = _
+  pairs_moved (Permᴰ.cons {l₂} head tail) (one, more) =
+    (subst (λ item. Against R item l₂) head (against_moved tail _ one), pairs_moved tail more)
+  pairs_moved (Permᴰ.swap {l} a b) ((one, first), (second, more)) =
+    ((subst (λ x. R x _) b (subst (R _) a (turn _ _ one)), subst (λ x. Against R x l) b second), (subst (λ x. Against R x l) a first, more))
+  pairs_moved (Permᴰ.trans first second) all = pairs_moved second (pairs_moved first all)
