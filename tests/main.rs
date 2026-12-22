@@ -19,6 +19,7 @@ mod insertion_sort;
 mod kmp;
 mod lcs;
 mod max_subarray;
+mod merge;
 mod min_queue;
 mod min_stack;
 mod mod_pow;
@@ -55,6 +56,7 @@ fn main() {
     support::run("kmp", &only, kmp::test);
     support::run("lcs", &only, lcs::test);
     support::run("max_subarray", &only, max_subarray::test);
+    support::run("merge", &only, merge::test);
     support::run("min_queue", &only, min_queue::test);
     support::run("min_stack", &only, min_stack::test);
     support::run("mod_pow", &only, mod_pow::test);

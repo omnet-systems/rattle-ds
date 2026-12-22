@@ -1,0 +1,201 @@
+//! Merging sorted lists, and treating them as sets.
+//!
+//! Every function here takes O(n + m) comparisons for lists of `n` and `m` elements, which is much faster
+//! than to put them together and sort again. The set functions give each element once, in order.
+//!
+//! ```
+//! merge(&[1, 3, 3], &[2, 3]);         // [1, 2, 3, 3, 3]
+//! union(&[1, 3, 3], &[2, 3]);         // [1, 2, 3]
+//! intersection(&[1, 3, 3], &[2, 3]);  // [3]
+//! difference(&[1, 3, 3], &[2, 3]);    // [1]
+//! dedup(&[1, 3, 3]);                  // [1, 3]
+//! ```
+
+use core::cmp::Ord;
+use core::marker::Copy;
+use std::vec::Vec;
+
+use crate::heap::less;
+
+ghost { from Rattle.core.specs.Sequences.Sort use IsStable };
+ghost { from Rattle.rattle_ds.specs.Merge use Among, Has, IsStrict, Merging, Pushed, Wanted };
+ghost { from native.List use get_elem? as item_at };
+
+/// All elements of `a` and `b`, in order if both were. Of equal ones, those of `a` come first, and otherwise
+/// they stay in the order they had.
+pub fn merge<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
+    ensures contents { specs.Perm result (a.now ++ b.now) }
+    ensures sorted { specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now → specs.IsSorted T-Ord.cmp result }
+    ensures stable {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → IsStable T-Ord.cmp (record { old = a.now ++ b.now; new = result })
+    }
+{
+    let mut out = a.to_vec();
+    out.extend_from_slice(b);
+    merge_into(a, b, out.as_mut_slice());
+    out
+}
+
+/// The elements of `items`, which has to be sorted, without repetitions.
+pub fn dedup<T: Ord + Copy>(items: &[T]) -> Vec<T>
+    ensures strict { specs.IsSorted T-Ord.cmp items.now → IsStrict T-Ord.cmp result }
+    ensures only { (x : T) → Has result x → Has items.now x }
+    ensures all { specs.IsSorted T-Ord.cmp items.now → (x : T) → Has items.now x → Among T-Ord.cmp x result }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < items.len() {
+        push_new(&mut out, items[i]);
+        i += 1;
+    }
+    out
+}
+
+/// What is in `a` or in `b`, both of which have to be sorted. Of equal elements it keeps the first one of `a`,
+/// or else of `b`.
+pub fn union<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
+    ensures strict { specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now → IsStrict T-Ord.cmp result }
+    ensures only {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has result x → Has a.now x ⊎ Has b.now x
+    }
+    ensures all {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has a.now x ⊎ Has b.now x → Among T-Ord.cmp x result
+    }
+{
+    let all = merge(a, b);
+    dedup(all.as_slice())
+}
+
+/// What is in `a` and has an equal element in `b`, both of which have to be sorted.
+pub fn intersection<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
+    ensures strict { specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now → IsStrict T-Ord.cmp result }
+    ensures only {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has result x → Has a.now x × Among T-Ord.cmp x b.now
+    }
+    ensures all {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has a.now x → Among T-Ord.cmp x b.now → Among T-Ord.cmp x result
+    }
+{
+    keep(a, b, true)
+}
+
+/// What is in `a` and has no equal element in `b`, both of which have to be sorted.
+pub fn difference<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
+    ensures strict { specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now → IsStrict T-Ord.cmp result }
+    ensures only {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has result x → Has a.now x × ¬ (Among T-Ord.cmp x b.now)
+    }
+    ensures all {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has a.now x → ¬ (Among T-Ord.cmp x b.now) → Among T-Ord.cmp x result
+    }
+{
+    keep(a, b, false)
+}
+
+/// What is in `a`, and in `b` exactly if `shared`.
+fn keep<T: Ord + Copy>(a: &[T], b: &[T], shared: bool) -> Vec<T>
+    ensures strict { specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now → IsStrict T-Ord.cmp result }
+    ensures only {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has result x → Has a.now x × Wanted T-Ord.cmp shared x b.now
+    }
+    ensures all {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has a.now x → Wanted T-Ord.cmp shared x b.now → Among T-Ord.cmp x result
+    }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut j = 0;
+    while i < a.len() {
+        let x = a[i];
+        i += 1;
+        j = skip(b, j, &x);
+        if is_at(b, j, &x) != shared {
+            continue;
+        }
+        push_new(&mut out, x);
+    }
+    out
+}
+
+/// The first place from `from` on whose element isn't less than `x`.
+#[inline]
+fn skip<T: Ord>(items: &[T], from: usize, x: &T) -> usize
+    ensures passed { (t : ℕ) (y : T) → from ≤ t → t < result → item_at items.now t ≡ Some y → T-Ord.cmp y x.now ≡ specs.Less }
+    ensures stops { (y : T) → item_at items.now result ≡ Some y → specs.IsAtMost T-Ord.cmp x.now y }
+{
+    let mut k = from;
+    while k < items.len() {
+        if !less(&items[k], x) {
+            return k;
+        }
+        k += 1;
+    }
+    k
+}
+
+/// Whether there is an element at `k` that isn't greater than `x`.
+#[inline]
+fn is_at<T: Ord>(items: &[T], k: usize, x: &T) -> bool
+    ensures yes { result ≡ true → (y : T) × (item_at items.now k ≡ Some y) × specs.IsAtMost T-Ord.cmp y x.now }
+    ensures no { result ≡ false → (y : T) → item_at items.now k ≡ Some y → T-Ord.cmp x.now y ≡ specs.Less }
+{
+    if k >= items.len() {
+        return false;
+    }
+    !less(x, &items[k])
+}
+
+/// Adds `x`, unless the last element is no less.
+#[inline]
+fn push_new<T: Ord + Copy>(out: &mut Vec<T>, x: T)
+    ensures { Pushed T-Ord.cmp out.old x out.new }
+{
+    let count = out.len();
+    if count == 0 {
+        out.push(x);
+        return;
+    }
+    if !less(&out[count - 1], &x) {
+        return;
+    }
+    out.push(x);
+}
+
+/// Merges `a` and `b` into `out`, which is as long as both together.
+pub(crate) fn merge_into<T: Ord + Copy>(a: &[T], b: &[T], out: &mut [T])
+    requires fits { length out.old ≡ length a.now + length b.now }
+    ensures contents { specs.Perm out.new (a.now ++ b.now) }
+    ensures sorted { specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now → specs.IsSorted T-Ord.cmp out.new }
+    ensures stable {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → IsStable T-Ord.cmp (record { old = a.now ++ b.now; new = out.new })
+    }
+{
+    let mut i = 0;
+    let mut j = 0;
+    while i + j < out.len() {
+        if j < b.len() {
+            if i >= a.len() {
+                out[i + j] = b[j];
+                j += 1;
+                continue;
+            }
+            if less(&b[j], &a[i]) {
+                out[i + j] = b[j];
+                j += 1;
+                continue;
+            }
+        }
+        out[i + j] = a[i];
+        i += 1;
+    }
+}

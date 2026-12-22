@@ -663,6 +663,72 @@ Sorts `items` from the least to the greatest.
     ensures permutes { specs.Perm items.new items.old }
     ensures sorted { specs.IsSorted T-Ord.cmp items.new }
 
+## rattle_ds::merge
+
+Merging sorted lists, and treating them as sets.
+
+Every function here takes O(n + m) comparisons for lists of `n` and `m` elements, which is much faster
+than to put them together and sort again. The set functions give each element once, in order.
+
+```
+merge(&[1, 3, 3], &[2, 3]);         // [1, 2, 3, 3, 3]
+union(&[1, 3, 3], &[2, 3]);         // [1, 2, 3]
+intersection(&[1, 3, 3], &[2, 3]);  // [3]
+difference(&[1, 3, 3], &[2, 3]);    // [1]
+dedup(&[1, 3, 3]);                  // [1, 3]
+```
+
+pub fn merge<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
+All elements of `a` and `b`, in order if both were. Of equal ones, those of `a` come first, and otherwise they stay in the order they had.
+    ensures contents { specs.Perm result (a.now ++ b.now) }
+    ensures sorted { specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now → specs.IsSorted T-Ord.cmp result }
+    ensures stable {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → IsStable T-Ord.cmp (record { old = a.now ++ b.now; new = result })
+    }
+
+pub fn dedup<T: Ord + Copy>(items: &[T]) -> Vec<T>
+The elements of `items`, which has to be sorted, without repetitions.
+    ensures strict { specs.IsSorted T-Ord.cmp items.now → IsStrict T-Ord.cmp result }
+    ensures only { (x : T) → Has result x → Has items.now x }
+    ensures all { specs.IsSorted T-Ord.cmp items.now → (x : T) → Has items.now x → Among T-Ord.cmp x result }
+
+pub fn union<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
+What is in `a` or in `b`, both of which have to be sorted. Of equal elements it keeps the first one of `a`, or else of `b`.
+    ensures strict { specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now → IsStrict T-Ord.cmp result }
+    ensures only {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has result x → Has a.now x ⊎ Has b.now x
+    }
+    ensures all {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has a.now x ⊎ Has b.now x → Among T-Ord.cmp x result
+    }
+
+pub fn intersection<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
+What is in `a` and has an equal element in `b`, both of which have to be sorted.
+    ensures strict { specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now → IsStrict T-Ord.cmp result }
+    ensures only {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has result x → Has a.now x × Among T-Ord.cmp x b.now
+    }
+    ensures all {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has a.now x → Among T-Ord.cmp x b.now → Among T-Ord.cmp x result
+    }
+
+pub fn difference<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T>
+What is in `a` and has no equal element in `b`, both of which have to be sorted.
+    ensures strict { specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now → IsStrict T-Ord.cmp result }
+    ensures only {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has result x → Has a.now x × ¬ (Among T-Ord.cmp x b.now)
+    }
+    ensures all {
+        specs.IsSorted T-Ord.cmp a.now → specs.IsSorted T-Ord.cmp b.now
+        → (x : T) → Has a.now x → ¬ (Among T-Ord.cmp x b.now) → Among T-Ord.cmp x result
+    }
+
 ## rattle_ds::heap
 
 A priority queue whose least element comes out first.

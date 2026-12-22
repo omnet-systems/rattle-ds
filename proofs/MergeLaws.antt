@@ -1,0 +1,397 @@
+-- How a merge gets on.
+from RattleGenerated.Prelude use List, length, Option, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌-◌, ◌+◌, ◌⊎◌, inl, inr, take, [], ◌++◌, ◌∷◌, cond, eqb, Bool, true, false, ⊤
+from std.Bool use beq
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_itself, at_most_trans, by_ordering, equals_itself, flipped, less_then_at_most
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_end, at_front, at_set_other, at_set_same, has_some, take_next, written_next
+from Rattle.core.specs.Sequences.Sort use IsStable
+from Rattle.core.specs.Traits.Cmp use Equal, IsAtMost, IsSorted, IsTotalOrder, Greater, Less, Ordering, Perm
+from Rattle.rattle_ds.crate.proofs.HeapLaws use at_most_by, at_most_of_less, last_first, same_item, which
+from Rattle.rattle_ds.crate.proofs.HeapSortLaws use elsewhere
+from Rattle.rattle_ds.crate.proofs.IndexedHeapLaws use appended
+from Rattle.rattle_ds.specs.Merge use Among, Has, Deduped, HasBefore, IsStrict, IsUpTo, Keeps, Left, Merging, Precedes, Pushed, Skips, Taken, Wanted
+from native.List use get_elem?, lengths, set, take-length
+use std.List.Perm
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
+  precedes_by : {s s' t t' : ℕ} {x x' y y' : A} → s' ≡ s → x' ≡ x → t' ≡ t → y' ≡ y → Precedes cmp s x t y → Precedes cmp s' x' t' y'
+  precedes_by {s} {s'} {t} {t'} {x} {x'} {y} {y'} p q r u before =
+    subst (λ s. Precedes cmp s x' t' y') (sym p) (subst (λ x. Precedes cmp s x t' y') (sym q)
+      (subst (λ t. Precedes cmp s x t y') (sym r) (subst (Precedes cmp s x t) (sym u) before)))
+
+  -- The next one comes from `s`, which may come before everything else that is left.
+  pub taken_next : (whole : List A) (left left' : ℕ → Type 0) (k : ℕ) (out : List A) (s : ℕ) (x : A) → k < length out
+      → left s → get_elem? whole s ≡ Some x
+      → ((t : ℕ) (y : A) → left' t → get_elem? whole t ≡ Some y → left t × Precedes cmp s x t y)
+      → Taken cmp whole left k out → Taken cmp whole left' (k + 1) (set out k x)
+  taken_next whole left left' k out s x inside is_left at_s best old = record {
+      source = source;
+      from = λ m z below at. elim (at_place m z below at) [
+          inl last ↦ ap (get_elem? whole) (new_source m last.0) ∙ at_s ∙ ap Some (sym last.1)
+        | inr before ↦ ap (get_elem? whole) (old_source m before.0) ∙ old.from m z before.0 before.1
+        ];
+      ordered = λ m n z w below in_n at_z at_w.
+        let first : m < k = omega in
+        let z_old = sym (at_set_other out k m x (λ e. omega (e, first))) ∙ at_z in
+        elim (at_place n w in_n at_w) [
+          inl last ↦ precedes_by (old_source m first) (λ _. z) (new_source n last.0) last.1 (old.below m s z x first is_left z_old at_s)
+        | inr before ↦ precedes_by (old_source m first) (λ _. z) (old_source n before.0) (λ _. w) (old.ordered m n z w below before.0 z_old before.1)
+        ];
+      below = λ m t z y in_m is_left' at_z at_y.
+        let b = best t y is_left' at_y in
+        elim (at_place m z in_m at_z) [
+          inl last ↦ precedes_by (new_source m last.0) last.1 (λ _. t) (λ _. y) b.1
+        | inr before ↦ precedes_by (old_source m before.0) (λ _. z) (λ _. t) (λ _. y) (old.below m t z y before.0 b.0 before.1 at_y)
+        ];
+    }
+    where
+      source : ℕ → ℕ
+      source m = cond (eqb m k) s (old.source m)
+      new_source : (m : ℕ) → m ≡ k → source m ≡ s
+      new_source m e = grind
+      old_source : (m : ℕ) → m < k → source m ≡ old.source m
+      old_source m below = let other : m ≢ k = λ e. omega (e, below) in grind
+      at_place : (m : ℕ) (z : A) → m < k + 1 → get_elem? (set out k x) m ≡ Some z
+          → ((m ≡ k) × (z ≡ x)) ⊎ ((m < k) × (get_elem? out m ≡ Some z))
+      at_place m z below at = elim (which m k) [
+          inl last ↦ inl (last, same_item at (ap (get_elem? (set out k x)) last ∙ at_set_same out k x inside))
+        | inr other ↦ inr (omega, sym (at_set_other out k m x other) ∙ at)
+        ]
+
+  -- A place of `a ++ b` is one of `a` or one of `b`.
+  pub in_part : (a b : List A) (t : ℕ) {y : A} → get_elem? (a ++ b) t ≡ Some y
+      → ((t < length a) × (get_elem? a t ≡ Some y)) ⊎ ((length a ≤ t) × (get_elem? b (t - length a) ≡ Some y))
+  in_part a b t at =
+    let split : (t < length a) ⊎ (length a ≤ t) = omega in elim split [
+      inl first ↦ inl (first, sym (at_front a b t first) ∙ at)
+    | inr second ↦ inr (second, sym (at_back a b t (t - length a) omega) ∙ at)
+    ]
+
+  pub start : (a b out : List A) → length out ≡ length a + length b → Merging cmp a b 0 0 out
+  start a b out fits = record {
+    in_a = omega; in_b = omega; fits = fits; contents = Perm.refl _;
+    taken = λ _ _. record {
+      source = λ m. m;
+      from = λ m x none. absurd (omega none);
+      ordered = λ m n x y _ none. absurd (omega none);
+      below = λ m t x y none. absurd (omega none);
+    };
+  }
+
+  pub sorted_least : (list : List A) (i t : ℕ) (x y : A) → IsSorted cmp list → i ≤ t → get_elem? list i ≡ Some x → get_elem? list t ≡ Some y → IsAtMost cmp x y
+  sorted_least list i t x y sorted le at_x at_y = elim (which i t) [
+      inl same ↦ at_most_by order (same_item at_x (ap (get_elem? list) same ∙ at_y)) (λ _. y) (at_most_itself order y)
+    | inr other ↦ sorted i t x y omega at_x at_y
+    ]
+
+  pub take_a : (a b out : List A) (i j : ℕ) (x : A) → get_elem? a i ≡ Some x
+      → (length b ≤ j) ⊎ ((y : A) × (get_elem? b j ≡ Some y) × IsAtMost cmp x y)
+      → Merging cmp a b i j out → Merging cmp a b (i + 1) j (set out (i + j) x)
+  take_a a b out i j x at_x best old =
+    let in_i = at_bound a i at_x in let in_b = old.in_b in let fits = old.fits in
+    let inside : i + j < length out = omega in record {
+      in_a = omega; in_b = in_b; fits = grind only (lengths, fits);
+      contents =
+        let next : i + 1 + j ≡ i + j + 1 = omega in
+        subst (λ n. Perm (take n (set out (i + j) x)) (take (i + 1) a ++ take j b)) (sym next)
+          (subst (λ l. Perm l (take (i + 1) a ++ take j b)) (sym (written_next out (i + j) x inside))
+            (subst (λ l. Perm (take (i + j) out ++ [ x ]) (l ++ take j b)) (sym (take_next a i at_x))
+              (Perm.trans (last_first _ x) (Perm.trans (Perm.cons x old.contents)
+                (Perm.symm (Perm.append (last_first (take i a) x) (Perm.refl (take j b))))))));
+      taken = λ sorted_a sorted_b.
+        subst (λ n. Taken cmp (a ++ b) (Left (length a) (i + 1) j) n (set out (i + j) x)) (the_next i j)
+          (taken_next (a ++ b) (Left (length a) i j) (Left (length a) (i + 1) j) (i + j) out i x inside
+            (inl (omega, in_i)) (at_front a b i in_i ∙ at_x)
+            (λ t y is_left at_y. elim is_left [
+                inl first ↦ (inl (omega, first.1), (sorted_least a i t x y sorted_a omega at_x (sym (at_front a b t first.1) ∙ at_y), λ _. omega))
+              | inr second ↦ (inr second, (elim best [
+                    inl none ↦ let b' = at_bound (a ++ b) t at_y in absurd (grind only (lengths, b', second, none))
+                  | inr top ↦ at_most_trans order x top.0 y top.2
+                      (sorted_least b j (t - length a) top.0 y sorted_b omega top.1 (sym (at_back a b t (t - length a) omega) ∙ at_y))
+                  ], λ _. omega))
+              ])
+            (old.taken sorted_a sorted_b));
+    }
+    where
+      the_next : (i j : ℕ) → i + j + 1 ≡ i + 1 + j
+      the_next i j = omega
+
+  pub take_b : (a b out : List A) (i j : ℕ) (x : A) → get_elem? b j ≡ Some x
+      → (length a ≤ i) ⊎ ((y : A) × (get_elem? a i ≡ Some y) × (cmp x y ≡ Less))
+      → Merging cmp a b i j out → Merging cmp a b i (j + 1) (set out (i + j) x)
+  take_b a b out i j x at_x best old =
+    let in_j = at_bound b j at_x in let in_a = old.in_a in let fits = old.fits in
+    let inside : i + j < length out = omega in record {
+      in_a = in_a; in_b = omega; fits = grind only (lengths, fits);
+      contents =
+        let next : i + (j + 1) ≡ i + j + 1 = omega in
+        subst (λ n. Perm (take n (set out (i + j) x)) (take i a ++ take (j + 1) b)) (sym next)
+          (subst (λ l. Perm l (take i a ++ take (j + 1) b)) (sym (written_next out (i + j) x inside))
+            (subst (λ l. Perm (take (i + j) out ++ [ x ]) (take i a ++ l)) (sym (take_next b j at_x))
+              (subst (Perm (take (i + j) out ++ [ x ])) (append_more (take i a) (take j b) [ x ])
+                (Perm.append old.contents (Perm.refl [ x ])))));
+      taken = λ sorted_a sorted_b.
+        subst (λ n. Taken cmp (a ++ b) (Left (length a) i (j + 1)) n (set out (i + j) x)) (the_next i j)
+          (taken_next (a ++ b) (Left (length a) i j) (Left (length a) i (j + 1)) (i + j) out (length a + j) x inside
+            (inr omega) (at_back a b (length a + j) j refl ∙ at_x)
+            (λ t y is_left at_y. elim is_left [
+                inl first ↦ (inl first, elim best [
+                    inl none ↦ absurd (omega (none, first.0, first.1))
+                  | inr top ↦
+                      let less = less_then_at_most order x top.0 y top.2
+                        (sorted_least a i t top.0 y sorted_a first.0 top.1 (sym (at_front a b t first.1) ∙ at_y)) in
+                      (at_most_of_less order less, λ equal. absurd (grind only (equal, less)))
+                  ])
+              | inr second ↦ (inr omega,
+                  (sorted_least b j (t - length a) x y sorted_b omega at_x (sym (at_back a b t (t - length a) omega) ∙ at_y), λ _. omega))
+              ])
+            (old.taken sorted_a sorted_b));
+    }
+    where
+      the_next : (i j : ℕ) → i + j + 1 ≡ i + (j + 1)
+      the_next i j = omega
+      append_more : (p q r : List A) → (p ++ q) ++ r ≡ p ++ (q ++ r)
+      append_more [] q r = refl
+      append_more (z ∷ p) q r = λ i. z ∷ append_more p q r i
+
+  pub merged_contents : (a b out : List A) (i j : ℕ) → length out ≤ i + j → Merging cmp a b i j out → Perm out (a ++ b)
+  merged_contents a b out i j done m =
+    let in_a = m.in_a in let in_b = m.in_b in let fits = m.fits in
+    let ia : i ≡ length a = omega in let jb : j ≡ length b = omega in let k : i + j ≡ length out = omega in
+    subst (λ l. Perm l (a ++ b)) (ap (λ n. take n out) k ∙ take-length out)
+      (subst (Perm (take (i + j) out)) (λ t. (ap (λ n. take n a) ia ∙ take-length a) t ++ (ap (λ n. take n b) jb ∙ take-length b) t) m.contents)
+
+  pub merged_sorted : (a b out : List A) (i j : ℕ) → length out ≤ i + j → Merging cmp a b i j out → IsSorted cmp a → IsSorted cmp b
+      → IsSorted cmp out
+  merged_sorted a b out i j done m sorted_a sorted_b s t x y below at_x at_y =
+    let b' = at_bound out t at_y in ((m.taken sorted_a sorted_b).ordered s t x y below omega at_x at_y).0
+
+  pub merged_stable : (a b out : List A) (i j : ℕ) → length out ≤ i + j → Merging cmp a b i j out → IsSorted cmp a → IsSorted cmp b
+      → IsStable cmp record { old = a ++ b; new = out; }
+  merged_stable a b out i j done m sorted_a sorted_b =
+    let taken = m.taken sorted_a sorted_b in
+    ( taken.source
+    , (λ s x at. let b' = at_bound out s at in taken.from s x omega at)
+    , (λ s t x y below at_x at_y equal. let b' = at_bound out t at_y in (taken.ordered s t x y below omega at_x at_y).1 equal))
+
+-- ---- Lists as sets
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} (order : IsTotalOrder cmp) where
+  pub equal_both : (x y : A) → IsAtMost cmp x y → IsAtMost cmp y x → cmp x y ≡ Equal
+  equal_both x y p q = by_ordering (cmp x y) (λ less. absurd (q (flipped order less))) (λ e. e) (λ more. absurd (p more))
+
+  up_to : (items out : List A) (i : ℕ) (x : A) → IsSorted cmp items → get_elem? items i ≡ Some x
+      → ((m : ℕ) (y : A) → get_elem? out m ≡ Some y → HasBefore cmp items i y) → IsUpTo cmp out x
+  up_to items out i x sorted at_x from m y at_y = let k = from m y at_y in sorted k.0 i y x k.1 k.2 at_x
+
+  still_among : (z : A) (old new : List A) → ((i : ℕ) (y : A) → get_elem? old i ≡ Some y → get_elem? new i ≡ Some y) → Among cmp z old → Among cmp z new
+  still_among z old new kept a = record { place = a.place; item = a.item; is = kept a.place a.item a.is; equal = a.equal; }
+
+  pushed : (old : List A) (x : A) → (IsStrict cmp old → (i : ℕ) (y : A) → get_elem? old i ≡ Some y → cmp y x ≡ Less) → Pushed cmp old x (old ++ [ x ])
+  pushed old x above = record {
+      only = only;
+      kept = λ i y at. at_front old [ x ] i (at_bound old i at) ∙ at;
+      strict = λ strict _ i j y z below at_y at_z. elim (parts j z at_z) [
+          inl last ↦ elim (parts i y at_y) [
+              inl last' ↦ absurd (omega (last.0, last'.0, below))
+            | inr old_y ↦ ap (cmp y) last.1 ∙ above strict i y old_y
+            ]
+        | inr old_z ↦ elim (parts i y at_y) [
+              inl last' ↦ let b = at_bound old j old_z in absurd (omega (b, last'.0, below))
+            | inr old_y ↦ strict i j y z below old_y old_z
+            ]
+        ];
+      has = λ _. record { place = length old; item = x; is = at_end old x; equal = equals_itself order x; };
+    }
+    where
+      parts : (i : ℕ) (y : A) → get_elem? (old ++ [ x ]) i ≡ Some y → ((i ≡ length old) × (y ≡ x)) ⊎ (get_elem? old i ≡ Some y)
+      parts i y at = elim (which i (length old)) [
+          inl last ↦ inl (last, same_item at (ap (get_elem? (old ++ [ x ])) last ∙ at_end old x))
+        | inr other ↦ inr (sym (appended old x i other) ∙ at)
+        ]
+      only : (i : ℕ) (y : A) → get_elem? (old ++ [ x ]) i ≡ Some y → (get_elem? old i ≡ Some y) ⊎ (y ≡ x)
+      only i y at = elim (parts i y at) [ inl last ↦ inr last.1 | inr before ↦ inl before ]
+
+  pub push_first : (old : List A) (x : A) → length old ≡ 0 → Pushed cmp old x (old ++ [ x ])
+  push_first old x none = pushed old x (λ _ i y at. let b = at_bound old i at in absurd (omega (b, none)))
+
+  pub push_last : (old : List A) (x last : A) → get_elem? old (length old - 1) ≡ Some last → cmp last x ≡ Less → Pushed cmp old x (old ++ [ x ])
+  push_last old x last at_last less = pushed old x (λ strict i y at_y.
+    let b = at_bound old i at_y in elim (which i (length old - 1)) [
+      inl same ↦ ap (λ z. cmp z x) (same_item at_y (ap (get_elem? old) same ∙ at_last)) ∙ less
+    | inr other ↦ order.trans y last x (strict i (length old - 1) y last omega at_y at_last) less
+    ])
+
+  pub push_none : (old : List A) (x last : A) (i : ℕ) → get_elem? old i ≡ Some last → IsAtMost cmp x last → Pushed cmp old x old
+  push_none old x last i at le = record {
+    only = λ _ _ at. inl at;
+    kept = λ _ _ at. at;
+    strict = λ strict _. strict;
+    has = λ up_to. record { place = i; item = last; is = at; equal = equal_both x last le (up_to i last at); };
+  }
+
+  more_before : (items : List A) (i : ℕ) (y : A) → HasBefore cmp items i y → HasBefore cmp items (i + 1) y
+  more_before items i y h = (h.0, omega (h.1), h.2)
+
+  last_or_before : (items : List A) (i : ℕ) (x y : A) → get_elem? items i ≡ Some x → HasBefore cmp items (i + 1) y → (y ≡ x) ⊎ HasBefore cmp items i y
+  last_or_before items i x y at_x h = elim (which h.0 i) [
+      inl same ↦ inl (same_item h.2 (ap (get_elem? items) same ∙ at_x))
+    | inr other ↦ inr (h.0, omega (h.1, other), h.2)
+    ]
+
+  pushed_only : (items old new : List A) (i : ℕ) (x : A) → get_elem? items i ≡ Some x → Pushed cmp old x new
+      → ((m : ℕ) (y : A) → get_elem? old m ≡ Some y → HasBefore cmp items i y)
+      → (m : ℕ) (y : A) → get_elem? new m ≡ Some y → HasBefore cmp items (i + 1) y
+  pushed_only items old new i x at_x push only m y at = elim (push.only m y at) [
+      inl before ↦ more_before items i y (only m y before)
+    | inr is ↦ (i, omega, at_x ∙ ap Some (sym is))
+    ]
+
+  among_by : (x y : A) (list : List A) → y ≡ x → Among cmp x list → Among cmp y list
+  among_by x y list e a = subst (λ z. Among cmp z list) (sym e) a
+
+  pub nothing_yet : (items : List A) → Deduped cmp items 0 []
+  nothing_yet items = record {
+    only = λ m y at. let b = at_bound [] m at in absurd (omega b);
+    strict = λ _ i j x y _ at. let b = at_bound [] i at in absurd (omega b);
+    all = λ _ y h. absurd (omega (h.1));
+  }
+
+  pub dedup_next : (items old new : List A) (i : ℕ) (x : A) → get_elem? items i ≡ Some x → Pushed cmp old x new → Deduped cmp items i old → Deduped cmp items (i + 1) new
+  dedup_next items old new i x at_x push d = record {
+    only = pushed_only items old new i x at_x push d.only;
+    strict = λ sorted. push.strict (d.strict sorted) (up_to items old i x sorted at_x d.only);
+    all = λ sorted y h. elim (last_or_before items i x y at_x h) [
+        inl is ↦ among_by x y new is (push.has (up_to items old i x sorted at_x d.only))
+      | inr before ↦ still_among y old new push.kept (d.all sorted y before)
+      ];
+  }
+
+  pub none_kept : (shared : Bool) (a b : List A) → Keeps cmp shared a b 0 0 []
+  none_kept shared a b = record {
+    only = λ m y at. let b = at_bound [] m at in absurd (omega b);
+    wanted = λ _ _ m y at. let b = at_bound [] m at in absurd (omega b);
+    strict = λ _ i j x y _ at. let b = at_bound [] i at in absurd (omega b);
+    all = λ _ _ y h. absurd (omega (h.1));
+    passed = λ _ t k w y none. absurd (omega none);
+  }
+
+  -- What is known of `x` once the search in `b` has stopped at `j`.
+  pub found_at : (a b out : List A) (shared : Bool) (i j₀ j : ℕ) (x : A) → get_elem? a i ≡ Some x → Keeps cmp shared a b i j₀ out
+      → Skips cmp b j₀ j x → IsSorted cmp a → IsSorted cmp b
+      → ((y : A) → get_elem? b j ≡ Some y → cmp x y ≡ Less) → ¬ (Among cmp x b)
+  found_at a b out shared i j₀ j x at_x keeps skips sorted_a sorted_b above found =
+    let t = found.place in let w = found.item in
+    let split : (t < j₀) ⊎ (((j₀ ≤ t) × (t < j)) ⊎ (j ≤ t)) = omega in elim split [
+      inl far ↦ let less = keeps.passed sorted_a t i w x far omega found.is at_x in
+        let back = flipped order less in absurd (grind only (back, found.equal))
+    | inr rest ↦ elim rest [
+        inl near ↦ let less = skips t w near.0 near.1 found.is in
+          let back = flipped order less in absurd (grind only (back, found.equal))
+      | inr past ↦ let b' = at_bound b t found.is in let y = has_some b j omega in
+          let less = less_then_at_most order x y.0 w (above y.0 y.1) (sorted_least order b j t y.0 w sorted_b past y.1 found.is) in
+          absurd (grind only (less, found.equal))
+      ]
+    ]
+
+  pub among_equal : (x y : A) (b : List A) (j : ℕ) → get_elem? b j ≡ Some y → IsAtMost cmp x y → IsAtMost cmp y x → Among cmp x b
+  among_equal x y b j at p q = record { place = j; item = y; is = at; equal = equal_both x y p q; }
+
+  pub wanted_if : (shared result : Bool) (x : A) (b : List A) → result ≡ shared → (result ≡ true → Among cmp x b) → (result ≡ false → ¬ (Among cmp x b))
+      → Wanted cmp shared x b
+  wanted_if true result x b same if_yes if_no = if_yes same
+  wanted_if false result x b same if_yes if_no = if_no same
+
+  pub unwanted_if : (shared result : Bool) (x : A) (b : List A) → result ≢ shared → (result ≡ true → Among cmp x b) → (result ≡ false → ¬ (Among cmp x b))
+      → ¬ (Wanted cmp shared x b)
+  unwanted_if true true x b other if_yes if_no = absurd (other refl)
+  unwanted_if true false x b other if_yes if_no = if_no refl
+  unwanted_if false true x b other if_yes if_no = λ none. none (if_yes refl)
+  unwanted_if false false x b other if_yes if_no = absurd (other refl)
+
+  passed_next : (a b out : List A) (shared : Bool) (i j₀ j : ℕ) (x : A) → get_elem? a i ≡ Some x → Keeps cmp shared a b i j₀ out → Skips cmp b j₀ j x
+      → IsSorted cmp a → (t k : ℕ) (w y : A) → t < j → i + 1 ≤ k → get_elem? b t ≡ Some w → get_elem? a k ≡ Some y → cmp w y ≡ Less
+  passed_next a b out shared i j₀ j x at_x keeps skips sorted t k w y below past at_w at_y =
+    let split : (t < j₀) ⊎ (j₀ ≤ t) = omega in elim split [
+      inl far ↦ keeps.passed sorted t k w y far omega at_w at_y
+    | inr near ↦ less_then_at_most order w x y (skips t w near below at_w) (sorted i k x y omega at_x at_y)
+    ]
+
+  pub keep_next : (a b old new : List A) (shared : Bool) (i j₀ j : ℕ) (x : A) → get_elem? a i ≡ Some x → Keeps cmp shared a b i j₀ old → Skips cmp b j₀ j x
+      → (IsSorted cmp a → IsSorted cmp b → Wanted cmp shared x b) → Pushed cmp old x new → Keeps cmp shared a b (i + 1) j new
+  keep_next a b old new shared i j₀ j x at_x keeps skips wanted push = record {
+    only = pushed_only a old new i x at_x push keeps.only;
+    wanted = λ sorted_a sorted_b m y at. elim (push.only m y at) [
+        inl before ↦ keeps.wanted sorted_a sorted_b m y before
+      | inr is ↦ subst (λ z. Wanted cmp shared z b) (sym is) (wanted sorted_a sorted_b)
+      ];
+    strict = λ sorted. push.strict (keeps.strict sorted) (up_to a old i x sorted at_x keeps.only);
+    all = λ sorted_a sorted_b y h want. elim (last_or_before a i x y at_x h) [
+        inl is ↦ among_by x y new is (push.has (up_to a old i x sorted_a at_x keeps.only))
+      | inr before ↦ still_among y old new push.kept (keeps.all sorted_a sorted_b y before want)
+      ];
+    passed = passed_next a b old shared i j₀ j x at_x keeps skips;
+  }
+
+  pub pass_next : (a b out : List A) (shared : Bool) (i j₀ j : ℕ) (x : A) → get_elem? a i ≡ Some x → Keeps cmp shared a b i j₀ out → Skips cmp b j₀ j x
+      → (IsSorted cmp a → IsSorted cmp b → ¬ (Wanted cmp shared x b)) → Keeps cmp shared a b (i + 1) j out
+  pass_next a b out shared i j₀ j x at_x keeps skips unwanted = record {
+    only = λ m y at. more_before a i y (keeps.only m y at);
+    wanted = keeps.wanted;
+    strict = keeps.strict;
+    all = λ sorted_a sorted_b y h want. elim (last_or_before a i x y at_x h) [
+        inl is ↦ absurd (unwanted sorted_a sorted_b (subst (λ z. Wanted cmp shared z b) is want))
+      | inr before ↦ keeps.all sorted_a sorted_b y before want
+      ];
+    passed = passed_next a b out shared i j₀ j x at_x keeps skips;
+  }
+
+  -- Whether anything in a list is equal to `x` can be found out.
+  search : (x : A) (list : List A) → Among cmp x list ⊎ ¬ (Among cmp x list)
+  search x [] = inr (λ a. let b = at_bound [] a.place a.is in absurd (omega b))
+  search x (y ∷ rest) = elim (seen_equal (cmp x y)) [
+      inl equal ↦ inl record { place = 0; item = y; is = refl; equal = equal; }
+    | inr other ↦ elim (search x rest) [
+        inl a ↦ inl record { place = suc a.place; item = a.item; is = a.is; equal = a.equal; }
+      | inr none ↦ inr (λ a. later a.place a.item a.is a.equal other none)
+      ]
+    ]
+    where
+      seen_equal : (o : Ordering) → (o ≡ Equal) ⊎ (o ≢ Equal)
+      seen_equal Less = inr (λ e. absurd (grind only e))
+      seen_equal Equal = inl refl
+      seen_equal Greater = inr (λ e. absurd (grind only e))
+      later : (k : ℕ) (z : A) → get_elem? (y ∷ rest) k ≡ Some z → cmp x z ≡ Equal → cmp x y ≢ Equal → ¬ (Among cmp x rest) → ⊥
+      later zero z is equal other none = other (ap (cmp x) (same_item refl is) ∙ equal)
+      later (suc k) z is equal other none = none record { place = k; item = z; is = is; equal = equal; }
+
+  pub in_union : (a b all : List A) (x : A) → Perm all (a ++ b) → Has a x ⊎ Has b x → Among cmp x all
+  in_union a b all x moved has = elim (search x all) [
+      inl found ↦ found
+    | inr none ↦ absurd (elim has [
+          inl h ↦ let k = at_bound a h.place h.is in refute h.place (at_front a b h.place k ∙ h.is) none
+        | inr h ↦ refute (length a + h.place) (at_back a b (length a + h.place) h.place refl ∙ h.is) none
+        ])
+    ]
+    where
+      refute : (k : ℕ) → get_elem? (a ++ b) k ≡ Some x → ¬ (Among cmp x all) → ⊥
+      refute k at none = elsewhere (a ++ b) all k x {Q = λ _. ⊤} (Perm.symm moved) at
+        (λ m at' _. none record { place = m; item = x; is = at'; equal = equals_itself order x; }) tt
+
+  pub among_among : (x : A) (all out : List A) → Among cmp x all → ((y : A) → Has all y → Among cmp y out) → Among cmp x out
+  among_among x all out a each =
+    let b = each a.item record { place = a.place; is = a.is; } in
+    record { place = b.place; item = b.item; is = b.is; equal = order.congr x a.item b.item a.equal ∙ b.equal; }
+
+pub agree : (x y : Bool) → beq x y ≡ true → x ≡ y
+agree true true _ = refl
+agree false false _ = refl
+agree true false e = absurd (grind only e)
+agree false true e = absurd (grind only e)
+
+pub differ : (x y : Bool) → beq x y ≡ false → x ≢ y
+differ true true e same = absurd (grind only e)
+differ false false e same = absurd (grind only e)
+differ true false _ same = absurd (grind only same)
+differ false true _ same = absurd (grind only same)
