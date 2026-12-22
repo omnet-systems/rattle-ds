@@ -28,6 +28,7 @@ mod dfs;
 mod difference;
 mod dijkstra;
 mod edit_distance;
+mod extended_gcd;
 mod fenwick;
 mod flat_map;
 mod flat_set;
@@ -129,6 +130,7 @@ fn main() {
     support::run("difference", &only, difference::test);
     support::run("dijkstra", &only, dijkstra::test);
     support::run("edit_distance", &only, edit_distance::test);
+    support::run("extended_gcd", &only, extended_gcd::test);
     support::run("fenwick", &only, fenwick::test);
     support::run("flat_map", &only, flat_map::test);
     support::run("flat_set", &only, flat_set::test);

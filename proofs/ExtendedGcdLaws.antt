@@ -1,0 +1,113 @@
+-- Bézout's identity, inverses, and two congruences at once.
+from Prim.Native.Nat use ◌∣◌, suc, zero
+from RattleGenerated.Prelude use inl, inr, ◌⊎◌, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, refl
+from Rattle.rattle_ds.crate.proofs.GcdLaws use least, made_lowest
+from Rattle.rattle_ds.specs.ExtendedGcd use Solves
+from native.Nat use
+    add-mul-mod_self_left, div-add-mod, div-mul_cancel, dvd-mod_iff, dvd-mul_right, dvd-mul_right_of_dvd, dvd-one, dvd_refl, dvd_trans, le_of_dvd, mod-add-mod, mod-lt, mod-mod, mod-mod_of_dvd,
+    mul-le-mul, mul-le-mul_left, mul-mod-mod, mul-one, mul-sub, mul_assoc, mul_comm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Euclid's algorithm with coefficients
+
+pub turn_step : (x y p q np nq t large small rest : ℕ) → x * p ≡ y * q + large → y * nq ≡ x * np + small → large ≡ small * t + rest
+    → x * (p + t * np) ≡ y * (q + t * nq) + rest
+turn_step x y p q np nq t large small rest one two split =
+  let a : x * (p + t * np) ≡ x * p + t * (x * np) = grind only (mul_assoc, mul_comm) in
+  let b : y * (q + t * nq) ≡ y * q + t * (y * nq) = grind only (mul_assoc, mul_comm) in
+  let c : t * (y * nq) ≡ t * (x * np) + small * t = ap (λ s. t * s) two ∙ grind only (mul_comm) in
+  omega only (a, b, c, one, split)
+
+pub cross_step : (p np t large small rest whole : ℕ) → np * large + p * small ≡ whole → large ≡ small * t + rest → (p + t * np) * small + np * rest ≡ whole
+cross_step p np t large small rest all sum split =
+  let a : np * large ≡ np * (small * t) + np * rest = ap (λ l. np * l) split ∙ grind only (mul_comm) in
+  let b : (p + t * np) * small ≡ p * small + np * (small * t) = grind only (mul_assoc, mul_comm) in
+  omega only (a, b, sum)
+
+pub cross_fits : (s small rest np whole : ℕ) → s * small + np * rest ≡ whole → 0 < small → s ≤ whole
+cross_fits s small rest np all sum some = let a = mul-le-mul_left s some in omega only (a, sum)
+
+-- ---- Inverses
+
+pub no_inverse : (a m g x : ℕ) → g ∣ a → g ∣ m → g ≢ 1 → a * x % m ≢ 1 % m
+no_inverse a m g x of_a of_m more is =
+  let one : g ∣ 1 = (dvd-mod_iff g of_m).0 (subst (λ n. g ∣ n) is ((dvd-mod_iff g of_m).1 (dvd-mul_right_of_dvd g of_a x))) in
+  more (dvd-one.0 one)
+
+pub plain_inverse : (a m p q : ℕ) → a * p ≡ m * q + 1 → a * (p % m) % m ≡ 1 % m
+plain_inverse a m p q is = mul-mod-mod a p m ∙ ap (λ t. t % m) (is ∙ (let e : m * q + 1 ≡ 1 + m * q = omega in e)) ∙ add-mul-mod_self_left 1 m q
+
+pub turned_inverse : (a m p q : ℕ) → 0 < m → m * q ≡ a * p + 1 → a * ((m - p % m) % m) % m ≡ 1 % m
+turned_inverse a m p q some is =
+  let r = p % m in let s = p / m in let less = mod-lt p some in
+  let split : p ≡ m * s + r = sym (div-add-mod p m) in
+  let one : a * (m - r) ≡ a * m - a * r = mul-sub a m r in
+  let two : a * r ≤ a * m = mul-le-mul_left a (let e : r ≤ m = omega only (less) in e) in
+  let three : a * p ≡ m * (a * s) + a * r = ap (λ t. a * t) split ∙ grind only (mul_assoc, mul_comm) in
+  let four : m * (a + a * s) ≡ a * m + m * (a * s) = grind only (mul_comm) in
+  let all : a * (m - r) + m * q ≡ 1 + m * (a + a * s) = omega only (one, two, three, four, is) in
+  mul-mod-mod a (m - r) m ∙ sym (add-mul-mod_self_left (a * (m - r)) m q) ∙ ap (λ t. t % m) all ∙ add-mul-mod_self_left 1 m (a + a * s)
+
+-- ---- Two congruences
+
+pub apart_is : (f b n : ℕ) → 0 < n → (f + (b % n + (n - f % n)) % n) % n ≡ b % n
+apart_is f b n some =
+  let split = div-add-mod f n in let less = mod-lt f some in let next : n * (f / n + 1) ≡ n * (f / n) + n = grind only (mul_comm) in
+  let sum = b % n + (n - f % n) in
+  ap (λ t. t % n) (let e : f + sum % n ≡ sum % n + f = omega in e) ∙ mod-add-mod sum n f
+    ∙ ap (λ t. t % n) (let e : sum + f ≡ b % n + n * (f / n + 1) = omega only (split, less, next) in e) ∙ add-mul-mod_self_left (b % n) n (f / n + 1) ∙ mod-mod b n
+
+pub same_rest : (x y n : ℕ) → x % n ≡ y % n → y ≤ x → n ∣ x - y
+same_rest x y n same le =
+  let a = div-add-mod x n in let b = div-add-mod y n in let c = mul-sub n (x / n) (y / n) in
+  subst (λ d. n ∣ d) (let e : n * (x / n - y / n) ≡ x - y = omega only (a, b, c, same, le) in e) (dvd-mul_right n (x / n - y / n))
+
+pub none_solves : (a m b n g t y : ℕ) → g ∣ m → g ∣ n → (a % m + t) % n ≡ b % n → t % g ≢ 0 → ¬ (Solves a m b n y)
+none_solves a m b n g t y of_m of_n sum not_divides (one, two) =
+  let f = a % m in
+  let x = sym (mod-mod_of_dvd g (f + t) of_n) ∙ ap (λ s. s % g) (sum ∙ sym two) ∙ mod-mod_of_dvd g y of_n in
+  let z = ap (λ s. s % g) (sym one) ∙ mod-mod_of_dvd g y of_m in
+  let divides = same_rest (f + t) f g (x ∙ sym z) omega in
+  not_divides (native.Nat.mod-eq-zero_of_dvd g (subst (λ d. g ∣ d) (let e : f + t - f ≡ t = omega in e) divides))
+
+pub scaled_rest : (u v s g : ℕ) → u % s ≡ v % s → u * g % (s * g) ≡ v * g % (s * g)
+scaled_rest u v s g same = one u ∙ ap (λ r. r * g % (s * g)) same ∙ sym (one v)
+ where
+  one : (u : ℕ) → u * g % (s * g) ≡ (u % s) * g % (s * g)
+  one u = ap (λ t. t % (s * g)) (ap (λ t. t * g) (sym (div-add-mod u s)) ∙ (let e : (s * (u / s) + u % s) * g ≡ (u % s) * g + s * g * (u / s) = grind only (mul_assoc, mul_comm) in e))
+    ∙ add-mul-mod_self_left ((u % s) * g) (s * g) (u / s)
+
+mod _ (a m b n g t inverse k : ℕ) (left : g ∣ m) (right : g ∣ n) (greatest : (d : ℕ) → d ∣ m → d ∣ n → d ∣ g) (some_m : 0 < m) (some_n : 0 < n)
+    (sum : (a % m + t) % n ≡ b % n) (part : t % g ≡ 0) (inverts : m / g * inverse % (n / g) ≡ 1 % (n / g)) (k_is : k ≡ t / g * inverse % (n / g)) (k_small : k < n / g) where
+
+  all_is : m * (n / g) ≡ m / g * n
+  all_is = ap (λ x. x * (n / g)) (sym (div-mul_cancel g left)) ∙ mul_assoc (m / g) g (n / g) ∙ ap (λ x. m / g * x) (mul_comm g (n / g) ∙ div-mul_cancel g right)
+
+  pub under_all : a % m + m * k < m * (n / g)
+  under_all = let less = mod-lt a some_m in let c = mul-le-mul_left m k_small in let d : m * suc k ≡ m * k + m = grind only (mul_comm) in omega only (less, c, d)
+
+  reaches : m * k % n ≡ t % n
+  reaches =
+    let M = m / g in let s = n / g in let u = t / g in
+    let first : M * k % s ≡ u % s =
+      ap (λ k. M * k % s) k_is ∙ mul-mod-mod M (u * inverse) s ∙ ap (λ x. x % s) (let e : M * (u * inverse) ≡ u * (M * inverse) = grind only (mul_assoc, mul_comm) in e)
+        ∙ sym (mul-mod-mod u (M * inverse) s) ∙ ap (λ r. u * r % s) inverts ∙ mul-mod-mod u 1 s ∙ ap (λ x. x % s) (mul-one u) in
+    let u_is : u * g ≡ t = let e = div-add-mod t g in let c = mul_comm g u in omega only (e, c, part) in
+    ap (λ x. x * k % n) (sym (div-mul_cancel g left)) ∙ ap (λ x. x % n) (let e : M * g * k ≡ M * k * g = grind only (mul_assoc, mul_comm) in e)
+      ∙ ap (λ n. M * k * g % n) (sym (div-mul_cancel g right)) ∙ scaled_rest (M * k) u s g first ∙ ap (λ n. u * g % n) (div-mul_cancel g right) ∙ ap (λ x. x % n) u_is
+
+  pub it_solves : Solves a m b n (a % m + m * k)
+  it_solves =
+    let f = a % m in
+    (add-mul-mod_self_left f m k ∙ mod-mod a m,
+     ap (λ x. x % n) (let e : f + m * k ≡ m * k + f = omega in e) ∙ sym (mod-add-mod (m * k) n f) ∙ ap (λ r. (r + f) % n) reaches ∙ mod-add-mod t n f
+       ∙ ap (λ x. x % n) (let e : t + f ≡ f + t = omega in e) ∙ sum)
+
+  pub it_is_least : (y : ℕ) → Solves a m b n y → a % m + m * k ≤ y
+  it_is_least y (one, two) = let x = a % m + m * k in elim (let c : (x ≤ y) ⊎ (y < x) = omega in c) [
+      inl le ↦ le
+    | inr less ↦
+        let le : y ≤ x = omega only (less) in
+        let of_m = same_rest x y m (it_solves.0 ∙ sym one) le in let of_n = same_rest x y n (it_solves.1 ∙ sym two) le in
+        let large = le_of_dvd (let e : 0 < x - y = omega only (less) in e) (least m n g left right greatest some_m (x - y) of_m of_n) in
+        absurd (omega only (large, under_all, all_is, less)) ]

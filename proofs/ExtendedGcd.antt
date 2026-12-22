@@ -1,0 +1,128 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ExtendedGcd ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use ◌∣◌
+from RattleGenerated.Prelude use inl, inr, ◌⊎◌, ◌↔◌, Some, None, Bool, true, false, refl, ℕ, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌
+from Rattle.rattle_ds.crate.proofs.ExtendedGcdLaws use
+    apart_is, cross_fits, cross_step, it_is_least, it_solves, no_inverse, none_solves, plain_inverse, turn_step, turned_inverse, under_all
+from Rattle.rattle_ds.crate.proofs.GcdLaws use made_lowest, turn
+from Rattle.rattle_ds.specs.ExtendedGcd use Solves
+from Rattle.rattle_ds.specs.Gcd use Divides
+from native.Nat use div-add-mod, div-le_self, dvd-one, mod-lt, mul-le-mul
+from std.Bool use not
+from std.Path use ap, subst, sym, ◌∙◌
+
+split : (large small times rest : ℕ) → times ≡ large / small → rest ≡ large % small → large ≡ small * times + rest
+split large small times rest a b = sym (ap (λ t. small * t + rest) a ∙ ap (λ r. small * (large / small) + r) b ∙ div-add-mod large small)
+
+pub extended_gcd-bezout-overflow_add-sum_p {𝓁} : needs.extended_gcd-bezout-overflow_add-sum_p-goal {𝓁}
+extended_gcd-bezout-overflow_add-sum_p known =
+  let at = known.loop-small in let old = at.invariant in let is = split at.large at.small known.times.result known.rest.result known.times.is known.rest.is in
+  let sum = cross_step at.p at.next_p known.times.result at.large at.small known.rest.result known.args.b old.1 is in
+  let most = cross_fits (at.p + known.times.result * at.next_p) at.small known.rest.result at.next_p known.args.b sum known.loop-small-test.is in omega only (most, known.ranges.b)
+
+pub extended_gcd-bezout-loop-small-preserved {𝓁} : needs.extended_gcd-bezout-loop-small-preserved-goal {𝓁}
+extended_gcd-bezout-loop-small-preserved known =
+  let at = known.loop-small in let old = at.invariant in let t = known.times.result in let rest = known.rest.result in let a = known.args.a in let b = known.args.b in
+  let is = split at.large at.small t rest known.times.is known.rest.is in
+  let P = known.sum_p.is in let Q = known.sum_q.is in
+  let flip : (x y : Bool) → y ≡ not x → (y ≡ false → x ≡ true) × (y ≡ true → x ≡ false) = λ x y e. (( λ f. from_not x true (sym e ∙ f)), (λ f. from_not x false (sym e ∙ f))) in
+  let was = flip at.turned known.turned.result known.turned.is in
+  ((λ d.
+      let next = subst (λ r. ((d ∣ at.small) × (d ∣ r)) ↔ ((d ∣ at.large) × (d ∣ at.small))) (sym known.rest.is) (turn at.large at.small d) in
+      ((λ both. (old.0 d).0 (next.0 both)), (λ both. next.1 ((old.0 d).1 both)))),
+   (let e : known.sum_p.result * at.small + at.next_p * rest ≡ b = ap (λ s. s * at.small + at.next_p * rest) P ∙ cross_step at.p at.next_p t at.large at.small rest b old.1 is in e),
+   (let e : known.sum_q.result * at.small + at.next_q * rest ≡ a = ap (λ s. s * at.small + at.next_q * rest) Q ∙ cross_step at.q at.next_q t at.large at.small rest a old.2 is in e),
+   (λ f. let o = old.4 (was.0 f) in
+     (o.1, ap (λ s. b * s) Q ∙ turn_step b a at.q at.p at.next_q at.next_p t at.large at.small rest o.0 o.1 is ∙ ap (λ s. a * s + rest) (sym P))),
+   (λ f. let o = old.3 (was.1 f) in
+     (o.1, ap (λ s. a * s) P ∙ turn_step a b at.p at.q at.next_p at.next_q t at.large at.small rest o.0 o.1 is ∙ ap (λ s. b * s + rest) (sym Q))))
+ where
+  from_not : (x y : Bool) → not x ≡ not y → x ≡ y
+  from_not x y e = grind
+
+pub extended_gcd-mod_inverse-returns-then-g-ne1 {𝓁} : needs.extended_gcd-mod_inverse-returns-then-g-ne1-goal {𝓁}
+extended_gcd-mod_inverse-returns-then-g-ne1 known some x =
+  let g = known.bezout-g.ensures in no_inverse known.args.a known.args.modulus known.bezout-g.result.0 x g.left g.right known.if-g-ne1.is
+
+pub extended_gcd-mod_inverse-returns-then-turned {𝓁} : needs.extended_gcd-mod_inverse-returns-then-turned-goal {𝓁}
+extended_gcd-mod_inverse-returns-then-turned known =
+  let m = known.args.modulus in let some : 0 < m = omega only (known.if-modulus-eq0.is) in let it = known.bezout-g.result in
+  (mod-lt (m - known.rest.result) some,
+   ap (λ r. known.args.a * ((m - r) % m) % m) known.rest.is
+     ∙ turned_inverse known.args.a m it.1 it.2 some (known.bezout-g.ensures.turned known.if-turned.is ∙ ap (λ g. known.args.a * it.1 + g) known.if-g-ne1.is))
+
+pub extended_gcd-mod_inverse-returns {𝓁} : needs.extended_gcd-mod_inverse-returns-goal {𝓁}
+extended_gcd-mod_inverse-returns known =
+  let m = known.args.modulus in let some : 0 < m = omega only (known.if-modulus-eq0.is) in let it = known.bezout-g.result in
+  (omega only (known.rest.is, mod-lt it.1 some),
+   ap (λ r. known.args.a * r % m) known.rest.is
+     ∙ plain_inverse known.args.a m it.1 it.2 (known.bezout-g.ensures.plain known.if-turned.is ∙ ap (λ g. m * it.2 + g) known.if-g-ne1.is))
+
+coprime_is : (a m g x : ℕ) → ((d : ℕ) → Divides d a → Divides d m → Divides d g) → g ≡ 1 → (Some x ≢ None) ↔ ((d : ℕ) → Divides d a → Divides d m → d ≡ 1)
+coprime_is a m g x greatest one = ((λ _ d of_a of_m. dvd-one.0 (subst (λ g. d ∣ g) one (greatest d of_a of_m))), (λ _ e. grind only (e)))
+
+pub extended_gcd-mod_inverse-returns-then-turned-clause-coprime {𝓁} : needs.extended_gcd-mod_inverse-returns-then-turned-clause-coprime-goal {𝓁}
+extended_gcd-mod_inverse-returns-then-turned-clause-coprime known _ =
+  coprime_is known.args.a known.args.modulus known.bezout-g.result.0 _ known.bezout-g.ensures.greatest known.if-g-ne1.is
+
+pub extended_gcd-mod_inverse-returns-clause-coprime {𝓁} : needs.extended_gcd-mod_inverse-returns-clause-coprime-goal {𝓁}
+extended_gcd-mod_inverse-returns-clause-coprime known _ =
+  coprime_is known.args.a known.args.modulus known.bezout-g.result.0 _ known.bezout-g.ensures.greatest known.if-g-ne1.is
+
+sum_is : (a m b n first apart apart2 : ℕ) → 0 < n → first ≡ a % m → apart ≡ (b % n + (n - first % n)) % n → apart2 ≡ apart → (a % m + apart2) % n ≡ b % n
+sum_is a m b n first apart apart2 some one two three =
+  ap (λ t. (a % m + t) % n) (three ∙ two ∙ ap (λ f. (b % n + (n - f % n)) % n) one) ∙ apart_is (a % m) b n some
+
+pub extended_gcd-chinese_remainder-returns-then-apart-ne0 {𝓁} : needs.extended_gcd-chinese_remainder-returns-then-apart-ne0-goal {𝓁}
+extended_gcd-chinese_remainder-returns-then-apart-ne0 known _ some y solves =
+  let a = known.args.a in let m = known.args.m in let b = known.args.b in let n = known.args.n in
+  none_solves a m b n known.gcd-g.result known.apart-2.result y known.gcd-g.ensures.left known.gcd-g.ensures.right
+    (sum_is a m b n known.first.result known.apart.result known.apart-2.result some known.first.is known.apart.is known.apart-2.is) known.if-apart-ne0.is solves
+
+pub extended_gcd-chinese_remainder-returns-in_err-inverse {𝓁} : needs.extended_gcd-chinese_remainder-returns-in_err-inverse-goal {𝓁}
+extended_gcd-chinese_remainder-returns-in_err-inverse known some_m some_n y solves =
+  let g = known.gcd-g.ensures in let made = made_lowest known.args.m known.args.n known.gcd-g.result some_n g.right g.left (λ d x y. g.greatest d y x) in
+  (known.mod_inverse-inverse.ensures.coprime (subst (λ s. 0 < s) (sym known.step.is) made.1)).1
+    (λ d x y. made.2 d x (subst (λ s. d ∣ s) known.step.is y)) known.in_err-inverse.is
+
+product_small : (m k : ℕ) → m < 2 ^ 64 → k < 2 ^ 64 → m * k ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1)
+product_small m k a b = mul-le-mul (let e : m ≤ 2 ^ 64 - 1 = omega only (a) in e) (let e : k ≤ 2 ^ 64 - 1 = omega only (b) in e)
+
+-- `k` is a remainder by `s`, and so less than 2^64 if it isn't by 0.
+remainder_small : (k x s n g : ℕ) → k ≡ x % s → s ≡ n / g → 0 < n / g → n < 2 ^ 64 → (k < n / g) × (k < 2 ^ 64)
+remainder_small k x s n g is by some fits =
+  let small : k < n / g = subst (λ k. k < n / g) (sym (is ∙ ap (λ s. x % s) by)) (mod-lt x some) in
+  (small, omega only (small, div-le_self n g, fits))
+
+pub extended_gcd-chinese_remainder-overflow_mul-result {𝓁} : needs.extended_gcd-chinese_remainder-overflow_mul-result-goal {𝓁}
+extended_gcd-chinese_remainder-overflow_mul-result known =
+  let g = known.gcd-g.ensures in let G = known.gcd-g.result in let m = known.args.m in let n = known.args.n in
+  let some : 0 < n = omega only (known.if-n-eq0.is) in
+  let made = made_lowest m n G some g.right g.left (λ d x y. g.greatest d y x) in
+  let k = remainder_small known.times.result _ known.step.result n G known.times.is known.step.is made.1 known.ranges.n in
+  omega only (product_small m known.times.result known.ranges.m k.1)
+
+pub extended_gcd-chinese_remainder-overflow_add-result {𝓁} : needs.extended_gcd-chinese_remainder-overflow_add-result-goal {𝓁}
+extended_gcd-chinese_remainder-overflow_add-result known =
+  let g = known.gcd-g.ensures in let G = known.gcd-g.result in let m = known.args.m in let n = known.args.n in
+  let some : 0 < n = omega only (known.if-n-eq0.is) in
+  let made = made_lowest m n G some g.right g.left (λ d x y. g.greatest d y x) in
+  let k = remainder_small known.times.result _ known.step.result n G known.times.is known.step.is made.1 known.ranges.n in
+  omega only (product_small m known.times.result known.ranges.m k.1, known.first.range)
+
+pub extended_gcd-chinese_remainder-returns {𝓁} : needs.extended_gcd-chinese_remainder-returns-goal {𝓁}
+extended_gcd-chinese_remainder-returns known some_m some_n =
+  let g = known.gcd-g.ensures in let G = known.gcd-g.result in
+  let a = known.args.a in let m = known.args.m in let b = known.args.b in let n = known.args.n in let t = known.apart-2.result in let k = known.times.result in let v = known.in_ok-inverse.field-0 in
+  let made = made_lowest m n G some_n g.right g.left (λ d x y. g.greatest d y x) in
+  let sum = sum_is a m b n known.first.result known.apart.result t some_n known.first.is known.apart.is known.apart-2.is in
+  let inverse = subst (λ r. elim r [ Some x ↦ (x < known.step.result) × (m / G * x % known.step.result ≡ 1 % known.step.result) | None ↦ 0 < known.step.result → (x : ℕ) → m / G * x % known.step.result ≢ 1 % known.step.result ]) known.in_ok-inverse.is known.mod_inverse-inverse.ensures.value in
+  let inverts : m / G * v % (n / G) ≡ 1 % (n / G) = subst (λ s. m / G * v % s ≡ 1 % s) known.step.is inverse.1 in
+  let k_is : k ≡ t / G * v % (n / G) = known.times.is ∙ ap (λ s. t / G * v % s) known.step.is in
+  let k_small : k < n / G = subst (λ k. k < n / G) (sym k_is) (mod-lt (t / G * v) made.1) in
+  let same : known.first.result + m * k ≡ a % m + m * k = ap (λ f. f + m * k) known.first.is in
+  subst (λ x. Solves a m b n x × ((y : ℕ) → Solves a m b n y → x ≤ y)) (sym same)
+    (it_solves a m b n G t v k g.left g.right g.greatest some_m some_n sum known.if-apart-ne0.is inverts k_is k_small,
+     it_is_least a m b n G t v k g.left g.right g.greatest some_m some_n sum known.if-apart-ne0.is inverts k_is k_small)

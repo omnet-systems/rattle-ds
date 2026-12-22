@@ -1,0 +1,113 @@
+//! Bézout's identity, inverses modulo a number, and the Chinese remainder theorem.
+//!
+//! Each takes O(log n) divisions, those of Euclid's algorithm.
+//!
+//! ```
+//! extended_gcd(240, 46)              // (2, -9, 47), since 240 * -9 + 46 * 47 is 2
+//! mod_inverse(3, 11)                 // Some(4), since 3 * 4 is 12
+//! mod_inverse(4, 6)                  // None: both are even
+//! chinese_remainder(2, 3, 3, 5)      // Some(8): the least number that is 2 modulo 3 and 3 modulo 5
+//! ```
+
+use crate::gcd::gcd;
+
+ghost { from Rattle.rattle_ds.specs.ExtendedGcd use Solves };
+ghost { from Rattle.rattle_ds.specs.Gcd use Divides };
+
+/// The greatest common divisor, and how it is made of both: `p` and `q` with `a * p - b * q` equal to it, or
+/// `b * q - a * p` if `turned`.
+fn bezout(a: u64, b: u64) -> (u64, u64, u64, bool)
+    ensures left { Divides result.0 a }
+    ensures right { Divides result.0 b }
+    ensures greatest { (d : ℕ) → Divides d a → Divides d b → Divides d result.0 }
+    ensures plain { result.3 ≡ false → a * result.1 ≡ b * result.2 + result.0 }
+    ensures turned { result.3 ≡ true → b * result.2 ≡ a * result.1 + result.0 }
+{
+    // `large` is made with `p` and `q`, and `small` with `next_p` and `next_q` and the other sign.
+    let (mut large, mut small) = (a, b);
+    let (mut p, mut q) = (1, 0);
+    let (mut next_p, mut next_q) = (0, 1);
+    let mut turned = false;
+    while small > 0 {
+        let times = large / small;
+        let rest = large % small;
+        let sum_p = p + times * next_p;
+        let sum_q = q + times * next_q;
+        large = small;
+        small = rest;
+        p = next_p;
+        q = next_q;
+        next_p = sum_p;
+        next_q = sum_q;
+        turned = !turned;
+    }
+    (large, p, q, turned)
+}
+
+/// The greatest common divisor `g` and two numbers `x` and `y` such that `a * x + b * y` is `g`.
+///
+/// Proved: that equation, that `g` divides both, and that every number that divides both divides `g`.
+pub fn extended_gcd(a: u64, b: u64) -> (u64, i128, i128)
+    ensures left { Divides result.0 a }
+    ensures right { Divides result.0 b }
+    ensures greatest { (d : ℕ) → Divides d a → Divides d b → Divides d result.0 }
+    ensures sum { pos a *ℤ result.1 +ℤ pos b *ℤ result.2 ≡ pos result.0 }
+{
+    let (g, p, q, turned) = bezout(a, b);
+    if turned {
+        return (g, -(p as i128), q as i128);
+    }
+    (g, p as i128, -(q as i128))
+}
+
+/// The number less than `modulus` that times `a` is 1 modulo `modulus`, or `None` if there is none or the
+/// modulus is 0. Modulo 1 all numbers are the same, and the answer is 0.
+///
+/// Proved: a `Some` is that inverse, there is one exactly if no number but 1 divides both, and a `None` means
+/// that no number at all is one.
+pub fn mod_inverse(a: u64, modulus: u64) -> Option<u64>
+    ensures value { elim result [ Some x ↦ (x < modulus) × (a * x % modulus ≡ 1 % modulus) | None ↦ 0 < modulus → (x : ℕ) → a * x % modulus ≢ 1 % modulus ] }
+    ensures coprime { 0 < modulus → (result ≢ None) ↔ ((d : ℕ) → Divides d a → Divides d modulus → d ≡ 1) }
+{
+    if modulus == 0 {
+        return None;
+    }
+    let (g, p, _, turned) = bezout(a, modulus);
+    if g != 1 {
+        return None;
+    }
+    let rest = p % modulus;
+    if turned {
+        return Some((modulus - rest) % modulus);
+    }
+    Some(rest)
+}
+
+/// The least number that is the same as `a` modulo `m` and the same as `b` modulo `n`. It is `None` if there
+/// is no such number, or `m` or `n` is 0. The moduli may have common divisors.
+///
+/// Proved: a `Some` is such a number and no other is less, and a `None` means that there is none.
+pub fn chinese_remainder(a: u64, m: u64, b: u64, n: u64) -> Option<u128>
+    ensures {
+        0 < m → 0 < n → elim result [
+            Some x ↦ Solves a m b n x × ((y : ℕ) → Solves a m b n y → x ≤ y)
+          | None ↦ (y : ℕ) → ¬ (Solves a m b n y) ]
+    }
+    ensures zero { (m ≡ 0) ⊎ (n ≡ 0) → result ≡ None }
+{
+    if m == 0 || n == 0 {
+        return None;
+    }
+    let g = gcd(m, n);
+    let first = a % m;
+    // What to add to `first`, modulo `n`.
+    let apart = ((b % n) as u128 + (n - first % n) as u128) % n as u128;
+    let apart = apart as u64;
+    if apart % g != 0 {
+        return None;
+    }
+    let step = n / g;
+    let inverse = mod_inverse(m / g, step)?;
+    let times = (apart / g) as u128 * inverse as u128 % step as u128;
+    Some(first as u128 + m as u128 * times)
+}
