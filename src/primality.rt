@@ -1,0 +1,93 @@
+//! Whether a number is prime, and its prime factors, by trial division.
+//!
+//! Each function takes O(√n) divisions by odd numbers in the worst case, and fewer when n has small
+//! factors: `factor` stops at the square root of what is left. For all the primes below a limit,
+//! `sieve` is faster.
+//!
+//! ```text
+//! use rattle_ds::primality::{factor, is_prime, least_factor};
+//!
+//! is_prime(97)             // true
+//! least_factor(91)         // 7
+//! factor(360)              // [2, 2, 2, 3, 3, 5]
+//! ```
+
+use std::vec::Vec;
+
+ghost { from native.List use get_elem? as item_at };
+ghost { from Rattle.rattle_ds.specs.Sieve use Prime };
+ghost { from Rattle.rattle_ds.specs.Primality use Divides, NoneBelow, OddOrTwo, product };
+
+/// Whether `n` is prime.
+///
+/// Proved: the answer is true exactly when `n` is more than 1 and only 1 and `n` divide it.
+pub fn is_prime(n: u64) -> bool
+    ensures right { result ≡ true → Prime n }
+    ensures complete { Prime n → result ≡ true }
+{
+    if n < 2 {
+        return false;
+    }
+    least_factor(n) == n
+}
+
+/// The least number above 1 that divides `n`. For 0 and 1, which have none or are divided by all, it is `n`.
+///
+/// Proved: from 2 on, the result divides `n`, is prime, and no number between 1 and it divides `n`.
+pub fn least_factor(n: u64) -> u64
+    ensures divides { 2 ≤ n → Divides result n }
+    ensures prime { 2 ≤ n → Prime result }
+    ensures least { 2 ≤ n → (d : ℕ) → 1 < d → Divides d n → result ≤ d }
+    ensures small { n < 2 → result ≡ n }
+{
+    if n < 2 {
+        return n;
+    }
+    factor_from(n, 2)
+}
+
+/// The prime factors of `n` in ascending order, each as often as it divides `n`. For 0 the list is empty.
+///
+/// Proved: their product is `n` (from 1 on), each is prime, and they never descend. There is only one such list.
+pub fn factor(n: u64) -> Vec<u64>
+    ensures whole { 0 < n → product result ≡ n }
+    ensures primes { (i p : ℕ) → item_at result i ≡ Some p → Prime p }
+    ensures ascending { (i j p q : ℕ) → i < j → item_at result i ≡ Some p → item_at result j ≡ Some q → p ≤ q }
+    ensures zero { n ≡ 0 → length result ≡ 0 }
+{
+    let mut factors = Vec::new();
+    let mut rest = n;
+    let mut from = 2;
+    while rest > 1 {
+        from = factor_from(rest, from);
+        factors.push(from);
+        rest /= from;
+    }
+    factors
+}
+
+/// The least factor of `n` above 1, when it's known to be `from` or more.
+fn factor_from(n: u64, from: u64) -> u64
+    requires more { 2 ≤ n }
+    requires start { 2 ≤ from }
+    requires odd { OddOrTwo from }
+    requires none { NoneBelow from n }
+    ensures divides { Divides result n }
+    ensures prime { Prime result }
+    ensures least { (d : ℕ) → 1 < d → Divides d n → result ≤ d }
+{
+    if n % 2 == 0 {
+        return 2;
+    }
+    let mut d = from;
+    if from == 2 {
+        d = 3;
+    }
+    while d <= n / d {
+        if n % d == 0 {
+            return d;
+        }
+        d += 2;
+    }
+    n
+}

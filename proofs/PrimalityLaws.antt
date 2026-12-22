@@ -1,0 +1,55 @@
+-- Trial division: products of lists, and which numbers can be the least divisor.
+from Prim.Native.Nat use ◌∣◌, suc
+from RattleGenerated.Prelude use List, [], inl, inr, refl, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.crate.proofs.SieveLaws use prime_if, small_divisor
+from Rattle.rattle_ds.specs.Primality use NoneBelow, OddOrTwo, product
+from Rattle.rattle_ds.specs.Sieve use Composite, Prime
+from native.Nat use
+    div-mul_cancel, dvd-mul_right, dvd_of_mod-eq-zero, dvd_trans, le-div_iff_mul-le, le_of_dvd, mod-eq-zero_of_dvd, mul-one,
+    mul_assoc, mul_comm, one-mul
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub product_pushed : (list : List ℕ) (x : ℕ) → product (list ++ [ x ]) ≡ product list * x
+product_pushed [] x = mul-one x ∙ sym (one-mul x)
+product_pushed (y ∷ rest) x = ap (λ n. y * n) (product_pushed rest x) ∙ sym (mul_assoc y (product rest) x)
+
+-- What nothing smaller divides is prime.
+pub least_prime : (n p : ℕ) → 1 < p → p ∣ n → NoneBelow p n → Prime p
+least_prime n p more divides none = prime_if p more (λ (d, above, below, it). none d above below (dvd_trans d it divides))
+
+-- When the search has passed the square root, the number is prime.
+pub rest_prime : (n d : ℕ) → 1 < n → 0 < d → n / d < d → NoneBelow d n → Prime n
+rest_prime n d more positive over none = prime_if n more (λ composite.
+  let small : n < d * d = elim (let c : (n < d * d) ⊎ (d * d ≤ n) = omega in c) [
+      inl yes_ ↦ yes_
+    | inr large ↦ absurd (let le = (le-div_iff_mul-le {k = d} {x = d} {y = n} positive).1 large in omega) ] in
+  let (e, a, b, c, f) = small_divisor n d small composite in none e a b f)
+
+pub prime_start : (p : ℕ) → Prime p → OddOrTwo p
+prime_start p (more, only) =
+  let cases : (p % 2 ≡ 0) ⊎ (p % 2 ≡ 1) = omega in
+  elim cases [
+    inl even ↦ elim (only 2 (dvd_of_mod-eq-zero 2 even)) [ inl gone ↦ absurd omega | inr is ↦ inl (sym is) ]
+  | inr odd ↦ inr odd
+  ]
+
+-- An odd `d` that doesn't divide an odd number lets the search go on two further.
+pub two_on : (n d : ℕ) → n % 2 ≢ 0 → d % 2 ≡ 1 → n % d ≢ 0 → NoneBelow d n → NoneBelow (d + 2) n
+two_on n d odd d_odd not_d none e above below divides =
+  let cases : (e < d) ⊎ ((e ≡ d) ⊎ (e % 2 ≡ 0)) = omega in
+  elim cases [
+    inl less ↦ none e above less divides
+  | inr rest ↦ elim rest [
+      inl is ↦ not_d (mod-eq-zero_of_dvd d (subst (λ x. x ∣ n) is divides))
+    | inr even ↦ odd (mod-eq-zero_of_dvd 2 (dvd_trans 2 (dvd_of_mod-eq-zero 2 even) divides))
+    ] ]
+
+-- What is left after dividing by the least divisor has no smaller one.
+pub none_left : (n p : ℕ) → p ∣ n → ((d : ℕ) → 1 < d → d ∣ n → p ≤ d) → NoneBelow p (n / p)
+none_left n p divides least d above below it =
+  let whole : (n / p) * p ≡ n = div-mul_cancel p divides in
+  let larger = least d above (subst (λ x. d ∣ x) whole (dvd_trans d it (dvd-mul_right (n / p) p))) in omega
+
+pub product_moves : (all rest p n : ℕ) → p ∣ rest → all * rest ≡ n → (all * p) * (rest / p) ≡ n
+product_moves all rest p n divides is =
+  mul_assoc all p (rest / p) ∙ ap (λ x. all * x) (mul_comm p (rest / p) ∙ div-mul_cancel p divides) ∙ is

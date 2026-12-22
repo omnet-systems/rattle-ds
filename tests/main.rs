@@ -5,6 +5,7 @@ mod graph;
 mod min_stack;
 mod mod_pow;
 mod prefix_sum;
+mod primality;
 mod ring_buffer;
 mod search;
 mod sieve;
@@ -17,6 +18,7 @@ fn main() {
     support::run("min_stack", &only, min_stack::test);
     support::run("mod_pow", &only, mod_pow::test);
     support::run("prefix_sum", &only, prefix_sum::test);
+    support::run("primality", &only, primality::test);
     support::run("ring_buffer", &only, ring_buffer::test);
     support::run("search", &only, search::test);
     support::run("sieve", &only, sieve::test);
