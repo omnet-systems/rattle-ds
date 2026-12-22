@@ -8,6 +8,8 @@ fn wide(n: i128) -> BigInt {
 }
 
 pub fn test() {
+    assert_eq!(BigInt::zero().to_text(), b"0".to_vec());
+    assert_eq!(BigInt::from_i64(0).neg().to_text(), b"0".to_vec());
     let mut random = Random::new(78);
     for round in 0..6000 {
         let mut draw = || {
