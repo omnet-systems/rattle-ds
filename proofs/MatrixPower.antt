@@ -1,0 +1,92 @@
+from RattleGenerated.Prelude use ThisTarget
+mod MatrixPower ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use List, inl, inr, ◌⊎◌, ℕ, length, refl, ◌≡◌, ◌≢◌, ◌≤◌, ◌<◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from Rattle.rattle_ds.crate.proofs.GridLaws use row_end
+from Rattle.rattle_ds.crate.proofs.MatrixPowerLaws use lists_product, lists_same, power_plus, product_same, row_above, row_at, row_long, unit_is_none, unit_is_one
+from Rattle.rattle_ds.crate.proofs.SumsLaws use read
+from Rattle.rattle_ds.crate.proofs.TotalsLaws use plus_same, total_same
+from Rattle.rattle_ds.specs.MatrixPower use Lists, entry, power, product, unit
+from Rattle.rattle_ds.specs.Totals use total
+from native.List use drop, get_or, get_or-set-ne, get_or-set_same, length-set, set, take
+from native.Nat use add-mul, mod-mod
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub matrix_power-combine-loop-k-preserved {𝓁} : needs.matrix_power-combine-loop-k-preserved-goal {𝓁}
+matrix_power-combine-loop-k-preserved known =
+  let at = known.loop-k in let old = at.invariant in let a = known.args in let w = a.width in let m = a.modulus in let k = at.k in let add = known.add_scaled.ensures in
+  let part : List ℕ = drop (k * w) (take (k * w + w) a.rows.now) in
+  let is_part : known.index.result.now ≡ part = known.index.ensures.value in
+  let below : k < length a.factors.now = (let l = known.len.ensures.value in omega only (known.loop-k-test.is, l)) in
+  let long : length known.index.result.now ≡ w = ap length is_part ∙ row_long a.rows.now (k * w) w (let e = row_end k (length a.factors.now) w below in let r = known.requires.rows in omega only (e, r)) in
+  let is_x = read a.factors.now k known.element-factors.is in let next = known.k.is in
+  (omega only (below, next), add.size ∙ old.1,
+   (λ j less.
+      let S = total k (λ k. get_or a.factors.now k 0 * get_or a.rows.now (k * w + j) 0) in
+      add.each j (omega only (less, long))
+      ∙ ap (λ y. (get_or at.out (a.at + j) 0 + known.element-factors.value * y) % m) (ap (λ l. get_or l j 0) is_part ∙ row_at a.rows.now (k * w) w j less)
+      ∙ ap (λ x. (get_or at.out (a.at + j) 0 + x * get_or a.rows.now (k * w + j) 0) % m) is_x
+      ∙ plus_same (get_or at.out (a.at + j) 0) S (get_or a.factors.now k 0 * get_or a.rows.now (k * w + j) 0) (get_or a.factors.now k 0 * get_or a.rows.now (k * w + j) 0) m
+          (ap (λ x. x % m) (old.2 j less) ∙ mod-mod S m) refl
+      ∙ ap (λ n. total n (λ k. get_or a.factors.now k 0 * get_or a.rows.now (k * w + j) 0) % m) (let e : suc k ≡ known.k.result = omega only (next) in e)),
+   (λ i away. add.rest i (elim away [ inl b ↦ inl b | inr b ↦ inr (omega only (b, long)) ]) ∙ old.3 i away))
+
+pub matrix_power-product-loop-i-preserved {𝓁} : needs.matrix_power-product-loop-i-preserved-goal {𝓁}
+matrix_power-product-loop-i-preserved known =
+  let at = known.loop-i in let old = at.invariant in let a = known.args in let s = a.size in let m = a.modulus in let i = at.i in let done = known.combine.ensures in
+  let part : List ℕ = drop (i * s) (take (i * s + s) a.a.now) in
+  let is_part : known.index.result.now ≡ part = known.index.ensures.value in
+  let below = known.loop-i-test.is in
+  let long : length known.index.result.now ≡ s = ap length is_part ∙ row_long a.a.now (i * s) s (let e = row_end i s s below in let r = known.requires.left in omega only (e, r)) in
+  let before = known.as_mut_slice.ensures.before in let after = known.as_mut_slice.ensures.after ∙ known.end-value in let next = known.i.is in
+  (omega only (below, next), ap length after ∙ done.size ∙ ap length before ∙ old.1,
+   (λ r j row less.
+      ap (λ l. entry l s r j) after ∙ elim (let c : (r ≡ i) ⊎ (r < i) = omega only (row, next) in c) [
+          inl here ↦ ap (λ r. entry known.borrow.new s r j) here ∙ done.each j less
+            ∙ ap (λ n. total n (λ k. get_or known.index.result.now k 0 * entry a.b.now s k j) % m) long
+            ∙ ap (λ t. t % m) (total_same s (λ k. get_or known.index.result.now k 0 * entry a.b.now s k j) (λ k. entry a.a.now s i k * entry a.b.now s k j)
+                (λ k inside. ap (λ x. x * entry a.b.now s k j) (ap (λ l. get_or l k 0) is_part ∙ row_at a.a.now (i * s) s k inside)))
+            ∙ ap (λ r. product s (entry a.a.now s) (entry a.b.now s) r j % m) (sym here)
+        | inr above ↦ done.rest (r * s + j) (inl (row_above r i j s above less)) ∙ ap (λ l. entry l s r j) before ∙ old.2 r j above less ]),
+   (λ k past.
+      let e : i * s + s ≤ k = (let d = ap (λ n. n * s) next ∙ add-mul i 1 s in omega only (past, d)) in
+      ap (λ l. get_or l k 0) after ∙ done.rest k (inr e) ∙ ap (λ l. get_or l k 0) before ∙ old.3 k (omega only (e))))
+
+pub matrix_power-raised-loop-i-preserved {𝓁} : needs.matrix_power-raised-loop-i-preserved-goal {𝓁}
+matrix_power-raised-loop-i-preserved known =
+  let at = known.loop-i in let old = at.invariant in let s = known.args.size in let m = known.args.modulus in let i = at.i in let next = known.i.is in let below = known.loop-i-test.is in
+  let after : known.borrow-deref_mut.new ≡ set at.one (i * s + i) (1 % m) = sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ l. set l (i * s + i) (1 % m)) known.deref_mut.ensures.before in
+  let inside : i * s + i < length at.one = (let e = row_end i s s below in omega only (e, below, old.1)) in
+  let other : (k : ℕ) → k ≢ i * s + i → get_or known.borrow-deref_mut.new k 0 ≡ get_or at.one k 0 = λ k ne. ap (λ l. get_or l k 0) after ∙ get_or-set-ne at.one (i * s + i) k (1 % m) 0 (λ e. ne (sym e)) in
+  (omega only (below, next), ap length after ∙ length-set at.one (i * s + i) (1 % m) ∙ old.1,
+   (λ r j row less. elim (let c : (r ≡ i) ⊎ (r < i) = omega only (row, next) in c) [
+        inl here ↦ ap (λ r. entry known.borrow-deref_mut.new s r j) here ∙ elim (let c : (j ≡ i) ⊎ (i ≢ j) = omega in c) [
+              inl on ↦ ap (λ j. entry known.borrow-deref_mut.new s i j) on ∙ ap (λ l. entry l s i i) after ∙ get_or-set_same at.one (i * s + i) (1 % m) 0 inside ∙ unit_is_one i m ∙ ap (λ j. unit i j % m) (sym on)
+            | inr off ↦ other (i * s + j) (λ e. off (omega only (e))) ∙ old.3 (i * s + j) omega ∙ unit_is_none i j m off ] ∙ ap (λ r. unit r j % m) (sym here)
+      | inr above ↦ other (r * s + j) (λ e. let b = row_above r i j s above less in omega only (e, b)) ∙ old.2 r j above less ]),
+   (λ k past.
+      let e : i * s + s ≤ k = (let d = ap (λ n. n * s) next ∙ add-mul i 1 s in omega only (past, d)) in
+      other k (λ same. omega only (same, e, below)) ∙ old.3 k (omega only (e))))
+
+pub matrix_power-raised-returns-then-exponent-eq0-2 {𝓁} : needs.matrix_power-raised-returns-then-exponent-eq0-2-goal {𝓁}
+matrix_power-raised-returns-then-exponent-eq0-2 known =
+  let s = known.args.size in let m = known.args.modulus in let e = known.args.exponent in let h = e / 2 in let a = entry known.args.a.now s in let half = known.raised-half.result in
+  let got = subst (λ x. Lists known.product-twice.result s m (product s (entry x s) (entry x s))) known.as_slice.ensures.value
+              (subst (λ y. Lists known.product-twice.result s m (product s (entry known.as_slice.result.now s) (entry y s))) (known.as_slice-2.ensures.value ∙ sym known.as_slice.ensures.value) known.product-twice.ensures.value) in
+  lists_same s m known.product-twice.result (product s (power s a h) (power s a h)) (power s a e)
+    (lists_product s m half half known.product-twice.result (power s a h) (power s a h) known.raised-half.ensures.value known.raised-half.ensures.value got)
+    (λ i j inside. sym (power_plus s a h h i j inside) ∙ ap (λ n. power s a n i j) (let z = known.if-exponent-eq0-2.is in let f : h + h ≡ e = omega only (z) in f))
+
+pub matrix_power-raised-returns {𝓁} : needs.matrix_power-raised-returns-goal {𝓁}
+matrix_power-raised-returns known =
+  let s = known.args.size in let m = known.args.modulus in let e = known.args.exponent in let h = e / 2 in let a = entry known.args.a.now s in let half = known.raised-half.result in let twice = known.product-twice.result in
+  let got = subst (λ x. Lists twice s m (product s (entry x s) (entry x s))) known.as_slice.ensures.value
+              (subst (λ y. Lists twice s m (product s (entry known.as_slice.result.now s) (entry y s))) (known.as_slice-2.ensures.value ∙ sym known.as_slice.ensures.value) known.product-twice.ensures.value) in
+  let square = lists_same s m twice (product s (power s a h) (power s a h)) (power s a (h + h))
+    (lists_product s m half half twice (power s a h) (power s a h) known.raised-half.ensures.value known.raised-half.ensures.value got) (λ i j inside. sym (power_plus s a h h i j inside)) in
+  let last = subst (λ x. Lists known.product.result s m (product s (entry x s) a)) known.as_slice-3.ensures.value known.product.ensures.value in
+  (last.0, λ i j row column. last.1 i j row column
+     ∙ product_same s (entry twice s) a (power s a (h + h)) a i j m (λ k less. ap (λ x. x % m) (square.1 i k row less) ∙ mod-mod (power s a (h + h) i k) m) (λ _ _. refl)
+     ∙ ap (λ n. power s a n i j % m) (let z = known.if-exponent-eq0-2.is in let f : suc (h + h) ≡ e = omega only (z) in f))

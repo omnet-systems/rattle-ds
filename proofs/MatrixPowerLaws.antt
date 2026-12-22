@@ -1,0 +1,70 @@
+-- Matrices as functions of a row and a column.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, cond, eqb, false, length, inl, inr, ◌⊎◌, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, refl, true
+from Rattle.rattle_ds.crate.proofs.TotalsLaws use times_same, total_mod, total_none, total_put, total_same, total_scale, total_swap
+from Rattle.rattle_ds.specs.MatrixPower use Lists, entry, power, product, unit
+from Rattle.rattle_ds.specs.Totals use total
+from Rattle.rattle_ds.crate.proofs.GridLaws use row_end
+from native.List use drop, get_or, get_or-drop, get_or-take, length-drop, length-take, take
+from native.Nat use mod-mod, mul_assoc, mul_comm, zero-mod, zero-mul
+from std.Path use ap, sym, ◌∙◌
+
+-- Only one item counts.
+pub total_only : (n k : ℕ) (f : ℕ → ℕ) → k < n → ((i : ℕ) → i ≢ k → f i ≡ 0) → total n f ≡ f k
+total_only n k f inside others =
+  let put = total_put n k (λ _. 0) f inside others in let none = total_none n (λ _. 0) (λ _ _. refl) in omega only (put, none)
+
+unit_same : (k : ℕ) → unit k k ≡ 1
+unit_same k = let e : eqb k k ≡ true = grind in ap (λ b. cond b 1 0) e
+
+unit_other : (i k : ℕ) → i ≢ k → unit i k ≡ 0
+unit_other i k ne = let e : eqb i k ≡ false = grind in ap (λ b. cond b 1 0) e
+
+pub unit_right : (n : ℕ) (a : ℕ → ℕ → ℕ) (i j : ℕ) → j < n → product n a unit i j ≡ a i j
+unit_right n a i j inside =
+  total_only n j (λ k. a i k * unit k j) inside (λ k ne. ap (λ u. a i k * u) (unit_other k j ne) ∙ omega) ∙ ap (λ u. a i j * u) (unit_same j) ∙ omega
+
+pub product_same : (n : ℕ) (a b c d : ℕ → ℕ → ℕ) (i j m : ℕ) → ((k : ℕ) → k < n → a i k % m ≡ c i k % m) → ((k : ℕ) → k < n → b k j % m ≡ d k j % m) → product n a b i j % m ≡ product n c d i j % m
+product_same n a b c d i j m left right =
+  total_mod n m (λ k. a i k * b k j) (λ k. c i k * d k j) (λ k less. times_same (a i k) (c i k) (b k j) (d k j) m (left k less) (right k less))
+
+pub product_assoc : (n : ℕ) (a b c : ℕ → ℕ → ℕ) (i j : ℕ) → product n (product n a b) c i j ≡ product n a (product n b c) i j
+product_assoc n a b c i j =
+  total_same n (λ k. product n a b i k * c k j) (λ k. total n (λ l. a i l * b l k * c k j)) (λ k _.
+    mul_comm (product n a b i k) (c k j) ∙ sym (total_scale n (c k j) (λ l. a i l * b l k)) ∙ total_same n (λ l. c k j * (a i l * b l k)) (λ l. a i l * b l k * c k j) (λ l _. mul_comm (c k j) (a i l * b l k)))
+  ∙ total_swap n n (λ k l. a i l * b l k * c k j)
+  ∙ total_same n (λ l. total n (λ k. a i l * b l k * c k j)) (λ l. a i l * product n b c l j) (λ l _.
+      total_same n (λ k. a i l * b l k * c k j) (λ k. a i l * (b l k * c k j)) (λ k _. mul_assoc (a i l) (b l k) (c k j)) ∙ total_scale n (a i l) (λ k. b l k * c k j))
+
+pub power_plus : (n : ℕ) (a : ℕ → ℕ → ℕ) (p q i j : ℕ) → j < n → power n a (p + q) i j ≡ product n (power n a p) (power n a q) i j
+power_plus n a p zero i j inside = ap (λ e. power n a e i j) (let e : p + 0 ≡ p = omega in e) ∙ sym (unit_right n (power n a p) i j inside)
+power_plus n a p (suc q) i j inside =
+  ap (λ e. power n a e i j) (let e : p + suc q ≡ suc (p + q) = omega in e)
+  ∙ total_same n (λ k. power n a (p + q) i k * a k j) (λ k. product n (power n a p) (power n a q) i k * a k j) (λ k less. ap (λ x. x * a k j) (power_plus n a p q i k less))
+  ∙ product_assoc n (power n a p) (power n a q) a i j
+
+-- A product of lists that hold matrices holds their product.
+pub lists_product : (n m : ℕ) (x y out : List ℕ) (a b : ℕ → ℕ → ℕ) → Lists x n m a → Lists y n m b → Lists out n m (product n (entry x n) (entry y n)) → Lists out n m (product n a b)
+lists_product n m x y out a b left right is = (is.0, λ i j row column. is.1 i j row column ∙
+  product_same n (entry x n) (entry y n) a b i j m (λ k less. ap (λ t. t % m) (left.1 i k row less) ∙ mod-mod (a i k) m) (λ k less. ap (λ t. t % m) (right.1 k j less column) ∙ mod-mod (b k j) m))
+
+pub lists_same : (n m : ℕ) (out : List ℕ) (a b : ℕ → ℕ → ℕ) → Lists out n m a → ((i j : ℕ) → j < n → a i j ≡ b i j) → Lists out n m b
+lists_same n m out a b is same = (is.0, λ i j row column. is.1 i j row column ∙ ap (λ t. t % m) (same i j column))
+
+-- ---- A row of a matrix as a part of the list
+
+pub row_long : (l : List ℕ) (start width : ℕ) → start + width ≤ length l → length (drop start (take (start + width) l)) ≡ width
+row_long l start width fits = length-drop start (take (start + width) l) ∙ (let e = length-take (start + width) l in omega only (e, fits))
+
+pub row_at : (l : List ℕ) (start width k : ℕ) → k < width → get_or (drop start (take (start + width) l)) k 0 ≡ get_or l (start + k) 0
+row_at l start width k less = get_or-drop start (take (start + width) l) k 0 ∙ get_or-take (start + width) l (start + k) 0 (omega only (less))
+
+-- Rows before this one end where it starts.
+pub row_above : (r i j w : ℕ) → r < i → j < w → r * w + j < i * w
+row_above r i j w above less = let a = row_end r i w above in omega only (a, less)
+
+pub unit_is_one : (k m : ℕ) → 1 % m ≡ unit k k % m
+unit_is_one k m = ap (λ u. u % m) (sym (unit_same k))
+
+pub unit_is_none : (i k m : ℕ) → i ≢ k → 0 ≡ unit i k % m
+unit_is_none i k m ne = sym (ap (λ u. u % m) (unit_other i k ne) ∙ zero-mod m)

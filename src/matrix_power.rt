@@ -1,0 +1,105 @@
+//! Products and powers of square matrices of whole numbers, modulo a number.
+//!
+//! A matrix is a slice of its entries: the first row, then the second, and so on. The product takes O(size³)
+//! and the power O(size³ log exponent). If all that you want is a far term of a sequence like Fibonacci's,
+//! `recurrence` is faster.
+//!
+//! ```
+//! // In how many ways can one walk from one corner of a triangle back to it in 10 steps?
+//! let ways = power(&[0, 1, 1, 1, 0, 1, 1, 1, 0], 3, 10, 1_000_000_007).unwrap();
+//! ways[0]                                            // 342
+//! ```
+
+use std::vec::Vec;
+
+use crate::linear::add_scaled;
+
+ghost { from Rattle.rattle_ds.specs.MatrixPower use Lists, entry };
+ghost { from Rattle.rattle_ds.specs.MatrixPower use power as power_of, product as product_of };
+ghost { from Rattle.rattle_ds.specs.Totals use total as added_up };
+ghost { from native.List use get_or };
+
+/// The product `a b` of two matrices with `size` rows and columns, modulo `modulus`. It is `None` if `a` or `b`
+/// hasn't `size * size` entries or the modulus is 0.
+///
+/// Proved: each entry is the sum of the row of `a` times the column of `b`, modulo `modulus`.
+pub fn multiply(a: &[u64], b: &[u64], size: usize, modulus: u64) -> Option<Vec<u64>>
+    ensures value { (it : _) → result ≡ Some it → Lists it size modulus (product_of size (entry a.now size) (entry b.now size)) }
+    ensures none { (result ≡ None) ↔ ((length a.now ≢ size * size) ⊎ (length b.now ≢ size * size) ⊎ (modulus ≡ 0)) }
+{
+    let cells = size.checked_mul(size)?;
+    if a.len() != cells || b.len() != cells || modulus == 0 {
+        return None;
+    }
+    Some(product(a, b, size, modulus))
+}
+
+/// The matrix `a` with `size` rows and columns times itself, with `exponent` factors, modulo `modulus`. With no
+/// factors it is the matrix with 1 on the diagonal and 0 elsewhere. It is `None` if `a` hasn't `size * size`
+/// entries or the modulus is 0.
+///
+/// Proved: each entry is that of the plain repeated product, modulo `modulus`.
+pub fn power(a: &[u64], size: usize, exponent: u64, modulus: u64) -> Option<Vec<u64>>
+    ensures value { (it : _) → result ≡ Some it → Lists it size modulus (power_of size (entry a.now size) exponent) }
+    ensures none { (result ≡ None) ↔ ((length a.now ≢ size * size) ⊎ (modulus ≡ 0)) }
+{
+    let cells = size.checked_mul(size)?;
+    if a.len() != cells || modulus == 0 {
+        return None;
+    }
+    Some(raised(a, size, exponent, modulus))
+}
+
+fn raised(a: &[u64], size: usize, exponent: u64, modulus: u64) -> Vec<u64>
+    requires long { length a.now ≡ size * size }
+    requires some { 0 < modulus }
+    ensures { Lists result size modulus (power_of size (entry a.now size) exponent) }
+{
+    if exponent == 0 {
+        let mut one = vec![0; a.len()];
+        let mut i = 0;
+        while i < size {
+            one[i * size + i] = 1 % modulus;
+            i += 1;
+        }
+        return one;
+    }
+    let half = raised(a, size, exponent / 2, modulus);
+    let twice = product(half.as_slice(), half.as_slice(), size, modulus);
+    if exponent % 2 == 0 {
+        return twice;
+    }
+    product(twice.as_slice(), a, size, modulus)
+}
+
+fn product(a: &[u64], b: &[u64], size: usize, modulus: u64) -> Vec<u64>
+    requires left { length a.now ≡ size * size }
+    requires right { length b.now ≡ size * size }
+    requires some { 0 < modulus }
+    ensures { Lists result size modulus (product_of size (entry a.now size) (entry b.now size)) }
+{
+    let mut out = vec![0; a.len()];
+    let mut i = 0;
+    while i < size {
+        combine(out.as_mut_slice(), i * size, &a[i * size..i * size + size], b, size, modulus);
+        i += 1;
+    }
+    out
+}
+
+/// Puts the sum of the `rows` of `width` items, each times its factor, where `out` is 0 from `at` on.
+fn combine(out: &mut [u64], at: usize, factors: &[u64], rows: &[u64], width: usize, modulus: u64)
+    requires room { at + width ≤ length out.old }
+    requires rows { length rows.now ≡ length factors.now * width }
+    requires some { 0 < modulus }
+    requires empty { (j : ℕ) → j < width → get_or out.old (at + j) 0 ≡ 0 }
+    ensures size { length out.new ≡ length out.old }
+    ensures each { (j : ℕ) → j < width → get_or out.new (at + j) 0 ≡ added_up (length factors.now) (λ k. get_or factors.now k 0 * get_or rows.now (k * width + j) 0) % modulus }
+    ensures rest { (k : ℕ) → (k < at) ⊎ (at + width ≤ k) → get_or out.new k 0 ≡ get_or out.old k 0 }
+{
+    let mut k = 0;
+    while k < factors.len() {
+        add_scaled(out, at, &rows[k * width..k * width + width], factors[k], modulus);
+        k += 1;
+    }
+}

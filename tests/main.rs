@@ -59,6 +59,7 @@ mod linked_order;
 mod lru_cache;
 mod lz77;
 mod matching;
+mod matrix_power;
 mod max_flow;
 mod max_subarray;
 mod merge;
@@ -168,6 +169,7 @@ fn main() {
     support::run("lru_cache", &only, lru_cache::test);
     support::run("lz77", &only, lz77::test);
     support::run("matching", &only, matching::test);
+    support::run("matrix_power", &only, matrix_power::test);
     support::run("max_flow", &only, max_flow::test);
     support::run("max_subarray", &only, max_subarray::test);
     support::run("merge", &only, merge::test);

@@ -1,6 +1,6 @@
 # Catalog
 
-112 modules with 536 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+113 modules with 538 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -159,6 +159,7 @@
 | [`rational`](src/rational.rt) | Exact fractions, which never round: a third times three is one. | `new`, `from_int`, `top`, `bottom`, `add`, `sub`, `mul`, `neg`, `div`, `floor` |
 | [`words`](src/words.rt) | Arithmetic on numbers of any size, as slices of words of 64 bits with the lowest first. |  |
 | [`extended_gcd`](src/extended_gcd.rt) | Bézout's identity, inverses modulo a number, and the Chinese remainder theorem. | `extended_gcd`, `mod_inverse`, `chinese_remainder` |
+| [`matrix_power`](src/matrix_power.rt) | Products and powers of square matrices of whole numbers, modulo a number. | `multiply`, `power` |
 
 ## Best choices
 
