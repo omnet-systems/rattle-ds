@@ -1,0 +1,177 @@
+from RattleGenerated.Prelude use ThisTarget
+mod SegmentTree ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use List, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, Some, None, Option, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌++◌, ◌∷◌, [], refl
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_take
+from Rattle.rattle_ds.specs.Combine use both, joined
+from Rattle.rattle_ds.specs.SegmentTree use IsTree, run
+from Rattle.rattle_ds.specs.Sums use part
+from Rattle.rattle_ds.crate.proofs.SegmentTreeLaws use both_none, changed, climb, mended, run_joined, run_same, take_high, take_low, whole
+from Rattle.rattle_ds.crate.proofs.SumsLaws use set_past
+from native.List use get_elem?, get_elem?-eq-none, length-append, length-set, length-take, set, take, take-append_of_le, take-set, take-set_of_le, take_of_length-le
+from std.Path use ap, subst, sym, ◌∙◌
+
+length_items : {A : Type 0} (tree : List A) (count : ℕ) → count ≤ length tree → length (take count tree) ≡ count
+length_items tree count fits = omega (length-take count tree)
+
+-- ---- Building one
+
+pub segment_tree-impl-SegmentTree-T-new-loop-j-init {𝓁} : needs.segment_tree-impl-SegmentTree-T-new-loop-j-init-goal {𝓁}
+segment_tree-impl-SegmentTree-T-new-loop-j-init g known =
+  let n = known.len-count.ensures.value in
+  (omega, omega only (n), take_of_length-le known.args.items {i = known.len-count.result} (omega only (n)), λ k less. absurd (omega only (less)))
+
+pub segment_tree-impl-SegmentTree-T-new-loop-j-preserved {𝓁} : needs.segment_tree-impl-SegmentTree-T-new-loop-j-preserved-goal {𝓁}
+segment_tree-impl-SegmentTree-T-new-loop-j-preserved g known =
+  let join = g.T-Combine.join in let old = known.loop-j.invariant in
+  let tree = known.loop-j.tree in let j = known.loop-j.j in let count = known.len-count.result in
+  let v = known.combine-pair.result in let new = tree ++ [ v ] in
+  let e : known.j.result ≡ suc j = omega only (known.j.is) in
+  let some : suc j < count = omega only (known.loop-j-test.is) in
+  let size = old.1 in
+  let push = known.push.ensures.value in
+  let same = λ (k : ℕ) (less : k < length tree). at_front tree [ v ] k less in
+  let x = ap (λ l. get_elem? l (2 * j)) (sym known.deref.ensures.value) ∙ known.element-value.is in
+  let y = ap (λ l. get_elem? l (2 * j + 1)) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+  let kids = λ (k : ℕ) (le : k ≤ j).
+      ap (λ a. both join a (get_elem? new (2 * k + 1))) (same (2 * k) (omega only (le, some, size)))
+        ∙ ap (both join (get_elem? tree (2 * k))) (same (2 * k + 1) (omega only (le, some, size))) in
+  let pairs : (k : ℕ) → k < suc j → get_elem? new (count + k) ≡ both join (get_elem? new (2 * k)) (get_elem? new (2 * k + 1)) =
+    λ k less. elim (let c : (k < j) ⊎ (k ≡ j) = omega in c) [
+        inl lo ↦ same (count + k) (omega only (lo, size)) ∙ old.3 k lo ∙ sym (kids k (omega only (lo)))
+      | inr s ↦ ap (get_elem? new) (let f : count + k ≡ length tree = omega only (s, size) in f) ∙ at_end tree v
+          ∙ ap Some known.combine-pair.ensures.value
+          ∙ sym (kids k (omega only (s)) ∙ ap (λ k. both join (get_elem? tree (2 * k)) (get_elem? tree (2 * k + 1))) s
+              ∙ ap (λ a. both join a (get_elem? tree (2 * j + 1))) x ∙ ap (both join (Some known.element-value.value)) y)
+      ] in
+  (omega only (e, some),
+   ap length push ∙ (let f : length new ≡ count + known.j.result = omega (length-append tree [ v ], size, e) in f),
+   ap (take count) push ∙ take-append_of_le count tree [ v ] (omega only (size)) ∙ old.2,
+   (λ k less. subst (λ l. get_elem? l (count + k) ≡ both join (get_elem? l (2 * k)) (get_elem? l (2 * k + 1))) (sym push)
+      (pairs k (omega only (less, e)))))
+
+-- ---- Asking about a range
+
+pub segment_tree-combine_between-loop-low-preserved {𝓁} : needs.segment_tree-combine_between-loop-low-preserved-goal {𝓁}
+segment_tree-combine_between-loop-low-preserved g known =
+  let join = g.T-Combine.join in let law = g.T-Combine.regroup in let at = get_elem? known.args.tree.now in
+  let valid = known.requires.valid in let old = known.loop-low.invariant in let count = known.args.count in
+  let low = known.loop-low.low in let high = known.loop-low.high in
+  let left = known.loop-low.left in let right = known.loop-low.right in
+  let less : low < high = known.loop-low-test.is in
+  let low1 = known.if-low-eq1.low in let left1 = known.if-low-eq1.left in
+  let high1 = known.if-high-eq1.high in let right1 = known.if-high-eq1.right in
+  let size = valid.size in
+  let first : (low1 % 2 ≡ 0) × (low1 ≤ high) × (whole join at left1 low1 high right ≡ whole join at left low high right) =
+    elim known.if-low-eq1.branch [
+        inl way ↦
+          let i = way.low-is ∙ way.low.is in
+          (omega only (i, way.if-low-eq1.is), omega only (i, less),
+           ap (λ l. whole join at l low1 high right) (way.left-is ∙ way.join-left.ensures.value)
+             ∙ ap (λ i. whole join at (both join left (Some way.element-tree.value)) i high right) i
+             ∙ take_low law at left right low high (Some way.element-tree.value) less way.element-tree.is)
+      | inr way ↦
+          let i = way.low-is in
+          (omega only (i, way.if-low-eq1.is), omega only (i, less),
+           ap (λ l. whole join at l low1 high right) way.left-is ∙ ap (λ i. whole join at left i high right) i)
+      ] in
+  let second : (high1 % 2 ≡ 0) × (low1 ≤ high1) × (high1 ≤ high) × (whole join at left1 low1 high1 right1 ≡ whole join at left1 low1 high right) =
+    elim known.if-high-eq1.branch [
+        inl way ↦
+          let i = way.high-is ∙ way.high.is in
+          let odd = way.if-high-eq1.is in
+          (omega only (i, odd), omega only (i, odd, first.0, first.1), omega only (i),
+           ap (λ r. whole join at left1 low1 high1 r) (way.right-is ∙ way.join-right.ensures.value)
+             ∙ ap (λ i. whole join at left1 low1 i (both join (Some way.element-tree.value) right)) i
+             ∙ take_high law at left1 right low1 high (Some way.element-tree.value) (omega only (odd, first.0, first.1))
+                 (ap at (sym way.high.is) ∙ way.element-tree.is))
+      | inr way ↦
+          let i = way.high-is in
+          (omega only (i, way.if-high-eq1.is), omega only (i, first.1), omega only (i),
+           ap (λ r. whole join at left1 low1 high1 r) way.right-is ∙ ap (λ i. whole join at left1 low1 i right) i)
+      ] in
+  let a = low1 / 2 in let b = high1 / 2 in
+  let is_low : known.low.result ≡ count + a = known.low.is in
+  let is_high : known.high.result ≡ count + b = known.high.is in
+  let up : run join at known.low.result (known.high.result - known.low.result) ≡ run join at low1 (high1 - low1) =
+    ap (λ i. run join at i (known.high.result - known.low.result)) is_low
+      ∙ ap (run join at (count + a)) (let e : known.high.result - known.low.result ≡ b - a = omega only (is_low, is_high) in e)
+      ∙ sym (climb law at count valid.pairs (b - a) a (omega only (second.1, second.2, old.1, less, size)))
+      ∙ ap (λ i. run join at i (2 * (b - a))) (let e : 2 * a ≡ low1 = omega only (first.0) in e)
+      ∙ ap (run join at low1) (let e : 2 * (b - a) ≡ high1 - low1 = omega only (first.0, second.0) in e) in
+  (omega only (is_low, is_high, second.1),
+   omega only (is_high, second.2, old.1, size, less),
+   ap (λ r. both join left1 (both join r right1)) up ∙ second.3 ∙ first.2 ∙ old.2)
+
+-- What the climb gives, in terms of the items.
+run_items : {A : Type 0} (join : A → A → A) (tree : List A) (count from to : ℕ) → count ≤ length tree → from ≤ to → to ≤ count
+    → run join (get_elem? tree) from (to - from) ≡ joined join (part (take count tree) from to)
+run_items join tree count from to fits order inside =
+  run_same (get_elem? tree) (get_elem? (take count tree)) from (to - from) (λ i a b. sym (at_take tree count i (omega only (b, order, inside))))
+    ∙ run_joined (take count tree) from (to - from) (omega only (length_items tree count fits, order, inside))
+
+pub segment_tree-impl-SegmentTree-T-query-returns-clause-inside {𝓁} : needs.segment_tree-impl-SegmentTree-T-query-returns-clause-inside-goal {𝓁}
+segment_tree-impl-SegmentTree-T-query-returns-clause-inside g known order inside =
+  let tree = known.fields_of-self.tree in let count = known.fields_of-self.count in let join = g.T-Combine.join in
+  let fits = known.invariant_of-self.valid.items in
+  let n = ap length known.fields_of-self.is ∙ length_items tree count fits in
+  known.combine_between.ensures.value
+    ∙ ap (λ t. run join (get_elem? t) known.args.from (known.args.to - known.args.from)) known.as_slice.ensures.value
+    ∙ run_items join tree count known.args.from known.args.to fits order (omega only (n, inside))
+    ∙ sym (ap (λ l. joined join (part l known.args.from known.args.to)) known.fields_of-self.is)
+
+pub segment_tree-impl-SegmentTree-T-query_all-returns {𝓁} : needs.segment_tree-impl-SegmentTree-T-query_all-returns-goal {𝓁}
+segment_tree-impl-SegmentTree-T-query_all-returns g known =
+  let tree = known.fields_of-self.tree in let count = known.fields_of-self.count in let join = g.T-Combine.join in
+  let fits = known.invariant_of-self.valid.items in
+  known.combine_between.ensures.value
+    ∙ ap (λ t. run join (get_elem? t) 0 (count - 0)) known.as_slice.ensures.value
+    ∙ run_items join tree count 0 count fits omega omega
+    ∙ ap (joined join) (take_of_length-le (take count tree) {i = count - 0} (omega only (length_items tree count fits)) ∙ sym known.fields_of-self.is)
+
+pub segment_tree-impl-SegmentTree-T-get-returns-then-index-count {𝓁} : needs.segment_tree-impl-SegmentTree-T-get-returns-then-index-count-goal {𝓁}
+segment_tree-impl-SegmentTree-T-get-returns-then-index-count g known =
+  let tree = known.fields_of-self.tree in let count = known.fields_of-self.count in
+  let n = ap length known.fields_of-self.is ∙ length_items tree count known.invariant_of-self.valid.items in
+  get_elem?-eq-none known.args.self.now (omega only (n, known.if-index-count.is))
+
+pub segment_tree-impl-SegmentTree-T-get-returns {𝓁} : needs.segment_tree-impl-SegmentTree-T-get-returns-goal {𝓁}
+segment_tree-impl-SegmentTree-T-get-returns g known =
+  let tree = known.fields_of-self.tree in let count = known.fields_of-self.count in let i = known.args.index in
+  ap (λ l. get_elem? l i) known.fields_of-self.is ∙ at_take tree count i (omega only (known.if-index-count.is))
+    ∙ ap (λ l. get_elem? l i) (sym known.deref.ensures.value) ∙ known.element-value.is
+
+-- ---- Changing an item
+
+pub segment_tree-replace-loop-at-init {𝓁} : needs.segment_tree-replace-loop-at-init-goal {𝓁}
+segment_tree-replace-loop-at-init g known =
+  let tree = known.args.tree.old in let i = known.args.index in let v = known.args.value in let count = known.args.count in
+  let valid = known.requires.valid in let inside = known.requires.inside in let n = length-set tree i v in
+  (omega only (n, inside, valid.items), n ∙ valid.size, take-set count tree i v, changed tree count i v inside valid.pairs)
+
+pub segment_tree-replace-loop-at-preserved {𝓁} : needs.segment_tree-replace-loop-at-preserved-goal {𝓁}
+segment_tree-replace-loop-at-preserved g known =
+  let join = g.T-Combine.join in let old = known.loop-at.invariant in
+  let tree = known.loop-at.tree in let count = known.args.count in let p = known.pair.result in
+  let x = known.element-tree-2.value in let y = known.element-tree-3.value in let v = known.combine-tree.result in
+  let half : p ≡ known.loop-at.at / 2 = known.pair.is in let e : known.at.result ≡ count + p = known.at.is in
+  let room = known.loop-at-test.is in let len = known.len.ensures.value in
+  let some : suc p < count = omega only (half, room, len, old.1) in
+  let fits : count + p < length tree = omega only (some, old.1) in
+  let new : set tree known.at.result v ≡ set tree (count + p) (join x y) =
+    ap (λ i. set tree i v) e ∙ ap (set tree (count + p)) known.combine-tree.ensures.value in
+  let n = length-set tree known.at.result v in
+  (omega only (n, e, fits),
+   n ∙ old.1,
+   ap (take count) new ∙ take-set_of_le count tree (count + p) (join x y) omega ∙ old.2,
+   (λ j less skip.
+     subst (λ l. get_elem? l (count + j) ≡ both join (get_elem? l (2 * j)) (get_elem? l (2 * j + 1))) (sym new)
+       (mended tree count p x y some fits known.element-tree-2.is known.element-tree-3.is
+         (λ j less skip. old.3 j less (λ s. skip (s ∙ sym half))) j less (λ s. skip (s ∙ sym (ap (λ i. i / 2) e))))))
+
+pub segment_tree-impl-SegmentTree-T-set-returns-then-index-count-clause-changes {𝓁} : needs.segment_tree-impl-SegmentTree-T-set-returns-then-index-count-clause-changes-goal {𝓁}
+segment_tree-impl-SegmentTree-T-set-returns-then-index-count-clause-changes g known =
+  let n = ap length known.fields_of-self.is ∙ length_items known.fields_of-self.tree known.fields_of-self.count known.invariant_of-self.valid.items in
+  known.end-self ∙ sym (set_past known.args.self.old known.args.index known.args.value (omega only (n, known.if-index-count.is)))

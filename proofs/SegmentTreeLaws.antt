@@ -1,0 +1,118 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, refl, Some, None, Option
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, at_take
+from Rattle.rattle_ds.specs.Combine use both, joined
+from Rattle.rattle_ds.specs.SegmentTree use IsTree, run
+from Rattle.rattle_ds.specs.Sums use part
+from native.List use drop, get_elem?, length-set, set, take, take-set_of_le, take-append_of_le
+from std.Path use ap, sym, ◌∙◌
+
+-- What is left to combine while climbing.
+abbrev pub whole : {A : Type 0} (join : A → A → A) (at : ℕ → Option A) (left : Option A) (low high : ℕ) (right : Option A) → Option A
+whole join at left low high right = both join left (both join (run join at low (high - low)) right)
+
+mod _ {A : Type 0} {join : A → A → A} where
+  pub both_none : (a : Option A) → both join a None ≡ a
+  both_none None = refl
+  both_none (Some x) = refl
+
+  pub both_regroup : ((a b c : A) → join (join a b) c ≡ join a (join b c))
+      → (a b c : Option A) → both join (both join a b) c ≡ both join a (both join b c)
+  both_regroup law None b c = refl
+  both_regroup law (Some a) None c = refl
+  both_regroup law (Some a) (Some b) None = refl
+  both_regroup law (Some a) (Some b) (Some c) = ap Some (law a b c)
+
+  -- ---- Runs of entries
+
+  pub run_same : (f g : ℕ → Option A) (low n : ℕ) → ((i : ℕ) → low ≤ i → i < low + n → f i ≡ g i) → run join f low n ≡ run join g low n
+  run_same f g low zero same = refl
+  run_same f g low (suc n) same =
+    ap (λ x. both join x (run join f (suc low) n)) (same low omega omega)
+      ∙ ap (both join (g low)) (run_same f g (suc low) n (λ i a b. same i omega omega))
+
+  pub run_later : (f g : ℕ → Option A) (low n : ℕ) → ((i : ℕ) → f (suc i) ≡ g i) → run join f (suc low) n ≡ run join g low n
+  run_later f g low zero same = refl
+  run_later f g low (suc n) same =
+    ap (λ x. both join x (run join f (suc (suc low)) n)) (same low) ∙ ap (both join (g low)) (run_later f g (suc low) n same)
+
+  -- A run is what the contract says: the items of a part, combined.
+  pub run_joined : (l : List A) (low n : ℕ) → low + n ≤ length l → run join (get_elem? l) low n ≡ joined join (take n (drop low l))
+  run_joined l low zero fits = refl
+  run_joined [] low (suc n) fits = absurd omega
+  run_joined (x ∷ l) zero (suc n) fits =
+    ap (both join (Some x)) (run_later (get_elem? (x ∷ l)) (get_elem? l) 0 n (λ i. refl) ∙ run_joined l 0 n omega)
+  run_joined (x ∷ l) (suc low) (suc n) fits =
+    run_later (get_elem? (x ∷ l)) (get_elem? l) low (suc n) (λ i. refl) ∙ run_joined l low (suc n) omega
+
+  mod _ (law : (a b c : A) → join (join a b) c ≡ join a (join b c)) (at : ℕ → Option A) where
+    pub run_last : (low n : ℕ) → run join at low (suc n) ≡ both join (run join at low n) (at (low + n))
+    run_last low zero = both_none (at low) ∙ ap at (let e : low ≡ low + 0 = omega in e)
+    run_last low (suc n) =
+      ap (both join (at low)) (run_last (suc low) n) ∙ sym (both_regroup law (at low) (run join at (suc low) n) (at (suc low + n)))
+        ∙ ap (λ i. both join (run join at low (suc n)) (at i)) (let e : suc low + n ≡ low + suc n = omega in e)
+
+    -- ---- Climbing: what is left to combine stays the same
+
+    pub take_low : (left right : Option A) (low high : ℕ) (x : Option A) → low < high → at low ≡ x
+        → whole join at (both join left x) (low + 1) high right ≡ whole join at left low high right
+    take_low left right low high x less is =
+      let rest = run join at (suc low) (high - suc low) in
+      ap (λ i. whole join at (both join left x) i high right) (let e : low + 1 ≡ suc low = omega in e)
+        ∙ both_regroup law left x (both join rest right)
+        ∙ ap (both join left) (sym (both_regroup law x rest right)
+            ∙ ap (λ y. both join (both join y rest) right) (sym is)
+            ∙ ap (λ n. both join (run join at low n) right) (let e : suc (high - suc low) ≡ high - low = omega in e))
+
+    pub take_high : (left right : Option A) (low high : ℕ) (x : Option A) → low < high → at (high - 1) ≡ x
+        → whole join at left low (high - 1) (both join x right) ≡ whole join at left low high right
+    take_high left right low high x less is =
+      let n = high - 1 - low in
+      ap (both join left) (sym (both_regroup law (run join at low n) x right)
+        ∙ ap (λ y. both join (both join (run join at low n) y) right) (sym is ∙ ap at (let e : high - 1 ≡ low + n = omega in e))
+        ∙ ap (λ r. both join r right) (sym (run_last low n) ∙ ap (run join at low) (let e : suc n ≡ high - low = omega in e)))
+
+    pub climb : (count : ℕ) → ((j : ℕ) → suc j < count → at (count + j) ≡ both join (at (2 * j)) (at (2 * j + 1)))
+        → (n a : ℕ) → a + n < count → run join at (2 * a) (2 * n) ≡ run join at (count + a) n
+    climb count pairs zero a fits = refl
+    climb count pairs (suc n) a fits =
+      ap (run join at (2 * a)) (let e : 2 * suc n ≡ suc (suc (2 * n)) = omega in e)
+        ∙ sym (both_regroup law (at (2 * a)) (at (suc (2 * a))) (run join at (suc (suc (2 * a))) (2 * n)))
+        ∙ ap (λ i. both join (both join (at (2 * a)) (at i)) (run join at (suc (suc (2 * a))) (2 * n)))
+            (let e : suc (2 * a) ≡ 2 * a + 1 = omega in e)
+        ∙ ap (λ x. both join x (run join at (suc (suc (2 * a))) (2 * n))) (sym (pairs a omega))
+        ∙ ap (both join (at (count + a))) (
+            ap (λ i. run join at i (2 * n)) (let e : suc (suc (2 * a)) ≡ 2 * suc a = omega in e)
+              ∙ climb count pairs n (suc a) omega
+              ∙ ap (λ i. run join at i n) (let e : count + suc a ≡ suc (count + a) = omega in e))
+
+  -- ---- Changing entries
+
+  -- That all pairs are right but one, `j`.
+  abbrev pub PairsBut : (tree : List A) (count skip : ℕ) → Type 0
+  PairsBut tree count skip = (j : ℕ) → suc j < count → j ≢ skip
+      → get_elem? tree (count + j) ≡ both join (get_elem? tree (2 * j)) (get_elem? tree (2 * j + 1))
+
+  -- A changed entry `at` leaves only the pair above it wrong.
+  pub changed : (tree : List A) (count i : ℕ) (v : A) → i < count
+      → ((j : ℕ) → suc j < count → get_elem? tree (count + j) ≡ both join (get_elem? tree (2 * j)) (get_elem? tree (2 * j + 1)))
+      → PairsBut (set tree i v) count (i / 2)
+  changed tree count i v inside pairs j some skip =
+    at_set_other tree i (count + j) v omega ∙ pairs j some
+      ∙ sym (ap (λ x. both join x (get_elem? (set tree i v) (2 * j + 1))) (at_set_other tree i (2 * j) v omega)
+        ∙ ap (both join (get_elem? tree (2 * j))) (at_set_other tree i (2 * j + 1) v omega))
+
+  pub mended : (tree : List A) (count p : ℕ) (x y : A) → suc p < count → count + p < length tree
+      → get_elem? tree (2 * p) ≡ Some x → get_elem? tree (2 * p + 1) ≡ Some y
+      → PairsBut tree count p → PairsBut (set tree (count + p) (join x y)) count ((count + p) / 2)
+  mended tree count p x y some room is_x is_y pairs j less skip =
+    let new = set tree (count + p) (join x y) in
+    let same = λ (k : ℕ) (ne : k ≢ count + p). at_set_other tree (count + p) k (join x y) ne in
+    let kids = ap (λ x. both join x (get_elem? new (2 * j + 1))) (same (2 * j) omega)
+        ∙ ap (both join (get_elem? tree (2 * j))) (same (2 * j + 1) omega) in
+    elim (let c : (j ≡ p) ⊎ (j ≢ p) = omega in c) [
+      inl e ↦ ap (λ j. get_elem? new (count + j)) e ∙ at_set_same tree (count + p) (join x y) room
+        ∙ sym (kids ∙ ap (λ j. both join (get_elem? tree (2 * j)) (get_elem? tree (2 * j + 1))) e
+            ∙ ap (λ a. both join a (get_elem? tree (2 * p + 1))) is_x ∙ ap (both join (Some x)) is_y)
+    | inr ne ↦ same (count + j) omega ∙ pairs j less ne ∙ sym kids
+    ]

@@ -704,6 +704,60 @@ The sum of the items at `from` and after it but before `to`, modulo 2^64. It is 
     ensures inside { from ≤ to → to ≤ length self.now → result ≡ Some (sum (part self.now from to) % 2 ^ 64) }
     ensures outside { (to < from) ⊎ (length self.now < to) → result ≡ None }
 
+## rattle_ds::segment_tree
+
+Combines any range of a list whose items change: the least of them, their sum, or whatever you define.
+
+Changing an item and asking about a range each take a number of steps that grows with the logarithm of
+the length: about 20 for a million items. Building one takes time in proportion to the length. It works
+for any type that implements `Combine`, so also for products of matrices, or for the best run within a
+range. For sums of numbers alone, `fenwick` takes half the memory. If the items never change,
+`sparse_table` answers in constant time. To change whole ranges at once, use `lazy_segment_tree`.
+
+```text
+use rattle_ds::combine::Min;
+use rattle_ds::segment_tree::SegmentTree;
+
+let mut prices = SegmentTree::new(vec![Min(5), Min(3), Min(8), Min(6)]);
+prices.query(0, 3) // Some(Min(3))
+prices.set(1, Min(9));
+prices.query(0, 3) // Some(Min(5))
+prices.query(2, 2) // None, since there is nothing in it
+```
+
+pub struct SegmentTree<T: Combine>
+Contracts see it as the list of its items.
+
+SegmentTree: pub fn new(items: Vec<T>) -> SegmentTree<T>
+Proved to hold just these items.
+    ensures { result ≡ items }
+
+SegmentTree: pub fn len(&self) -> usize
+How many items there are.
+    ensures { result ≡ length self.now }
+
+SegmentTree: pub fn is_empty(&self) -> bool
+Whether there are no items.
+    ensures { result ≡ eqb (length self.now) 0 }
+
+SegmentTree: pub fn get(&self, index: usize) -> Option<&T>
+The item at `index`, or `None` past the end.
+    ensures { Reads self.now index result }
+
+SegmentTree: pub fn set(&mut self, index: usize, value: T) -> bool
+Replaces the item at `index`. Past the end it is false, and nothing changes.
+    ensures value { result ≡ ltb index (length self.old) }
+    ensures changes { self.new ≡ set self.old index value }
+
+SegmentTree: pub fn query(&self, from: usize, to: usize) -> Option<T>
+The items at `from` and after it but before `to`, combined in their order. It is `None` if there are none, if `from` is past `to`, or if `to` is past the end.
+    ensures inside { from ≤ to → to ≤ length self.now → result ≡ joined T-Combine.join (part self.now from to) }
+    ensures outside { (to < from) ⊎ (length self.now < to) → result ≡ None }
+
+SegmentTree: pub fn query_all(&self) -> Option<T>
+All the items combined in their order, or `None` if there are none.
+    ensures { result ≡ joined T-Combine.join self.now }
+
 # Graphs
 
 ## rattle_ds::graph
@@ -1030,3 +1084,44 @@ Where a run with the largest sum starts, where it ends (just past its last item)
         | None ↦ length items.now ≡ 0
         ]
     }
+
+# More
+
+## rattle_ds::combine
+
+Ways to combine two values into one, for the structures that answer questions about ranges.
+
+`segment_tree`, `lazy_segment_tree` and `sparse_table` work for any type that implements `Combine`.
+`Sum`, `Min` and `Max` are ready to use. To make your own, say what combining two values gives, and prove
+that grouping makes no difference:
+
+```text
+#[derive(Clone, Copy)]
+pub struct Xor(pub u64);
+
+impl Combine for Xor {
+    ghost join = { λ a b. record { field-0 = bit_xor a.field-0 b.field-0 } };
+    ghost regroup = { specs.xor_regroup };
+
+    fn combine(&self, other: &Xor) -> Xor {
+        Xor(self.0 ^ other.0)
+    }
+}
+```
+
+The order may matter: `combine` always gets the earlier value first. So products of matrices are fine.
+
+pub trait Combine: Copy
+Two values make one, and `(a, b), c` makes the same as `a, (b, c)`.
+
+pub trait Repeats: Combine
+Combining a value with itself changes nothing, as with `Min` and `Max`. So ranges that overlap may be combined.
+
+pub struct Sum
+Combines by adding, modulo 2^64.
+
+pub struct Min<T>
+Combines by taking the least, and the first of those that are equal. So `Min<(u64, usize)>` can also say where the least is.
+
+pub struct Max<T>
+Combines by taking the greatest, and the last of those that are equal.

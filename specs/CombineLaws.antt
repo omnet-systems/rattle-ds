@@ -1,0 +1,76 @@
+-- Why the ready ways to combine values are lawful.
+from RattleGenerated.Prelude use ℕ, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, refl, cond, Some
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering, greatest, is_lt, least
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_unless_less, equals_itself, less_then_at_most
+from Rattle.rattle_ds.specs.Sums use plus
+from std.Path use ap, sym, ◌∙◌
+
+pub sum_regroup : (a b c : ℕ) → plus (plus a b) c ≡ plus a (plus b c)
+sum_regroup a b c = omega
+
+is_less : (o : Ordering) → (o ≡ Less) ⊎ (o ≢ Less)
+is_less Less = inl refl
+is_less Equal = inr (λ e. grind_qf only (e))
+is_less Greater = inr (λ e. grind_qf only (e))
+
+not_less : {A : Type 0} (x y : A) (o : Ordering) → o ≢ Less → cond (is_lt (Some o)) x y ≡ y
+not_less x y Less not = absurd (not refl)
+not_less x y Equal not = refl
+not_less x y Greater not = refl
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} where
+  least_second : (a b : A) → cmp b a ≡ Less → least cmp a b ≡ b
+  least_second a b less = grind_qf only (less)
+
+  least_first : (a b : A) → cmp b a ≢ Less → least cmp a b ≡ a
+  least_first a b not = not_less b a (cmp b a) not
+
+  greatest_first : (a b : A) → cmp b a ≡ Less → greatest cmp a b ≡ a
+  greatest_first a b less = grind_qf only (less)
+
+  greatest_second : (a b : A) → cmp b a ≢ Less → greatest cmp a b ≡ b
+  greatest_second a b not = not_less a b (cmp b a) not
+
+  -- Two that come in order do so at a distance.
+  apart : IsTotalOrder cmp → (a b c : A) → cmp b a ≢ Less → cmp c b ≢ Less → cmp c a ≢ Less
+  apart order a b c p q less = q (less_then_at_most order c a b less (at_most_unless_less order a b p))
+
+  pub least_regroup : IsTotalOrder cmp → (a b c : A) → least cmp (least cmp a b) c ≡ least cmp a (least cmp b c)
+  least_regroup order a b c = elim (is_less (cmp b a)) [
+      inl p ↦ elim (is_less (cmp c b)) [
+          inl q ↦
+            let r = order.trans c b a q p in
+            ap (λ x. least cmp x c) (least_second a b p) ∙ least_second b c q
+              ∙ sym (ap (least cmp a) (least_second b c q) ∙ least_second a c r)
+        | inr q ↦ ap (λ x. least cmp x c) (least_second a b p) ∙ least_first b c q
+              ∙ sym (ap (least cmp a) (least_first b c q) ∙ least_second a b p)
+        ]
+    | inr p ↦ elim (is_less (cmp c b)) [
+          inl q ↦ ap (λ x. least cmp x c) (least_first a b p) ∙ sym (ap (least cmp a) (least_second b c q))
+        | inr q ↦ ap (λ x. least cmp x c) (least_first a b p) ∙ least_first a c (apart order a b c p q)
+              ∙ sym (ap (least cmp a) (least_first b c q) ∙ least_first a b p)
+        ]
+    ]
+
+  pub greatest_regroup : IsTotalOrder cmp → (a b c : A) → greatest cmp (greatest cmp a b) c ≡ greatest cmp a (greatest cmp b c)
+  greatest_regroup order a b c = elim (is_less (cmp b a)) [
+      inl p ↦ elim (is_less (cmp c b)) [
+          inl q ↦
+            let r = order.trans c b a q p in
+            ap (λ x. greatest cmp x c) (greatest_first a b p) ∙ greatest_first a c r
+              ∙ sym (ap (greatest cmp a) (greatest_first b c q) ∙ greatest_first a b p)
+        | inr q ↦ ap (λ x. greatest cmp x c) (greatest_first a b p) ∙ sym (ap (greatest cmp a) (greatest_second b c q))
+        ]
+    | inr p ↦ elim (is_less (cmp c b)) [
+          inl q ↦ ap (λ x. greatest cmp x c) (greatest_second a b p) ∙ greatest_first b c q
+              ∙ sym (ap (greatest cmp a) (greatest_first b c q) ∙ greatest_second a b p)
+        | inr q ↦ ap (λ x. greatest cmp x c) (greatest_second a b p) ∙ greatest_second b c q
+              ∙ sym (ap (greatest cmp a) (greatest_second b c q) ∙ greatest_second a c (apart order a b c p q))
+        ]
+    ]
+
+  pub least_again : IsTotalOrder cmp → (a : A) → least cmp a a ≡ a
+  least_again order a = let e = equals_itself order a in grind_qf only (e)
+
+  pub greatest_again : IsTotalOrder cmp → (a : A) → greatest cmp a a ≡ a
+  greatest_again order a = let e = equals_itself order a in grind_qf only (e)

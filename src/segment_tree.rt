@@ -1,0 +1,173 @@
+//! Combines any range of a list whose items change: the least of them, their sum, or whatever you define.
+//!
+//! Changing an item and asking about a range each take a number of steps that grows with the logarithm of
+//! the length: about 20 for a million items. Building one takes time in proportion to the length. It works
+//! for any type that implements `Combine`, so also for products of matrices, or for the best run within a
+//! range. For sums of numbers alone, `fenwick` takes half the memory. If the items never change,
+//! `sparse_table` answers in constant time. To change whole ranges at once, use `lazy_segment_tree`.
+//!
+//! ```text
+//! use rattle_ds::combine::Min;
+//! use rattle_ds::segment_tree::SegmentTree;
+//!
+//! let mut prices = SegmentTree::new(vec![Min(5), Min(3), Min(8), Min(6)]);
+//! prices.query(0, 3) // Some(Min(3))
+//! prices.set(1, Min(9));
+//! prices.query(0, 3) // Some(Min(5))
+//! prices.query(2, 2) // None, since there is nothing in it
+//! ```
+
+use core::marker::Model;
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+use crate::combine::Combine;
+
+ghost { from native.List use get_elem?, set, take };
+ghost { from Rattle.rattle_ds.specs.Sums use part };
+ghost { from Rattle.rattle_ds.specs.Combine use both, joined };
+ghost { from Rattle.rattle_ds.specs.Reads use Reads };
+ghost { from Rattle.rattle_ds.specs.SegmentTree use IsTree, run };
+
+/// Contracts see it as the list of its items.
+#[derive(Drop)]
+#[keyed_by(Combine)]
+pub struct SegmentTree<T: Combine> {
+    // The items, and then what each pair of entries makes: entry `count + j` combines the entries `2 * j` and
+    // `2 * j + 1`, until one is left.
+    tree: Vec<T>,
+    count: usize,
+    ghost valid: { IsTree T-Combine.join tree count },
+}
+
+impl<T: Combine> Model for SegmentTree<T> {
+    ghost Value = { List T };
+    ghost SegmentTree = { λ tree count. take count tree };
+}
+
+impl<T: Combine> SegmentTree<T> {
+    /// Proved to hold just these items.
+    pub fn new(items: Vec<T>) -> SegmentTree<T>
+        ensures { result ≡ items }
+    {
+        let count = items.len();
+        let mut tree = items;
+        let mut j = 0;
+        while j + 1 < count {
+            let pair = tree[2 * j].combine(&tree[2 * j + 1]);
+            tree.push(pair);
+            j += 1;
+        }
+        SegmentTree { tree, count }
+    }
+
+    /// How many items there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.count
+    }
+
+    /// Whether there are no items.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.count == 0
+    }
+
+    /// The item at `index`, or `None` past the end.
+    pub fn get(&self, index: usize) -> Option<&T>
+        ensures { Reads self.now index result }
+    {
+        if index >= self.count {
+            return None;
+        }
+        Some(&self.tree[index])
+    }
+
+    /// Replaces the item at `index`. Past the end it is false, and nothing changes.
+    pub fn set(&mut self, index: usize, value: T) -> bool
+        ensures value { result ≡ ltb index (length self.old) }
+        ensures changes { self.new ≡ set self.old index value }
+    {
+        if index >= self.count {
+            return false;
+        }
+        replace(self.tree.as_mut_slice(), self.count, index, value);
+        true
+    }
+
+    /// The items at `from` and after it but before `to`, combined in their order. It is `None` if there are
+    /// none, if `from` is past `to`, or if `to` is past the end.
+    pub fn query(&self, from: usize, to: usize) -> Option<T>
+        ensures inside { from ≤ to → to ≤ length self.now → result ≡ joined T-Combine.join (part self.now from to) }
+        ensures outside { (to < from) ⊎ (length self.now < to) → result ≡ None }
+    {
+        if from > to || to > self.count {
+            return None;
+        }
+        combine_between(self.tree.as_slice(), self.count, from, to)
+    }
+
+    /// All the items combined in their order, or `None` if there are none.
+    pub fn query_all(&self) -> Option<T>
+        ensures { result ≡ joined T-Combine.join self.now }
+    {
+        combine_between(self.tree.as_slice(), self.count, 0, self.count)
+    }
+}
+
+/// Changes an item, and then each entry that depends on it.
+fn replace<T: Combine>(tree: &mut [T], count: usize, index: usize, value: T)
+    requires valid { IsTree T-Combine.join tree.old count }
+    requires inside { index < count }
+    ensures valid { IsTree T-Combine.join tree.new count }
+    ensures items { take count tree.new ≡ set (take count tree.old) index value }
+{
+    tree[index] = value;
+    let mut at = index;
+    while at + 1 < tree.len() {
+        let pair = at / 2;
+        at = count + pair;
+        tree[at] = tree[2 * pair].combine(&tree[2 * pair + 1]);
+    }
+}
+
+/// Climbs from both ends. At each level it takes the entries at the ends that have no partner in the range.
+#[inline]
+fn combine_between<T: Combine>(tree: &[T], count: usize, from: usize, to: usize) -> Option<T>
+    requires valid { IsTree T-Combine.join tree.now count }
+    requires order { from ≤ to }
+    requires inside { to ≤ count }
+    ensures { result ≡ run T-Combine.join (get_elem? tree.now) from (to - from) }
+{
+    let mut low = from;
+    let mut high = to;
+    let mut left: Option<T> = None;
+    let mut right: Option<T> = None;
+    while low < high {
+        if low % 2 == 1 {
+            left = join(left, Some(tree[low]));
+            low += 1;
+        }
+        if high % 2 == 1 {
+            high -= 1;
+            right = join(Some(tree[high]), right);
+        }
+        low = count + low / 2;
+        high = count + high / 2;
+    }
+    join(left, right)
+}
+
+#[inline]
+pub(crate) fn join<T: Combine>(a: Option<T>, b: Option<T>) -> Option<T>
+    ensures { result ≡ both T-Combine.join a b }
+{
+    match a {
+        None => b,
+        Some(x) => match b {
+            None => Some(x),
+            Some(y) => Some(x.combine(&y)),
+        },
+    }
+}

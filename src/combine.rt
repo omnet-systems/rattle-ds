@@ -1,0 +1,101 @@
+//! Ways to combine two values into one, for the structures that answer questions about ranges.
+//!
+//! `segment_tree`, `lazy_segment_tree` and `sparse_table` work for any type that implements `Combine`.
+//! `Sum`, `Min` and `Max` are ready to use. To make your own, say what combining two values gives, and prove
+//! that grouping makes no difference:
+//!
+//! ```text
+//! #[derive(Clone, Copy)]
+//! pub struct Xor(pub u64);
+//!
+//! impl Combine for Xor {
+//!     ghost join = { λ a b. record { field-0 = bit_xor a.field-0 b.field-0 } };
+//!     ghost regroup = { specs.xor_regroup };
+//!
+//!     fn combine(&self, other: &Xor) -> Xor {
+//!         Xor(self.0 ^ other.0)
+//!     }
+//! }
+//! ```
+//!
+//! The order may matter: `combine` always gets the earlier value first. So products of matrices are fine.
+
+use core::cmp::{Ord, Ordering};
+
+ghost { from Rattle.rattle_ds.specs.Sums use plus };
+ghost { from std.Path use ap };
+ghost { from Rattle.core.specs.Traits.Cmp use greatest, least };
+ghost { from Rattle.rattle_ds.specs.CombineLaws use greatest_again, greatest_regroup, least_again, least_regroup, sum_regroup };
+
+/// Two values make one, and `(a, b), c` makes the same as `a, (b, c)`.
+pub trait Combine: Copy {
+    ghost join: { Self → Self → Self };
+    ghost regroup: { (a b c : Self) → join (join a b) c ≡ join a (join b c) };
+
+    /// What this value and a later one make together.
+    fn combine(&self, other: &Self) -> Self
+        ensures { result ≡ join self.now other.now };
+}
+
+/// Combining a value with itself changes nothing, as with `Min` and `Max`. So ranges that overlap may be
+/// combined.
+pub trait Repeats: Combine {
+    ghost again: { (a : Self) → Self-Combine.join a a ≡ a };
+}
+
+/// Combines by adding, modulo 2^64.
+#[derive(Clone, Copy)]
+pub struct Sum(pub u64);
+
+/// Combines by taking the least, and the first of those that are equal. So `Min<(u64, usize)>` can also say
+/// where the least is.
+#[derive(Clone, Copy)]
+pub struct Min<T>(pub T);
+
+/// Combines by taking the greatest, and the last of those that are equal.
+#[derive(Clone, Copy)]
+pub struct Max<T>(pub T);
+
+impl Combine for Sum {
+    ghost join = { λ a b. record { field-0 = plus a.field-0 b.field-0 } };
+    ghost regroup = { λ a b c. ap (λ x. record { field-0 = x }) (sum_regroup a.field-0 b.field-0 c.field-0) };
+
+    #[inline]
+    fn combine(&self, other: &Sum) -> Sum {
+        Sum(self.0.wrapping_add(other.0))
+    }
+}
+
+impl<T: Ord + Copy> Combine for Min<T> {
+    ghost join = { λ a b. record { field-0 = least T-Ord.cmp a.field-0 b.field-0 } };
+    ghost regroup = { λ a b c. ap (λ x. record { field-0 = x }) (least_regroup T-Ord.total a.field-0 b.field-0 c.field-0) };
+
+    #[inline]
+    fn combine(&self, other: &Min<T>) -> Min<T> {
+        match other.0.cmp(&self.0) {
+            Ordering::Less => *other,
+            _ => *self,
+        }
+    }
+}
+
+impl<T: Ord + Copy> Repeats for Min<T> {
+    ghost again = { λ a. ap (λ x. record { field-0 = x }) (least_again T-Ord.total a.field-0) };
+}
+
+impl<T: Ord + Copy> Combine for Max<T> {
+    ghost join = { λ a b. record { field-0 = greatest T-Ord.cmp a.field-0 b.field-0 } };
+    ghost regroup = { λ a b c. ap (λ x. record { field-0 = x }) (greatest_regroup T-Ord.total a.field-0 b.field-0 c.field-0) };
+
+    #[inline]
+    fn combine(&self, other: &Max<T>) -> Max<T> {
+        match other.0.cmp(&self.0) {
+            Ordering::Less => *self,
+            _ => *other,
+        }
+    }
+}
+
+impl<T: Ord + Copy> Repeats for Max<T> {
+    ghost again = { λ a. ap (λ x. record { field-0 = x }) (greatest_again T-Ord.total a.field-0) };
+}
