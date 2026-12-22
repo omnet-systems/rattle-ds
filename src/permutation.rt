@@ -1,0 +1,122 @@
+//! Going through all the orders of a list, and counting how far a list is from sorted.
+//!
+//! `next_permutation` takes at most O(n) steps, and O(1) on average when going through all of them. It needs no
+//! memory. `inversions` takes O(n log n) steps, and memory for a copy of the list. To reverse or rotate a list
+//! there are `reverse`, `rotate_left` and `rotate_right` of slices, which are proved too.
+//!
+//! ```
+//! let mut order = vec![1, 2, 3];              // Start from the sorted list.
+//! while next_permutation(&mut order) {        // [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]
+//!     // Try this order.
+//! }
+//! inversions(&[2, 3, 1]);                     // 2: 2 and 1, 3 and 1
+//! ```
+
+use core::cmp::Ord;
+use core::marker::Copy;
+
+use crate::merge::merge_into;
+use crate::merge_sort::copy;
+
+ghost { from Rattle.rattle_ds.specs.Permutation use Before, crossings, inversions as inversions_of, IsFallingFrom };
+ghost { from Rattle.core.specs.Traits.Cmp use Less };
+ghost { from native.List use get_elem? as item_at };
+
+/// Changes `items` to the next of its orders, as a dictionary would list them: each that comes later than this
+/// one is the new one or comes later still. It gives `false`, and changes nothing, if this is the last one,
+/// from the greatest element to the least. Equal elements count as the same, so no order comes twice.
+pub fn next_permutation<T: Ord>(items: &mut [T]) -> bool
+    ensures permutes { specs.Perm items.new items.old }
+    ensures later { result ≡ true → Before T-Ord.cmp items.old items.new }
+    ensures next {
+        result ≡ true
+        → (other : _) → specs.Perm other items.old → Before T-Ord.cmp items.old other → Before T-Ord.cmp other items.new → ⊥
+    }
+    ensures last {
+        result ≡ false
+        → (items.new ≡ items.old) × ((other : _) → specs.Perm other items.old → Before T-Ord.cmp items.old other → ⊥)
+    }
+{
+    let mut i = items.len();
+    while i > 1 {
+        i -= 1;
+        // From `i` on they fall.
+        if items[i - 1].cmp(&items[i]).is_lt() {
+            advance(items, i);
+            return true;
+        }
+    }
+    false
+}
+
+/// Puts the least of the elements after `items[i - 1]` that is greater in its place, and the others in order.
+fn advance<T: Ord>(items: &mut [T], i: usize)
+    requires inside { 0 < i × i < length items.old }
+    requires rises { (x y : _) → item_at items.old (i - 1) ≡ Some x → item_at items.old i ≡ Some y → T-Ord.cmp x y ≡ Less }
+    requires falls { IsFallingFrom T-Ord.cmp i items.old }
+    ensures permutes { specs.Perm items.new items.old }
+    ensures later { Before T-Ord.cmp items.old items.new }
+    ensures next { (other : _) → specs.Perm other items.old → Before T-Ord.cmp items.old other → Before T-Ord.cmp other items.new → ⊥ }
+{
+    let mut j = items.len() - 1;
+    while items[i - 1].cmp(&items[j]).is_ge() {
+        j -= 1;
+    }
+    items.swap(i - 1, j);
+    items[i..].reverse();
+}
+
+/// How many pairs of elements are in the wrong order: the first is greater than the second. It is 0 for a
+/// sorted list, and it is how many swaps of neighbours it takes to sort the list.
+pub fn inversions<T: Ord + Copy>(items: &[T]) -> u128
+    ensures { result ≡ inversions_of T-Ord.cmp items.now }
+{
+    let mut one = copy(items);
+    let mut other = copy(items);
+    count_beside(one.as_mut_slice(), other.as_mut_slice())
+}
+
+/// Counts the inversions of `items`, and sorts it. `spare` has the same elements at first, and anything in the end.
+fn count_beside<T: Ord + Copy>(items: &mut [T], spare: &mut [T]) -> u128
+    requires same { spare.old ≡ items.old }
+    ensures permutes { specs.Perm items.new items.old }
+    ensures sorted { specs.IsSorted T-Ord.cmp items.new }
+    ensures counts { result ≡ inversions_of T-Ord.cmp items.old }
+{
+    let count = items.len();
+    if count <= 1 {
+        return 0;
+    }
+    let middle = count / 2;
+    let (spare_low, spare_high) = spare.split_at_mut(middle);
+    let (low, high) = items.split_at_mut(middle);
+    let within_low = count_beside(spare_low, low);
+    let within_high = count_beside(spare_high, high);
+    let across = count_across(spare_low, spare_high);
+    merge_into(spare_low, spare_high, items);
+    within_low + within_high + across
+}
+
+/// Counts the pairs of an element of `a` and a lesser one of `b`. Both are sorted.
+fn count_across<T: Ord>(a: &[T], b: &[T]) -> u128
+    requires sorted_a { specs.IsSorted T-Ord.cmp a.now }
+    requires sorted_b { specs.IsSorted T-Ord.cmp b.now }
+    ensures { result ≡ crossings T-Ord.cmp a.now b.now }
+{
+    let mut total = 0;
+    let mut i = 0;
+    let mut j = 0;
+    while j < b.len() {
+        if i == a.len() {
+            return total;
+        }
+        if a[i].cmp(&b[j]).is_gt() {
+            // The rest of `a` is greater than this one, too.
+            total += (a.len() - i) as u128;
+            j += 1;
+            continue;
+        }
+        i += 1;
+    }
+    total
+}

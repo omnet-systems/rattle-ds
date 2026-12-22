@@ -1,0 +1,357 @@
+-- Counting inversions, and the order of lists.
+from RattleGenerated.Prelude use List, length, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌-◌, ◌+◌, ◌*◌, ◌^◌, ◌⊎◌, inl, inr, take, drop, ◌++◌, ◌∷◌, []
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_itself, at_most_trans, by_ordering, equals_itself, flipped, less_of_at_most, less_then_at_most, same_on_the_right
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_reverse, swap_permutes, take_at
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsAtMost, IsSorted, IsTotalOrder, Less, Ordering, Perm
+from Rattle.rattle_ds.crate.proofs.HeapLaws use same_item, swapped
+from Rattle.rattle_ds.crate.proofs.QuickSortLaws use in_drop
+from Rattle.rattle_ds.specs.Heap use Swapped
+from Rattle.rattle_ds.specs.Permutation use Before, crossings, inversions, IsFallingFrom, lesser, one_if_greater
+from native.List use get_elem?, set, length-append, length-reverse, length-set, Perm-length-eq, take-append-drop, take-set_of_le
+from native.Nat use mul-le-mul
+from std.HLevel use ⊥_prop
+use std.List.Perm
+from std.List use append_assoc, Permᴰ, reverse, reverse_perm
+from std.Logic use ∥∥₁_elim
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} where
+  -- The sum over a list.
+  abbrev pub total : (f : A → ℕ) → List A → ℕ
+  total f [] = 0
+  total f (x ∷ rest) = f x + total f rest
+
+  total_steps : (f : A → ℕ) {a b : List A} → Permᴰ a b → total f a ≡ total f b
+  total_steps f Permᴰ.nil = refl
+  total_steps f (Permᴰ.cons e d) = let a = ap f e in let b = total_steps f d in omega (a, b)
+  total_steps f (Permᴰ.swap e d) = let a = ap f e in let b = ap f d in omega (a, b)
+  total_steps f (Permᴰ.trans d e) = total_steps f d ∙ total_steps f e
+
+  -- It doesn't depend on the order.
+  pub total_same : (f : A → ℕ) (a b : List A) → Perm a b → total f a ≡ total f b
+  total_same f a b moved =
+    let split : (total f a ≡ total f b) ⊎ (total f a ≢ total f b) = omega in elim split [
+      inl e ↦ e
+    | inr other ↦ absurd (∥∥₁_elim moved ⊥_prop (λ d. other (total_steps f d)))
+    ]
+
+  pub take_more : (l : List A) (k : ℕ) (x : A) → get_elem? l k ≡ Some x → take (k + 1) l ≡ take k l ++ [ x ]
+  take_more l k x at = ap (λ n. take n l) next ∙ go l k at
+    where
+      next : k + 1 ≡ suc k
+      next = omega
+      go : (l : List A) (k : ℕ) → get_elem? l k ≡ Some x → take (suc k) l ≡ take k l ++ [ x ]
+      go [] k at = let b = at_bound [] k at in absurd (omega b)
+      go (y ∷ l) zero at = ap (λ z. [ z ]) (same_item refl at)
+      go (y ∷ l) (suc k) at = ap (λ l. y ∷ l) (go l k at)
+
+mod _ {A : Type 0} (cmp : A → A → Ordering) where
+  lesser_total : (x : A) (l : List A) → lesser cmp x l ≡ total (λ y. one_if_greater cmp (cmp x y)) l
+  lesser_total x [] = refl
+  lesser_total x (y ∷ l) = ap (λ n. one_if_greater cmp (cmp x y) + n) (lesser_total x l)
+
+  pub lesser_same : (x : A) (a b : List A) → Perm a b → lesser cmp x a ≡ lesser cmp x b
+  lesser_same x a b moved = lesser_total x a ∙ total_same _ a b moved ∙ sym (lesser_total x b)
+
+  crossings_total : (a b : List A) → crossings cmp a b ≡ total (λ x. lesser cmp x b) a
+  crossings_total [] b = refl
+  crossings_total (x ∷ a) b = ap (λ n. lesser cmp x b + n) (crossings_total a b)
+
+  crossings_right : (a b b' : List A) → Perm b b' → crossings cmp a b ≡ crossings cmp a b'
+  crossings_right [] b b' moved = refl
+  crossings_right (x ∷ a) b b' moved = let p = lesser_same x b b' moved in let q = crossings_right a b b' moved in omega (p, q)
+
+  pub crossings_same : (a a' b b' : List A) → Perm a a' → Perm b b' → crossings cmp a b ≡ crossings cmp a' b'
+  crossings_same a a' b b' pa pb = crossings_total a b ∙ total_same _ a a' pa ∙ sym (crossings_total a' b) ∙ crossings_right a' b b' pb
+
+  lesser_append : (x : A) (a b : List A) → lesser cmp x (a ++ b) ≡ lesser cmp x a + lesser cmp x b
+  lesser_append x [] b = omega
+  lesser_append x (y ∷ a) b = let r = lesser_append x a b in omega r
+
+  pub crossings_append : (a b c : List A) → crossings cmp a (b ++ c) ≡ crossings cmp a b + crossings cmp a c
+  crossings_append [] b c = omega
+  crossings_append (x ∷ a) b c = let r = crossings_append a b c in let s = lesser_append x b c in omega (r, s)
+
+  pub crossings_none : (a : List A) → crossings cmp a [] ≡ 0
+  crossings_none [] = refl
+  crossings_none (x ∷ a) = let r = crossings_none a in omega r
+
+  -- The inversions within each part, and those across.
+  pub inversions_append : (a b : List A) → inversions cmp (a ++ b) ≡ inversions cmp a + inversions cmp b + crossings cmp a b
+  inversions_append [] b = omega
+  inversions_append (x ∷ a) b = let r = inversions_append a b in let s = lesser_append x a b in omega (r, s)
+
+  one_most : (r : Ordering) → one_if_greater cmp r ≤ 1
+  one_most Less = omega
+  one_most Equal = omega
+  one_most Greater = omega
+
+  lesser_most : (x : A) (l : List A) → lesser cmp x l ≤ length l
+  lesser_most x [] = omega
+  lesser_most x (y ∷ l) = let r = lesser_most x l in let s = one_most (cmp x y) in omega (r, s)
+
+  pub inversions_most : (l : List A) → inversions cmp l ≤ length l * length l
+  inversions_most [] = omega
+  inversions_most (x ∷ l) = let r = inversions_most l in let s = lesser_most x l in
+    let e : suc (length l) * suc (length l) ≡ length l * length l + length l + length l + 1 = grind in omega (r, s, e)
+
+  pub inversions_fit : (l : List A) → length l < 2 ^ 64 → inversions cmp l < 2 ^ 128
+  inversions_fit l few = let a = inversions_most l in
+    let c : length l ≤ 18446744073709551615 = omega few in
+    let b : length l * length l ≤ 18446744073709551615 * 18446744073709551615 = mul-le-mul c c in omega (a, b)
+
+  one_of : (r : Ordering) → r ≢ Greater → one_if_greater cmp r ≡ 0
+  one_of Less not = refl
+  one_of Equal not = refl
+  one_of Greater not = absurd (not refl)
+
+  -- Only those from `i` on are greater than `y`.
+  pub rest_greater : (a : List A) (i : ℕ) (y : A) → i ≤ length a
+      → ((k : ℕ) (x : A) → k < i → get_elem? a k ≡ Some x → IsAtMost cmp x y)
+      → ((k : ℕ) (x : A) → i ≤ k → get_elem? a k ≡ Some x → cmp x y ≡ Greater)
+      → crossings cmp a [ y ] ≡ length a - i
+  rest_greater [] i y inside low high = omega
+  rest_greater (x ∷ a) zero y inside low high =
+    let r = rest_greater a zero y omega (λ k z none _. absurd (omega none)) (λ k z _ at. high (suc k) z omega at) in
+    let s = ap (one_if_greater cmp) (high 0 x omega refl) in omega (r, s)
+  rest_greater (x ∷ a) (suc i) y inside low high =
+    let r = rest_greater a i y (omega inside) (λ k z less at. low (suc k) z (omega less) at) (λ k z some at. high (suc k) z (omega some) at) in
+    let s = one_of (cmp x y) (low 0 x omega refl) in omega (r, s, inside)
+
+  crossings_most : (a b : List A) → crossings cmp a b ≤ length a * length b
+  crossings_most [] b = omega
+  crossings_most (x ∷ a) b = let r = crossings_most a b in let s = lesser_most x b in
+    let e : suc (length a) * length b ≡ length a * length b + length b = grind in omega (r, s, e)
+
+  pub crossings_fit : (a b : List A) → length a < 2 ^ 64 → length b < 2 ^ 64 → crossings cmp a b < 2 ^ 128
+  crossings_fit a b few_a few_b = let r = crossings_most a b in
+    let c : length a ≤ 18446744073709551615 = omega few_a in let d : length b ≤ 18446744073709551615 = omega few_b in
+    let e : length a * length b ≤ 18446744073709551615 * 18446744073709551615 = mul-le-mul c d in omega (r, e)
+
+  -- No element of `a` is greater than one of `b` from `j` on.
+  pub no_more : (a b : List A) (j : ℕ) → ((k l : ℕ) (x y : A) → j ≤ l → get_elem? a k ≡ Some x → get_elem? b l ≡ Some y → IsAtMost cmp x y)
+      → crossings cmp a (take j b) ≡ crossings cmp a b
+  no_more a [] zero low = refl
+  no_more a (y ∷ b) zero low =
+    let r = no_more a b zero (λ k l x z _ at_x at_z. low k (suc l) x z omega at_x at_z) in
+    let s = rest_greater a (length a) y omega (λ k x _ at. low k 0 x y omega at refl)
+      (λ k x some at. let b = at_bound a k at in absurd (omega (b, some))) in
+    let t = crossings_append a [ y ] b in let u = crossings_none a in omega (r, s, t, u)
+  no_more a [] (suc j) low = refl
+  no_more a (y ∷ b) (suc j) low =
+    let r = no_more a b j (λ k l x z some at_x at_z. low k (suc l) x z (omega some) at_x at_z) in
+    let s = crossings_append a [ y ] (take j b) in let t = crossings_append a [ y ] b in omega (r, s, t)
+
+  -- One more element of `b` is counted.
+  pub count_one : (a b : List A) (i j : ℕ) (x y : A) (order : IsTotalOrder cmp) → IsSorted cmp a → get_elem? a i ≡ Some x → get_elem? b j ≡ Some y → cmp x y ≡ Greater
+      → ((k : ℕ) (x : A) → k < i → get_elem? a k ≡ Some x → IsAtMost cmp x y)
+      → crossings cmp a (take (j + 1) b) ≡ crossings cmp a (take j b) + (length a - i)
+  count_one a b i j x y order sorted at_x at_y more low =
+    let b' = at_bound a i at_x in
+    let r = rest_greater a i y omega low (λ k z some at_z.
+      let split : (i ≡ k) ⊎ (i < k) = omega in elim split [
+        inl e ↦ ap (λ z. cmp z y) (same_item at_z (ap (get_elem? a) (sym e) ∙ at_x)) ∙ more
+      | inr l ↦
+          let up = sorted i k x z l at_x at_z in
+          by_ordering (cmp z y) (λ e. absurd (at_most_trans order x z y up (λ g. cc only (e, g)) more))
+            (λ e. absurd (at_most_trans order x z y up (λ g. cc only (e, g)) more)) (λ e. e)
+      ]) in
+    ap (crossings cmp a) (take_more b j y at_y) ∙ crossings_append a (take j b) [ y ] ∙ omega r
+
+  pub few_none : (l : List A) → length l ≤ 1 → inversions cmp l ≡ 0
+  few_none [] few = refl
+  few_none (x ∷ []) few = refl
+  few_none (x ∷ (y ∷ l)) few = absurd (omega few)
+
+  -- The two have equally many elements less than each. This is so if one is a permutation of the other.
+  abbrev pub AreAlike : List A → List A → Type 0
+  AreAlike a b = (length a ≡ length b) × ((v : A) → lesser cmp v a ≡ lesser cmp v b)
+
+  pub alike : (a b : List A) → Perm a b → AreAlike a b
+  alike a b moved = (Perm-length-eq moved, λ v. lesser_same v a b moved)
+
+  mod _ (order : IsTotalOrder cmp) where
+    -- Equal first elements can be left out.
+    pub rest_alike : (x y : A) (a b : List A) → cmp x y ≡ Equal → AreAlike (x ∷ a) (y ∷ b) → AreAlike a b
+    rest_alike x y a b tie same = (omega same.0, λ v.
+      let e = ap (one_if_greater cmp) (same_on_the_right order v x y tie) in let s = same.1 v in omega (e, s))
+
+    none_lesser : (v : A) (l : List A) → ((i : ℕ) (x : A) → get_elem? l i ≡ Some x → IsAtMost cmp v x) → lesser cmp v l ≡ 0
+    none_lesser v [] low = refl
+    none_lesser v (x ∷ l) low = let r = none_lesser v l (λ i x at. low (suc i) x at) in let s = one_of (cmp v x) (low 0 x refl) in omega (r, s)
+
+    all_lesser : (v : A) (l : List A) → ((i : ℕ) (x : A) → get_elem? l i ≡ Some x → cmp v x ≡ Greater) → lesser cmp v l ≡ length l
+    all_lesser v [] high = refl
+    all_lesser v (x ∷ l) high = let r = all_lesser v l (λ i x at. high (suc i) x at) in let s = ap (one_if_greater cmp) (high 0 x refl) in omega (r, s)
+
+    -- A sorted list comes before all its other orders.
+    pub sorted_first : (t z : List A) → IsSorted cmp t → AreAlike z t → Before cmp z t → ⊥
+    sorted_first [] z sorted same before = before
+    sorted_first (x ∷ t) [] sorted same before = absurd (omega same.0)
+    sorted_first (x ∷ t) (w ∷ z) sorted same before = elim before [
+        inl less ↦
+          let a = none_lesser x (x ∷ t) (λ i y at. let split : (0 < i) ⊎ (i ≡ 0) = omega in elim split [
+              inl l ↦ sorted 0 i x y l refl at
+            | inr e ↦ subst (IsAtMost cmp x) (same_item refl (ap (get_elem? (x ∷ t)) (sym e) ∙ at)) (at_most_itself order x)
+            ]) in
+          let b = ap (one_if_greater cmp) (flipped order less) in let c = same.1 x in omega (a, b, c)
+      | inr tied ↦ sorted_first t z (λ i j x y l at_x at_y. sorted (suc i) (suc j) x y (omega l) at_x at_y) (rest_alike w x z t tied.0 same) tied.1
+      ]
+
+    -- A falling list comes after all its other orders.
+    pub falling_last : (t z : List A) → IsFallingFrom cmp 0 t → AreAlike z t → Before cmp t z → ⊥
+    falling_last t [] falls same before = before
+    falling_last [] (w ∷ z) falls same before = absurd (omega same.0)
+    falling_last (x ∷ t) (w ∷ z) falls same before = elim before [
+        inl less ↦
+          let a = all_lesser w (x ∷ t) (λ i y at. flipped order (let split : (0 < i) ⊎ (i ≡ 0) = omega in elim split [
+              inl l ↦ less_of_at_most order y x w (falls 0 i x y omega l refl at) less
+            | inr e ↦ ap (λ y. cmp y w) (same_item (ap (get_elem? (x ∷ t)) (sym e) ∙ at) refl) ∙ less
+            ])) in
+          let b = ap (one_if_greater cmp) (equals_itself order w) in let c = same.1 w in let d = lesser_most w z in omega (a, b, c, d, same.0)
+      | inr tied ↦ falling_last t z (λ i j x y some l at_x at_y. falls (suc i) (suc j) x y omega (omega l) at_x at_y)
+          (rest_alike w x z t (flipped order tied.0) same) tied.1
+      ]
+
+    more_lesser : (v w : A) (l : List A) → cmp v w ≡ Less → lesser cmp v l ≤ lesser cmp w l
+    more_lesser v w [] less = omega
+    more_lesser v w (x ∷ l) less = let r = more_lesser v w l less in by_ordering (cmp v x)
+      (λ e. let a = ap (one_if_greater cmp) e in omega (a, r)) (λ e. let a = ap (one_if_greater cmp) e in omega (a, r))
+      (λ e. let a = ap (one_if_greater cmp) e in let b = ap (one_if_greater cmp) (flipped order (order.trans x v w (flipped order e) less)) in omega (a, b, r))
+
+    -- Nothing in `l` is between `v` and `w`.
+    none_between : (v w : A) (l : List A) → cmp v w ≡ Less → ((i : ℕ) (x : A) → get_elem? l i ≡ Some x → (cmp x v ≡ Less) ⊎ IsAtMost cmp w x)
+        → lesser cmp v l ≡ lesser cmp w l
+    none_between v w [] less apart = refl
+    none_between v w (x ∷ l) less apart = let r = none_between v w l less (λ i x at. apart (suc i) x at) in elim (apart 0 x refl) [
+        inl low ↦ let a = ap (one_if_greater cmp) (flipped order low) in
+          let b = ap (one_if_greater cmp) (flipped order (order.trans x v w low less)) in omega (a, b, r)
+      | inr high ↦ let a = one_of (cmp w x) high in let b = one_of (cmp v x) (λ g. high (flipped order (order.trans x v w (flipped order g) less))) in omega (a, b, r)
+      ]
+
+    under_first : (x w : A) {y : A} (s : List A) → cmp x w ≡ Less
+        → ((i : ℕ) (e : A) → get_elem? s i ≡ Some e → (cmp e w ≡ Less) ⊎ IsAtMost cmp y e)
+        → (i : ℕ) (e : A) → get_elem? (x ∷ s) i ≡ Some e → (cmp e w ≡ Less) ⊎ IsAtMost cmp y e
+    under_first x w s less rest zero e at = inl (ap (λ e. cmp e w) (sym (same_item refl at)) ∙ less)
+    under_first x w s less rest (suc i) e at = rest i e at
+
+    -- `y` takes the place of `x`, and the rest is sorted: nothing comes between.
+    pub next_here : (x y : A) (s t o : List A) → cmp x y ≡ Less → IsFallingFrom cmp 0 s → IsSorted cmp t
+        → ((i : ℕ) (e : A) → get_elem? s i ≡ Some e → IsAtMost cmp e x ⊎ IsAtMost cmp y e)
+        → AreAlike o (x ∷ s) → AreAlike o (y ∷ t) → Before cmp (x ∷ s) o → Before cmp o (y ∷ t) → ⊥
+    next_here x y s t [] less falls sorted apart was is after before = after
+    next_here x y s t (w ∷ o) less falls sorted apart was is after before = elim after [
+        inl more ↦ elim before [
+          inl under ↦
+            let n = none_between w y (x ∷ s) under (under_first x w s more (λ i e at. elim (apart i e at) [ inl l ↦ inl (less_of_at_most order e x w l more) | inr h ↦ inr h ])) in
+            let a = ap (one_if_greater cmp) (equals_itself order w) in let b = ap (one_if_greater cmp) (flipped order under) in
+            let c = more_lesser w y o under in let p = was.1 w in let q = was.1 y in omega (n, a, b, c, p, q)
+        | inr tied ↦ sorted_first t o sorted (rest_alike w y o t tied.0 is) tied.1
+        ]
+      | inr tied ↦ falling_last s o falls (rest_alike w x o s (flipped order tied.0) was) tied.1
+      ]
+
+    -- And neither if both follow the same elements.
+    pub next_after : (p a b : List A)
+        → ((o : List A) → AreAlike o a → AreAlike o b → Before cmp a o → Before cmp o b → ⊥)
+        → (o : List A) → AreAlike o (p ++ a) → AreAlike o (p ++ b) → Before cmp (p ++ a) o → Before cmp o (p ++ b) → ⊥
+    next_after [] a b here o was is after before = here o was is after before
+    next_after (x ∷ p) a b here [] was is after before = after
+    next_after (x ∷ p) a b here (w ∷ o) was is after before = elim after [
+        inl more ↦ elim before [
+          inl less ↦ let e = flipped order more in cc only (e, less)
+        | inr tied ↦ let e = flipped order more in cc only (e, tied.0)
+        ]
+      | inr tie ↦ elim before [
+          inl less ↦ let e = flipped order tie.0 in cc only (e, less)
+        | inr tied ↦ next_after p a b here o (rest_alike w x o (p ++ a) tied.0 was) (rest_alike w x o (p ++ b) tied.0 is) tie.1 tied.1
+        ]
+      ]
+
+    pub later_after : (p a b : List A) → Before cmp a b → Before cmp (p ++ a) (p ++ b)
+    later_after [] a b less = less
+    later_after (x ∷ p) a b less = inr (equals_itself order x, later_after p a b less)
+
+    drop_falls : (n : ℕ) (l : List A) → n ≤ length l → IsFallingFrom cmp n l → IsFallingFrom cmp 0 (drop n l)
+    drop_falls n l inside falls i j x y _ before at_x at_y =
+      falls (n + i) (n + j) x y omega (omega before) (in_drop l n i inside at_x) (in_drop l n j inside at_y)
+
+    turned_sorted : (l : List A) → IsFallingFrom cmp 0 l → IsSorted cmp (reverse l)
+    turned_sorted l falls i j x y before at_x at_y =
+      let b = at_bound (reverse l) j at_y in let c = length-reverse l in
+      falls (length l - 1 - j) (length l - 1 - i) y x omega (omega (b, c, before))
+        (sym (at_reverse l j (length l - 1 - j) (omega (b, c))) ∙ at_y) (sym (at_reverse l i (length l - 1 - i) (omega (b, c, before))) ∙ at_x)
+
+  split_at : (l : List A) (h : ℕ) (x : A) → get_elem? l h ≡ Some x → l ≡ take h l ++ x ∷ drop (suc h) l
+  split_at l h x at = sym (take-append-drop (suc h) l) ∙ ap (λ f. f ++ drop (suc h) l) (take_at l h at) ∙ append_assoc (take h l) [ x ] (drop (suc h) l)
+
+  -- What `advance` has done: `y`, from `j`, is at `h` now, and what follows is turned around.
+  mod _ (order : IsTotalOrder cmp) (old m new : List A) (h i j : ℕ) (x y : A) (next : i ≡ suc h) (at_x : get_elem? old h ≡ Some x) (at_y : get_elem? old j ≡ Some y)
+      (before : h < j) (less : cmp x y ≡ Less) (falls : IsFallingFrom cmp i old)
+      (above : (k : ℕ) (e : A) → j < k → get_elem? old k ≡ Some e → IsAtMost cmp e x)
+      (is : m ≡ set (set old h y) j x) (end : new ≡ take i m ++ reverse (drop i m)) where
+    abbrev s : List A
+    s = drop i old
+    abbrev t : List A
+    t = reverse (drop i m)
+
+    count : length m ≡ length old
+    count = ap length is ∙ length-set (set old h y) j x ∙ length-set old h y
+
+    now : Swapped (get_elem? old) (get_elem? m) h j x y
+    now = swapped old m h j (λ e. omega (e, before)) at_x at_y is
+
+    still_falls : IsFallingFrom cmp i m
+    still_falls a b v w some l at_v at_w =
+      let where_a : (a ≡ j) ⊎ (a ≢ j) = omega in let where_b : (b ≡ j) ⊎ (b ≢ j) = omega in
+      let keep : (k : ℕ) → i ≤ k → k ≢ j → get_elem? m k ≡ get_elem? old k = λ k some not. now.rest k (λ e. omega (e, some, next)) not in
+      elim where_a [
+        inl e ↦ let v_is : x ≡ v = same_item now.is_j (ap (get_elem? m) (sym e) ∙ at_v) in
+          subst (IsAtMost cmp w) v_is (above b w (omega (e, l)) (sym (keep b (omega (some, l)) (λ d. omega (d, e, l))) ∙ at_w))
+      | inr not_a ↦ let old_v = sym (keep a some not_a) ∙ at_v in elim where_b [
+          inl e ↦ let w_is : x ≡ w = same_item now.is_j (ap (get_elem? m) (sym e) ∙ at_w) in
+            let up = falls a j v y some (omega (e, l)) old_v at_y in
+            subst (λ w. IsAtMost cmp w v) w_is (λ g. let under = less_then_at_most order x y v less up in cc only (g, under))
+        | inr not_b ↦ falls a b v w some l old_v (sym (keep b (omega (some, l)) not_b) ∙ at_w)
+        ]
+      ]
+
+    inside : i ≤ length old
+    inside = let b = at_bound old j at_y in omega (b, before, next)
+
+    was : old ≡ take h old ++ x ∷ s
+    was = split_at old h x at_x ∙ ap (λ n. take h old ++ x ∷ drop n old) (sym next)
+
+    front : take h m ≡ take h old
+    front = ap (take h) is ∙ take-set_of_le h (set old h y) j x (omega before) ∙ take-set_of_le h old h y omega
+
+    becomes : new ≡ take h old ++ y ∷ t
+    becomes = end ∙ ap (λ f. f ++ t) (ap (λ n. take n m) next ∙ take_at m h now.is_i ∙ ap (λ f. f ++ [ y ]) front) ∙ append_assoc (take h old) [ y ] t
+
+    pub moved : Perm new old
+    moved = Perm.trans (subst (Perm new) (take-append-drop i m) (subst (λ n. Perm n (take i m ++ drop i m)) (sym end)
+        (Perm.append (Perm.refl (take i m)) (reverse_perm (drop i m)))))
+      (subst (λ l. Perm l old) (sym is) (swap_permutes old h j at_x at_y))
+
+    pub comes_later : Before cmp old new
+    comes_later = subst (λ a. Before cmp a new) (sym was) (subst (Before cmp (take h old ++ x ∷ s)) (sym becomes) (later_after order (take h old) (x ∷ s) (y ∷ t) (inl less)))
+
+    apart : (k : ℕ) (e : A) → get_elem? s k ≡ Some e → IsAtMost cmp e x ⊎ IsAtMost cmp y e
+    apart k e at =
+      let at' = in_drop old i k inside at in
+      let split : (i + k < j) ⊎ ((i + k ≡ j) ⊎ (j < i + k)) = omega in elim split [
+        inl l ↦ inr (falls (i + k) j e y omega l at' at_y)
+      | inr r ↦ elim r [
+          inl d ↦ inr (subst (IsAtMost cmp y) (same_item at_y (ap (get_elem? old) (sym d) ∙ at')) (at_most_itself order y))
+        | inr l ↦ inl (above (i + k) e l at')
+        ]
+      ]
+
+    pub comes_next : (o : List A) → Perm o old → Before cmp old o → Before cmp o new → ⊥
+    comes_next o permutes lower upper =
+      next_after order (take h old) (x ∷ s) (y ∷ t)
+        (λ o. next_here order x y s t o less (drop_falls order i old inside falls)
+          (turned_sorted order (drop i m) (drop_falls order i m (omega (inside, count)) still_falls)) apart)
+        o (subst (AreAlike o) was (alike o old permutes)) (subst (AreAlike o) becomes (alike o new (Perm.trans permutes (Perm.symm moved))))
+        (subst (λ a. Before cmp a o) was lower) (subst (Before cmp o) becomes upper)

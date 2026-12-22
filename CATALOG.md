@@ -1,6 +1,6 @@
 # Catalog
 
-57 modules with 272 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+58 modules with 274 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -35,6 +35,7 @@
 | [`merge`](src/merge.rt) | Merging sorted lists, and treating them as sets. | `merge`, `dedup`, `union`, `intersection`, `difference` |
 | [`heap`](src/heap.rt) | A priority queue whose least element comes out first. | `new`, `from_vec`, `len`, `is_empty`, `peek`, `push`, `pop`, `push_pop`, `replace_least`, `clear`, `into_vec`, `into_sorted_vec` |
 | [`indexed_heap`](src/indexed_heap.rt) | A priority queue of numbered items whose priorities can change. | `new`, `size`, `is_empty`, `get`, `peek`, `set`, `lower`, `remove`, `pop`, `clear` |
+| [`permutation`](src/permutation.rt) | Going through all the orders of a list, and counting how far a list is from sorted. | `next_permutation`, `inversions` |
 
 ## Answer questions about ranges
 
