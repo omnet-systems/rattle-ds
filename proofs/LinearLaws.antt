@@ -1,0 +1,72 @@
+-- One more item of a row, and products without a division.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use List, inl, inr, ◌⊎◌, ℕ, length, refl, ◌≡◌, ◌≤◌, ◌<◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌
+from Rattle.rattle_ds.crate.proofs.TotalsLaws use plus_same, times_same, weigh_more
+from Rattle.rattle_ds.specs.Totals use total, weigh
+from native.List use get_or, get_or-set-ne, get_or-set_same, length-set, set
+from native.Nat use add-mul, add-mul-mod_self_left, div-add-mod, mod-eq_of_lt, mod-lt, mod-mod, mul-add, mul-le-mul, mul_assoc, mul_comm
+from std.Path use ap, sym, ◌∙◌
+
+-- What holds of `out` once `j` items have been added.
+abbrev pub Added : (start out items : List ℕ) (at by m j : ℕ) → Type 0
+Added start out items at by m j = (j ≤ length items) × (length out ≡ length start)
+  × ((n : ℕ) → n < j → get_or out (at + n) 0 ≡ (get_or start (at + n) 0 + by * get_or items n 0) % m)
+  × ((k : ℕ) → (k < at) ⊎ (at + j ≤ k) → get_or out k 0 ≡ get_or start k 0)
+  × ((w : ℕ → ℕ) → weigh out w % m ≡ (weigh start w + by * total j (λ j. get_or items j 0 * w (at + j))) % m)
+
+pub one_added : (start out items : List ℕ) (at by m j next v : ℕ) → Added start out items at by m j → 0 < m → at + length items ≤ length start → j < length items → next ≡ j + 1
+    → v ≡ (get_or out (at + j) 0 + by * get_or items j 0) % m → Added start (set out (at + j) v) items at by m next
+one_added start out items at by m j next v old some room less is_next is_v =
+  let i = at + j in let x = get_or items j 0 in
+  let inside : i < length out = omega only (less, old.1, room) in
+  let same = old.3 i (inr (let e : at + j ≤ i = omega in e)) in
+  (omega only (less, is_next), length-set out i v ∙ old.1,
+   (λ k below. elim (let c : (k ≡ j) ⊎ (k < j) = omega only (below, is_next) in c) [
+        inl here ↦ ap (λ k. get_or (set out i v) (at + k) 0) here ∙ get_or-set_same out i v 0 inside ∙ is_v ∙ ap (λ t. (t + by * x) % m) same
+          ∙ ap (λ k. (get_or start (at + k) 0 + by * get_or items k 0) % m) (sym here)
+      | inr before ↦ get_or-set-ne out i (at + k) v 0 (λ e. omega only (e, before)) ∙ old.2 k before ]),
+   (λ k away. get_or-set-ne out i k v 0 (λ e. elim away [ inl a ↦ omega only (a, e) | inr a ↦ omega only (a, e, is_next) ]) ∙ old.3 k (elim away [ inl a ↦ inl a | inr a ↦ inr (omega only (a, is_next)) ])),
+   (λ w.
+      let S = total j (λ j. get_or items j 0 * w (at + j)) in
+      weigh_more out i v (by * x) m w some inside is_v
+        ∙ plus_same (weigh out w) (weigh start w + by * S) (by * x * w i) (by * x * w i) m (old.4 w) refl
+        ∙ ap (λ t. t % m) (let a = mul-add by S (x * w i) in let b = mul_assoc by x (w i) in
+            let e : weigh start w + by * S + by * x * w i ≡ weigh start w + by * (S + x * w i) = omega only (a, b) in e)
+        ∙ ap (λ n. (weigh start w + by * total n (λ j. get_or items j 0 * w (at + j))) % m) (let e : suc j ≡ next = omega only (is_next) in e)))
+
+-- ---- Products without a division
+
+-- With B = 2^64: `fits` is by·x/m rounded down, or one less.
+pub nearly : (x by ratio fits m : ℕ) → by < m → x < 2 ^ 64 → ratio ≡ by * 2 ^ 64 / m → fits ≡ ratio * x / 2 ^ 64
+    → (fits * m ≤ by * x) × (by * x < fits * m + 2 * m)
+nearly x by ratio fits m small least is_ratio is_fits =
+  let r0 = by * 2 ^ 64 % m in let r1 = ratio * x % 2 ^ 64 in
+  let less0 : r0 < m = mod-lt (by * 2 ^ 64) (omega only (small)) in let less1 : r1 < 2 ^ 64 = omega in
+  let first : m * ratio + r0 ≡ by * 2 ^ 64 = ap (λ q. m * q + r0) is_ratio ∙ div-add-mod (by * 2 ^ 64) m in
+  let second : fits * 2 ^ 64 + r1 ≡ ratio * x = omega only (is_fits) in
+  -- Both sides times B, in products that are the same everywhere.
+  let whole : by * x * 2 ^ 64 ≡ m * (ratio * x) + r0 * x = (let e : by * x * 2 ^ 64 ≡ by * 2 ^ 64 * x = grind only (mul_assoc, mul_comm) in e) ∙ ap (λ t. t * x) (sym first) ∙ add-mul (m * ratio) r0 x ∙ ap (λ t. t + r0 * x) (mul_assoc m ratio x) in
+  let part : m * (ratio * x) ≡ fits * m * 2 ^ 64 + m * r1 = ap (λ t. m * t) (sym second) ∙ mul-add m (fits * 2 ^ 64) r1 ∙ ap (λ t. t + m * r1) (let e : m * (fits * 2 ^ 64) ≡ fits * m * 2 ^ 64 = grind only (mul_assoc, mul_comm) in e) in
+  let high1 : m * r1 ≤ m * 2 ^ 64 = mul-le-mul {n₁ = m} {n₂ = m} omega (omega only (less1)) in
+  let high0 : r0 * x ≤ m * 2 ^ 64 = mul-le-mul {n₁ = r0} {n₂ = m} (omega only (less0)) (omega only (least)) in
+  let strict1 : m * (r1 + 1) ≤ m * 2 ^ 64 = mul-le-mul {n₁ = m} {n₂ = m} omega (omega only (less1)) in
+  let up = mul-add m r1 1 in
+  (omega only (whole, part), omega only (whole, part, strict1, up, high0, small))
+
+pub times_is : (a fits m rest v : ℕ) → (fits * m ≤ a) × (a < fits * m + 2 * m) → rest ≡ a - fits * m → ((rest < m) × (v ≡ rest)) ⊎ ((m ≤ rest) × (v ≡ rest - m)) → v ≡ a % m
+times_is a fits m rest v near is_rest cases =
+  let less : v < m = elim cases [ inl c ↦ omega only (c.0, c.1) | inr c ↦ omega only (c.0, c.1, near.1, near.0, is_rest) ] in
+  sym (mod-eq_of_lt less) ∙ elim cases [
+      inl c ↦ sym (add-mul-mod_self_left v m fits) ∙ ap (λ t. t % m) (let k = mul_comm fits m in let e : v + m * fits ≡ a = omega only (c.1, is_rest, near.0, k) in e)
+    | inr c ↦ sym (add-mul-mod_self_left v m (fits + 1)) ∙ ap (λ t. t % m) (let k = mul_comm fits m in let s = mul-add m fits 1 in let e : v + m * (fits + 1) ≡ a = omega only (c.0, c.1, is_rest, near.0, k, s) in e) ]
+
+pub once_less : (sum m v : ℕ) → sum < 2 * m → ((sum < m) × (v ≡ sum)) ⊎ ((m ≤ sum) × (v ≡ sum - m)) → v ≡ sum % m
+once_less sum m v small cases = times_is sum 0 m sum v (omega only (small)) omega cases
+
+pub fast_sum : (o old by x t sum m v : ℕ) → 0 < m → ((o < m) × (old ≡ o)) ⊎ (old ≡ o % m) → t ≡ by % m * x % m → sum ≡ old + t
+    → ((sum < m) × (v ≡ sum)) ⊎ ((m ≤ sum) × (v ≡ sum - m)) → v ≡ (o + by * x) % m
+fast_sum o old by x t sum m v some is_old is_t is_sum cases =
+  let old_is : old ≡ o % m = elim is_old [ inl c ↦ c.1 ∙ sym (mod-eq_of_lt c.0) | inr e ↦ e ] in
+  let a = mod-lt o some in let b = mod-lt (by % m * x) some in
+  once_less sum m v (omega only (is_sum, old_is, is_t, a, b)) cases ∙ ap (λ s. s % m) is_sum
+  ∙ plus_same old o t (by * x) m (ap (λ t. t % m) old_is ∙ mod-mod o m) (ap (λ t. t % m) is_t ∙ mod-mod (by % m * x) m ∙ times_same (by % m) by x x m (mod-mod by m) refl)

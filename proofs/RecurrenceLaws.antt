@@ -1,0 +1,136 @@
+-- Weights of terms in a row, and Fibonacci's numbers.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, ◌∷◌, length, inl, inr, ◌⊎◌, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, refl
+from Rattle.rattle_ds.crate.proofs.TotalsLaws use minus_same, plus_same, times_same, total_first, total_joined, total_none, total_same, weigh_put
+from Rattle.rattle_ds.specs.Recurrence use Follows, Holds, Obeys, fib
+from Rattle.rattle_ds.specs.Totals use total, weigh
+from native.List use get_or, get_or-eq_default, get_or-replicate, get_or-set-ne, get_or-set_same, get_or-take, length-replicate, length-set, length-take, replicate, set, take
+from native.Nat use add-mul-mod_self_left, mod-add-mod, mod-lt, mod-mod, mul-add, mul-mod, mul_assoc, mul_comm, zero-mul
+from std.Path use ap, sym, ◌∙◌
+
+-- ---- Weights
+
+pub weigh_none : (l : List ℕ) (w : ℕ → ℕ) → ((i : ℕ) → get_or l i 0 ≡ 0) → weigh l w ≡ 0
+weigh_none l w none = total_none (length l) (λ i. get_or l i 0 * w i) (λ i _. ap (λ x. x * w i) (none i) ∙ zero-mul (w i))
+
+pub zeros : (n i : ℕ) → get_or (replicate {A = ℕ} n 0) i 0 ≡ 0
+zeros n i = elim (let c : (i < n) ⊎ (n ≤ i) = omega in c) [
+    inl in_it ↦ get_or-replicate 0 0 n in_it
+  | inr out ↦ get_or-eq_default (replicate n 0) 0 (let e = length-replicate {A = ℕ} n 0 in omega only (e, out)) ]
+
+pub weigh_same : (l : List ℕ) (v w : ℕ → ℕ) → ((i : ℕ) → v i ≡ w i) → weigh l v ≡ weigh l w
+weigh_same l v w same = total_same (length l) (λ i. get_or l i 0 * v i) (λ i. get_or l i 0 * w i) (λ i _. ap (λ x. get_or l i 0 * x) (same i))
+
+-- Only a 1 at the front.
+pub weigh_unit : (n : ℕ) (w : ℕ → ℕ) → 0 < n → weigh (set (replicate n 0) 0 1) w ≡ w 0
+weigh_unit n w some =
+  let r = replicate {A = ℕ} n 0 in let put = weigh_put r 0 1 w (let e = length-replicate {A = ℕ} n 0 in omega only (e, some)) in
+  let none = weigh_none r w (zeros n) in let a = ap (λ x. x * w 0) (zeros n 0) ∙ zero-mul (w 0) in omega only (put, none, a)
+
+pub weigh_shifted : (l : List ℕ) (w : ℕ → ℕ) → weigh (0 ∷ l) w ≡ weigh l (λ i. w (suc i))
+weigh_shifted l w = total_first (length l) (λ i. get_or (0 ∷ l) i 0 * w i) ∙ (let z = zero-mul (w 0) in let e : 0 * w 0 + weigh l (λ i. w (suc i)) ≡ weigh l (λ i. w (suc i)) = omega only (z) in e)
+
+pub weigh_taken : (l : List ℕ) (k : ℕ) (w : ℕ → ℕ) → k ≤ length l → total k (λ i. get_or l i 0 * w i) ≡ weigh (take k l) w
+weigh_taken l k w fits =
+  let long : length (take k l) ≡ k = length-take k l ∙ omega only (fits) in
+  total_same k (λ i. get_or l i 0 * w i) (λ i. get_or (take k l) i 0 * w i) (λ i less. ap (λ x. x * w i) (sym (get_or-take k l i 0 less)))
+  ∙ ap (λ n. total n (λ i. get_or (take k l) i 0 * w i)) (sym long)
+
+-- Zeros at the end add nothing.
+pub weigh_cut : (l : List ℕ) (k : ℕ) (w : ℕ → ℕ) → k ≤ length l → ((i : ℕ) → k ≤ i → get_or l i 0 ≡ 0) → weigh (take k l) w ≡ weigh l w
+weigh_cut l k w fits none =
+  let f = λ (i : ℕ). get_or l i 0 * w i in let rest = length l - k in
+  sym (weigh_taken l k w fits)
+  ∙ (let z = total_none rest (λ i. f (k + i)) (λ i _. ap (λ x. x * w (k + i)) (none (k + i) omega) ∙ zero-mul (w (k + i))) in let e : total k f ≡ total k f + total rest (λ i. f (k + i)) = omega only (z) in e)
+  ∙ sym (total_joined k rest f) ∙ ap (λ n. total n f) (let e : k + rest ≡ length l = omega only (fits) in e)
+
+-- ---- The rule
+
+-- The rule's weights give the next term.
+pub rule_gives : (rule : List ℕ) (t : ℕ → ℕ) → Obeys rule t → (s at : ℕ) → weigh rule (λ j. t (s + (at + j))) ≡ t (s + (at + length rule))
+rule_gives rule t obeys s at =
+  weigh_same rule (λ j. t (s + (at + j))) (λ j. t (s + at + j)) (λ j. ap t (let e : s + (at + j) ≡ s + at + j = omega in e))
+  ∙ sym (obeys (s + at)) ∙ ap t (let e : s + at + length rule ≡ s + (at + length rule) = omega in e)
+
+-- Moving the last weight down by the rule keeps the sum.
+pub moved_down : (rule out new : List ℕ) (t : ℕ → ℕ) (s end m : ℕ) → Obeys rule t → length rule ≤ end → end < length out
+    → ((w : ℕ → ℕ) → weigh new w % m ≡ (weigh (set out end 0) w + get_or out end 0 * weigh rule (λ j. w (end - length rule + j))) % m)
+    → weigh new (λ j. t (s + j)) % m ≡ weigh out (λ j. t (s + j)) % m
+moved_down rule out new t s end m obeys low inside is =
+  let w = λ (j : ℕ). t (s + j) in let x = get_or out end 0 in let k = length rule in
+  let gives = rule_gives rule t obeys s (end - k) ∙ ap (λ n. t (s + n)) (let e : end - k + k ≡ end = omega only (low) in e) in
+  let put = weigh_put out end 0 w inside in let z = zero-mul (w end) in
+  is w ∙ ap (λ g. (weigh (set out end 0) w + x * g) % m) gives ∙ ap (λ n. n % m) (let e : weigh (set out end 0) w + x * w end ≡ weigh out w = omega only (put, z) in e)
+
+pub one_step : (rule weights new : List ℕ) (n m : ℕ) → 0 < length rule → Holds rule weights n m → length new ≡ length rule
+    → ((w : ℕ → ℕ) → weigh new w % m ≡ (weigh (0 ∷ take (length weights - 1) weights) w + get_or weights (length weights - 1) 0 * weigh rule (λ j. w (0 + j))) % m)
+    → Holds rule new (n + 1) m
+one_step rule weights new n m some holds long is = (long, λ t obeys s.
+  let w = λ (j : ℕ). t (s + j) in let k = length rule in let last = length weights - 1 in let x = get_or weights last 0 in
+  let v = λ (i : ℕ). t (s + 1 + i) in
+  let gives : weigh rule (λ j. w (0 + j)) ≡ v last = rule_gives rule t obeys s 0 ∙ ap t (let e : s + (0 + k) ≡ s + 1 + last = (let l = holds.0 in omega only (l, some)) in e) in
+  let front : weigh (0 ∷ take last weights) w ≡ total last (λ i. get_or weights i 0 * v i) =
+    weigh_shifted (take last weights) w ∙ weigh_same (take last weights) (λ i. w (suc i)) v (λ i. ap t (let e : s + suc i ≡ s + 1 + i = omega in e))
+    ∙ sym (weigh_taken weights last v omega) in
+  let whole : total last (λ i. get_or weights i 0 * v i) + x * v last ≡ weigh weights v =
+    ap (λ n. total n (λ i. get_or weights i 0 * v i)) (let e : suc last ≡ length weights = (let l = holds.0 in omega only (l, some)) in e) in
+  is w ∙ ap (λ g. (weigh (0 ∷ take last weights) w + x * g) % m) gives ∙ ap (λ g. (g + x * v last) % m) front ∙ ap (λ n. n % m) whole
+  ∙ holds.1 t obeys (s + 1) ∙ ap (λ n. t n % m) (let e : s + 1 + n ≡ s + (n + 1) = omega in e))
+
+-- Adding one more row of the square.
+pub row_added : (rule half out new : List ℕ) (t : ℕ → ℕ) (s i n m x : ℕ) → Obeys rule t → Holds rule half n m → x ≡ get_or half i 0
+    → weigh out (λ j. t (s + j)) % m ≡ total i (λ i. get_or half i 0 * t (s + n + i)) % m
+    → ((w : ℕ → ℕ) → weigh new w % m ≡ (weigh out w + x * weigh half (λ j. w (i + j))) % m)
+    → weigh new (λ j. t (s + j)) % m ≡ total (suc i) (λ i. get_or half i 0 * t (s + n + i)) % m
+row_added rule half out new t s i n m x obeys holds is_x old is =
+  let w = λ (j : ℕ). t (s + j) in let S = total i (λ i. get_or half i 0 * t (s + n + i)) in
+  let gives : weigh half (λ j. w (i + j)) % m ≡ t (s + n + i) % m =
+    ap (λ g. g % m) (weigh_same half (λ j. w (i + j)) (λ j. t (s + i + j)) (λ j. ap t (let e : s + (i + j) ≡ s + i + j = omega in e)))
+    ∙ holds.1 t obeys (s + i) ∙ ap (λ n. t n % m) (let e : s + i + n ≡ s + n + i = omega in e) in
+  is w ∙ plus_same (weigh out w) S (x * weigh half (λ j. w (i + j))) (get_or half i 0 * t (s + n + i)) m old
+    (times_same x (get_or half i 0) (weigh half (λ j. w (i + j))) (t (s + n + i)) m (ap (λ x. x % m) is_x) gives)
+
+pub all_rows : (rule half : List ℕ) (t : ℕ → ℕ) (s n m : ℕ) → Obeys rule t → Holds rule half n m
+    → total (length rule) (λ i. get_or half i 0 * t (s + n + i)) % m ≡ t (s + (n + n)) % m
+all_rows rule half t s n m obeys holds =
+  ap (λ k. total k (λ i. get_or half i 0 * t (s + n + i)) % m) (sym holds.0) ∙ holds.1 t obeys (s + n) ∙ ap (λ n. t n % m) (let e : s + n + n ≡ s + (n + n) = omega in e)
+
+-- ---- Fibonacci's numbers
+
+pub fib_plus : (m n : ℕ) → fib (suc (m + n)) ≡ fib (suc m) * fib (suc n) + fib m * fib n
+fib_plus zero n = ap (λ k. fib (suc k)) (let e : 0 + n ≡ n = omega in e) ∙ (let z = zero-mul (fib n) in let e : fib (suc n) ≡ 1 * fib (suc n) + 0 * fib n = omega only (z) in e)
+fib_plus (suc m) n =
+  let next = fib_plus m (suc n) in let a = fib m in let b = fib (suc m) in let c = fib n in let d = fib (suc n) in
+  ap (λ k. fib (suc k)) (let e : suc m + n ≡ m + suc n = omega in e) ∙ next
+  ∙ (let one = mul-add b c d in let two = native.Nat.add-mul a b d in let e : b * (c + d) + a * d ≡ (a + b) * d + b * c = omega only (one, two) in e)
+
+pub fib_odd : (m : ℕ) → fib (m + m + 1) ≡ fib m * fib m + fib (m + 1) * fib (m + 1)
+fib_odd m = ap fib (let e : m + m + 1 ≡ suc (m + m) = omega in e) ∙ fib_plus m m ∙ ap (λ k. fib k * fib k + fib m * fib m) (let e : suc m ≡ m + 1 = omega in e) ∙ (let e : fib (m + 1) * fib (m + 1) + fib m * fib m ≡ fib m * fib m + fib (m + 1) * fib (m + 1) = omega in e)
+
+pub fib_even : (m : ℕ) → fib (m + m) + fib m * fib m ≡ fib m * (fib (m + 1) + fib (m + 1))
+fib_even zero = refl
+fib_even (suc p) =
+  let a = fib p in let b = fib (suc p) in let c = a + b in
+  let is : fib (suc p + suc p) ≡ b * c + a * b = ap fib (let e : suc p + suc p ≡ suc (p + suc p) = omega in e) ∙ fib_plus p (suc p) in
+  let next : fib (suc p + 1) ≡ c = ap fib (let e : suc p + 1 ≡ suc (suc p) = omega in e) in
+  let x = mul-add b c c in let y = mul-add b a b in let z = mul_comm a b in
+  (let e : fib (suc p + suc p) + b * b ≡ b * (c + c) = omega only (is, x, y, z) in e) ∙ ap (λ c. b * (c + c)) (sym next)
+
+pub even_term : (m n a b : ℕ) → 0 < m → a ≡ fib n % m → b ≡ fib (n + 1) % m → a * ((b + (b + (m - a)) % m) % m) % m ≡ fib (n + n) % m
+even_term m n a b some is_a is_b =
+  let F = fib n in let G = fib (n + 1) in let less : a < m = (let l = mod-lt F some in omega only (l, is_a)) in
+  let r = (b + (m - a)) % m in let q = (b + r) % m in
+  let as_a : a % m ≡ F % m = ap (λ t. t % m) is_a ∙ mod-mod F m in let as_b : b % m ≡ G % m = ap (λ t. t % m) is_b ∙ mod-mod G m in
+  let one : (q + a) % m ≡ (G + G) % m =
+    mod-add-mod (b + r) m a ∙ ap (λ t. t % m) (let e : b + r + a ≡ r + (b + a) = omega in e) ∙ mod-add-mod (b + (m - a)) m (b + a)
+    ∙ ap (λ t. t % m) (let e : b + (m - a) + (b + a) ≡ b + b + m * 1 = omega only (less) in e) ∙ add-mul-mod_self_left (b + b) m 1 ∙ plus_same b G b G m as_b as_b in
+  minus_same (a * q) (fib (n + n)) (F * F) m some (
+    plus_same (a * q) (a * q) (F * F) (a * a) m refl (sym (times_same a F a F m as_a as_a))
+    ∙ ap (λ t. t % m) (sym (mul-add a q a)) ∙ times_same a F (q + a) (G + G) m as_a one ∙ ap (λ t. t % m) (sym (fib_even n)))
+
+pub odd_term : (m n a b : ℕ) → a ≡ fib n % m → b ≡ fib (n + 1) % m → (a * a % m + b * b % m) % m ≡ fib (n + n + 1) % m
+odd_term m n a b is_a is_b =
+  let F = fib n in let G = fib (n + 1) in
+  let as_a : a % m ≡ F % m = ap (λ t. t % m) is_a ∙ mod-mod F m in let as_b : b % m ≡ G % m = ap (λ t. t % m) is_b ∙ mod-mod G m in
+  plus_same (a * a % m) (F * F) (b * b % m) (G * G) m (mod-mod (a * a) m ∙ times_same a F a F m as_a as_a) (mod-mod (b * b) m ∙ times_same b G b G m as_b as_b)
+  ∙ ap (λ t. t % m) (sym (fib_odd n))

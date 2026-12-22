@@ -1,0 +1,135 @@
+//! Far terms of sequences like Fibonacci's, in which each term is a sum of the terms before it, each times a
+//! constant.
+//!
+//! The term with number `n` takes O(k² log n), when each term is made of the `k` before it. `fibonacci` takes
+//! O(log n).
+//!
+//! ```
+//! fibonacci(90, 1_000_000_007)                       // Some(210_345_902)
+//! // Ways to climb n stairs in steps of 1, 2 or 3: each count is the sum of the three before it.
+//! nth_term(&[1, 1, 1], &[1, 1, 2], 1_000_000_000_000, 1_000_000_007)
+//! ```
+
+use std::vec::Vec;
+
+use crate::linear::add_scaled;
+
+ghost { from Rattle.rattle_ds.specs.Recurrence use Follows, Holds, fib };
+ghost { from native.List use get_or };
+
+/// The term with number `n`, counted from 0, modulo `modulus`. The first terms are in `start`, and every later
+/// one is `rule[0]` times the first of the `k` terms before it, plus `rule[1]` times the second, and so on, so
+/// the last of `rule` goes with the newest term. It is `None` if the two lengths differ or the modulus is 0.
+/// With no terms to start from, every term is 0.
+///
+/// Proved: the result is the remainder of the `n`th term of every sequence that follows the rule.
+pub fn nth_term(rule: &[u64], start: &[u64], n: u64, modulus: u64) -> Option<u64>
+    ensures value { (it : ℕ) → result ≡ Some it → (t : ℕ → ℕ) → Follows rule.now start.now t → it ≡ t n % modulus }
+    ensures none { (result ≡ None) ↔ ((length rule.now ≢ length start.now) ⊎ (modulus ≡ 0)) }
+{
+    if rule.len() != start.len() || modulus == 0 {
+        return None;
+    }
+    if rule.len() == 0 {
+        return Some(0);
+    }
+    let weights = steps(rule, n, modulus);
+    let mut sum = 0;
+    let mut i = 0;
+    while i < start.len() {
+        sum = ((sum as u128 + weights[i] as u128 * start[i] as u128) % modulus as u128) as u64;
+        i += 1;
+    }
+    Some(sum)
+}
+
+/// The weights that take any `k` terms in a row to the one that is `n` after the first of them.
+fn steps(rule: &[u64], n: u64, modulus: u64) -> Vec<u64>
+    requires some { 0 < length rule.now }
+    requires modulus { 0 < modulus }
+    ensures { Holds rule.now result n modulus }
+{
+    if n == 0 {
+        let mut none = vec![0; rule.len()];
+        none[0] = 1;
+        return none;
+    }
+    let half = steps(rule, n / 2, modulus);
+    let twice = doubled(rule, half.as_slice(), n / 2, modulus);
+    if n % 2 == 0 {
+        return twice;
+    }
+    one_more(rule, twice, n / 2 + n / 2, modulus)
+}
+
+/// The weights for twice as many steps.
+fn doubled(rule: &[u64], half: &[u64], n: u64, modulus: u64) -> Vec<u64>
+    requires some { 0 < length rule.now }
+    requires modulus { 0 < modulus }
+    requires holds { Holds rule.now half.now n modulus }
+    ensures { Holds rule.now result (n + n) modulus }
+{
+    let k = rule.len();
+    let mut out = vec![0; 2 * k];
+    let mut i = 0;
+    while i < k {
+        add_scaled(out.as_mut_slice(), i, half, half[i], modulus);
+        i += 1;
+    }
+    // The upper half goes down, one place at a time, by the rule.
+    let mut end = 2 * k;
+    while end > k {
+        end -= 1;
+        let top = out[end];
+        out[end] = 0;
+        add_scaled(out.as_mut_slice(), end - k, rule, top, modulus);
+    }
+    out.truncate(k);
+    out
+}
+
+/// The weights for one more step.
+fn one_more(rule: &[u64], weights: Vec<u64>, n: u64, modulus: u64) -> Vec<u64>
+    requires some { 0 < length rule.now }
+    requires modulus { 0 < modulus }
+    requires holds { Holds rule.now weights n modulus }
+    ensures { Holds rule.now result (n + 1) modulus }
+{
+    let mut weights = weights;
+    let top = weights[weights.len() - 1];
+    weights.pop();
+    weights.insert(0, 0);
+    add_scaled(weights.as_mut_slice(), 0, rule, top, modulus);
+    weights
+}
+
+/// Fibonacci's number `n`, modulo `modulus`: 0, 1, 1, 2, 3, 5, 8, and so on. It is `None` if the modulus is 0.
+///
+/// Proved: the result is the remainder of that number, however large it is.
+pub fn fibonacci(n: u64, modulus: u64) -> Option<u64>
+    ensures { elim result [ Some it ↦ it ≡ fib n % modulus | None ↦ modulus ≡ 0 ] }
+{
+    if modulus == 0 {
+        return None;
+    }
+    Some(two_terms(n, modulus).0)
+}
+
+/// Two terms in a row.
+fn two_terms(n: u64, modulus: u64) -> (u64, u64)
+    requires { 0 < modulus }
+    ensures { (result.0 ≡ fib n % modulus) × (result.1 ≡ fib (n + 1) % modulus) }
+{
+    if n == 0 {
+        return (0, 1 % modulus);
+    }
+    let (a, b) = two_terms(n / 2, modulus);
+    let (a, b, wide) = (a as u128, b as u128, modulus as u128);
+    // With `a` and `b` the terms `m` and `m + 1`, term `2 m` is a (2 b - a) and term `2 m + 1` is a² + b².
+    let even = a * ((b + (b + (wide - a)) % wide) % wide) % wide;
+    let odd = (a * a % wide + b * b % wide) % wide;
+    if n % 2 == 0 {
+        return (even as u64, odd as u64);
+    }
+    (odd as u64, ((even + odd) % wide) as u64)
+}

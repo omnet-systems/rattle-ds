@@ -1,0 +1,57 @@
+//! Sums of rows of numbers modulo a number.
+//!
+//! It is what `matrix`, `recurrence` and `convolution` are made of, and only for use within the library.
+
+ghost { from Rattle.rattle_ds.specs.Totals use weigh };
+ghost { from native.List use get_or };
+
+/// Adds `by` times each of `items` to what is in `out` from `at` on, all modulo `modulus`.
+pub(crate) fn add_scaled(out: &mut [u64], at: usize, items: &[u64], by: u64, modulus: u64)
+    requires room { at + length items.now ≤ length out.old }
+    requires some { 0 < modulus }
+    ensures size { length out.new ≡ length out.old }
+    ensures each { (j : ℕ) → j < length items.now → get_or out.new (at + j) 0 ≡ (get_or out.old (at + j) 0 + by * get_or items.now j 0) % modulus }
+    ensures rest { (k : ℕ) → (k < at) ⊎ (at + length items.now ≤ k) → get_or out.new k 0 ≡ get_or out.old k 0 }
+    ensures weight { (w : ℕ → ℕ) → weigh out.new w % modulus ≡ (weigh out.old w + by * weigh items.now (λ j. w (at + j))) % modulus }
+{
+    if modulus < 1 << 63 {
+        let by = by % modulus;
+        let ratio = ratio(by, modulus);
+        let mut j = 0;
+        while j < items.len() {
+            let old = out[at + j];
+            let old = if old < modulus { old } else { old % modulus };
+            let sum = old + times(items[j], by, ratio, modulus);
+            out[at + j] = if sum < modulus { sum } else { sum - modulus };
+            j += 1;
+        }
+        return;
+    }
+    let mut j = 0;
+    while j < items.len() {
+        let sum = out[at + j] as u128 + by as u128 * items[j] as u128;
+        out[at + j] = (sum % modulus as u128) as u64;
+        j += 1;
+    }
+}
+
+/// What `times` needs to know about a factor: how large it is beside the modulus, in parts of 2^64.
+pub(crate) fn ratio(by: u64, modulus: u64) -> u64
+    requires { by < modulus }
+    ensures { result ≡ by * 2 ^ 64 / modulus }
+{
+    (((by as u128) << 64) / modulus as u128) as u64
+}
+
+/// `by * x % modulus` without a division: `ratio` tells how often the modulus fits, or one less.
+#[inline]
+pub(crate) fn times(x: u64, by: u64, ratio: u64, modulus: u64) -> u64
+    requires small { by < modulus }
+    requires room { modulus < 2 ^ 63 }
+    requires ratio { ratio ≡ by * 2 ^ 64 / modulus }
+    ensures { result ≡ by * x % modulus }
+{
+    let fits = ((ratio as u128 * x as u128) >> 64) as u64;
+    let rest = (by as u128 * x as u128 - fits as u128 * modulus as u128) as u64;
+    if rest < modulus { rest } else { rest - modulus }
+}

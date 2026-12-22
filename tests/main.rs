@@ -78,6 +78,7 @@ mod quick_sort;
 mod radix_sort;
 mod rate_limiter;
 mod rational;
+mod recurrence;
 mod ring_buffer;
 mod rolling_hash;
 mod run_length;
@@ -182,6 +183,7 @@ fn main() {
     support::run("radix_sort", &only, radix_sort::test);
     support::run("rate_limiter", &only, rate_limiter::test);
     support::run("rational", &only, rational::test);
+    support::run("recurrence", &only, recurrence::test);
     support::run("ring_buffer", &only, ring_buffer::test);
     support::run("rolling_hash", &only, rolling_hash::test);
     support::run("run_length", &only, run_length::test);

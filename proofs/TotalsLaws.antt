@@ -1,0 +1,87 @@
+-- Sums, and sums modulo a number.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, length, inl, inr, ◌⊎◌, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, refl
+from Rattle.rattle_ds.specs.Totals use total, weigh
+from native.List use get_or, get_or-set-ne, get_or-set_same, length-set, set
+from native.Nat use add-mul, mod-add-mod, mod-mod, mul-add, mul-mod, mul-mod-mod, mul_assoc, mul_comm, zero-mul
+from std.Path use ap, sym, ◌∙◌
+
+pub total_same : (n : ℕ) (f g : ℕ → ℕ) → ((i : ℕ) → i < n → f i ≡ g i) → total n f ≡ total n g
+total_same zero f g same = refl
+total_same (suc n) f g same =
+  let rest = total_same n f g (λ i less. same i (omega only (less))) in let last = same n omega in omega only (rest, last)
+
+pub total_none : (n : ℕ) (f : ℕ → ℕ) → ((i : ℕ) → i < n → f i ≡ 0) → total n f ≡ 0
+total_none zero f none = refl
+total_none (suc n) f none = let rest = total_none n f (λ i less. none i (omega only (less))) in let last = none n omega in omega only (rest, last)
+
+pub total_add : (n : ℕ) (f g : ℕ → ℕ) → total n (λ i. f i + g i) ≡ total n f + total n g
+total_add zero f g = refl
+total_add (suc n) f g = let rest = total_add n f g in omega only (rest)
+
+pub total_scale : (n c : ℕ) (f : ℕ → ℕ) → total n (λ i. c * f i) ≡ c * total n f
+total_scale zero c f = omega
+total_scale (suc n) c f = let rest = total_scale n c f in let e = mul-add c (total n f) (f n) in omega only (rest, e)
+
+pub total_joined : (a b : ℕ) (f : ℕ → ℕ) → total (a + b) f ≡ total a f + total b (λ i. f (a + i))
+total_joined a zero f = ap (λ n. total n f) (let e : a + 0 ≡ a = omega in e) ∙ (let e : total a f ≡ total a f + 0 = omega in e)
+total_joined a (suc b) f =
+  let rest = total_joined a b f in ap (λ n. total n f) (let e : a + suc b ≡ suc (a + b) = omega in e) ∙ (let e : total (a + b) f + f (a + b) ≡ total a f + (total b (λ i. f (a + i)) + f (a + b)) = omega only (rest) in e)
+
+pub total_first : (n : ℕ) (f : ℕ → ℕ) → total (suc n) f ≡ f 0 + total n (λ i. f (suc i))
+total_first zero f = omega
+total_first (suc n) f = let rest = total_first n f in omega only (rest)
+
+-- The order of two sums doesn't matter.
+pub total_swap : (m n : ℕ) (f : ℕ → ℕ → ℕ) → total m (λ i. total n (f i)) ≡ total n (λ j. total m (λ i. f i j))
+total_swap zero n f = sym (total_none n (λ _. 0) (λ _ _. refl))
+total_swap (suc m) n f = ap (λ t. t + total n (f m)) (total_swap m n f) ∙ sym (total_add n (λ j. total m (λ i. f i j)) (f m))
+
+-- ---- One item changes
+
+pub total_put : (n k : ℕ) (f g : ℕ → ℕ) → k < n → ((i : ℕ) → i ≢ k → g i ≡ f i) → total n g + f k ≡ total n f + g k
+total_put zero k f g less others = absurd (omega only (less))
+total_put (suc n) k f g less others = elim (let c : (k ≡ n) ⊎ (k < n) = omega only (less) in c) [
+    inl last ↦
+      let rest = total_same n g f (λ i below. others i (λ e. omega only (e, last, below))) in let a = ap f last in let b = ap g last in omega only (rest, a, b)
+  | inr before ↦
+      let rest = total_put n k f g before others in let last = others n (λ e. omega only (e, before)) in omega only (rest, last) ]
+
+pub weigh_put : (l : List ℕ) (k v : ℕ) (w : ℕ → ℕ) → k < length l → weigh (set l k v) w + get_or l k 0 * w k ≡ weigh l w + v * w k
+weigh_put l k v w inside =
+  ap (λ n. total n (λ i. get_or (set l k v) i 0 * w i) + get_or l k 0 * w k) (length-set l k v)
+  ∙ total_put (length l) k (λ i. get_or l i 0 * w i) (λ i. get_or (set l k v) i 0 * w i) inside (λ i ne. ap (λ x. x * w i) (get_or-set-ne l k i v 0 (λ e. ne (sym e))))
+  ∙ ap (λ x. weigh l w + x * w k) (get_or-set_same l k v 0 inside)
+
+-- ---- Modulo a number
+
+pub plus_same : (a b c d m : ℕ) → a % m ≡ b % m → c % m ≡ d % m → (a + c) % m ≡ (b + d) % m
+plus_same a b c d m one two =
+  sym (mod-add-mod a m c) ∙ ap (λ t. (t + c) % m) one ∙ mod-add-mod b m c ∙ ap (λ t. t % m) (let e : b + c ≡ c + b = omega in e)
+  ∙ sym (mod-add-mod c m b) ∙ ap (λ t. (t + b) % m) two ∙ mod-add-mod d m b ∙ ap (λ t. t % m) (let e : d + b ≡ b + d = omega in e)
+
+pub times_same : (a b c d m : ℕ) → a % m ≡ b % m → c % m ≡ d % m → a * c % m ≡ b * d % m
+times_same a b c d m one two = mul-mod a c m ∙ ap (λ t. t * (c % m) % m) one ∙ ap (λ t. (b % m) * t % m) two ∙ sym (mul-mod b d m)
+
+-- What is added on both sides can go.
+pub minus_same : (a b c m : ℕ) → 0 < m → (a + c) % m ≡ (b + c) % m → a % m ≡ b % m
+minus_same a b c m some same =
+  let less = native.Nat.mod-lt c some in let d = m - c % m in
+  let back : (x : ℕ) → (x + c + d) % m ≡ x % m = λ x.
+    let split = native.Nat.div-add-mod c m in let e : m * (c / m + 1) ≡ m * (c / m) + m = grind only (mul_comm) in
+    ap (λ t. t % m) (let e : x + c + d ≡ x + m * (c / m + 1) = omega only (split, less, e) in e) ∙ native.Nat.add-mul-mod_self_left x m (c / m + 1) in
+  sym (back a) ∙ plus_same (a + c) (b + c) d d m same refl ∙ back b
+
+pub total_mod : (n m : ℕ) (f g : ℕ → ℕ) → ((i : ℕ) → i < n → f i % m ≡ g i % m) → total n f % m ≡ total n g % m
+total_mod zero m f g same = refl
+total_mod (suc n) m f g same = plus_same (total n f) (total n g) (f n) (g n) m (total_mod n m f g (λ i less. same i (omega only (less)))) (same n omega)
+
+-- One item goes up by `more`, modulo `m`.
+pub weigh_more : (l : List ℕ) (k v more m : ℕ) (w : ℕ → ℕ) → 0 < m → k < length l → v ≡ (get_or l k 0 + more) % m
+    → weigh (set l k v) w % m ≡ (weigh l w + more * w k) % m
+weigh_more l k v more m w some inside is =
+  let x = get_or l k 0 in
+  minus_same (weigh (set l k v) w) (weigh l w + more * w k) (x * w k) m some (
+    ap (λ t. t % m) (weigh_put l k v w inside)
+    ∙ plus_same (weigh l w) (weigh l w) (v * w k) ((x + more) * w k) m refl (times_same v (x + more) (w k) (w k) m (ap (λ t. t % m) is ∙ mod-mod (x + more) m) refl)
+    ∙ ap (λ t. t % m) (let e = add-mul x more (w k) in let g : weigh l w + (x + more) * w k ≡ weigh l w + more * w k + x * w k = omega only (e) in g))
