@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Writes the files that only list others, from the files that are there.
+
+Each structure is src/NAME.rt with optional specs/Name.antt, proofs/Invariants/Name.antt, proofs/Name.antt,
+proofs/NameLaws.antt and tests/NAME.rs. Run this after adding or removing one.
+"""
+import pathlib
+import re
+
+root = pathlib.Path(__file__).resolve().parent.parent
+MADE = "Written by scripts/index."
+
+
+def names(folder, end, skip=()):
+    return sorted(f.stem for f in (root / folder).glob("*" + end) if f.stem not in skip)
+
+
+def write(path, text):
+    path = root / path
+    if not path.exists() or path.read_text() != text:
+        path.write_text(text)
+
+
+modules = names("src", ".rt", {"lib"})
+write("src/lib.rt", (root / "src/lib.head").read_text() + "\n" + "".join(f"pub mod {m};\n" for m in modules))
+write("specs/Lib.antt", f"-- {MADE}\n" + (root / "specs/Lib.head").read_text()
+      + "".join(f"pub mod {m}\n" for m in names("specs", ".antt", {"Lib"})))
+
+head = "from RattleGenerated.Prelude use ThisTarget\nmod {} ⦃this_target : ThisTarget⦄ where\n"
+parts = names("proofs/Invariants", ".antt")
+lines = "".join(f"pub mod {m}\n" for m in parts)
+for m in parts:
+    found = re.findall(r"^abbrev pub ([^\s:]+)", (root / f"proofs/Invariants/{m}.antt").read_text(), re.M)
+    # A name with a dash is a function's. Others are helpers.
+    found = [f for f in found if "-" in f]
+    if found:
+        lines += f"pub from Rattle.rattle_ds.crate.invariants.{m} use\n    " + ",\n    ".join(found) + "\n"
+write("proofs/Invariants.antt", f"-- {MADE}\n" + head.format("invariants") + "\n" + lines)
+write("proofs/Lib.antt", f"-- {MADE}\n" + head.format("proofs") + "\n"
+      + "".join(f"pub mod {m}\n" for m in names("proofs", ".antt", {"Lib", "Invariants"}))
+      + "pub from Rattle.core.specs.Lemmas.Auto use with_elements as default_tactic\n")
+
+tests = names("tests", ".rs", {"main", "support"})
+write("tests/main.rs", f"// {MADE}\nmod support;\n" + "".join(f"mod {t};\n" for t in tests)
+      + "\nfn main() {\n    let only = std::env::args().nth(1);\n"
+      + "".join(f'    support::run("{t}", &only, {t}::test);\n' for t in tests) + "}\n")

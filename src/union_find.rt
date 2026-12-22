@@ -1,0 +1,128 @@
+//! Disjoint sets of the numbers `0..n`, which can be joined but not split.
+
+use std::vec::Vec;
+use core::marker::Model;
+
+ghost { from Rattle.rattle_ds.specs.UnionFind use Groups, Down, root_of, groups, joined };
+
+/// Every number belongs to one group, and the group's least number stands for it.
+#[derive(Drop)]
+pub struct UnionFind {
+    parent: Vec<usize>,
+    ghost down: { Down parent },
+}
+
+impl Model for UnionFind {
+    ghost Value = { Groups };
+    ghost UnionFind = { λ parent. groups parent };
+}
+
+impl UnionFind {
+    /// `len` groups of one number each.
+    pub fn new(len: usize) -> UnionFind
+        ensures size { result.size ≡ len }
+        ensures alone { (x : ℕ) → result.root x ≡ x }
+    {
+        let mut parent = Vec::with_capacity(len);
+        for i in 0..len {
+            parent.push(i);
+        }
+        UnionFind { parent }
+    }
+
+    /// How many numbers there are.
+    pub fn len(&self) -> usize
+        ensures { result ≡ self.now.size }
+    {
+        self.parent.len()
+    }
+
+    /// The least number of `x`'s group, or `x` itself if it isn't in `0..len`. It shortens the path to it,
+    /// which changes no group.
+    pub fn find(&mut self, x: usize) -> usize
+        ensures value { result ≡ self.old.root x }
+        ensures root { self.old.root result ≡ result }
+        ensures bound { x < self.old.size → result < self.old.size }
+        ensures size { self.new.size ≡ self.old.size }
+        ensures same { (y : ℕ) → self.new.root y ≡ self.old.root y }
+    {
+        if x < self.parent.len() {
+            return seek(self.parent.as_mut_slice(), x);
+        }
+        x
+    }
+
+    /// Joins the groups of `x` and `y`. It is false, and nothing changes, if they were one group already
+    /// or if either isn't in `0..len`.
+    pub fn union(&mut self, x: usize, y: usize) -> bool
+        ensures size { self.new.size ≡ self.old.size }
+        ensures value { x < self.old.size → y < self.old.size → result ≡ not (eqb (self.old.root x) (self.old.root y)) }
+        ensures joins {
+            x < self.old.size → y < self.old.size
+            → (z : ℕ) → self.new.root z ≡ joined (self.old.root x) (self.old.root y) (self.old.root z)
+        }
+        ensures outside {
+            (self.old.size ≤ x) ⊎ (self.old.size ≤ y)
+            → (result ≡ false) × ((z : ℕ) → self.new.root z ≡ self.old.root z)
+        }
+    {
+        if x >= self.len() || y >= self.len() {
+            return false;
+        }
+        let a = self.find(x);
+        let b = self.find(y);
+        if a < b {
+            link(self.parent.as_mut_slice(), a, b);
+            return true;
+        }
+        if b < a {
+            link(self.parent.as_mut_slice(), b, a);
+            return true;
+        }
+        false
+    }
+
+    /// Whether `x` and `y` are in one group. A number that isn't in `0..len` is in a group of its own.
+    pub fn same(&mut self, x: usize, y: usize) -> bool
+        ensures value { result ≡ eqb (self.old.root x) (self.old.root y) }
+        ensures size { self.new.size ≡ self.old.size }
+        ensures same { (z : ℕ) → self.new.root z ≡ self.old.root z }
+    {
+        self.find(x) == self.find(y)
+    }
+}
+
+/// Climbs from `x` to its root, pointing each number that it passes at its grandparent.
+fn seek(parent: &mut [usize], x: usize) -> usize
+    requires down { Down parent.old }
+    requires bound { x < length parent.old }
+    ensures value { result ≡ root_of parent.old x }
+    ensures bound { result < length parent.old }
+    ensures root { root_of parent.old result ≡ result }
+    ensures down { Down parent.new }
+    ensures same { (y : ℕ) → root_of parent.new y ≡ root_of parent.old y }
+{
+    let mut at = x;
+    loop {
+        let up = parent[at];
+        if up == at {
+            return at;
+        }
+        let over = parent[up];
+        parent[at] = over;
+        at = over;
+    }
+}
+
+/// Points the root `hi` at the lesser root `lo`.
+fn link(parent: &mut [usize], lo: usize, hi: usize)
+    requires down { Down parent.old }
+    requires bound { hi < length parent.old }
+    requires less { lo < hi }
+    requires low { root_of parent.old lo ≡ lo }
+    requires high { root_of parent.old hi ≡ hi }
+    ensures down { Down parent.new }
+    ensures joins { (y : ℕ) → root_of parent.new y ≡ cond (eqb (root_of parent.old y) hi) lo (root_of parent.old y) }
+{
+    parent[hi] = lo;
+}

@@ -1,0 +1,110 @@
+-- Following the pointers of a union-find ends at one root, whatever is shortened on the way.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, eqb, cond, refl
+from Rattle.rattle_ds.specs.UnionFind use Down, climb, root_of, up
+from native.List use get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, set
+from std.Path use ap, sym, ◌∙◌
+
+pub fixed : (p : List ℕ) (k x : ℕ) → up p x ≡ x → climb p k x ≡ x
+fixed p zero x _ = refl
+fixed p (suc k) x is = ap (climb p k) is ∙ fixed p k x is
+
+pub climb_le : (p : List ℕ) → Down p → (k x : ℕ) → climb p k x ≤ x
+climb_le p down zero x = omega
+climb_le p down (suc k) x = omega (climb_le p down k (up p x), down x)
+
+either : (p : List ℕ) → Down p → (x : ℕ) → (up p x ≡ x) ⊎ (up p x < x)
+either p down x = omega (down x)
+
+pub enough : (p : List ℕ) → Down p → (k m x : ℕ) → x ≤ k → x ≤ m → climb p k x ≡ climb p m x
+enough p down zero m x small _ = let none : up p x ≡ x = omega (down x) in sym (fixed p m x none)
+enough p down (suc k) zero x _ small = let none : up p x ≡ x = omega (down x) in fixed p (suc k) x none
+enough p down (suc k) (suc m) x a b = elim (either p down x) [
+    inl is ↦ fixed p (suc k) x is ∙ sym (fixed p (suc m) x is)
+  | inr less ↦ enough p down k m (up p x) (omega only (less, a)) (omega only (less, b))
+  ]
+
+pub step : (p : List ℕ) → Down p → (x : ℕ) → root_of p x ≡ root_of p (up p x)
+step p down x = enough p down x (suc x) x omega omega ∙ enough p down x (up p x) (up p x) (down x) omega
+
+pub unique : (p : List ℕ) → Down p → (f : ℕ → ℕ)
+    → ((x : ℕ) → up p x ≡ x → f x ≡ x) → ((x : ℕ) → up p x < x → f x ≡ f (up p x))
+    → (k x : ℕ) → x ≤ k → climb p k x ≡ f x
+unique p down f ends steps zero x small = let none : up p x ≡ x = omega (down x) in sym (ends x none)
+unique p down f ends steps (suc k) x small = elim (either p down x) [
+    inl is ↦ fixed p (suc k) x is ∙ sym (ends x is)
+  | inr less ↦ unique p down f ends steps k (up p x) (omega only (less, small)) ∙ sym (steps x less)
+  ]
+
+pub root_is_root : (p : List ℕ) → Down p → (k x : ℕ) → x ≤ k → up p (climb p k x) ≡ climb p k x
+root_is_root p down zero x small = omega (down x)
+root_is_root p down (suc k) x small = elim (either p down x) [
+    inl is ↦ let end = fixed p k x is in let e = fixed p (suc k) x is in ap (up p) e ∙ is ∙ sym e
+  | inr less ↦ root_is_root p down k (up p x) (omega only (less, small))
+  ]
+
+pub up_set_same : (p : List ℕ) (i v : ℕ) → i < length p → up (set p i v) i ≡ v
+up_set_same p i v small = get_or-set_same p i v i small
+
+pub up_set_other : (p : List ℕ) (i v x : ℕ) → x ≢ i → up (set p i v) x ≡ up p x
+up_set_other p i v x other = get_or-set-ne p i x v x (λ e. other (sym e))
+
+which : (x i : ℕ) → (x ≡ i) ⊎ (x ≢ i)
+which x i = let cases : (x ≡ i) ⊎ ((x < i) ⊎ (i < x)) = omega in
+  elim cases [ inl e ↦ inl e | inr other ↦ inr (λ e. omega) ]
+
+pub down_set : (p : List ℕ) (i v : ℕ) → Down p → i < length p → v ≤ i → Down (set p i v)
+down_set p i v down small le x = elim (which x i) [
+    inl e ↦ omega (up_set_same p i v small, ap (up (set p i v)) e, e)
+  | inr other ↦ omega (up_set_other p i v x other, down x)
+  ]
+
+-- Pointing a number at its grandparent changes no root.
+pub halved : (p : List ℕ) (i : ℕ) → Down p → i < length p
+    → (x : ℕ) → root_of (set p i (up p (up p i))) x ≡ root_of p x
+halved p i down small x = unique q (down_set p i v down small le) (root_of p) ends steps x x omega
+  where
+    v : ℕ
+    v = up p (up p i)
+    q : List ℕ
+    q = set p i v
+    le : v ≤ i
+    le = omega (down i, down (up p i))
+    ends : (y : ℕ) → up q y ≡ y → root_of p y ≡ y
+    ends y is = elim (which y i) [
+        inl e ↦ fixed p y y (let at = up_set_same p i v small in let same = ap (up q) e in
+          let mine = ap (up p) e in omega (at, same, mine, down i, down (up p i)))
+      | inr other ↦ fixed p y y (sym (up_set_other p i v y other) ∙ is)
+      ]
+    steps : (y : ℕ) → up q y < y → root_of p y ≡ root_of p (up q y)
+    steps y _ = elim (which y i) [
+        inl e ↦ ap (root_of p) e ∙ step p down i ∙ step p down (up p i)
+          ∙ ap (root_of p) (sym (ap (up q) e ∙ up_set_same p i v small))
+      | inr other ↦ step p down y ∙ ap (root_of p) (sym (up_set_other p i v y other))
+      ]
+
+-- Pointing the root `hi` at the lesser root `lo` moves just the group of `hi`.
+pub linked : (p : List ℕ) (lo hi : ℕ) → Down p → hi < length p → lo < hi → up p lo ≡ lo → up p hi ≡ hi
+    → (x : ℕ) → root_of (set p hi lo) x ≡ cond (eqb (root_of p x) hi) lo (root_of p x)
+linked p lo hi down small less lo_root hi_root x = unique q (down_set p hi lo down small omega) f ends steps x x omega
+  where
+    q : List ℕ
+    q = set p hi lo
+    f : ℕ → ℕ
+    f y = cond (eqb (root_of p y) hi) lo (root_of p y)
+    ends : (y : ℕ) → up q y ≡ y → f y ≡ y
+    ends y is = elim (which y hi) [
+        inl e ↦ absurd (omega (up_set_same p hi lo small, ap (up q) e, e, is, less))
+      | inr other ↦ let r = fixed p y y (sym (up_set_other p hi lo y other) ∙ is) in grind only (r, other)
+      ]
+    steps : (y : ℕ) → up q y < y → f y ≡ f (up q y)
+    steps y _ = elim (which y hi) [
+        inl e ↦ let a = fixed p hi hi hi_root in let b = fixed p lo lo lo_root in
+          let c = ap f e in let d = ap f (ap (up q) e ∙ up_set_same p hi lo small) in
+          let g : f hi ≡ f lo = grind only (a, b, less) in c ∙ g ∙ sym d
+      | inr other ↦ ap (λ r. cond (eqb r hi) lo r) (step p down y ∙ ap (root_of p) (sym (up_set_other p hi lo y other)))
+      ]
+
+-- A number that is its own root points to itself.
+pub root_points_to_itself : (p : List ℕ) → Down p → (x : ℕ) → root_of p x ≡ x → up p x ≡ x
+root_points_to_itself p down x is = ap (up p) (sym is) ∙ root_is_root p down x x omega ∙ is

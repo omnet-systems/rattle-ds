@@ -1,0 +1,93 @@
+from RattleGenerated.Prelude use ThisTarget
+mod UnionFind ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use List, length, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr, ◌++◌, ◌∷◌, [], Some
+from Rattle.rattle_ds.specs.UnionFind use Down, up, root_of
+from Rattle.rattle_ds.crate.proofs.UnionFindLaws use climb_le, down_set, fixed, halved, linked, root_is_root, root_points_to_itself, step
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from native.List use set, get_or, get_elem?, get_elem?-eq-get_or, get_or-append, get_or-append_right, get_or-eq_default, lengths, elements
+from std.Path use ap, sym, ◌∙◌, subst
+
+-- What an index reads is what `up` says.
+pub read : (p : List ℕ) (x : ℕ) {v : ℕ} → get_elem? p x ≡ Some v → v ≡ up p x
+read p x at = let b = at_bound p x at in let e = get_elem?-eq-get_or p x b in grind_qf only (at, e)
+
+pushed : (p : List ℕ) → ((x : ℕ) → up p x ≡ x) → (x : ℕ) → up (p ++ [ length p ]) x ≡ x
+pushed p all x = let cases : (x < length p) ⊎ ((x ≡ length p) ⊎ (length p < x)) = omega in elim cases [
+    inl a ↦ get_or-append p [ length p ] x x a ∙ all x
+  | inr rest ↦ elim rest [ inl b ↦ grind (elements, lengths, b) | inr c ↦ get_or-eq_default (p ++ [ length p ]) x (grind (lengths, c)) ]
+  ]
+
+pub union_find-impl-UnionFind-new-loop-i-preserved {𝓁} : needs.union_find-impl-UnionFind-new-loop-i-preserved-goal {𝓁}
+union_find-impl-UnionFind-new-loop-i-preserved known =
+  let old = known.loop-i.invariant in
+  let new = known.push.ensures.value in
+  (grind (with_elements), (λ x. ap (λ l. up l x) (new ∙ ap (λ n. known.loop-i.parent ++ [ n ]) (sym old.0)) ∙ pushed known.loop-i.parent old.1 x))
+
+pub union_find-impl-UnionFind-new-returns-clause-alone {𝓁} : needs.union_find-impl-UnionFind-new-returns-clause-alone-goal {𝓁}
+union_find-impl-UnionFind-new-returns-clause-alone known x = fixed known.loop-i.parent x x (known.loop-i.invariant.1 x)
+
+pub union_find-seek-returns-then-up-at {𝓁} : needs.union_find-seek-returns-then-up-at-goal {𝓁}
+union_find-seek-returns-then-up-at known =
+  let old = known.loop-up.invariant in let at = known.loop-up.at in
+  sym (sym old.3 ∙ fixed known.loop-up.parent at at (sym (read known.loop-up.parent at known.element-parent.is) ∙ known.if-up-at.is))
+
+pub union_find-seek-returns-then-up-at-clause-root {𝓁} : needs.union_find-seek-returns-then-up-at-clause-root-goal {𝓁}
+union_find-seek-returns-then-up-at-clause-root known =
+  let old = known.loop-up.invariant in let at = known.loop-up.at in
+  sym (old.4 at) ∙ fixed known.loop-up.parent at at (sym (read known.loop-up.parent at known.element-parent.is) ∙ known.if-up-at.is)
+
+pub union_find-seek-in_bounds-parent-2 {𝓁} : needs.union_find-seek-in_bounds-parent-2-goal {𝓁}
+union_find-seek-in_bounds-parent-2 known =
+  let old = known.loop-up.invariant in let at = known.loop-up.at in
+  omega (old.2 at, read known.loop-up.parent at known.element-parent.is)
+
+pub union_find-seek-loop-up-smaller {𝓁} : needs.union_find-seek-loop-up-smaller-goal {𝓁}
+union_find-seek-loop-up-smaller known =
+  let old = known.loop-up.invariant in let at = known.loop-up.at in let p = known.loop-up.parent in
+  let a = read p at known.element-parent.is in let b = read p known.element-parent.value known.element-parent-2.is in
+  let not_same = known.if-up-at.is in
+  let c = old.2 at in let d = old.2 known.element-parent.value in
+  omega
+
+pub union_find-seek-loop-up-preserved {𝓁} : needs.union_find-seek-loop-up-preserved-goal {𝓁}
+union_find-seek-loop-up-preserved known =
+  let old = known.loop-up.invariant in let at = known.loop-up.at in let p = known.loop-up.parent in
+  let a = read p at known.element-parent.is in let b = read p known.element-parent.value known.element-parent-2.is in
+  let c = old.2 at in let d = old.2 known.element-parent.value in
+  let over : known.element-parent-2.value ≡ up p (up p at) = b ∙ ap (up p) a in
+  let small : at < length p = omega in
+  let same = halved p at old.2 small in
+  (omega, grind (lengths, old.1), down_set p at known.element-parent-2.value old.2 small omega,
+   ap (λ v. root_of (set p at v) known.element-parent-2.value) over ∙ same known.element-parent-2.value
+     ∙ ap (root_of p) over ∙ sym (step p old.2 (up p at)) ∙ sym (step p old.2 at) ∙ old.3,
+   (λ y. ap (λ v. root_of (set p at v) y) over ∙ same y ∙ old.4 y))
+
+pub union_find-link-returns-clause-down {𝓁} : needs.union_find-link-returns-clause-down-goal {𝓁}
+union_find-link-returns-clause-down known =
+  let r = known.requires in let less = r.less in
+  subst Down (sym known.end-parent) (down_set known.args.parent.old known.args.hi known.args.lo r.down r.bound omega)
+
+pub union_find-link-returns-clause-joins {𝓁} : needs.union_find-link-returns-clause-joins-goal {𝓁}
+union_find-link-returns-clause-joins known y =
+  let r = known.requires in let p = known.args.parent.old in
+  ap (λ l. root_of l y) known.end-parent
+    ∙ linked p known.args.lo known.args.hi r.down r.bound r.less (root_points_to_itself p r.down _ r.low) (root_points_to_itself p r.down _ r.high) y
+
+-- A number that isn't in the structure is its own root.
+pub beyond : (p : List ℕ) (x : ℕ) → length p ≤ x → root_of p x ≡ x
+beyond p x far = fixed p x x (get_or-eq_default p x far)
+
+pub union_find-impl-UnionFind-find-returns {𝓁} : needs.union_find-impl-UnionFind-find-returns-goal {𝓁}
+union_find-impl-UnionFind-find-returns known =
+  let p = known.fields_of-self.parent in let x = known.args.x in
+  let far : length p ≤ x = omega (known.len.ensures.value, known.if-x-len.is) in
+  sym (ap (λ g. g.root x) known.fields_of-self.is ∙ beyond p x far)
+
+pub union_find-impl-UnionFind-find-returns-clause-root {𝓁} : needs.union_find-impl-UnionFind-find-returns-clause-root-goal {𝓁}
+union_find-impl-UnionFind-find-returns-clause-root known =
+  let p = known.fields_of-self.parent in let x = known.args.x in
+  let far : length p ≤ x = omega (known.len.ensures.value, known.if-x-len.is) in
+  ap (λ g. g.root x) known.fields_of-self.is ∙ beyond p x far
