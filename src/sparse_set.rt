@@ -19,7 +19,7 @@ use core::marker::Model;
 use std::vec::Vec;
 
 ghost { from Rattle.rattle_ds.specs.SparseSet use Distinct, Finds, Members, Points, among };
-ghost { from native.List use get_elem? as item_at };
+ghost { from native.List use get_elem? as item_at, set };
 
 /// Some of the numbers `0..limit`. `places[x]` is where `x` is in `items`, if it is a member.
 #[derive(Drop)]
@@ -50,6 +50,7 @@ impl SparseSet {
     /// Every member is less than this. It never changes.
     pub fn limit(&self) -> usize
         ensures { result ≡ self.now.limit }
+        ensures above { (x : ℕ) → among self.now.items x ≡ true → x < result }
     {
         self.places.len()
     }
@@ -71,6 +72,7 @@ impl SparseSet {
     /// Whether `x` is a member. A number that is too large never is.
     pub fn contains(&self, x: usize) -> bool
         ensures { result ≡ among self.now.items x }
+        ensures large { self.now.limit ≤ x → result ≡ false }
     {
         find(self.items.as_slice(), self.places.as_slice(), x).is_some()
     }
@@ -95,11 +97,17 @@ impl SparseSet {
         true
     }
 
-    /// Takes `x` out. It is true if `x` was there. The last member moves to where `x` was.
+    /// Takes `x` out. It is true if `x` was there. The last member moves to where `x` was, and
+    /// the others stay where they are. If `x` isn't there, nothing changes.
     pub fn remove(&mut self, x: usize) -> bool
         ensures value { result ≡ among self.old.items x }
         ensures has { (y : ℕ) → among self.new.items y ≡ (not (eqb y x) && among self.old.items y) }
         ensures len { length self.new.items + cond result 1 0 ≡ length self.old.items }
+        ensures moved {
+            (i last : ℕ) → item_at self.old.items i ≡ Some x → item_at self.old.items (length self.old.items - 1) ≡ Some last
+                → self.new.items ≡ take (length self.old.items - 1) (set self.old.items i last)
+        }
+        ensures absent { result ≡ false → self.new.items ≡ self.old.items }
         ensures limit { self.new.limit ≡ self.old.limit }
     {
         let place = match find(self.items.as_slice(), self.places.as_slice(), x) {
@@ -151,6 +159,9 @@ fn find(items: &[usize], places: &[usize], x: usize) -> Option<usize>
 fn unlink(items: &mut [usize], places: &mut [usize], place: usize)
     requires points { Points items.old places.old }
     requires inside { place < length items.old }
+    ensures items {
+        (last : ℕ) → item_at items.old (length items.old - 1) ≡ Some last → items.new ≡ set items.old place last
+    }
     ensures points { Points (take (length items.old - 1) items.new) places.new }
     ensures has {
         (x : ℕ) → item_at items.old place ≡ Some x

@@ -3,7 +3,8 @@
 //! network, and skip the look-up when it says no.
 //!
 //! With 10 bits for each item and 7 tables, about 1 answer in 100 is a false yes; with 15 bits and 10
-//! tables, 1 in 1000. Both functions take one step for each table, whatever the number of items.
+//! tables, 1 in 1000. That comes from the theory, for hashes that spread well, and is not proved here. Both
+//! functions take one step for each table, whatever the number of items.
 //! An item is given by its hash, from `hash_bytes` or `hash_number` in `hashing`, or your own.
 //!
 //! ```
@@ -26,6 +27,7 @@ pub struct BloomFilter {
     tables: usize,
     ghost room: { 0 < bits.size },
     ghost some: { 0 < tables },
+    ghost clean: { (i : ℕ) → bits.size ≤ i → bits.has i ≡ false },
 }
 
 impl Model for BloomFilter {
@@ -38,6 +40,7 @@ impl BloomFilter {
     /// It has at least one bit and one table.
     pub fn new(bits: usize, tables: usize) -> BloomFilter
         ensures empty { (hash : ℕ) → may_hold result hash ≡ false }
+        ensures bits { (i : ℕ) → result.has i ≡ false }
         ensures size { result.size ≡ cond (eqb bits 0) 1 bits }
         ensures tables { result.tables ≡ cond (eqb tables 0) 1 tables }
     {
@@ -94,6 +97,9 @@ impl BloomFilter {
         ensures theirs {
             result ≡ true → (hash : ℕ) → may_hold other.now hash ≡ true → may_hold self.new hash ≡ true
         }
+        ensures bits { result ≡ true → (i : ℕ) → self.new.has i ≡ (self.old.has i || other.now.has i) }
+        ensures size { self.new.size ≡ self.old.size }
+        ensures tables { self.new.tables ≡ self.old.tables }
         ensures unfit { result ≡ false → self.new ≡ self.old }
     {
         if self.bits.size() != other.bits.size() {
@@ -109,6 +115,7 @@ impl BloomFilter {
     /// Takes everything out.
     pub fn clear(&mut self)
         ensures empty { (hash : ℕ) → may_hold self.new hash ≡ false }
+        ensures bits { (i : ℕ) → self.new.has i ≡ false }
         ensures size { self.new.size ≡ self.old.size }
         ensures tables { self.new.tables ≡ self.old.tables }
     {

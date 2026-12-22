@@ -17,8 +17,9 @@ use core::marker::Model;
 use crate::grid::Grid;
 use crate::hashing::place;
 
-ghost { from Rattle.rattle_ds.specs.CountMin use estimated };
+ghost { from Rattle.rattle_ds.specs.CountMin use cell, estimated };
 ghost { from Rattle.rattle_ds.specs.Grid use Table };
+ghost { from Rattle.rattle_ds.specs.Hashing use place_of };
 ghost { from RattleGenerated.Prelude use min };
 
 /// A row of counts for each table.
@@ -41,6 +42,7 @@ impl CountMin {
         ensures made {
             (it : Table ℕ) → result ≡ Some it → (it.height ≡ cond (eqb tables 0) 1 tables)
             × (it.width ≡ cond (eqb size 0) 1 size) × ((hash : ℕ) → estimated it hash ≡ 0)
+            × ((row col : ℕ) → cell it row col ≡ 0)
         }
         ensures refused { result ≡ None → 2 ^ usize_bits ≤ tables * size }
     {
@@ -53,11 +55,19 @@ impl CountMin {
     }
 
     /// Counts the item with this hash `count` more times. A count that would pass `usize::MAX` stays there.
-    /// The estimate of another item never falls, and grows by `count` at most.
+    /// The estimate of another item never falls, and grows by `count` at most. One cell of each row changes,
+    /// and nothing else.
     pub fn add(&mut self, hash: u64, count: usize)
         ensures counted { estimated self.new hash ≡ min (estimated self.old hash + count) (2 ^ usize_bits - 1) }
         ensures kept { (other : ℕ) → estimated self.old other ≤ estimated self.new other }
         ensures close { (other : ℕ) → estimated self.new other ≤ estimated self.old other + count }
+        ensures cells {
+            (row col : ℕ) → row < self.old.height
+                → cell self.new row col ≡ cond (eqb col (place_of hash row self.old.width))
+                    (min (cell self.old row col + count) (2 ^ usize_bits - 1)) (cell self.old row col)
+        }
+        ensures height { self.new.height ≡ self.old.height }
+        ensures width { self.new.width ≡ self.old.width }
     {
         let tables = self.counts.height();
         let size = self.counts.width();
@@ -71,7 +81,9 @@ impl CountMin {
         }
     }
 
-    /// About how many times the item with this hash was counted, and never less than that.
+    /// About how many times the item with this hash was counted. It is never less than that, unless it is
+    /// `usize::MAX`: `new` starts it at 0, and `counted` and `kept` of `add` say how it grows. How near it
+    /// is to the truth is not proved.
     pub fn estimate(&self, hash: u64) -> usize
         ensures { result ≡ estimated self.now hash }
     {

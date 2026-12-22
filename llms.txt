@@ -261,6 +261,7 @@ No members, with room for the numbers `0..limit`.
 SparseSet: pub fn limit(&self) -> usize
 Every member is less than this. It never changes.
     ensures { result ≡ self.now.limit }
+    ensures above { (x : ℕ) → among self.now.items x ≡ true → x < result }
 
 SparseSet: pub fn len(&self) -> usize
 How many members there are.
@@ -273,6 +274,7 @@ Whether there are none.
 SparseSet: pub fn contains(&self, x: usize) -> bool
 Whether `x` is a member. A number that is too large never is.
     ensures { result ≡ among self.now.items x }
+    ensures large { self.now.limit ≤ x → result ≡ false }
 
 SparseSet: pub fn insert(&mut self, x: usize) -> bool
 Adds `x`. It is true if `x` is new, and false if it was there or is too large, when nothing changes.
@@ -281,10 +283,15 @@ Adds `x`. It is true if `x` is new, and false if it was there or is too large, w
     ensures limit { self.new.limit ≡ self.old.limit }
 
 SparseSet: pub fn remove(&mut self, x: usize) -> bool
-Takes `x` out. It is true if `x` was there. The last member moves to where `x` was.
+Takes `x` out. It is true if `x` was there. The last member moves to where `x` was, and the others stay where they are. If `x` isn't there, nothing changes.
     ensures value { result ≡ among self.old.items x }
     ensures has { (y : ℕ) → among self.new.items y ≡ (not (eqb y x) && among self.old.items y) }
     ensures len { length self.new.items + cond result 1 0 ≡ length self.old.items }
+    ensures moved {
+        (i last : ℕ) → item_at self.old.items i ≡ Some x → item_at self.old.items (length self.old.items - 1) ≡ Some last
+        → self.new.items ≡ take (length self.old.items - 1) (set self.old.items i last)
+    }
+    ensures absent { result ≡ false → self.new.items ≡ self.old.items }
     ensures limit { self.new.limit ≡ self.old.limit }
 
 SparseSet: pub fn clear(&mut self)
@@ -1189,7 +1196,8 @@ put in, and sometimes true for something that wasn't. Ask it before a slow look-
 network, and skip the look-up when it says no.
 
 With 10 bits for each item and 7 tables, about 1 answer in 100 is a false yes; with 15 bits and 10
-tables, 1 in 1000. Both functions take one step for each table, whatever the number of items.
+tables, 1 in 1000. That comes from the theory, for hashes that spread well, and is not proved here. Both
+functions take one step for each table, whatever the number of items.
 An item is given by its hash, from `hash_bytes` or `hash_number` in `hashing`, or your own.
 
 ```
@@ -1205,6 +1213,7 @@ The bits, and how many of them each item sets.
 BloomFilter: pub fn new(bits: usize, tables: usize) -> BloomFilter
 A filter with nothing in it, of this many bits, where each item sets as many as there are tables. It has at least one bit and one table.
     ensures empty { (hash : ℕ) → may_hold result hash ≡ false }
+    ensures bits { (i : ℕ) → result.has i ≡ false }
     ensures size { result.size ≡ cond (eqb bits 0) 1 bits }
     ensures tables { result.tables ≡ cond (eqb tables 0) 1 tables }
 
@@ -1230,11 +1239,15 @@ Puts in all that `other` holds. It is false, and nothing changes, unless both ha
     ensures theirs {
         result ≡ true → (hash : ℕ) → may_hold other.now hash ≡ true → may_hold self.new hash ≡ true
     }
+    ensures bits { result ≡ true → (i : ℕ) → self.new.has i ≡ (self.old.has i || other.now.has i) }
+    ensures size { self.new.size ≡ self.old.size }
+    ensures tables { self.new.tables ≡ self.old.tables }
     ensures unfit { result ≡ false → self.new ≡ self.old }
 
 BloomFilter: pub fn clear(&mut self)
 Takes everything out.
     ensures empty { (hash : ℕ) → may_hold self.new hash ≡ false }
+    ensures bits { (i : ℕ) → self.new.has i ≡ false }
     ensures size { self.new.size ≡ self.old.size }
     ensures tables { self.new.tables ≡ self.old.tables }
 
@@ -1263,17 +1276,25 @@ Counts of nothing, in this many tables of `size` cells. There is at least one ta
     ensures made {
         (it : Table ℕ) → result ≡ Some it → (it.height ≡ cond (eqb tables 0) 1 tables)
         × (it.width ≡ cond (eqb size 0) 1 size) × ((hash : ℕ) → estimated it hash ≡ 0)
+        × ((row col : ℕ) → cell it row col ≡ 0)
     }
     ensures refused { result ≡ None → 2 ^ usize_bits ≤ tables * size }
 
 CountMin: pub fn add(&mut self, hash: u64, count: usize)
-Counts the item with this hash `count` more times. A count that would pass `usize::MAX` stays there. The estimate of another item never falls, and grows by `count` at most.
+Counts the item with this hash `count` more times. A count that would pass `usize::MAX` stays there. The estimate of another item never falls, and grows by `count` at most. One cell of each row changes, and nothing else.
     ensures counted { estimated self.new hash ≡ min (estimated self.old hash + count) (2 ^ usize_bits - 1) }
     ensures kept { (other : ℕ) → estimated self.old other ≤ estimated self.new other }
     ensures close { (other : ℕ) → estimated self.new other ≤ estimated self.old other + count }
+    ensures cells {
+        (row col : ℕ) → row < self.old.height
+        → cell self.new row col ≡ cond (eqb col (place_of hash row self.old.width))
+        (min (cell self.old row col + count) (2 ^ usize_bits - 1)) (cell self.old row col)
+    }
+    ensures height { self.new.height ≡ self.old.height }
+    ensures width { self.new.width ≡ self.old.width }
 
 CountMin: pub fn estimate(&self, hash: u64) -> usize
-About how many times the item with this hash was counted, and never less than that.
+About how many times the item with this hash was counted. It is never less than that, unless it is `usize::MAX`: `new` starts it at 0, and `counted` and `kept` of `add` say how it grows. How near it is to the truth is not proved.
     ensures { result ≡ estimated self.now hash }
 
 ## rattle_ds::hyper_log_log
