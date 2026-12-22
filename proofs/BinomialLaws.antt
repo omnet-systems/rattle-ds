@@ -1,0 +1,61 @@
+-- Pascal's triangle: its rows are the same from both ends, rise up to the middle, and each entry gives the next.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use inl, inr, refl, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Binomial use choose
+from native.Nat use div-eq_of_eq-mul_left, mul-le-mul, mul-le-mul_left
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub beyond : (n k : ℕ) → n < k → choose n k ≡ 0
+beyond n zero over = absurd omega
+beyond zero (suc k) _ = refl
+beyond (suc n) (suc k) over = let a = beyond n k omega in let b = beyond n (suc k) omega in omega only (a, b)
+
+none_chosen : (n : ℕ) → choose n 0 ≡ 1
+none_chosen zero = refl
+none_chosen (suc n) = refl
+
+pub next_entry : (n k d : ℕ) → n ≡ k + d → choose n (suc k) * suc k ≡ choose n k * d
+next_entry zero k d is =
+  let e : d ≡ 0 = omega only (is) in let f : k ≡ 0 = omega only (is) in
+  subst (λ d. choose 0 (suc k) * suc k ≡ choose 0 k * d) (sym e) omega
+next_entry (suc n) k zero is =
+  let e = beyond (suc n) (suc k) (omega only (is)) in ap (λ c. c * suc k) e ∙ omega
+next_entry (suc n) zero (suc d) is =
+  let next = next_entry n zero d (omega only (is)) in let one = none_chosen n in
+  let a : choose n 0 * d ≡ 1 * d = ap (λ c. c * d) one in omega only (next, one, a)
+next_entry (suc n) (suc k) (suc d) is =
+  let right = next_entry n (suc k) d (omega only (is)) in let left = next_entry n k (suc d) (omega only (is)) in
+  omega only (right, left)
+
+pub from_entry : (n i : ℕ) → i < n → choose n i * (n - i) / (i + 1) ≡ choose n (i + 1)
+from_entry n i less =
+  div-eq_of_eq-mul_left omega (sym (next_entry n i (n - i) omega) ∙ (let e : suc i ≡ i + 1 = omega in ap (λ k. choose n k * k) e))
+
+-- Up to the middle, the entries never fall.
+pub rises : (n i : ℕ) → i + i < n → choose n i ≤ choose n (i + 1)
+rises n i less = elim (let c : (choose n i ≤ choose n (i + 1)) ⊎ (choose n (i + 1) + 1 ≤ choose n i) = omega in c) [
+    inl yes_ ↦ yes_
+  | inr falls ↦
+      let e = next_entry n i (n - i) omega in
+      let one : (choose n (i + 1) + 1) * suc i ≤ choose n i * (n - i) = mul-le-mul falls omega in
+      let two = ap (λ k. choose n k * suc i) (let e : suc i ≡ i + 1 = omega in e) in
+      absurd (omega only (e, one, two)) ]
+
+pub rises_far : (n i more : ℕ) → (i + more) + (i + more) ≤ n → choose n i ≤ choose n (i + more)
+rises_far n i zero _ = let e = ap (choose n) (let e : i ≡ i + 0 = omega in e) in omega only (e)
+rises_far n i (suc more) small =
+  let far = rises_far n i more (omega only (small)) in let one = rises n (i + more) (omega only (small)) in
+  let e = ap (choose n) (let e : i + more + 1 ≡ i + suc more = omega in e) in omega only (far, one, e)
+
+all_chosen : (n k : ℕ) → k ≡ n → choose n k ≡ 1
+all_chosen zero zero _ = refl
+all_chosen zero (suc k) is = absurd (omega only (is))
+all_chosen (suc n) zero is = absurd (omega only (is))
+all_chosen (suc n) (suc k) is = let a = all_chosen n k (omega only (is)) in let b = beyond n (suc k) (omega only (is)) in omega only (a, b)
+
+pub same_ends : (n a b : ℕ) → a + b ≡ n → choose n a ≡ choose n b
+same_ends n zero b is = none_chosen n ∙ sym (all_chosen n b (omega only (is)))
+same_ends zero (suc a) b is = absurd (omega only (is))
+same_ends (suc n) (suc a) zero is = all_chosen (suc n) (suc a) (omega only (is))
+same_ends (suc n) (suc a) (suc b) is =
+  let one = same_ends n a (suc b) (omega only (is)) in let two = same_ends n (suc a) b (omega only (is)) in omega only (one, two)
