@@ -1,6 +1,6 @@
 # Catalog
 
-117 modules with 565 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+118 modules with 566 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -85,6 +85,7 @@
 | [`union_find`](src/union_find.rt) | Disjoint sets of the numbers `0..n`, which can be joined but not split. | `new`, `len`, `find`, `union`, `same` |
 | [`spanning_tree`](src/spanning_tree.rt) | The lightest set of edges that keeps everything connected that can be, by Kruskal's algorithm. | `spanning_tree` |
 | [`max_flow`](src/max_flow.rt) | The most that can flow through a network from one node to another, and the cheapest way to cut the two apart. | `max_flow`, `min_cut` |
+| [`min_cost_flow`](src/min_cost_flow.rt) | The cheapest way to send a given amount through a network, where each edge has a capacity and a cost for each unit. | `min_cost_flow` |
 | [`matching`](src/matching.rt) | The largest set of pairs between two groups, as for workers and tasks: a maximum matching in a bipartite graph. | `maximum_matching` |
 | [`assignment`](src/assignment.rt) | The cheapest way to give everyone a different task: a one-to-one assignment of least total cost. | `assignment` |
 | [`a_star`](src/a_star.rt) | The least-cost path between two nodes, found sooner with the help of estimates, by the A* algorithm. | `a_star` |

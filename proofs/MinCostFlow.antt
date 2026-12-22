@@ -1,0 +1,858 @@
+from RattleGenerated.Prelude use ThisTarget
+mod MinCostFlow ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, length, min, refl, true, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, drop_next, has_some
+from Rattle.core.specs.Traits.Cmp use Perm
+from Rattle.rattle_ds.crate.proofs.BfsLaws use clones_none, same_label
+from Rattle.rattle_ds.crate.proofs.DijkstraLaws use budget_set, clones_of, none_done
+from Rattle.rattle_ds.crate.proofs.GraphPaths use at_copies
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, below_or, or_at, same_or
+from Rattle.rattle_ds.crate.proofs.MaxFlowLaws use flow_starts, full_cut, room_none, room_there, some_room, total_none, trail_nodes, under_cut
+from Rattle.rattle_ds.crate.proofs.MinCostFlowLaws use
+    eased_known, eased_none, eased_used, least_cost, new_exact, new_priced, new_ranged, priced_sent, spreading_better, spreading_on, spreading_shut, spreading_skip, spreading_starts,
+    spreading_take, spreading_turn, take_here, total_low, trail_most
+from Rattle.rattle_ds.specs.Bfs use Labelled
+from Rattle.rattle_ds.specs.Bridges use Doubled, Named
+from Rattle.rattle_ds.specs.Dijkstra use Done, budget
+from Rattle.rattle_ds.specs.Graph use Net
+from Rattle.rattle_ds.specs.MaxFlow use IsFlow, Off, Room, Shut, Step, Trail, capacity
+from Rattle.rattle_ds.specs.MinCostFlow use Eased, Exact, Here, Lifts, Moves, Offer, Priced, Ranged, Spreading, fee, lifted, spent, tag
+from Rattle.rattle_ds.specs.SpanningTree use Edges
+from native.List use Perm-length-eq, drop, drop_of_length-le, get_elem?, get_or-eq_default, get_or-set-ne, get_or-set_same, length-append, length-replicate, length-set, replicate, set
+from native.Nat use mul-le-mul
+from std.List use Mem, mem-cons_self
+from std.Path use ap, subst, sym, ◌∙◌
+use std.List.Perm
+
+one : {A : Type 0} (o : Option A) (x y : A) → o ≡ Some x → o ≡ Some y → x ≡ y
+one o x y a b = grind_qf only (a, b)
+
+pub min_cost_flow-unlabelled-returns {𝓁} : needs.min_cost_flow-unlabelled-returns-goal {𝓁}
+min_cost_flow-unlabelled-returns known = clones_none (λ c it. elim it [ inl e ↦ e | inr is ↦ is.0.0 ]) known.args.count known.vec!from_elem.result known.vec!from_elem.ensures.elements
+
+pub min_cost_flow-unoffered-returns {𝓁} : needs.min_cost_flow-unoffered-returns-goal {𝓁}
+min_cost_flow-unoffered-returns known = clones_of (0, 0, 0) (λ c it. elim it [ inl e ↦ e | inr is ↦ grind_qf only (is.0, is.1) ]) known.args.count known.vec!from_elem.result known.vec!from_elem.ensures.elements
+
+-- ---- raise
+
+pub min_cost_flow-raise-overflow_sub-far {𝓁} : needs.min_cost_flow-raise-overflow_sub-far-goal {𝓁}
+min_cost_flow-raise-overflow_sub-far known =
+  let (l, (at, le)) = known.requires.top in
+  let same : Some l ≡ Some known.in-Some.field-0 = one (get_elem? known.args.labels.now known.args.sink) (Some l) (Some known.in-Some.field-0) at (known.element-labels.is ∙ ap Some known.in-Some.is) in
+  omega only (le, one (Some l) l known.in-Some.field-0 refl same, or_at known.args.prices.old known.args.sink known.element-prices.value 0 known.element-prices.is)
+
+pub min_cost_flow-raise-in_bounds-labels {𝓁} : needs.min_cost_flow-raise-in_bounds-labels-goal {𝓁}
+min_cost_flow-raise-in_bounds-labels known = let (l, (at, _)) = known.requires.top in at_bound known.args.labels.now known.args.sink at
+
+pub min_cost_flow-raise-in_bounds-prices {𝓁} : needs.min_cost_flow-raise-in_bounds-prices-goal {𝓁}
+min_cost_flow-raise-in_bounds-prices known = let (l, (at, _)) = known.requires.top in omega only (at_bound known.args.labels.now known.args.sink at, known.requires.long)
+
+pub min_cost_flow-raise-loop-v-init {𝓁} : needs.min_cost_flow-raise-loop-v-init-goal {𝓁}
+min_cost_flow-raise-loop-v-init known = (refl, (omega, ((λ l at. elim known.match-labels.branch [
+      inl way ↦
+        let same = one (Some known.element-labels.value) (Some l) (Some way.in-Some.field-0) (ap Some (one (get_elem? known.args.labels.now known.args.sink) known.element-labels.value (Some l) known.element-labels.is at)) (ap Some way.in-Some.is) in
+        way.far-is ∙ way.far.is ∙ (let a = one (Some l) l way.in-Some.field-0 refl same in let b = or_at known.args.prices.old known.args.sink way.element-prices.value 0 way.element-prices.is in omega only (a, b))
+    | inr way ↦ absurd (let a = known.element-labels.is in let b = way.in-None.is in grind_qf only (at, a, b))
+    ]), ((λ u o lt. absurd (omega only (lt))), (λ u _. refl)))))
+
+pub min_cost_flow-raise-overflow_add-raised {𝓁} : needs.min_cost_flow-raise-overflow_add-raised-goal {𝓁}
+min_cost_flow-raise-overflow_add-raised known =
+  let (long, (le, (far, (_, rest)))) = known.loop-v.invariant in let (l, (at, low)) = known.requires.top in let v = known.loop-v.v in
+  let tag_is = or_at known.loop-v.prices v known.element-prices.value 0 known.element-prices.is in let is = far l at in let most = known.requires.most v in let was = rest v omega in
+  elim known.match-labels.branch [
+    inl way ↦
+      let same = one (get_elem? known.args.labels.now known.args.sink) (Some l) (Some way.in-Some.field-0) at (known.element-labels.is ∙ ap Some way.in-Some.is) in
+      omega only (one (Some l) l way.in-Some.field-0 refl same, is, most, was, tag_is, way.ranges-label.label, low)
+  | inr way ↦ absurd (let a = known.element-labels.is in let b = way.in-None.is in grind_qf only (at, a, b))
+  ]
+
+pub min_cost_flow-raise-loop-v-preserved {𝓁} : needs.min_cost_flow-raise-loop-v-preserved-goal {𝓁}
+min_cost_flow-raise-loop-v-preserved known =
+  let (long, (le, (far, (done, rest)))) = known.loop-v.invariant in let v = known.loop-v.v in let labels = known.args.labels.now in let old = known.args.prices.old in
+  let small = at_bound known.loop-v.prices v known.element-prices.is in
+  let new = known.match-labels-2.value in
+  let was : known.element-prices.value ≡ tag old v = sym (or_at known.loop-v.prices v known.element-prices.value 0 known.element-prices.is) ∙ rest v omega in
+  let is : new ≡ lifted known.element-labels-2.value (tag old v) known.match-labels.far = elim known.match-labels-2.branch [
+      inl way ↦ way.value-is ∙ elim way.if-label-raised.branch [
+          inl w ↦ w.value-is ∙ (let e : way.in-Some-labels.field-0 ≡ min way.in-Some-labels.field-0 (tag old v + known.match-labels.far) = omega only (w.if-label-raised.is, known.raised.is, was) in e)
+        | inr w ↦ w.value-is ∙ (let e : known.raised.result ≡ min way.in-Some-labels.field-0 (tag old v + known.match-labels.far) = omega only (w.if-label-raised.is, known.raised.is, was) in e)
+        ] ∙ sym (ap (λ o. lifted o (tag old v) known.match-labels.far) way.in-Some-labels.is)
+    | inr way ↦ way.value-is ∙ (let e : known.raised.result ≡ tag old v + known.match-labels.far = omega only (known.raised.is, was) in e)
+        ∙ sym (ap (λ o. lifted o (tag old v) known.match-labels.far) way.in-None-labels.is)
+    ] in
+  (length-set known.loop-v.prices v new ∙ long, (omega only (small, known.v.is, length-set known.loop-v.prices v new), (far,
+    ((λ u o lt at. elim (same_or u v) [
+        inr other ↦ get_or-set-ne known.loop-v.prices v u new 0 (λ e. other (sym e)) ∙ done u o (omega only (lt, known.v.is, other)) at
+      | inl e ↦
+          let o_is = one (get_elem? labels v) o known.element-labels-2.value (ap (get_elem? labels) (sym e) ∙ at) known.element-labels-2.is in
+          ap (tag (set known.loop-v.prices v new)) e ∙ get_or-set_same known.loop-v.prices v new 0 small ∙ is ∙ ap (λ o. lifted o (tag old v) known.match-labels.far) (sym o_is) ∙ ap (λ u. lifted o (tag old u) known.match-labels.far) (sym e)
+      ]),
+     (λ u low. get_or-set-ne known.loop-v.prices v u new 0 (let e : v ≢ u = omega only (low, known.v.is) in e) ∙ rest u (omega only (low, known.v.is)))))))
+
+pub min_cost_flow-raise-returns {𝓁} : needs.min_cost_flow-raise-returns-goal {𝓁}
+min_cost_flow-raise-returns known l at =
+  let (long, (le, (far, (done, rest)))) = known.loop-v.invariant in let labels = known.args.labels.now in
+  subst (λ p. Lifts labels known.args.prices.old p (l - tag known.args.prices.old known.args.sink)) (sym known.end-prices)
+    (long, (λ v o at_v. done v o (let small = at_bound labels v at_v in let t = known.loop-v-test.is in omega only (small, t, known.len.ensures.value, known.requires.long, long)) at_v
+      ∙ ap (lifted o (tag known.args.prices.old v)) (far l at)))
+
+-- ---- sum
+
+spent_ended : (costs flows : List ℕ) (i : ℕ) → (length costs ≤ i) ⊎ (length flows ≤ i) → spent (drop i costs) (drop i flows) ≡ 0
+spent_ended costs flows i why = elim why [
+    inl far ↦ ap (λ l. spent l (drop i flows)) (drop_of_length-le costs far)
+  | inr far ↦ ap (spent (drop i costs)) (drop_of_length-le flows far) ∙ none (drop i costs)
+  ]
+  where
+    none : (costs : List ℕ) → spent costs [] ≡ 0
+    none [] = refl
+    none (c ∷ costs) = refl
+
+pub min_cost_flow-sum-loop-i-preserved {𝓁} : needs.min_cost_flow-sum-loop-i-preserved-goal {𝓁}
+min_cost_flow-sum-loop-i-preserved known =
+  let costs = known.args.costs.now in let flows = known.args.flows.now in let i = known.loop-i.i in let c = known.element-costs.value in let f = known.element-flows.value in
+  let (le_c, (le_f, (small, same))) = known.loop-i.invariant in
+  let e : spent (drop i costs) (drop i flows) ≡ c * f + spent (drop (i + 1) costs) (drop (i + 1) flows) =
+    ap (λ l. spent l (drop i flows)) (drop_next costs i known.element-costs.is) ∙ ap (spent (c ∷ drop (i + 1) costs)) (drop_next flows i known.element-flows.is) in
+  let new : known.saturating_add-total.result ≡ min (known.loop-i.total + c * f) (2 ^ 128 - 1) = known.saturating_add-total.ensures.value in
+  subst (λ j. (j ≤ length costs) × ((j ≤ length flows) × ((known.saturating_add-total.result ≤ 2 ^ 128 - 1)
+      × (min (known.saturating_add-total.result + spent (drop j costs) (drop j flows)) (2 ^ 128 - 1) ≡ min (spent costs flows) (2 ^ 128 - 1))))) (sym known.i.is)
+    (omega only (at_bound costs i known.element-costs.is), (omega only (at_bound flows i known.element-flows.is), (omega only (new), omega only (new, e, same))))
+
+pub min_cost_flow-sum-returns {𝓁} : needs.min_cost_flow-sum-returns-goal {𝓁}
+min_cost_flow-sum-returns known =
+  let (le_c, (le_f, (small, same))) = known.loop-i.invariant in
+  let ended : (length known.args.costs.now ≤ known.loop-i.i) ⊎ (length known.args.flows.now ≤ known.loop-i.i) = elim known.not-then-i-len.branch [
+      inl way ↦ inl (omega only (way.if-i-len.is, known.len.ensures.value))
+    | inr way ↦ inr (omega only (way.if-i-len-then-i-len.is, way.len-then-i-len.ensures.value))
+    ] in
+  omega only (small, same, spent_ended known.args.costs.now known.args.flows.now known.loop-i.i ended)
+
+-- ---- spread
+
+-- An arc is an edge from either end.
+met : (es : Edges) (net : Net) (fs : List ℕ) → Doubled es net → length fs ≡ length es → (u upto next i : ℕ) → get_elem? (net.row u) upto ≡ Some (next, i)
+    → (e : ℕ × ℕ × ℕ) × ((f : ℕ) × ((get_elem? es i ≡ Some e) × ((get_elem? fs i ≡ Some f) × Named es i u next)))
+met es net fs both long u upto next i arc =
+  let (e, (at_e, ends)) = both.real u next i (upto, arc) in
+  let (f, at_f) = has_some fs i (omega only (at_bound es i at_e, long)) in
+  (e, (f, (at_e, (at_f, (e, (at_e, ends))))))
+
+mod _ (len : ℕ) (es : Edges) (costs fs prices : List ℕ) (priced : Priced len es costs fs prices) (i u next found : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ)
+    (at_e : get_elem? es i ≡ Some e) (at_f : get_elem? fs i ≡ Some f) (named : Named es i u next) (l : ℕ) (low : tag prices u ≤ l) where
+  ends_of : ((e.0 ≡ u) × (e.1 ≡ next)) ⊎ ((e.0 ≡ next) × (e.1 ≡ u))
+  ends_of = let (e', (at_e', ends)) = named in subst (λ (e : ℕ × ℕ × ℕ). ((e.0 ≡ u) × (e.1 ≡ next)) ⊎ ((e.0 ≡ next) × (e.1 ≡ u))) (one (get_elem? es i) e' e at_e' at_e) ends
+
+  fee_low : found ≢ 0 → ((e.0 ≡ u) × (found + f ≡ e.2)) ⊎ ((e.0 ≢ u) × (found ≡ f)) → e.0 ≢ u → fee costs i ≤ l
+  fee_low some is other = elim is [
+      inl w ↦ absurd (other w.0)
+    | inr w ↦ elim ends_of [
+        inl x ↦ absurd (other x.0)
+      | inr x ↦ let d = (priced i e f at_e at_f).1 (omega only (w.1, some)) in omega only (d, ap (tag prices) x.1, low)
+      ]
+    ]
+
+  moves_of : found ≢ 0 → ((e.0 ≡ u) × (found + f ≡ e.2)) ⊎ ((e.0 ≢ u) × (found ≡ f)) → (total : ℕ) → ((e.0 ≡ u) × (total ≡ l + fee costs i)) ⊎ ((e.0 ≢ u) × (total ≡ l - fee costs i))
+      → Moves es costs i u next l total
+  moves_of some is total why = (e, (at_e, elim why [
+      inl w ↦ elim ends_of [ inl x ↦ inl (w.0, (x.1, w.1)) | inr x ↦ inl (w.0, (x.1 ∙ sym w.0 ∙ x.0, w.1)) ]
+    | inr w ↦ elim ends_of [ inl x ↦ absurd (w.0 x.0) | inr x ↦ inr (x.0, (x.1, omega only (w.1, fee_low some is w.0))) ]
+    ]))
+
+pub min_cost_flow-spread-loop-upto-preserved {𝓁} : needs.min_cost_flow-spread-loop-upto-preserved-goal {𝓁}
+min_cost_flow-spread-loop-upto-preserved known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.now in let queue = a.queue.now in
+  let r = known.requires in let loop_ = known.loop-upto in let arc = known.element-arcs.value in let next = arc.0 in
+  let up_is = known.upto.is in
+  ((omega only (at_bound known.arcs-arcs.result.now loop_.upto known.element-arcs.is, up_is), omega only (loop_.invariant.0.1, up_is)), (λ x l level here0 sp0.
+    let (here, sp) = loop_.invariant.1 x l level here0 sp0 in
+    let x_is : known.element-queue.value ≡ x = one (get_elem? queue a.place) known.element-queue.value x known.element-queue.is here.0 in
+    let node_is : known.element-queue.value.0 ≡ x.0 = ap (λ (x : Step). x.0) x_is in
+    let row_at : get_elem? (net.row x.0) loop_.upto ≡ Some arc =
+      ap (λ v. get_elem? (net.row v) loop_.upto) (sym node_is) ∙ ap (λ r. get_elem? r loop_.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+    (here, subst (λ n. Spreading N es net costs fs prices a.source queue loop_.labels loop_.offers a.used.now loop_.heap a.place n level) (sym up_is)
+      (spreading_on es net costs fs prices a.source queue loop_.labels loop_.offers a.used.now loop_.heap a.place loop_.upto level l x sp here next arc.1 row_at r.priced
+        (eased_used es net costs fs prices a.source queue loop_.labels loop_.offers a.used.now loop_.heap a.place loop_.upto level l x sp here next arc.1 row_at r.priced (known.element-used.is ∙ ap Some known.if-used.is))))))
+
+pub min_cost_flow-spread-loop-upto-preserved-2 {𝓁} : needs.min_cost_flow-spread-loop-upto-preserved-2-goal {𝓁}
+min_cost_flow-spread-loop-upto-preserved-2 known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.now in let queue = a.queue.now in
+  let r = known.requires in let loop_ = known.loop-upto in let arc = known.element-arcs.value in let next = arc.0 in
+  let up_is = known.upto.is in
+  ((omega only (at_bound known.arcs-arcs.result.now loop_.upto known.element-arcs.is, up_is), omega only (loop_.invariant.0.1, up_is)), (λ x l level here0 sp0.
+    let (here, sp) = loop_.invariant.1 x l level here0 sp0 in
+    let x_is : known.element-queue.value ≡ x = one (get_elem? queue a.place) known.element-queue.value x known.element-queue.is here.0 in
+    let node_is : known.element-queue.value.0 ≡ x.0 = ap (λ (x : Step). x.0) x_is in
+    let row_at : get_elem? (net.row x.0) loop_.upto ≡ Some arc =
+      ap (λ v. get_elem? (net.row v) loop_.upto) (sym node_is) ∙ ap (λ r. get_elem? r loop_.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+    let edge_is : arc.1 ≡ known.edge.result = sym known.edge.is in
+    let (e, (f, (at_e, (at_f, named)))) = met es net fs r.doubled r.long x.0 loop_.upto next arc.1 row_at in
+    let apart : x.0 ≢ next = (λ is. let d = sp.marked a.place x here.0 in let u = known.element-used.is in let v = known.if-used.is in let g = ap (get_elem? a.used.now) is in grind_qf only (d, u, v, g)) in
+    let u_lt : x.0 < N = omega only (at_bound loop_.labels x.0 here.1.1.0, sp.long_labels) in
+    let next_lt : next < N = known.arcs-arcs.ensures.inside loop_.upto arc (ap (λ r. get_elem? r loop_.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is) in
+    let found = known.room-left.result in
+    let found_is : ((e.0 ≡ x.0) × (found + f ≡ e.2)) ⊎ ((e.0 ≢ x.0) × (found ≡ f)) = subst (λ v. ((e.0 ≡ v) × (found + f ≡ e.2)) ⊎ ((e.0 ≢ v) × (found ≡ f))) node_is
+      (known.room-left.ensures.value e f (ap (get_elem? es) (sym edge_is) ∙ at_e) (ap (get_elem? fs) (sym edge_is) ∙ at_f)) in
+    (here, subst (λ n. Spreading N es net costs fs prices a.source queue loop_.labels loop_.offers a.used.now loop_.heap a.place n level) (sym up_is)
+      (spreading_on es net costs fs prices a.source queue loop_.labels loop_.offers a.used.now loop_.heap a.place loop_.upto level l x sp here next arc.1 row_at r.priced
+        (eased_none es net costs fs prices a.source queue loop_.labels loop_.offers a.used.now loop_.heap a.place loop_.upto level l x sp here next arc.1 row_at r.priced (λ r' room. room_none N es fs arc.1 x.0 next found e f at_e at_f found_is known.if-left-eq0.is apart r' room))))))
+
+pub min_cost_flow-spread-loop-upto-preserved-3 {𝓁} : needs.min_cost_flow-spread-loop-upto-preserved-3-goal {𝓁}
+min_cost_flow-spread-loop-upto-preserved-3 known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.now in let queue = a.queue.now in
+  let r = known.requires in let loop_ = known.loop-upto in let arc = known.element-arcs.value in let next = arc.0 in
+  let up_is = known.upto.is in
+  ((omega only (at_bound known.arcs-arcs.result.now loop_.upto known.element-arcs.is, up_is), omega only (loop_.invariant.0.1, up_is)), (λ x l level here0 sp0.
+    let (here, sp) = loop_.invariant.1 x l level here0 sp0 in
+    let x_is : known.element-queue.value ≡ x = one (get_elem? queue a.place) known.element-queue.value x known.element-queue.is here.0 in
+    let node_is : known.element-queue.value.0 ≡ x.0 = ap (λ (x : Step). x.0) x_is in
+    let row_at : get_elem? (net.row x.0) loop_.upto ≡ Some arc =
+      ap (λ v. get_elem? (net.row v) loop_.upto) (sym node_is) ∙ ap (λ r. get_elem? r loop_.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+    let edge_is : arc.1 ≡ known.edge.result = sym known.edge.is in
+    let (e, (f, (at_e, (at_f, named)))) = met es net fs r.doubled r.long x.0 loop_.upto next arc.1 row_at in
+    let apart : x.0 ≢ next = (λ is. let d = sp.marked a.place x here.0 in let u = known.element-used.is in let v = known.if-used.is in let g = ap (get_elem? a.used.now) is in grind_qf only (d, u, v, g)) in
+    let u_lt : x.0 < N = omega only (at_bound loop_.labels x.0 here.1.1.0, sp.long_labels) in
+    let next_lt : next < N = known.arcs-arcs.ensures.inside loop_.upto arc (ap (λ r. get_elem? r loop_.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is) in
+    let found = known.room-left.result in
+    let found_is : ((e.0 ≡ x.0) × (found + f ≡ e.2)) ⊎ ((e.0 ≢ x.0) × (found ≡ f)) = subst (λ v. ((e.0 ≡ v) × (found + f ≡ e.2)) ⊎ ((e.0 ≢ v) × (found ≡ f))) node_is
+      (known.room-left.ensures.value e f (ap (get_elem? es) (sym edge_is) ∙ at_e) (ap (get_elem? fs) (sym edge_is) ∙ at_f)) in
+    let label_is : known.match-labels.label ≡ l = elim known.match-labels.branch [
+        inl way ↦ way.label-is ∙ same_label a.labels.old x.0 way.in-Some.field-0 l (ap (get_elem? a.labels.old) (sym node_is) ∙ known.element-labels.is ∙ ap Some way.in-Some.is) here0.1.1.0
+      | inr way ↦ absurd (let p = known.element-labels.is in let q = way.in-None.is in let s = ap (get_elem? a.labels.old) node_is in let t = here0.1.1.0 in grind_qf only (p, q, s, t))
+      ] in
+    let low : tag prices x.0 ≤ l = omega only (here.1.1.1) in
+    let fee_is : known.fee.result ≡ fee costs arc.1 = known.fee.is ∙ known.fee_of.ensures.value ∙ ap (fee costs) (sym edge_is) in
+    let some = known.if-left-eq0.is in
+    let d_is : known.element-edges.value ≡ e = one (get_elem? es arc.1) known.element-edges.value e (ap (get_elem? es) edge_is ∙ known.element-edges.is) at_e in
+    let d0 = ap (λ (e : ℕ × ℕ × ℕ). e.0) d_is in
+    let total = known.if-edges-node.total in
+    let total_is : ((e.0 ≡ x.0) × (total ≡ l + fee costs arc.1)) ⊎ ((e.0 ≢ x.0) × (total ≡ l - fee costs arc.1)) = elim known.if-edges-node.branch [
+        inl way ↦ inl (sym d0 ∙ way.if-edges-node.is ∙ node_is, way.total-is ∙ way.total.is ∙ (let e = label_is in omega only (e, fee_is)))
+      | inr way ↦ inr ((λ is. way.if-edges-node.is (d0 ∙ is ∙ sym node_is)), way.total-is ∙ way.total.is ∙ (let e = label_is in omega only (e, fee_is)))
+      ] in
+    let moves = moves_of N es costs fs prices r.priced arc.1 x.0 next found e f at_e at_f named l low some found_is total total_is in
+    let (b, (known_is, le)) = known.better.ensures.no known.if-not-better.is in
+    (here, subst (λ n. Spreading N es net costs fs prices a.source queue loop_.labels loop_.offers a.used.now loop_.heap a.place n level) (sym up_is)
+      (spreading_on es net costs fs prices a.source queue loop_.labels loop_.offers a.used.now loop_.heap a.place loop_.upto level l x sp here next arc.1 row_at r.priced
+        (eased_known es net costs fs prices a.source queue loop_.labels loop_.offers a.used.now loop_.heap a.place loop_.upto level l x sp here next arc.1 row_at r.priced total moves apart b (known.element-labels-2.is ∙ ap Some known_is) le)))))
+
+pub min_cost_flow-spread-in_bounds-labels {𝓁} : needs.min_cost_flow-spread-in_bounds-labels-goal {𝓁}
+min_cost_flow-spread-in_bounds-labels known =
+  let a = known.args in let (x, (l, level, (here, sp))) = known.requires.spreading in
+  let x_is = one (get_elem? a.queue.now a.place) known.element-queue.value x known.element-queue.is here.0 in
+  omega only (at_bound a.labels.old x.0 here.1.1.0, ap (λ (x : Step). x.0) x_is)
+
+pub min_cost_flow-spread-room-left-requires-clause-edge {𝓁} : needs.min_cost_flow-spread-room-left-requires-clause-edge-goal {𝓁}
+min_cost_flow-spread-room-left-requires-clause-edge known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.now in let queue = a.queue.now in
+  let r = known.requires in let loop_ = known.loop-upto in let arc = known.element-arcs.value in let next = arc.0 in
+  let (x, (l, level, (here0, sp0))) = r.spreading in
+  let (here, sp) = loop_.invariant.1 x l level here0 sp0 in
+  let x_is : known.element-queue.value ≡ x = one (get_elem? queue a.place) known.element-queue.value x known.element-queue.is here.0 in
+  let node_is : known.element-queue.value.0 ≡ x.0 = ap (λ (x : Step). x.0) x_is in
+  let row_at : get_elem? (net.row x.0) loop_.upto ≡ Some arc =
+    ap (λ v. get_elem? (net.row v) loop_.upto) (sym node_is) ∙ ap (λ r. get_elem? r loop_.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let (e, (f, (at_e, (at_f, named)))) = met es net fs r.doubled r.long x.0 loop_.upto next arc.1 row_at in
+  omega only (at_bound es arc.1 at_e, known.edge.is)
+
+pub min_cost_flow-spread-room-left-requires-clause-flow {𝓁} : needs.min_cost_flow-spread-room-left-requires-clause-flow-goal {𝓁}
+min_cost_flow-spread-room-left-requires-clause-flow known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.now in let queue = a.queue.now in
+  let r = known.requires in let loop_ = known.loop-upto in let arc = known.element-arcs.value in let next = arc.0 in
+  let (x, (l, level, (here0, sp0))) = r.spreading in
+  let (here, sp) = loop_.invariant.1 x l level here0 sp0 in
+  let x_is : known.element-queue.value ≡ x = one (get_elem? queue a.place) known.element-queue.value x known.element-queue.is here.0 in
+  let node_is : known.element-queue.value.0 ≡ x.0 = ap (λ (x : Step). x.0) x_is in
+  let row_at : get_elem? (net.row x.0) loop_.upto ≡ Some arc =
+    ap (λ v. get_elem? (net.row v) loop_.upto) (sym node_is) ∙ ap (λ r. get_elem? r loop_.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let (e, (f, (at_e, (at_f, named)))) = met es net fs r.doubled r.long x.0 loop_.upto next arc.1 row_at in
+  omega only (at_bound fs arc.1 at_f, known.edge.is)
+
+pub min_cost_flow-spread-in_bounds-edges {𝓁} : needs.min_cost_flow-spread-in_bounds-edges-goal {𝓁}
+min_cost_flow-spread-in_bounds-edges known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.now in let queue = a.queue.now in
+  let r = known.requires in let loop_ = known.loop-upto in let arc = known.element-arcs.value in let next = arc.0 in
+  let (x, (l, level, (here0, sp0))) = r.spreading in
+  let (here, sp) = loop_.invariant.1 x l level here0 sp0 in
+  let x_is : known.element-queue.value ≡ x = one (get_elem? queue a.place) known.element-queue.value x known.element-queue.is here.0 in
+  let node_is : known.element-queue.value.0 ≡ x.0 = ap (λ (x : Step). x.0) x_is in
+  let row_at : get_elem? (net.row x.0) loop_.upto ≡ Some arc =
+    ap (λ v. get_elem? (net.row v) loop_.upto) (sym node_is) ∙ ap (λ r. get_elem? r loop_.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let (e, (f, (at_e, (at_f, named)))) = met es net fs r.doubled r.long x.0 loop_.upto next arc.1 row_at in
+  omega only (at_bound es arc.1 at_e, known.edge.is)
+
+pub min_cost_flow-spread-overflow_sub-total {𝓁} : needs.min_cost_flow-spread-overflow_sub-total-goal {𝓁}
+min_cost_flow-spread-overflow_sub-total known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.now in let queue = a.queue.now in
+  let r = known.requires in let loop_ = known.loop-upto in let arc = known.element-arcs.value in let next = arc.0 in
+  let (x, (l, level, (here0, sp0))) = r.spreading in
+  let (here, sp) = loop_.invariant.1 x l level here0 sp0 in
+  let x_is : known.element-queue.value ≡ x = one (get_elem? queue a.place) known.element-queue.value x known.element-queue.is here.0 in
+  let node_is : known.element-queue.value.0 ≡ x.0 = ap (λ (x : Step). x.0) x_is in
+  let row_at : get_elem? (net.row x.0) loop_.upto ≡ Some arc =
+    ap (λ v. get_elem? (net.row v) loop_.upto) (sym node_is) ∙ ap (λ r. get_elem? r loop_.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let edge_is : arc.1 ≡ known.edge.result = sym known.edge.is in
+  let (e, (f, (at_e, (at_f, named)))) = met es net fs r.doubled r.long x.0 loop_.upto next arc.1 row_at in
+  let apart : x.0 ≢ next = (λ is. let d = sp.marked a.place x here.0 in let u = known.element-used.is in let v = known.if-used.is in let g = ap (get_elem? a.used.now) is in grind_qf only (d, u, v, g)) in
+  let u_lt : x.0 < N = omega only (at_bound loop_.labels x.0 here.1.1.0, sp.long_labels) in
+  let next_lt : next < N = known.arcs-arcs.ensures.inside loop_.upto arc (ap (λ r. get_elem? r loop_.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is) in
+  let found = known.room-left.result in
+  let found_is : ((e.0 ≡ x.0) × (found + f ≡ e.2)) ⊎ ((e.0 ≢ x.0) × (found ≡ f)) = subst (λ v. ((e.0 ≡ v) × (found + f ≡ e.2)) ⊎ ((e.0 ≢ v) × (found ≡ f))) node_is
+    (known.room-left.ensures.value e f (ap (get_elem? es) (sym edge_is) ∙ at_e) (ap (get_elem? fs) (sym edge_is) ∙ at_f)) in
+  let label_is : known.match-labels.label ≡ l = elim known.match-labels.branch [
+      inl way ↦ way.label-is ∙ same_label a.labels.old x.0 way.in-Some.field-0 l (ap (get_elem? a.labels.old) (sym node_is) ∙ known.element-labels.is ∙ ap Some way.in-Some.is) here0.1.1.0
+    | inr way ↦ absurd (let p = known.element-labels.is in let q = way.in-None.is in let s = ap (get_elem? a.labels.old) node_is in let t = here0.1.1.0 in grind_qf only (p, q, s, t))
+    ] in
+  let low : tag prices x.0 ≤ l = omega only (here.1.1.1) in
+  let fee_is : known.fee.result ≡ fee costs arc.1 = known.fee.is ∙ known.fee_of.ensures.value ∙ ap (fee costs) (sym edge_is) in
+  let some = known.if-left-eq0.is in
+  let d_is : known.element-edges.value ≡ e = one (get_elem? es arc.1) known.element-edges.value e (ap (get_elem? es) edge_is ∙ known.element-edges.is) at_e in
+  let d0 = ap (λ (e : ℕ × ℕ × ℕ). e.0) d_is in
+  let fits = fee_low N es costs fs prices r.priced arc.1 x.0 next found e f at_e at_f named l low some found_is (λ is. known.if-edges-node.is (d0 ∙ is ∙ sym node_is)) in
+  omega only (fits, fee_is, label_is)
+
+pub min_cost_flow-spread-overflow_add-total {𝓁} : needs.min_cost_flow-spread-overflow_add-total-goal {𝓁}
+min_cost_flow-spread-overflow_add-total known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.now in let queue = a.queue.now in
+  let r = known.requires in let loop_ = known.loop-upto in let arc = known.element-arcs.value in let next = arc.0 in
+  let (x, (l, level, (here0, sp0))) = r.spreading in
+  let (here, sp) = loop_.invariant.1 x l level here0 sp0 in
+  let x_is : known.element-queue.value ≡ x = one (get_elem? queue a.place) known.element-queue.value x known.element-queue.is here.0 in
+  let node_is : known.element-queue.value.0 ≡ x.0 = ap (λ (x : Step). x.0) x_is in
+  let row_at : get_elem? (net.row x.0) loop_.upto ≡ Some arc =
+    ap (λ v. get_elem? (net.row v) loop_.upto) (sym node_is) ∙ ap (λ r. get_elem? r loop_.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let edge_is : arc.1 ≡ known.edge.result = sym known.edge.is in
+  let (e, (f, (at_e, (at_f, named)))) = met es net fs r.doubled r.long x.0 loop_.upto next arc.1 row_at in
+  let apart : x.0 ≢ next = (λ is. let d = sp.marked a.place x here.0 in let u = known.element-used.is in let v = known.if-used.is in let g = ap (get_elem? a.used.now) is in grind_qf only (d, u, v, g)) in
+  let u_lt : x.0 < N = omega only (at_bound loop_.labels x.0 here.1.1.0, sp.long_labels) in
+  let next_lt : next < N = known.arcs-arcs.ensures.inside loop_.upto arc (ap (λ r. get_elem? r loop_.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is) in
+  let found = known.room-left.result in
+  let found_is : ((e.0 ≡ x.0) × (found + f ≡ e.2)) ⊎ ((e.0 ≢ x.0) × (found ≡ f)) = subst (λ v. ((e.0 ≡ v) × (found + f ≡ e.2)) ⊎ ((e.0 ≢ v) × (found ≡ f))) node_is
+    (known.room-left.ensures.value e f (ap (get_elem? es) (sym edge_is) ∙ at_e) (ap (get_elem? fs) (sym edge_is) ∙ at_f)) in
+  let label_is : known.match-labels.label ≡ l = elim known.match-labels.branch [
+      inl way ↦ way.label-is ∙ same_label a.labels.old x.0 way.in-Some.field-0 l (ap (get_elem? a.labels.old) (sym node_is) ∙ known.element-labels.is ∙ ap Some way.in-Some.is) here0.1.1.0
+    | inr way ↦ absurd (let p = known.element-labels.is in let q = way.in-None.is in let s = ap (get_elem? a.labels.old) node_is in let t = here0.1.1.0 in grind_qf only (p, q, s, t))
+    ] in
+  let low : tag prices x.0 ≤ l = omega only (here.1.1.1) in
+  let fee_is : known.fee.result ≡ fee costs arc.1 = known.fee.is ∙ known.fee_of.ensures.value ∙ ap (fee costs) (sym edge_is) in
+  let some = known.if-left-eq0.is in
+  let d_is : known.element-edges.value ≡ e = one (get_elem? es arc.1) known.element-edges.value e (ap (get_elem? es) edge_is ∙ known.element-edges.is) at_e in
+  let d0 = ap (λ (e : ℕ × ℕ × ℕ). e.0) d_is in
+  let (m, (at_m, (small, _))) = sp.final a.place x here.0 in let same = same_label loop_.labels x.0 m l at_m here.1.1.0 in
+  let place_lt : a.place < 2 ^ 64 = omega only (known.ranges.place, known.wide_words.address_space) in
+  let e64 : 2 ^ 64 ≤ 2 ^ 64 = omega in let most : suc a.place * 2 ^ 64 ≤ 2 ^ 64 * 2 ^ 64 = mul-le-mul place_lt e64 in
+  omega only (small, same, most, label_is, known.fee.is, known.fee_of.range)
+
+pub min_cost_flow-spread-overflow_sub-total-2 {𝓁} : needs.min_cost_flow-spread-overflow_sub-total-2-goal {𝓁}
+min_cost_flow-spread-overflow_sub-total-2 known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.now in let queue = a.queue.now in
+  let r = known.requires in let loop_ = known.loop-upto in let arc = known.element-arcs.value in let next = arc.0 in
+  let (x, (l, level, (here0, sp0))) = r.spreading in
+  let (here, sp) = loop_.invariant.1 x l level here0 sp0 in
+  let x_is : known.element-queue.value ≡ x = one (get_elem? queue a.place) known.element-queue.value x known.element-queue.is here.0 in
+  let node_is : known.element-queue.value.0 ≡ x.0 = ap (λ (x : Step). x.0) x_is in
+  let row_at : get_elem? (net.row x.0) loop_.upto ≡ Some arc =
+    ap (λ v. get_elem? (net.row v) loop_.upto) (sym node_is) ∙ ap (λ r. get_elem? r loop_.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+  let edge_is : arc.1 ≡ known.edge.result = sym known.edge.is in
+  let (e, (f, (at_e, (at_f, named)))) = met es net fs r.doubled r.long x.0 loop_.upto next arc.1 row_at in
+  let apart : x.0 ≢ next = (λ is. let d = sp.marked a.place x here.0 in let u = known.element-used.is in let v = known.if-used.is in let g = ap (get_elem? a.used.now) is in grind_qf only (d, u, v, g)) in
+  let u_lt : x.0 < N = omega only (at_bound loop_.labels x.0 here.1.1.0, sp.long_labels) in
+  let next_lt : next < N = known.arcs-arcs.ensures.inside loop_.upto arc (ap (λ r. get_elem? r loop_.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is) in
+  let found = known.room-left.result in
+  let found_is : ((e.0 ≡ x.0) × (found + f ≡ e.2)) ⊎ ((e.0 ≢ x.0) × (found ≡ f)) = subst (λ v. ((e.0 ≡ v) × (found + f ≡ e.2)) ⊎ ((e.0 ≢ v) × (found ≡ f))) node_is
+    (known.room-left.ensures.value e f (ap (get_elem? es) (sym edge_is) ∙ at_e) (ap (get_elem? fs) (sym edge_is) ∙ at_f)) in
+  let label_is : known.match-labels.label ≡ l = elim known.match-labels.branch [
+      inl way ↦ way.label-is ∙ same_label a.labels.old x.0 way.in-Some.field-0 l (ap (get_elem? a.labels.old) (sym node_is) ∙ known.element-labels.is ∙ ap Some way.in-Some.is) here0.1.1.0
+    | inr way ↦ absurd (let p = known.element-labels.is in let q = way.in-None.is in let s = ap (get_elem? a.labels.old) node_is in let t = here0.1.1.0 in grind_qf only (p, q, s, t))
+    ] in
+  let low : tag prices x.0 ≤ l = omega only (here.1.1.1) in
+  let fee_is : known.fee.result ≡ fee costs arc.1 = known.fee.is ∙ known.fee_of.ensures.value ∙ ap (fee costs) (sym edge_is) in
+  let some = known.if-left-eq0.is in
+  let d_is : known.element-edges.value ≡ e = one (get_elem? es arc.1) known.element-edges.value e (ap (get_elem? es) edge_is ∙ known.element-edges.is) at_e in
+  let d0 = ap (λ (e : ℕ × ℕ × ℕ). e.0) d_is in
+  let total = known.if-edges-node.total in
+  let total_is : ((e.0 ≡ x.0) × (total ≡ l + fee costs arc.1)) ⊎ ((e.0 ≢ x.0) × (total ≡ l - fee costs arc.1)) = elim known.if-edges-node.branch [
+      inl way ↦ inl (sym d0 ∙ way.if-edges-node.is ∙ node_is, way.total-is ∙ way.total.is ∙ (let e = label_is in omega only (e, fee_is)))
+    | inr way ↦ inr ((λ is. way.if-edges-node.is (d0 ∙ is ∙ sym node_is)), way.total-is ∙ way.total.is ∙ (let e = label_is in omega only (e, fee_is)))
+    ] in
+  let moves = moves_of N es costs fs prices r.priced arc.1 x.0 next found e f at_e at_f named l low some found_is total total_is in
+  let room = room_there N es fs arc.1 x.0 next found e f at_e at_f found_is named u_lt next_lt in
+  let un = known.element-used.is ∙ ap Some known.if-used.is in
+  let low' = total_low es net costs fs prices a.source queue loop_.labels loop_.offers a.used.now loop_.heap a.place loop_.upto level l x sp here next arc.1 row_at r.priced total moves apart un next_lt found found room (omega only (some)) in
+  omega only (low', or_at prices next known.element-prices.value 0 known.element-prices.is)
+
+pub min_cost_flow-spread-loop-upto-preserved-4 {𝓁} : needs.min_cost_flow-spread-loop-upto-preserved-4-goal {𝓁}
+min_cost_flow-spread-loop-upto-preserved-4 known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.now in let queue = a.queue.now in
+  let r = known.requires in let loop_ = known.loop-upto in let arc = known.element-arcs.value in let next = arc.0 in
+  let up_is = known.upto.is in
+  ((omega only (at_bound known.arcs-arcs.result.now loop_.upto known.element-arcs.is, up_is), omega only (loop_.invariant.0.1, up_is, Perm-length-eq known.push.ensures.value)), (λ x l level here0 sp0.
+    let (here, sp) = loop_.invariant.1 x l level here0 sp0 in
+    let x_is : known.element-queue.value ≡ x = one (get_elem? queue a.place) known.element-queue.value x known.element-queue.is here.0 in
+    let node_is : known.element-queue.value.0 ≡ x.0 = ap (λ (x : Step). x.0) x_is in
+    let row_at : get_elem? (net.row x.0) loop_.upto ≡ Some arc =
+      ap (λ v. get_elem? (net.row v) loop_.upto) (sym node_is) ∙ ap (λ r. get_elem? r loop_.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is in
+    let edge_is : arc.1 ≡ known.edge.result = sym known.edge.is in
+    let (e, (f, (at_e, (at_f, named)))) = met es net fs r.doubled r.long x.0 loop_.upto next arc.1 row_at in
+    let apart : x.0 ≢ next = (λ is. let d = sp.marked a.place x here.0 in let u = known.element-used.is in let v = known.if-used.is in let g = ap (get_elem? a.used.now) is in grind_qf only (d, u, v, g)) in
+    let u_lt : x.0 < N = omega only (at_bound loop_.labels x.0 here.1.1.0, sp.long_labels) in
+    let next_lt : next < N = known.arcs-arcs.ensures.inside loop_.upto arc (ap (λ r. get_elem? r loop_.upto) (sym known.arcs-arcs.ensures.value) ∙ known.element-arcs.is) in
+    let found = known.room-left.result in
+    let found_is : ((e.0 ≡ x.0) × (found + f ≡ e.2)) ⊎ ((e.0 ≢ x.0) × (found ≡ f)) = subst (λ v. ((e.0 ≡ v) × (found + f ≡ e.2)) ⊎ ((e.0 ≢ v) × (found ≡ f))) node_is
+      (known.room-left.ensures.value e f (ap (get_elem? es) (sym edge_is) ∙ at_e) (ap (get_elem? fs) (sym edge_is) ∙ at_f)) in
+    let label_is : known.match-labels.label ≡ l = elim known.match-labels.branch [
+        inl way ↦ way.label-is ∙ same_label a.labels.old x.0 way.in-Some.field-0 l (ap (get_elem? a.labels.old) (sym node_is) ∙ known.element-labels.is ∙ ap Some way.in-Some.is) here0.1.1.0
+      | inr way ↦ absurd (let p = known.element-labels.is in let q = way.in-None.is in let s = ap (get_elem? a.labels.old) node_is in let t = here0.1.1.0 in grind_qf only (p, q, s, t))
+      ] in
+    let low : tag prices x.0 ≤ l = omega only (here.1.1.1) in
+    let fee_is : known.fee.result ≡ fee costs arc.1 = known.fee.is ∙ known.fee_of.ensures.value ∙ ap (fee costs) (sym edge_is) in
+    let some = known.if-left-eq0.is in
+    let d_is : known.element-edges.value ≡ e = one (get_elem? es arc.1) known.element-edges.value e (ap (get_elem? es) edge_is ∙ known.element-edges.is) at_e in
+    let d0 = ap (λ (e : ℕ × ℕ × ℕ). e.0) d_is in
+    let total = known.if-edges-node.total in
+    let total_is : ((e.0 ≡ x.0) × (total ≡ l + fee costs arc.1)) ⊎ ((e.0 ≢ x.0) × (total ≡ l - fee costs arc.1)) = elim known.if-edges-node.branch [
+        inl way ↦ inl (sym d0 ∙ way.if-edges-node.is ∙ node_is, way.total-is ∙ way.total.is ∙ (let e = label_is in omega only (e, fee_is)))
+      | inr way ↦ inr ((λ is. way.if-edges-node.is (d0 ∙ is ∙ sym node_is)), way.total-is ∙ way.total.is ∙ (let e = label_is in omega only (e, fee_is)))
+      ] in
+    let moves = moves_of N es costs fs prices r.priced arc.1 x.0 next found e f at_e at_f named l low some found_is total total_is in
+    let x_some = some_room N es fs a.source queue sp.trail a.place x here.0 in
+    let room = room_there N es fs arc.1 x.0 next found e f at_e at_f found_is named u_lt next_lt in
+    let un = known.element-used.is ∙ ap Some known.if-used.is in
+    let amount = known.lesser.result in let (le_a, (le_b, which)) = known.lesser.ensures.value in
+    let price_is = or_at prices next known.element-prices.value 0 known.element-prices.is in
+    let most_is = ap (λ (x : Step). x.3) x_is in
+    let pushed : Perm known.borrow-push.new ((total - tag prices next, next) ∷ loop_.heap) = subst (λ d. Perm known.borrow-push.new ((d, next) ∷ loop_.heap)) (ap (λ p. total - p) (sym price_is)) known.push.ensures.value in
+    let good : 0 < amount = elim which [ inl w ↦ omega only (w, some) | inr w ↦ omega only (w, most_is, x_some) ] in
+    let better : (b : ℕ) → Labelled loop_.labels next b → total < b = λ b at_b. known.better.ensures.yes known.if-not-better.is b (one (get_elem? loop_.labels next) known.element-labels-2.value (Some b) known.element-labels-2.is at_b) in
+    let made = spreading_better es net costs fs prices a.source queue loop_.labels loop_.offers a.used.now loop_.heap a.place loop_.upto level l x sp here next arc.1 row_at r.priced total moves apart un next_lt found amount room (omega only (some)) known.borrow-push.new good le_a (omega only (le_b, most_is)) better pushed in
+    ((here.0, (here.1.0, (at_set_other loop_.labels next x.0 (Some total) apart ∙ here.1.1.0, here.1.1.1))),
+      subst (λ n. Spreading N es net costs fs prices a.source queue (set loop_.labels next (Some total)) (set loop_.offers next (a.place, known.edge.result, amount)) a.used.now known.borrow-push.new a.place n level) (sym up_is)
+        (subst (λ i. Spreading N es net costs fs prices a.source queue (set loop_.labels next (Some total)) (set loop_.offers next (a.place, i, amount)) a.used.now known.borrow-push.new a.place (loop_.upto + 1) level) edge_is made))))
+
+pub min_cost_flow-spread-returns-clause-spreading {𝓁} : needs.min_cost_flow-spread-returns-clause-spreading-goal {𝓁}
+min_cost_flow-spread-returns-clause-spreading known x l level here0 sp0 =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.now in let queue = a.queue.now in
+  let loop_ = known.loop-upto in let (here, sp) = loop_.invariant.1 x l level here0 sp0 in
+  let x_is = one (get_elem? queue a.place) known.element-queue.value x known.element-queue.is here.0 in
+  let all : length (net.row x.0) ≤ loop_.upto = omega only (known.loop-upto-test.is, known.len-2.ensures.value, ap length known.arcs-arcs.ensures.value, ap (λ (x : Step). length (net.row x.0)) x_is) in
+  subst (λ g. Spreading N es net costs fs prices a.source queue g a.offers.new a.used.now a.heap.new (length queue) 0 level) (sym known.end-labels)
+    (subst (λ o. Spreading N es net costs fs prices a.source queue loop_.labels o a.used.now a.heap.new (length queue) 0 level) (sym known.end-offers)
+      (subst (λ h. Spreading N es net costs fs prices a.source queue loop_.labels loop_.offers a.used.now h (length queue) 0 level) (sym known.end-heap)
+        (spreading_turn es net costs fs prices a.source queue loop_.labels loop_.offers a.used.now loop_.heap a.place loop_.upto level x sp here.0 here.1.0 all)))
+
+pub min_cost_flow-spread-returns-clause-room {𝓁} : needs.min_cost_flow-spread-returns-clause-room-goal {𝓁}
+min_cost_flow-spread-returns-clause-room known x at =
+  let a = known.args in let loop_ = known.loop-upto in
+  let x_is = one (get_elem? a.queue.now a.place) known.element-queue.value x known.element-queue.is at in
+  let small : loop_.upto ≤ length known.arcs-arcs.result.now = loop_.invariant.0.0 in
+  omega only (loop_.invariant.0.1, small, ap length known.end-heap, ap length known.arcs-arcs.ensures.value, ap (λ (x : Step). length (a.graph.now.row x.0)) x_is)
+
+-- ---- reach
+
+fees_small : (costs : List ℕ) → ((i c : ℕ) → get_elem? costs i ≡ Some c → c < 2 ^ 64) → (i : ℕ) → fee costs i < 2 ^ 64
+fees_small costs all i = elim (below_or i (length costs)) [
+    inl lt ↦ let (c, at) = has_some costs i lt in omega only (or_at costs i c 0 at, all i c at)
+  | inr far ↦ omega only (get_or-eq_default costs 0 {n = i} far)
+  ]
+
+carry : (es : Edges) (net : Net) (costs fs prices : List ℕ) (source : ℕ) (q q' : List Step) (l l' : List (Option ℕ)) (o o' : List Offer) (u u' : List Bool) (h h' : List (ℕ × ℕ)) (n n' level : ℕ)
+    → q ≡ q' → l ≡ l' → o ≡ o' → u ≡ u' → h ≡ h' → n ≡ n' → Spreading net.size es net costs fs prices source q l o u h n 0 level → Spreading net.size es net costs fs prices source q' l' o' u' h' n' 0 level
+carry es net costs fs prices source q q' l l' o o' u u' h h' n n' level a b c d e f it =
+  subst (λ q. Spreading net.size es net costs fs prices source q l' o' u' h' n' 0 level) a (subst (λ l. Spreading net.size es net costs fs prices source q l o' u' h' n' 0 level) b
+    (subst (λ o. Spreading net.size es net costs fs prices source q l o u' h' n' 0 level) c (subst (λ u. Spreading net.size es net costs fs prices source q l o u h' n' 0 level) d
+      (subst (λ h. Spreading net.size es net costs fs prices source q l o u h n' 0 level) e (subst (λ n. Spreading net.size es net costs fs prices source q l o u h n 0 level) f it)))))
+
+stay : (q q' : List Step) (l l' : List (Option ℕ)) (prices : List ℕ) (n n' : ℕ) (x : Step) (a level : ℕ) → q ≡ q' → l ≡ l' → n ≡ n' → Here q l prices n x a level → Here q' l' prices n' x a level
+stay q q' l l' prices n n' x a level c d e it =
+  subst (λ q. Here q l' prices n' x a level) c (subst (λ l. Here q l prices n' x a level) d (subst (λ n. Here q l prices n x a level) e it))
+
+pub min_cost_flow-reach-spread-requires-clause-spreading {𝓁} : needs.min_cost_flow-reach-spread-requires-clause-spreading-goal {𝓁}
+min_cost_flow-reach-spread-requires-clause-spreading known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.old in
+  let r = known.requires in
+  let size = known.len-size.ensures.value in
+  let first : Step = (a.source, 0, 0, a.most) in
+  let queue_is : [ first ] ≡ known.as_slice.result.now = sym (known.as_slice.ensures.value ∙ known.push.ensures.value ∙ ap (λ (q : List Step). q ++ [ first ]) known.new-queue.ensures.value) in
+  let labels_is : known.as_mut_slice.result.old ≡ set (replicate N None) a.source (Some 0) = known.as_mut_slice.ensures.before ∙ sym known.deref_mut.ensures.after ∙ known.end-value
+    ∙ ap (λ l. set l a.source (Some 0)) (known.deref_mut.ensures.before ∙ known.unlabelled-labels.ensures.value ∙ ap (λ n. replicate n None) size) in
+  let used_is : known.as_slice-2.result.now ≡ set (replicate N false) a.source true = known.as_slice-2.ensures.value ∙ sym known.deref_mut-2.ensures.after ∙ known.end-value-2
+    ∙ ap (λ l. set l a.source true) (known.deref_mut-2.ensures.before ∙ known.unseen-used.ensures.value ∙ ap (λ n. replicate n false) size) in
+  let long : length known.as_mut_slice-2.result.old ≡ N = ap length (known.as_mut_slice-2.ensures.before ∙ known.unoffered-offers.ensures.value) ∙ length-replicate known.len-size.result (0, 0, 0) ∙ size in
+  let (here, sp) = spreading_starts es net costs fs prices a.source a.most known.as_mut_slice-2.result.old known.as_mut_slice.result.old known.as_slice-2.result.now r.ends.0 r.most long r.ranged.1.0 labels_is used_is in
+  let here' = stay [ first ] known.as_slice.result.now known.as_mut_slice.result.old known.as_mut_slice.result.old prices 0 0 first 0 0 queue_is refl refl here in
+  let sp' = carry es net costs fs prices a.source [ first ] known.as_slice.result.now known.as_mut_slice.result.old known.as_mut_slice.result.old known.as_mut_slice-2.result.old known.as_mut_slice-2.result.old
+    known.as_slice-2.result.now known.as_slice-2.result.now [] known.new-heap.result 0 0 0 queue_is refl refl refl (sym known.new-heap.ensures.value) refl sp in
+  (first, (0, 0, (here', sp')))
+
+pub min_cost_flow-reach-loop-heap-init {𝓁} : needs.min_cost_flow-reach-loop-heap-init-goal {𝓁}
+min_cost_flow-reach-loop-heap-init known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.old in
+  let r = known.requires in
+  let size = known.len-size.ensures.value in
+  let first : Step = (a.source, 0, 0, a.most) in
+  let queue_is : [ first ] ≡ known.as_slice.result.now = sym (known.as_slice.ensures.value ∙ known.push.ensures.value ∙ ap (λ (q : List Step). q ++ [ first ]) known.new-queue.ensures.value) in
+  let labels_is : known.as_mut_slice.result.old ≡ set (replicate N None) a.source (Some 0) = known.as_mut_slice.ensures.before ∙ sym known.deref_mut.ensures.after ∙ known.end-value
+    ∙ ap (λ l. set l a.source (Some 0)) (known.deref_mut.ensures.before ∙ known.unlabelled-labels.ensures.value ∙ ap (λ n. replicate n None) size) in
+  let used_is : known.as_slice-2.result.now ≡ set (replicate N false) a.source true = known.as_slice-2.ensures.value ∙ sym known.deref_mut-2.ensures.after ∙ known.end-value-2
+    ∙ ap (λ l. set l a.source true) (known.deref_mut-2.ensures.before ∙ known.unseen-used.ensures.value ∙ ap (λ n. replicate n false) size) in
+  let long : length known.as_mut_slice-2.result.old ≡ N = ap length (known.as_mut_slice-2.ensures.before ∙ known.unoffered-offers.ensures.value) ∙ length-replicate known.len-size.result (0, 0, 0) ∙ size in
+  let (here, sp) = spreading_starts es net costs fs prices a.source a.most known.as_mut_slice-2.result.old known.as_mut_slice.result.old known.as_slice-2.result.now r.ends.0 r.most long r.ranged.1.0 labels_is used_is in
+  let here' = stay [ first ] known.as_slice.result.now known.as_mut_slice.result.old known.as_mut_slice.result.old prices 0 0 first 0 0 queue_is refl refl here in
+  let sp' = carry es net costs fs prices a.source [ first ] known.as_slice.result.now known.as_mut_slice.result.old known.as_mut_slice.result.old known.as_mut_slice-2.result.old known.as_mut_slice-2.result.old
+    known.as_slice-2.result.now known.as_slice-2.result.now [] known.new-heap.result 0 0 0 queue_is refl refl refl (sym known.new-heap.ensures.value) refl sp in
+  let next = known.spread.ensures.spreading first 0 0 here' sp' in
+  (ap (λ q. get_elem? q 0) (sym (queue_is ∙ known.as_slice.ensures.value)),
+   ((λ done. none_done N a.sink (sym (at_set_other (replicate N false) a.source a.sink true (λ is. r.ends.1.1 (sym is))) ∙ ap (λ l. get_elem? l a.sink) (sym used_is ∙ known.as_slice-2.ensures.value) ∙ done)),
+    (0, carry es net costs fs prices a.source known.as_slice.result.now known.borrow-push.new known.borrow.new known.borrow-as_mut_slice.new known.borrow-2.new known.borrow-as_mut_slice-2.new
+      known.as_slice-2.result.now known.borrow-deref_mut-2.new known.borrow-spread.new known.borrow-spread.new (length known.as_slice.result.now) (length known.borrow-push.new) 0
+      known.as_slice.ensures.value (sym known.end-value-4 ∙ sym known.as_mut_slice.ensures.after) (sym known.end-value-3 ∙ sym known.as_mut_slice-2.ensures.after) known.as_slice-2.ensures.value refl (ap length known.as_slice.ensures.value) next)))
+
+pub min_cost_flow-reach-in_bounds-value-3 {𝓁} : needs.min_cost_flow-reach-in_bounds-value-3-goal {𝓁}
+min_cost_flow-reach-in_bounds-value-3 known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.old in
+  let r = known.requires in
+  let l = known.loop-heap in let (first, (away, (level, sp))) = l.invariant in let e = known.in-Some.field-0 in
+  let (b, (at, _)) = sp.holds e.0 e.1 (Perm.subset (known.closest.ensures.contents e known.in-Some.is) _ mem-cons_self) in
+  omega only (at_bound l.labels e.1 at, sp.long_labels, sp.long_used, ap length known.deref.ensures.value)
+
+pub min_cost_flow-reach-in_bounds-value-4 {𝓁} : needs.min_cost_flow-reach-in_bounds-value-4-goal {𝓁}
+min_cost_flow-reach-in_bounds-value-4 known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.old in
+  let r = known.requires in
+  let l = known.loop-heap in let (first, (away, (level, sp))) = l.invariant in let e = known.in-Some.field-0 in
+  let (b, (at, _)) = sp.holds e.0 e.1 (Perm.subset (known.closest.ensures.contents e known.in-Some.is) _ mem-cons_self) in
+  omega only (at_bound l.labels e.1 at, sp.long_labels, sp.long_offers, ap length known.deref-before.ensures.value)
+
+pub min_cost_flow-reach-in_bounds-value-5 {𝓁} : needs.min_cost_flow-reach-in_bounds-value-5-goal {𝓁}
+min_cost_flow-reach-in_bounds-value-5 known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.old in
+  let r = known.requires in
+  let l = known.loop-heap in let (first, (away, (level, sp))) = l.invariant in let e = known.in-Some.field-0 in
+  let (b, (at, _)) = sp.holds e.0 e.1 (Perm.subset (known.closest.ensures.contents e known.in-Some.is) _ mem-cons_self) in
+  omega only (at_bound l.labels e.1 at, sp.long_labels, sp.long_used, ap length known.deref_mut-in-Some.ensures.before)
+
+pub min_cost_flow-reach-loop-heap-preserved {𝓁} : needs.min_cost_flow-reach-loop-heap-preserved-goal {𝓁}
+min_cost_flow-reach-loop-heap-preserved known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.old in
+  let r = known.requires in
+  let l = known.loop-heap in let (first, (away, (level, sp))) = l.invariant in let e = known.in-Some.field-0 in
+  let done : Done l.used e.1 = ap (λ l. get_elem? l e.1) (sym known.deref.ensures.value) ∙ known.element-value-3.is ∙ ap Some known.if-deref.is in
+  (first, (away, (level, spreading_skip es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap (length l.queue) 0 level e.0 e.1 known.borrow-closest.new sp (known.closest.ensures.contents e known.in-Some.is) done)))
+
+pub min_cost_flow-reach-returns-clause-shut {𝓁} : needs.min_cost_flow-reach-returns-clause-shut-goal {𝓁}
+min_cost_flow-reach-returns-clause-shut known _ =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.old in
+  let r = known.requires in
+  let l = known.loop-heap in let (first, (away, (level, sp))) = l.invariant in
+  (l.used, (spreading_shut es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level r.doubled sp (known.closest.ensures.none known.in-None.is), away))
+
+pub min_cost_flow-reach-raise-requires-clause-top {𝓁} : needs.min_cost_flow-reach-raise-requires-clause-top-goal {𝓁}
+min_cost_flow-reach-raise-requires-clause-top known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.old in
+  let r = known.requires in
+  let l = known.loop-heap in let (first, (away, (level, sp))) = l.invariant in let e = known.in-Some.field-0 in let v = e.1 in let o = known.element-value-4.value in
+  let moved = known.closest.ensures.contents e known.in-Some.is in
+  let un : get_elem? l.used v ≡ Some false = ap (λ l. get_elem? l v) (sym known.deref.ensures.value) ∙ known.element-value-3.is ∙ ap Some known.if-deref.is in
+  let at_o : get_elem? l.offers v ≡ Some o = ap (λ l. get_elem? l v) (sym known.deref-before.ensures.value) ∙ known.element-value-4.is in
+  let least : (d u : ℕ) → Mem (d, u) l.heap → e.0 ≤ d = λ d u. known.closest.ensures.least e (d, u) known.in-Some.is in
+  let cheap : (i : ℕ) → fee costs i < 2 ^ 64 = fees_small costs (λ i c at. known.ranges.costs-items i c at) in
+  let queue_is : known.borrow-push-in-Some.new ≡ l.queue ++ [ (v, o.0, o.1, o.2) ] = known.push-in-Some.ensures.value in
+  let (b, here) = take_here es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let taken = spreading_take es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let x : Step = (v, o.0, o.1, o.2) in
+  (b, (ap (λ l. get_elem? l a.sink) known.as_slice-then-node-sink.ensures.value ∙ ap (get_elem? l.labels) (sym known.if-node-sink.is) ∙ here.1.1.0,
+    (let e = here.1.1.1 in let t = ap (tag prices) known.if-node-sink.is in omega only (e, t))))
+
+pub min_cost_flow-reach-returns-then-node-sink-clause-trail {𝓁} : needs.min_cost_flow-reach-returns-then-node-sink-clause-trail-goal {𝓁}
+min_cost_flow-reach-returns-then-node-sink-clause-trail known _ =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.old in
+  let r = known.requires in
+  let l = known.loop-heap in let (first, (away, (level, sp))) = l.invariant in let e = known.in-Some.field-0 in let v = e.1 in let o = known.element-value-4.value in
+  let moved = known.closest.ensures.contents e known.in-Some.is in
+  let un : get_elem? l.used v ≡ Some false = ap (λ l. get_elem? l v) (sym known.deref.ensures.value) ∙ known.element-value-3.is ∙ ap Some known.if-deref.is in
+  let at_o : get_elem? l.offers v ≡ Some o = ap (λ l. get_elem? l v) (sym known.deref-before.ensures.value) ∙ known.element-value-4.is in
+  let least : (d u : ℕ) → Mem (d, u) l.heap → e.0 ≤ d = λ d u. known.closest.ensures.least e (d, u) known.in-Some.is in
+  let cheap : (i : ℕ) → fee costs i < 2 ^ 64 = fees_small costs (λ i c at. known.ranges.costs-items i c at) in
+  let queue_is : known.borrow-push-in-Some.new ≡ l.queue ++ [ (v, o.0, o.1, o.2) ] = known.push-in-Some.ensures.value in
+  let (b, here) = take_here es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let taken = spreading_take es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let x : Step = (v, o.0, o.1, o.2) in
+  subst (Trail N es fs a.source) (sym queue_is) taken.trail
+
+pub min_cost_flow-reach-returns-then-node-sink-clause-last {𝓁} : needs.min_cost_flow-reach-returns-then-node-sink-clause-last-goal {𝓁}
+min_cost_flow-reach-returns-then-node-sink-clause-last known _ =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.old in
+  let r = known.requires in
+  let l = known.loop-heap in let (first, (away, (level, sp))) = l.invariant in let e = known.in-Some.field-0 in let v = e.1 in let o = known.element-value-4.value in
+  let moved = known.closest.ensures.contents e known.in-Some.is in
+  let un : get_elem? l.used v ≡ Some false = ap (λ l. get_elem? l v) (sym known.deref.ensures.value) ∙ known.element-value-3.is ∙ ap Some known.if-deref.is in
+  let at_o : get_elem? l.offers v ≡ Some o = ap (λ l. get_elem? l v) (sym known.deref-before.ensures.value) ∙ known.element-value-4.is in
+  let least : (d u : ℕ) → Mem (d, u) l.heap → e.0 ≤ d = λ d u. known.closest.ensures.least e (d, u) known.in-Some.is in
+  let cheap : (i : ℕ) → fee costs i < 2 ^ 64 = fees_small costs (λ i c at. known.ranges.costs-items i c at) in
+  let queue_is : known.borrow-push-in-Some.new ≡ l.queue ++ [ (v, o.0, o.1, o.2) ] = known.push-in-Some.ensures.value in
+  let (b, here) = take_here es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let taken = spreading_take es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let x : Step = (v, o.0, o.1, o.2) in
+  let first' = at_front l.queue [ x ] 0 (at_bound l.queue 0 first) ∙ first in
+  let most = trail_most N es fs a.source (l.queue ++ [ x ]) taken.trail (a.source, 0, 0, a.most) first' (length l.queue) (length l.queue) x omega here.0 in
+  subst (λ (q : List Step). (x : Step) × ((get_elem? q (length q - 1) ≡ Some x) × ((x.0 ≡ a.sink) × (x.3 ≤ a.most)))) (sym queue_is)
+    (x, (ap (get_elem? (l.queue ++ [ x ])) (let e : length (l.queue ++ [ x ]) - 1 ≡ length l.queue = omega only (here.1.0) in e) ∙ here.0, (known.if-node-sink.is, most)))
+
+pub min_cost_flow-reach-spread-in-Some-requires-clause-spreading {𝓁} : needs.min_cost_flow-reach-spread-in-Some-requires-clause-spreading-goal {𝓁}
+min_cost_flow-reach-spread-in-Some-requires-clause-spreading known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.old in
+  let r = known.requires in
+  let l = known.loop-heap in let (first, (away, (level, sp))) = l.invariant in let e = known.in-Some.field-0 in let v = e.1 in let o = known.element-value-4.value in
+  let moved = known.closest.ensures.contents e known.in-Some.is in
+  let un : get_elem? l.used v ≡ Some false = ap (λ l. get_elem? l v) (sym known.deref.ensures.value) ∙ known.element-value-3.is ∙ ap Some known.if-deref.is in
+  let at_o : get_elem? l.offers v ≡ Some o = ap (λ l. get_elem? l v) (sym known.deref-before.ensures.value) ∙ known.element-value-4.is in
+  let least : (d u : ℕ) → Mem (d, u) l.heap → e.0 ≤ d = λ d u. known.closest.ensures.least e (d, u) known.in-Some.is in
+  let cheap : (i : ℕ) → fee costs i < 2 ^ 64 = fees_small costs (λ i c at. known.ranges.costs-items i c at) in
+  let queue_is : known.borrow-push-in-Some.new ≡ l.queue ++ [ (v, o.0, o.1, o.2) ] = known.push-in-Some.ensures.value in
+  let (b, here) = take_here es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let taken = spreading_take es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let x : Step = (v, o.0, o.1, o.2) in
+  let used_is : set l.used v true ≡ known.borrow-deref_mut-in-Some.new = sym (sym known.deref_mut-in-Some.ensures.after ∙ known.end-value-5 ∙ ap (λ l. set l v true) known.deref_mut-in-Some.ensures.before) in
+  let queue_now : l.queue ++ [ x ] ≡ known.as_slice-in-Some.result.now = sym (known.as_slice-in-Some.ensures.value ∙ queue_is) in
+  let place : length l.queue ≡ known.len-place.result = sym known.len-place.ensures.value in
+  let here' = stay (l.queue ++ [ x ]) known.as_slice-in-Some.result.now l.labels known.as_mut_slice-in-Some.result.old prices (length l.queue) known.len-place.result x b e.0
+    queue_now (sym known.as_mut_slice-in-Some.ensures.before) place here in
+  let sp' = carry es net costs fs prices a.source (l.queue ++ [ x ]) known.as_slice-in-Some.result.now l.labels known.as_mut_slice-in-Some.result.old l.offers known.as_mut_slice-in-Some-2.result.old
+    (set l.used v true) known.as_slice-in-Some-2.result.now known.borrow-closest.new known.borrow-closest.new (length l.queue) known.len-place.result e.0
+    queue_now (sym known.as_mut_slice-in-Some.ensures.before) (sym known.as_mut_slice-in-Some-2.ensures.before) (used_is ∙ sym known.as_slice-in-Some-2.ensures.value) refl place taken in
+  (x, (b, e.0, (here', sp')))
+
+pub min_cost_flow-reach-loop-heap-preserved-2 {𝓁} : needs.min_cost_flow-reach-loop-heap-preserved-2-goal {𝓁}
+min_cost_flow-reach-loop-heap-preserved-2 known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.old in
+  let r = known.requires in
+  let l = known.loop-heap in let (first, (away, (level, sp))) = l.invariant in let e = known.in-Some.field-0 in let v = e.1 in let o = known.element-value-4.value in
+  let moved = known.closest.ensures.contents e known.in-Some.is in
+  let un : get_elem? l.used v ≡ Some false = ap (λ l. get_elem? l v) (sym known.deref.ensures.value) ∙ known.element-value-3.is ∙ ap Some known.if-deref.is in
+  let at_o : get_elem? l.offers v ≡ Some o = ap (λ l. get_elem? l v) (sym known.deref-before.ensures.value) ∙ known.element-value-4.is in
+  let least : (d u : ℕ) → Mem (d, u) l.heap → e.0 ≤ d = λ d u. known.closest.ensures.least e (d, u) known.in-Some.is in
+  let cheap : (i : ℕ) → fee costs i < 2 ^ 64 = fees_small costs (λ i c at. known.ranges.costs-items i c at) in
+  let queue_is : known.borrow-push-in-Some.new ≡ l.queue ++ [ (v, o.0, o.1, o.2) ] = known.push-in-Some.ensures.value in
+  let (b, here) = take_here es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let taken = spreading_take es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let x : Step = (v, o.0, o.1, o.2) in
+  let used_is : set l.used v true ≡ known.borrow-deref_mut-in-Some.new = sym (sym known.deref_mut-in-Some.ensures.after ∙ known.end-value-5 ∙ ap (λ l. set l v true) known.deref_mut-in-Some.ensures.before) in
+  let queue_now : l.queue ++ [ x ] ≡ known.as_slice-in-Some.result.now = sym (known.as_slice-in-Some.ensures.value ∙ queue_is) in
+  let place : length l.queue ≡ known.len-place.result = sym known.len-place.ensures.value in
+  let here' = stay (l.queue ++ [ x ]) known.as_slice-in-Some.result.now l.labels known.as_mut_slice-in-Some.result.old prices (length l.queue) known.len-place.result x b e.0
+    queue_now (sym known.as_mut_slice-in-Some.ensures.before) place here in
+  let sp' = carry es net costs fs prices a.source (l.queue ++ [ x ]) known.as_slice-in-Some.result.now l.labels known.as_mut_slice-in-Some.result.old l.offers known.as_mut_slice-in-Some-2.result.old
+    (set l.used v true) known.as_slice-in-Some-2.result.now known.borrow-closest.new known.borrow-closest.new (length l.queue) known.len-place.result e.0
+    queue_now (sym known.as_mut_slice-in-Some.ensures.before) (sym known.as_mut_slice-in-Some-2.ensures.before) (used_is ∙ sym known.as_slice-in-Some-2.ensures.value) refl place taken in
+  let next = known.spread-in-Some.ensures.spreading x b e.0 here' sp' in
+  (ap (λ q. get_elem? q 0) queue_is ∙ at_front l.queue [ x ] 0 (at_bound l.queue 0 first) ∙ first,
+   ((λ done. away (sym (at_set_other l.used v a.sink true (λ is. known.if-node-sink.is (sym is))) ∙ ap (λ l. get_elem? l a.sink) used_is ∙ done)),
+    (e.0, carry es net costs fs prices a.source known.as_slice-in-Some.result.now known.borrow-push-in-Some.new known.borrow-3.new known.borrow-as_mut_slice-in-Some.new known.borrow-4.new known.borrow-as_mut_slice-in-Some-2.new
+      known.as_slice-in-Some-2.result.now known.borrow-deref_mut-in-Some.new known.borrow-spread-in-Some.new known.borrow-spread-in-Some.new (length known.as_slice-in-Some.result.now) (length known.borrow-push-in-Some.new) e.0
+      known.as_slice-in-Some.ensures.value (sym known.end-value-7 ∙ sym known.as_mut_slice-in-Some.ensures.after) (sym known.end-value-6 ∙ sym known.as_mut_slice-in-Some-2.ensures.after) known.as_slice-in-Some-2.ensures.value refl (ap length known.as_slice-in-Some.ensures.value) next)))
+
+pub min_cost_flow-reach-loop-heap-smaller-2 {𝓁} : needs.min_cost_flow-reach-loop-heap-smaller-2-goal {𝓁}
+min_cost_flow-reach-loop-heap-smaller-2 known =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.old in
+  let r = known.requires in
+  let l = known.loop-heap in let (first, (away, (level, sp))) = l.invariant in let e = known.in-Some.field-0 in let v = e.1 in let o = known.element-value-4.value in
+  let moved = known.closest.ensures.contents e known.in-Some.is in
+  let un : get_elem? l.used v ≡ Some false = ap (λ l. get_elem? l v) (sym known.deref.ensures.value) ∙ known.element-value-3.is ∙ ap Some known.if-deref.is in
+  let at_o : get_elem? l.offers v ≡ Some o = ap (λ l. get_elem? l v) (sym known.deref-before.ensures.value) ∙ known.element-value-4.is in
+  let least : (d u : ℕ) → Mem (d, u) l.heap → e.0 ≤ d = λ d u. known.closest.ensures.least e (d, u) known.in-Some.is in
+  let cheap : (i : ℕ) → fee costs i < 2 ^ 64 = fees_small costs (λ i c at. known.ranges.costs-items i c at) in
+  let queue_is : known.borrow-push-in-Some.new ≡ l.queue ++ [ (v, o.0, o.1, o.2) ] = known.push-in-Some.ensures.value in
+  let (b, here) = take_here es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let taken = spreading_take es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let x : Step = (v, o.0, o.1, o.2) in
+  let used_is : set l.used v true ≡ known.borrow-deref_mut-in-Some.new = sym (sym known.deref_mut-in-Some.ensures.after ∙ known.end-value-5 ∙ ap (λ l. set l v true) known.deref_mut-in-Some.ensures.before) in
+  let queue_now : l.queue ++ [ x ] ≡ known.as_slice-in-Some.result.now = sym (known.as_slice-in-Some.ensures.value ∙ queue_is) in
+  let place : length l.queue ≡ known.len-place.result = sym known.len-place.ensures.value in
+  let here' = stay (l.queue ++ [ x ]) known.as_slice-in-Some.result.now l.labels known.as_mut_slice-in-Some.result.old prices (length l.queue) known.len-place.result x b e.0
+    queue_now (sym known.as_mut_slice-in-Some.ensures.before) place here in
+  let sp' = carry es net costs fs prices a.source (l.queue ++ [ x ]) known.as_slice-in-Some.result.now l.labels known.as_mut_slice-in-Some.result.old l.offers known.as_mut_slice-in-Some-2.result.old
+    (set l.used v true) known.as_slice-in-Some-2.result.now known.borrow-closest.new known.borrow-closest.new (length l.queue) known.len-place.result e.0
+    queue_now (sym known.as_mut_slice-in-Some.ensures.before) (sym known.as_mut_slice-in-Some-2.ensures.before) (used_is ∙ sym known.as_slice-in-Some-2.ensures.value) refl place taken in
+  let count = Perm-length-eq moved in
+  let less = budget_set net.row 0 l.used v un in
+  let row_is = ap (λ v. length (net.row v)) (let zeroed : 0 + v ≡ v = omega in zeroed) in
+  let used' = ap (budget net.row 0) used_is in
+  omega only (count, less, row_is, used', known.spread-in-Some.ensures.room x here'.0)
+
+pub min_cost_flow-reach-returns-then-node-sink-clause-priced {𝓁} : needs.min_cost_flow-reach-returns-then-node-sink-clause-priced-goal {𝓁}
+min_cost_flow-reach-returns-then-node-sink-clause-priced known _ =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.old in
+  let r = known.requires in
+  let l = known.loop-heap in let (first, (away, (level, sp))) = l.invariant in let e = known.in-Some.field-0 in let v = e.1 in let o = known.element-value-4.value in
+  let moved = known.closest.ensures.contents e known.in-Some.is in
+  let un : get_elem? l.used v ≡ Some false = ap (λ l. get_elem? l v) (sym known.deref.ensures.value) ∙ known.element-value-3.is ∙ ap Some known.if-deref.is in
+  let at_o : get_elem? l.offers v ≡ Some o = ap (λ l. get_elem? l v) (sym known.deref-before.ensures.value) ∙ known.element-value-4.is in
+  let least : (d u : ℕ) → Mem (d, u) l.heap → e.0 ≤ d = λ d u. known.closest.ensures.least e (d, u) known.in-Some.is in
+  let cheap : (i : ℕ) → fee costs i < 2 ^ 64 = fees_small costs (λ i c at. known.ranges.costs-items i c at) in
+  let queue_is : known.borrow-push-in-Some.new ≡ l.queue ++ [ (v, o.0, o.1, o.2) ] = known.push-in-Some.ensures.value in
+  let (b, here) = take_here es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let taken = spreading_take es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let x : Step = (v, o.0, o.1, o.2) in
+  let sink_is : x.0 ≡ a.sink = known.if-node-sink.is in
+  let label' : Labelled known.as_slice-then-node-sink.result.now a.sink b = ap (λ l. get_elem? l a.sink) known.as_slice-then-node-sink.ensures.value ∙ ap (get_elem? l.labels) (sym sink_is) ∙ here.1.1.0 in
+  let far_is : b - tag prices a.sink ≡ e.0 = let i = here.1.1.1 in let t = ap (tag prices) sink_is in omega only (i, t) in
+  let new = known.borrow-raise.new in
+  let lifts : Lifts l.labels prices new e.0 = subst (Lifts l.labels prices new) far_is
+    (subst (λ (l : List (Option ℕ)). Lifts l prices new (b - tag prices a.sink)) known.as_slice-then-node-sink.ensures.value (known.raise.ensures.value b label')) in
+  let new_is : new ≡ a.prices.new = sym known.end-prices in
+  let used' = set l.used v true in let queue' = l.queue ++ [ x ] in
+  subst (Priced N es costs fs) new_is (new_priced es net costs fs prices a.source queue' l.labels l.offers used' known.borrow-closest.new (length l.queue) e.0 b x taken here r.doubled r.priced a.sink sink_is r.ranged new lifts r.within)
+
+pub min_cost_flow-reach-returns-then-node-sink-clause-exact {𝓁} : needs.min_cost_flow-reach-returns-then-node-sink-clause-exact-goal {𝓁}
+min_cost_flow-reach-returns-then-node-sink-clause-exact known _ =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.old in
+  let r = known.requires in
+  let l = known.loop-heap in let (first, (away, (level, sp))) = l.invariant in let e = known.in-Some.field-0 in let v = e.1 in let o = known.element-value-4.value in
+  let moved = known.closest.ensures.contents e known.in-Some.is in
+  let un : get_elem? l.used v ≡ Some false = ap (λ l. get_elem? l v) (sym known.deref.ensures.value) ∙ known.element-value-3.is ∙ ap Some known.if-deref.is in
+  let at_o : get_elem? l.offers v ≡ Some o = ap (λ l. get_elem? l v) (sym known.deref-before.ensures.value) ∙ known.element-value-4.is in
+  let least : (d u : ℕ) → Mem (d, u) l.heap → e.0 ≤ d = λ d u. known.closest.ensures.least e (d, u) known.in-Some.is in
+  let cheap : (i : ℕ) → fee costs i < 2 ^ 64 = fees_small costs (λ i c at. known.ranges.costs-items i c at) in
+  let queue_is : known.borrow-push-in-Some.new ≡ l.queue ++ [ (v, o.0, o.1, o.2) ] = known.push-in-Some.ensures.value in
+  let (b, here) = take_here es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let taken = spreading_take es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let x : Step = (v, o.0, o.1, o.2) in
+  let sink_is : x.0 ≡ a.sink = known.if-node-sink.is in
+  let label' : Labelled known.as_slice-then-node-sink.result.now a.sink b = ap (λ l. get_elem? l a.sink) known.as_slice-then-node-sink.ensures.value ∙ ap (get_elem? l.labels) (sym sink_is) ∙ here.1.1.0 in
+  let far_is : b - tag prices a.sink ≡ e.0 = let i = here.1.1.1 in let t = ap (tag prices) sink_is in omega only (i, t) in
+  let new = known.borrow-raise.new in
+  let lifts : Lifts l.labels prices new e.0 = subst (Lifts l.labels prices new) far_is
+    (subst (λ (l : List (Option ℕ)). Lifts l prices new (b - tag prices a.sink)) known.as_slice-then-node-sink.ensures.value (known.raise.ensures.value b label')) in
+  let new_is : new ≡ a.prices.new = sym known.end-prices in
+  let used' = set l.used v true in let queue' = l.queue ++ [ x ] in
+  subst (Exact es costs known.borrow-push-in-Some.new) new_is (subst (λ (q : List Step). Exact es costs q new) (sym queue_is) (new_exact es net costs fs prices a.source queue' l.labels l.offers used' known.borrow-closest.new (length l.queue) e.0 b x taken here r.doubled r.priced a.sink sink_is r.ranged new lifts))
+
+pub min_cost_flow-reach-returns-then-node-sink-clause-ranged {𝓁} : needs.min_cost_flow-reach-returns-then-node-sink-clause-ranged-goal {𝓁}
+min_cost_flow-reach-returns-then-node-sink-clause-ranged known _ =
+  let a = known.args in let net = a.graph.now in let N = net.size in let es = a.edges.now in let costs = a.costs.now in let fs = a.flows.now in let prices = a.prices.old in
+  let r = known.requires in
+  let l = known.loop-heap in let (first, (away, (level, sp))) = l.invariant in let e = known.in-Some.field-0 in let v = e.1 in let o = known.element-value-4.value in
+  let moved = known.closest.ensures.contents e known.in-Some.is in
+  let un : get_elem? l.used v ≡ Some false = ap (λ l. get_elem? l v) (sym known.deref.ensures.value) ∙ known.element-value-3.is ∙ ap Some known.if-deref.is in
+  let at_o : get_elem? l.offers v ≡ Some o = ap (λ l. get_elem? l v) (sym known.deref-before.ensures.value) ∙ known.element-value-4.is in
+  let least : (d u : ℕ) → Mem (d, u) l.heap → e.0 ≤ d = λ d u. known.closest.ensures.least e (d, u) known.in-Some.is in
+  let cheap : (i : ℕ) → fee costs i < 2 ^ 64 = fees_small costs (λ i c at. known.ranges.costs-items i c at) in
+  let queue_is : known.borrow-push-in-Some.new ≡ l.queue ++ [ (v, o.0, o.1, o.2) ] = known.push-in-Some.ensures.value in
+  let (b, here) = take_here es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let taken = spreading_take es net costs fs prices a.source l.queue l.labels l.offers l.used l.heap level e.0 v known.borrow-closest.new o sp moved least un at_o cheap in
+  let x : Step = (v, o.0, o.1, o.2) in
+  let sink_is : x.0 ≡ a.sink = known.if-node-sink.is in
+  let label' : Labelled known.as_slice-then-node-sink.result.now a.sink b = ap (λ l. get_elem? l a.sink) known.as_slice-then-node-sink.ensures.value ∙ ap (get_elem? l.labels) (sym sink_is) ∙ here.1.1.0 in
+  let far_is : b - tag prices a.sink ≡ e.0 = let i = here.1.1.1 in let t = ap (tag prices) sink_is in omega only (i, t) in
+  let new = known.borrow-raise.new in
+  let lifts : Lifts l.labels prices new e.0 = subst (Lifts l.labels prices new) far_is
+    (subst (λ (l : List (Option ℕ)). Lifts l prices new (b - tag prices a.sink)) known.as_slice-then-node-sink.ensures.value (known.raise.ensures.value b label')) in
+  let new_is : new ≡ a.prices.new = sym known.end-prices in
+  let used' = set l.used v true in let queue' = l.queue ++ [ x ] in
+  subst (Ranged N a.source a.sink) new_is (new_ranged es net costs fs prices a.source queue' l.labels l.offers used' known.borrow-closest.new (length l.queue) e.0 b x taken here r.doubled r.priced a.sink sink_is r.ranged new lifts)
+
+-- ---- min_cost_flow
+
+spent_none : (costs : List ℕ) (n : ℕ) → spent costs (replicate n 0) ≡ 0
+unfolding replicate
+spent_none [] n = refl
+spent_none (c ∷ costs) zero = refl
+spent_none (c ∷ costs) (suc n) = omega only (spent_none costs n)
+
+free_tags : (n v : ℕ) → tag (replicate n 0) v ≡ 0
+free_tags n v = elim (below_or v (length (replicate n 0))) [
+    inl lt ↦ let (p, at) = has_some (replicate n 0) v lt in omega only (or_at (replicate n 0) v p 0 at, at_copies n 0 v p at)
+  | inr far ↦ get_or-eq_default (replicate n 0) 0 {n = v} far
+  ]
+
+pair_same : (x y : ℕ × List ℕ) → Some x ≡ Some y → x ≡ y
+pair_same x y is = grind_qf only (is)
+
+both_are : (c d : ℕ) (f g : List ℕ) → ◌≡◌ {A = Option (ℕ × List ℕ)} (Some (c, f)) (Some (d, g)) → (c ≡ d) × (f ≡ g)
+both_are c d f g is = let same : (c, f) ≡ (d, g) = pair_same (c, f) (d, g) is in (ap (λ (p : ℕ × List ℕ). p.0) same, ap (λ (p : ℕ × List ℕ). p.1) same)
+
+pub min_cost_flow-min_cost_flow-returns-then-amount-eq0-clause-flow {𝓁} : needs.min_cost_flow-min_cost_flow-returns-then-amount-eq0-clause-flow-goal {𝓁}
+min_cost_flow-min_cost_flow-returns-then-amount-eq0-clause-flow known cost flows is =
+  let a = known.args in let es = a.edges.now in let costs = a.costs.now in
+  let zero_is : known.zeros.result ≡ replicate (length es) 0 = known.zeros.ensures.value ∙ ap (λ n. replicate n 0) known.len.ensures.value in
+  let (cost_is, flows_is) = both_are 0 cost known.zeros.result flows is in let none = known.if-amount-eq0.is in
+  subst (IsFlow a.len es a.source a.sink flows) (sym none) (subst (λ l. IsFlow a.len es a.source a.sink l 0) (sym zero_is ∙ flows_is) (flow_starts a.len es a.source a.sink))
+
+pub min_cost_flow-min_cost_flow-returns-then-amount-eq0-clause-cost {𝓁} : needs.min_cost_flow-min_cost_flow-returns-then-amount-eq0-clause-cost-goal {𝓁}
+min_cost_flow-min_cost_flow-returns-then-amount-eq0-clause-cost known cost flows is =
+  let a = known.args in let es = a.edges.now in let costs = a.costs.now in
+  let zero_is : known.zeros.result ≡ replicate (length es) 0 = known.zeros.ensures.value ∙ ap (λ n. replicate n 0) known.len.ensures.value in
+  let (cost_is, flows_is) = both_are 0 cost known.zeros.result flows is in let none = known.if-amount-eq0.is in
+  omega only (cost_is, spent_none costs (length es), ap (spent costs) (sym zero_is ∙ flows_is))
+
+pub min_cost_flow-min_cost_flow-returns-then-amount-eq0-clause-least {𝓁} : needs.min_cost_flow-min_cost_flow-returns-then-amount-eq0-clause-least-goal {𝓁}
+min_cost_flow-min_cost_flow-returns-then-amount-eq0-clause-least known cost flows other is _ =
+  let a = known.args in let es = a.edges.now in let costs = a.costs.now in
+  let zero_is : known.zeros.result ≡ replicate (length es) 0 = known.zeros.ensures.value ∙ ap (λ n. replicate n 0) known.len.ensures.value in
+  let (cost_is, flows_is) = both_are 0 cost known.zeros.result flows is in let none = known.if-amount-eq0.is in
+  omega only (spent_none costs (length es), ap (spent costs) (sym zero_is ∙ flows_is))
+
+pub min_cost_flow-min_cost_flow-returns-then-source-sink-clause-none {𝓁} : needs.min_cost_flow-min_cost_flow-returns-then-source-sink-clause-none-goal {𝓁}
+min_cost_flow-min_cost_flow-returns-then-source-sink-clause-none known _ flows it =
+  let a = known.args in let es = a.edges.now in let costs = a.costs.now in
+  let none = total_none a.len es a.source a.sink flows a.amount it (elim known.after-if-source-len-2.branch [
+      inl way ↦ elim way.after-if-source-len-3.branch [ inl w ↦ inr (inl w.if-source-len.is) | inr w ↦ inr (inr w.if-sink-len.is) ]
+    | inr way ↦ inl way.if-source-sink.is
+    ]) in absurd (known.if-amount-eq0.is none)
+
+pub min_cost_flow-min_cost_flow-loop-left-init {𝓁} : needs.min_cost_flow-min_cost_flow-loop-left-init-goal {𝓁}
+min_cost_flow-min_cost_flow-loop-left-init known =
+  let a = known.args in let es = a.edges.now in let costs = a.costs.now in
+  let flows_is : replicate (length es) 0 ≡ known.zeros-flows.result = sym (known.zeros-flows.ensures.value ∙ ap (λ n. replicate n 0) known.len-2.ensures.value) in
+  let prices_is : replicate a.len 0 ≡ known.free-prices.result = sym known.free-prices.ensures.value in
+  let none : a.amount - a.amount ≡ 0 = omega in
+  let priced : Priced a.len es costs (replicate (length es) 0) (replicate a.len 0) = λ i e f at_e at_f.
+    let at = at_copies (length es) 0 i f at_f in
+    ((λ _. omega only (free_tags a.len e.0, free_tags a.len e.1)), (λ some. absurd (omega only (some, at)))) in
+  let ranged : Ranged a.len a.source a.sink (replicate a.len 0) = (length-replicate a.len 0, (free_tags a.len a.source, (λ v. omega only (free_tags a.len v)))) in
+  (omega, (subst (IsFlow a.len es a.source a.sink known.zeros-flows.result) (sym none) (subst (λ l. IsFlow a.len es a.source a.sink l 0) flows_is (flow_starts a.len es a.source a.sink)),
+    (subst (λ l. Priced a.len es costs l known.free-prices.result) flows_is (subst (Priced a.len es costs (replicate (length es) 0)) prices_is priced),
+     subst (Ranged a.len a.source a.sink) prices_is ranged)))
+
+pub min_cost_flow-min_cost_flow-returns-then-not-found-clause-none {𝓁} : needs.min_cost_flow-min_cost_flow-returns-then-not-found-clause-none-goal {𝓁}
+min_cost_flow-min_cost_flow-returns-then-not-found-clause-none known _ flows it =
+  let a = known.args in let es = a.edges.now in let costs = a.costs.now in
+  let l = known.loop-left in let g = known.doubled-graph in let size = g.ensures.size in let (le, (flow, _)) = l.invariant in
+  let (seen, (shut, far)) = known.reach-found.ensures.shut known.if-not-found.is in
+  let shut' = subst (λ n. Shut n es g.result l.flows a.source seen) size (subst (λ f. Shut g.result.size es g.result f a.source seen) known.as_slice.ensures.value shut) in
+  let (cut, cost) = full_cut a.len es a.source a.sink l.flows (a.amount - l.left) flow g.result g.ensures.doubled size seen shut' (omega only (known.if-sink-len.is)) far in
+  omega only (under_cut a.len es a.source a.sink flows a.amount it seen cut, cost, le, known.loop-left-test.is)
+
+pub min_cost_flow-min_cost_flow-loop-left-preserved {𝓁} : needs.min_cost_flow-min_cost_flow-loop-left-preserved-goal {𝓁}
+min_cost_flow-min_cost_flow-loop-left-preserved known =
+  let a = known.args in let es = a.edges.now in let costs = a.costs.now in
+  let l = known.loop-left in let g = known.doubled-graph in let size = g.ensures.size in let N = g.result.size in let (le, (flow, (priced, ranged))) = l.invariant in
+  let found = known.if-not-found.is in let e = known.reach-found.ensures in let queue = known.reach-found.result.1 in
+  let flows_old = known.as_slice.ensures.value in let way_is = known.as_slice-2.ensures.value in let sent_old = known.as_mut_slice-2.ensures.before in
+  let flows_new : known.borrow-2.new ≡ known.borrow-as_mut_slice-2.new = sym known.end-value-2 ∙ sym known.as_mut_slice-2.ensures.after in
+  let prices_new : known.borrow.new ≡ known.borrow-as_mut_slice.new = sym known.end-value ∙ sym known.as_mut_slice.ensures.after in
+  let prices' = known.borrow.new in let fs' = known.borrow-2.new in let amount = known.send.result in
+  let trail = subst (λ f. Trail N es f a.source queue) flows_old (e.trail found) in
+  let priced' = subst (λ f. Priced N es costs f prices') flows_old (e.priced found) in
+  let kept = subst (λ f. (i : ℕ) → Off queue i → get_elem? fs' i ≡ get_elem? f i) sent_old (subst (λ q. (i : ℕ) → Off q i → get_elem? fs' i ≡ get_elem? known.as_mut_slice-2.result.old i) way_is known.send.ensures.kept) in
+  let next : Priced N es costs fs' prices' = priced_sent N es costs l.flows fs' prices' a.source queue trail priced' (e.exact found) kept in
+  let (x, (at_x, (_, most))) = e.last found in
+  let amount_is : amount ≡ x.3 = known.send.ensures.amount x (ap (λ (q : List Step). get_elem? q (length q - 1)) way_is ∙ at_x) in
+  let left_is : known.left.result ≡ l.left - amount = known.left.is in
+  let total : (a.amount - l.left) + amount ≡ a.amount - known.left.result = omega only (left_is, amount_is, most, le) in
+  (omega only (left_is, le), (subst (IsFlow a.len es a.source a.sink known.borrow-as_mut_slice-2.new) total (subst (λ f. IsFlow a.len es a.source a.sink f ((a.amount - l.left) + amount)) flows_new known.send.ensures.flow),
+    (subst (λ n. Priced n es costs known.borrow-as_mut_slice-2.new known.borrow-as_mut_slice.new) size (subst (λ p. Priced N es costs known.borrow-as_mut_slice-2.new p) prices_new (subst (λ f. Priced N es costs f prices') flows_new next)),
+     subst (λ n. Ranged n a.source a.sink known.borrow-as_mut_slice.new) size (subst (Ranged N a.source a.sink) prices_new (e.ranged found)))))
+
+pub min_cost_flow-min_cost_flow-returns-clause-least {𝓁} : needs.min_cost_flow-min_cost_flow-returns-clause-least-goal {𝓁}
+min_cost_flow-min_cost_flow-returns-clause-least known cost flows other is it =
+  let a = known.args in let es = a.edges.now in let costs = a.costs.now in
+  let l = known.loop-left in let (le, (flow, (priced, ranged))) = l.invariant in
+  let (_, flows_is) = both_are known.sum-cost.result cost l.flows flows is in
+  let all : a.amount - l.left ≡ a.amount = omega only (known.loop-left-test.is) in
+  subst (λ f. spent costs f ≤ spent costs other) flows_is
+    (least_cost a.len es costs a.source a.sink a.amount l.flows other l.prices (subst (IsFlow a.len es a.source a.sink l.flows) all flow) it priced ranged.1.1)
+

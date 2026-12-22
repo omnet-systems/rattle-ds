@@ -19,7 +19,7 @@ use std::vec::Vec;
 ghost { from native.List use get_elem? as item_at, replicate, set };
 ghost { from Rattle.rattle_ds.specs.Bridges use Doubled };
 ghost { from Rattle.rattle_ds.specs.Dijkstra use Done, undone };
-ghost { from Rattle.rattle_ds.specs.MaxFlow use Hunting, IsCut, IsFlow, Shut, Step, Trail, capacity, cut_cost };
+ghost { from Rattle.rattle_ds.specs.MaxFlow use Hunting, IsCut, IsFlow, Off, Shut, Step, Trail, capacity, cut_cost };
 
 /// The greatest flow from `source` to `sink`: its total, and how much each edge carries. Proved: no edge carries more
 /// than its capacity; as much leaves each node as enters it, but for the two ends; the total is what leaves `source`
@@ -186,14 +186,14 @@ fn nowhere(count: usize) -> Vec<usize>
 }
 
 /// `count` times 0.
-fn zeros(count: usize) -> Vec<u64>
+pub(crate) fn zeros(count: usize) -> Vec<u64>
     ensures { result ≡ replicate count 0 }
 {
     vec![0; count]
 }
 
 /// `count` times false.
-fn unseen(count: usize) -> Vec<bool>
+pub(crate) fn unseen(count: usize) -> Vec<bool>
     ensures { result ≡ replicate count false }
 {
     vec![false; count]
@@ -271,7 +271,7 @@ fn look(
 }
 
 #[inline]
-fn lesser(a: u64, b: u64) -> u64
+pub(crate) fn lesser(a: u64, b: u64) -> u64
     ensures { (result ≤ a) × ((result ≤ b) × ((result ≡ a) ⊎ (result ≡ b))) }
 {
     if a < b { a } else { b }
@@ -279,7 +279,7 @@ fn lesser(a: u64, b: u64) -> u64
 
 /// How much more edge `i` can carry from `node`: what it has left, or its flow if it leads to `node`.
 #[inline]
-fn room(edges: &[(usize, usize, u64)], flows: &[u64], i: usize, node: usize) -> u64
+pub(crate) fn room(edges: &[(usize, usize, u64)], flows: &[u64], i: usize, node: usize) -> u64
     requires edge { i < length edges.now }
     requires flow { i < length flows.now }
     requires within { (e : ℕ × ℕ × ℕ) (f : ℕ) → item_at edges.now i ≡ Some e → item_at flows.now i ≡ Some f → f ≤ e.2 }
@@ -295,13 +295,15 @@ fn room(edges: &[(usize, usize, u64)], flows: &[u64], i: usize, node: usize) -> 
 }
 
 /// Sends as much as there is room for along the way that ends with the last step.
-fn send(len: usize, edges: &[(usize, usize, u64)], queue: &[(usize, usize, usize, u64)], source: usize, sink: usize, total: u128, flows: &mut [u64]) -> u64
+pub(crate) fn send(len: usize, edges: &[(usize, usize, u64)], queue: &[(usize, usize, usize, u64)], source: usize, sink: usize, total: u128, flows: &mut [u64]) -> u64
     requires trail { Trail len edges.now flows.old source queue.now }
     requires last { (x : Step) × ((item_at queue.now (length queue.now - 1) ≡ Some x) × (x.0 ≡ sink)) }
     requires apart { source ≢ sink }
     requires flow { IsFlow len edges.now source sink flows.old total }
     ensures some { 0 < result }
     ensures flow { IsFlow len edges.now source sink flows.new (total + result) }
+    ensures amount { (x : Step) → item_at queue.now (length queue.now - 1) ≡ Some x → result ≡ x.3 }
+    ensures kept { (i : ℕ) → Off queue.now i → item_at flows.new i ≡ item_at flows.old i }
 {
     let mut at = queue.len() - 1;
     let amount = queue[at].3;

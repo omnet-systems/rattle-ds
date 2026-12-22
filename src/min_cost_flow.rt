@@ -1,0 +1,256 @@
+//! The cheapest way to send a given amount through a network, where each edge has a capacity and a cost for each unit.
+//!
+//! Use it for shipping goods from a factory to a shop, for routing traffic, and for assignments where one side takes several.
+//!
+//! ```text
+//! let roads = [(0, 1, 3), (0, 2, 2), (1, 2, 5), (1, 3, 2), (2, 3, 3)];
+//! let costs = [1, 4, 1, 5, 1];
+//! min_cost_flow(4, &roads, &costs, 0, 3, 4)    // Some((17, [3, 1, 2, 1, 3]))
+//! min_cost_flow(4, &roads, &costs, 0, 3, 6)    // None: at most 5 fit through
+//! ```
+//!
+//! An edge is `(from, to, capacity)`, and `costs` has a cost for each edge. Every round finds the cheapest way with room left, in
+//! O((n + m) log m) steps for `n` nodes and `m` edges, and fills it. There are at most `amount` rounds, and usually far fewer.
+//! The running time is not part of what is proved.
+
+use crate::bridges::doubled;
+use crate::graph::Graph;
+use crate::heap::MinHeap;
+use crate::max_flow::{lesser, room, send, unseen, zeros};
+use core::option::Option::{self, None, Some};
+use std::vec::Vec;
+
+ghost { from native.List use get_elem? as item_at, replicate, set };
+ghost { from Rattle.rattle_ds.specs.Bfs use Labelled };
+ghost { from Rattle.rattle_ds.specs.Bridges use Doubled };
+ghost { from Rattle.rattle_ds.specs.Dijkstra use Done, budget };
+ghost { from Rattle.rattle_ds.specs.MaxFlow use IsFlow, Shut, Step, Trail, capacity };
+ghost { from std.List use Mem };
+ghost { from Rattle.rattle_ds.specs.MinCostFlow use Exact, Here, Lifts, Priced, Ranged, Spreading, fee, spent, tag };
+
+/// The cheapest flow of `amount` from `source` to `sink`: its cost, and how much each edge carries. The cost is the sum of what each
+/// edge carries times its cost in `costs`, or `u128::MAX` if the sum is greater. A cost that is missing counts as 0.
+///
+/// Proved: no edge carries more than its capacity; as much leaves each node as enters it, but for the two ends; `amount` more leaves
+/// `source` than enters it; and no other such flow has a smaller sum. An edge with an end that isn't a node of `0..len` carries
+/// nothing. `None` means that there is no flow of `amount`, which is so if `source` and `sink` are the same or one isn't a node,
+/// unless `amount` is 0.
+pub fn min_cost_flow(
+    len: usize, edges: &[(usize, usize, u64)], costs: &[u64], source: usize, sink: usize, amount: u64,
+) -> Option<(u128, Vec<u64>)>
+    ensures flow { (cost : ℕ) (flows : List ℕ) → result ≡ Some (cost, flows) → IsFlow len edges.now source sink flows amount }
+    ensures cost { (cost : ℕ) (flows : List ℕ) → result ≡ Some (cost, flows) → cost ≡ min (spent costs.now flows) (2 ^ 128 - 1) }
+    ensures least {
+        (cost : ℕ) (flows other : List ℕ) → result ≡ Some (cost, flows) → IsFlow len edges.now source sink other amount
+        → spent costs.now flows ≤ spent costs.now other
+    }
+    ensures none { result ≡ None → (flows : List ℕ) → ¬ (IsFlow len edges.now source sink flows amount) }
+{
+    if amount == 0 {
+        return Some((0, zeros(edges.len())));
+    }
+    if source >= len || sink >= len || source == sink {
+        return None;
+    }
+    let graph = doubled(len, edges);
+    let mut flows = zeros(edges.len());
+    let mut prices = free(len);
+    let mut left = amount;
+    while left > 0 {
+        let (found, way) = reach(&graph, edges, costs, flows.as_slice(), prices.as_mut_slice(), source, sink, left);
+        if !found {
+            return None;
+        }
+        left -= send(len, edges, way.as_slice(), source, sink, (amount - left) as u128, flows.as_mut_slice());
+    }
+    let cost = sum(costs, flows.as_slice());
+    Some((cost, flows))
+}
+
+/// `count` times 0.
+fn free(count: usize) -> Vec<u128>
+    ensures { result ≡ replicate count 0 }
+{
+    vec![0; count]
+}
+
+/// `count` times no label.
+fn unlabelled(count: usize) -> Vec<Option<u128>>
+    ensures { result ≡ replicate count None }
+{
+    vec![None; count]
+}
+
+/// `count` times nothing on offer.
+fn unoffered(count: usize) -> Vec<(usize, usize, u64)>
+    ensures { result ≡ replicate count (0, 0, 0) }
+{
+    vec![(0, 0, 0); count]
+}
+
+/// What a flow costs in all, or the greatest number if it is more.
+fn sum(costs: &[u64], flows: &[u64]) -> u128
+    ensures { result ≡ min (spent costs.now flows.now) (2 ^ 128 - 1) }
+{
+    let mut total: u128 = 0;
+    let mut i = 0;
+    while i < costs.len() && i < flows.len() {
+        total = total.saturating_add(costs[i] as u128 * flows[i] as u128);
+        i += 1;
+    }
+    total
+}
+
+/// Finds the cheapest way from `source` to `sink` with room left, and raises the prices to what it costs to get to the nodes. Whether
+/// there is one comes first.
+fn reach(
+    graph: &Graph, edges: &[(usize, usize, u64)], costs: &[u64], flows: &[u64], prices: &mut [u128], source: usize, sink: usize, most: u64,
+) -> (bool, Vec<(usize, usize, usize, u64)>)
+    requires doubled { Doubled edges.now graph.now }
+    requires long { length flows.now ≡ length edges.now }
+    requires within { (i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → item_at edges.now i ≡ Some e → item_at flows.now i ≡ Some f → f ≤ capacity graph.now.size e }
+    requires ends { (source < graph.now.size) × ((sink < graph.now.size) × (source ≢ sink)) }
+    requires most { 0 < most }
+    requires priced { Priced graph.now.size edges.now costs.now flows.now prices.old }
+    requires ranged { Ranged graph.now.size source sink prices.old }
+    ensures trail { result.0 ≡ true → Trail graph.now.size edges.now flows.now source result.1 }
+    ensures last { result.0 ≡ true → (x : Step) × ((item_at result.1 (length result.1 - 1) ≡ Some x) × ((x.0 ≡ sink) × (x.3 ≤ most))) }
+    ensures priced { result.0 ≡ true → Priced graph.now.size edges.now costs.now flows.now prices.new }
+    ensures exact { result.0 ≡ true → Exact edges.now costs.now result.1 prices.new }
+    ensures ranged { result.0 ≡ true → Ranged graph.now.size source sink prices.new }
+    ensures shut { result.0 ≡ false → (seen : List Bool) × (Shut graph.now.size edges.now graph.now flows.now source seen × (¬ (Done seen sink))) }
+{
+    let size = graph.len();
+    let mut labels = unlabelled(size);
+    let mut offers = unoffered(size);
+    let mut used = unseen(size);
+    let mut queue = Vec::new();
+    let mut heap = MinHeap::new();
+    labels[source] = Some(0);
+    used[source] = true;
+    queue.push((source, 0, 0, most));
+    spread(graph, edges, costs, flows, prices, source, 0, queue.as_slice(), used.as_slice(), labels.as_mut_slice(), offers.as_mut_slice(), &mut heap);
+    while let Some((_, node)) = closest(&mut heap) {
+        if used[node] {
+            continue;
+        }
+        let (before, edge, room) = offers[node];
+        used[node] = true;
+        let place = queue.len();
+        queue.push((node, before, edge, room));
+        if node == sink {
+            raise(prices, labels.as_slice(), sink);
+            return (true, queue);
+        }
+        spread(graph, edges, costs, flows, prices, source, place, queue.as_slice(), used.as_slice(), labels.as_mut_slice(), offers.as_mut_slice(), &mut heap);
+    }
+    (false, queue)
+}
+
+/// Takes what is least from the heap.
+#[inline]
+fn closest(heap: &mut MinHeap<(u128, usize)>) -> Option<(u128, usize)>
+    ensures none { result ≡ None → heap.old ≡ [] }
+    ensures contents { (it : ℕ × ℕ) → result ≡ Some it → specs.Perm (it ∷ heap.new) heap.old }
+    ensures least { (it other : ℕ × ℕ) → result ≡ Some it → Mem other heap.old → it.0 ≤ other.0 }
+{
+    heap.pop()
+}
+
+/// Whether `total` is less than what is known.
+#[inline]
+fn better(known: Option<u128>, total: u128) -> bool
+    ensures yes { result ≡ true → (e : ℕ) → known ≡ Some e → total < e }
+    ensures no { result ≡ false → (e : ℕ) × ((known ≡ Some e) × (e ≤ total)) }
+{
+    match known {
+        None => true,
+        Some(least) => total < least,
+    }
+}
+
+/// What a unit costs on edge `i`.
+#[inline]
+fn fee_of(costs: &[u64], i: usize) -> u64
+    ensures { result ≡ fee costs.now i }
+{
+    if i < costs.len() {
+        return costs[i];
+    }
+    0
+}
+
+/// Offers every node one arc away from the last step in the queue the way through it.
+fn spread(
+    graph: &Graph, edges: &[(usize, usize, u64)], costs: &[u64], flows: &[u64], prices: &[u128], source: usize, place: usize,
+    queue: &[(usize, usize, usize, u64)], used: &[bool], labels: &mut [Option<u128>], offers: &mut [(usize, usize, u64)], heap: &mut MinHeap<(u128, usize)>,
+)
+    requires doubled { Doubled edges.now graph.now }
+    requires long { length flows.now ≡ length edges.now }
+    requires within { (i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → item_at edges.now i ≡ Some e → item_at flows.now i ≡ Some f → f ≤ capacity graph.now.size e }
+    requires wide { length prices.now ≡ graph.now.size }
+    requires priced { Priced graph.now.size edges.now costs.now flows.now prices.now }
+    requires spreading {
+        (x : Step) × ((l level : ℕ) × (Here queue.now labels.old prices.now place x l level
+        × Spreading graph.now.size edges.now graph.now costs.now flows.now prices.now source queue.now labels.old offers.old used.now heap.old place 0 level))
+    }
+    ensures spreading {
+        (x : Step) (l level : ℕ) → Here queue.now labels.old prices.now place x l level
+        → Spreading graph.now.size edges.now graph.now costs.now flows.now prices.now source queue.now labels.old offers.old used.now heap.old place 0 level
+        → Spreading graph.now.size edges.now graph.now costs.now flows.now prices.now source queue.now labels.new offers.new used.now heap.new (length queue.now) 0 level
+    }
+    ensures room { (x : Step) → item_at queue.now place ≡ Some x → length heap.new ≤ length heap.old + length (graph.now.row x.0) }
+{
+    let (node, _, _, most) = queue[place];
+    let label = match labels[node] {
+        Some(label) => label,
+        None => 0,
+    };
+    let _ = graph.len();
+    let arcs = graph.arcs(node);
+    let mut upto = 0;
+    while upto < arcs.len() {
+        let (next, edge) = arcs[upto];
+        upto += 1;
+        if used[next] {
+            continue;
+        }
+        let edge = edge as usize;
+        let left = room(edges, flows, edge, node);
+        if left == 0 {
+            continue;
+        }
+        let fee = fee_of(costs, edge) as u128;
+        let total = if edges[edge].0 == node { label + fee } else { label - fee };
+        if !better(labels[next], total) {
+            continue;
+        }
+        labels[next] = Some(total);
+        offers[next] = (place, edge, lesser(left, most));
+        heap.push((total - prices[next], next));
+    }
+}
+
+/// Raises every price to the node's label, or by as much as the label of `sink` is above its price if that is less.
+fn raise(prices: &mut [u128], labels: &[Option<u128>], sink: usize)
+    requires long { length labels.now ≡ length prices.old }
+    requires top { (l : ℕ) × (Labelled labels.now sink l × (tag prices.old sink ≤ l)) }
+    requires most { (v : ℕ) → tag prices.old v ≤ tag prices.old sink }
+    ensures { (l : ℕ) → Labelled labels.now sink l → Lifts labels.now prices.old prices.new (l - tag prices.old sink) }
+{
+    let far = match labels[sink] {
+        Some(label) => label - prices[sink],
+        None => 0,
+    };
+    let mut v = 0;
+    while v < prices.len() {
+        let raised = prices[v] + far;
+        prices[v] = match labels[v] {
+            Some(label) => {
+                if label < raised { label } else { raised }
+            }
+            None => raised,
+        };
+        v += 1;
+    }
+}

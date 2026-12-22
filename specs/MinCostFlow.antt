@@ -1,0 +1,91 @@
+-- Flows of least cost, and the prices that prove them least. Prices of nodes are what it takes to get there.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, length, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌, ◌^◌
+from Rattle.rattle_ds.specs.Bfs use Labelled
+from Rattle.rattle_ds.specs.Dijkstra use Done
+from Rattle.rattle_ds.specs.Graph use Net
+from Rattle.rattle_ds.specs.MaxFlow use Room, Step, Trail, capacity
+from Rattle.rattle_ds.specs.SpanningTree use Edges
+from native.List use get_elem?, get_or
+from std.List use Mem
+
+-- What one unit costs on edge `i`, which is 0 if there is no cost for it.
+abbrev pub fee : List ℕ → ℕ → ℕ
+fee costs i = get_or costs i 0
+
+-- The sum of what each edge carries times its cost.
+abbrev pub spent : (costs flows : List ℕ) → ℕ
+spent [] _ = 0
+spent (_ ∷ _) [] = 0
+spent (c ∷ costs) (f ∷ flows) = c * f + spent costs flows
+
+abbrev pub tag : List ℕ → ℕ → ℕ
+tag prices v = get_or prices v 0
+
+-- An edge with room left leads to no node that is dearer than the way there by it, and one that carries something to none that is cheaper.
+abbrev pub Priced : (len : ℕ) → Edges → (costs flows prices : List ℕ) → Type 0
+Priced len edges costs flows prices = (i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → get_elem? edges i ≡ Some e → get_elem? flows i ≡ Some f
+  → (f < capacity len e → tag prices e.1 ≤ tag prices e.0 + fee costs i) × (0 < f → tag prices e.0 + fee costs i ≤ tag prices e.1)
+
+-- The way by edge `i` from `u`, which costs `a`, to `v` costs `b`.
+abbrev pub Moves : Edges → (costs : List ℕ) → (i u v a b : ℕ) → Type 0
+Moves edges costs i u v a b = (e : ℕ × ℕ × ℕ) × ((get_elem? edges i ≡ Some e)
+  × (((e.0 ≡ u) × ((e.1 ≡ v) × (b ≡ a + fee costs i))) ⊎ ((e.0 ≡ v) × ((e.1 ≡ u) × (b + fee costs i ≡ a)))))
+
+-- An offer for `v` is the place in the queue to come from, the edge, and how much there is room for.
+abbrev pub Offer : Type 0
+Offer = ℕ × ℕ × ℕ
+
+abbrev pub Offered : (len : ℕ) → Edges → (costs flows : List ℕ) → (queue : List Step) → (labels : List (Option ℕ)) → Offer → (v l : ℕ) → Type 0
+Offered len edges costs flows queue labels o v l = (y : Step) × ((get_elem? queue o.0 ≡ Some y) × ((a : ℕ) × (Labelled labels y.0 a
+  × (Moves edges costs o.1 y.0 v a l × ((0 < o.2) × ((o.2 ≤ y.3) × ((r : ℕ) × (Room len edges flows o.1 y.0 v r × (o.2 ≤ r)))))))))
+
+-- What edge `i` says of the label of `v`, if it leads there from `u`, whose label is `l`.
+abbrev pub Eased : (len : ℕ) → Edges → (costs flows : List ℕ) → (labels : List (Option ℕ)) → (i u v l : ℕ) → Type 0
+Eased len edges costs flows labels i u v l = (e : ℕ × ℕ × ℕ) (f : ℕ) → get_elem? edges i ≡ Some e → get_elem? flows i ≡ Some f
+  → (e.0 ≡ u → e.1 ≡ v → f < capacity len e → (b : ℕ) × (Labelled labels v b × (b ≤ l + fee costs i)))
+    × (e.0 ≡ v → e.1 ≡ u → 0 < f → (b : ℕ) × (Labelled labels v b × (b + fee costs i ≤ l)))
+
+-- The search for the cheapest way. The queue has the nodes whose label is final, in the order of how much their labels are above their
+-- prices, `level` at most. The heap has that difference for the others. The arcs of the steps before `now` are settled, and the first
+-- `upto` of the one there.
+pub record Spreading (len : ℕ) (edges : Edges) (net : Net) (costs flows prices : List ℕ) (source : ℕ) (queue : List Step) (labels : List (Option ℕ))
+    (offers : List Offer) (used : List Bool) (heap : List (ℕ × ℕ)) (now upto level : ℕ) : Type 0 where
+  pub trail : Trail len edges flows source queue
+  pub long_labels : length labels ≡ len
+  pub long_offers : length offers ≡ len
+  pub long_used : length used ≡ len
+  pub there : (v : ℕ) → Done used v → (k : ℕ) × ((x : Step) × ((get_elem? queue k ≡ Some x) × (x.0 ≡ v)))
+  pub marked : (k : ℕ) (x : Step) → get_elem? queue k ≡ Some x → Done used x.0
+  pub final : (k : ℕ) (x : Step) → get_elem? queue k ≡ Some x → (l : ℕ) × (Labelled labels x.0 l × ((l ≤ k * 2 ^ 64) × (l ≤ tag prices x.0 + level)))
+  pub low : (v l : ℕ) → Labelled labels v l → tag prices v ≤ l
+  pub waiting : (v l : ℕ) → Labelled labels v l → get_elem? used v ≡ Some false → tag prices v + level ≤ l
+  pub waits : (v l : ℕ) → Labelled labels v l → get_elem? used v ≡ Some false → Mem (l - tag prices v, v) heap
+  pub holds : (d v : ℕ) → Mem (d, v) heap → (l : ℕ) × (Labelled labels v l × (l ≤ tag prices v + d))
+  pub offered : (v l : ℕ) → Labelled labels v l → get_elem? used v ≡ Some false
+      → (o : Offer) × ((get_elem? offers v ≡ Some o) × Offered len edges costs flows queue labels o v l)
+  pub tight : (k : ℕ) (x y : Step) (b a : ℕ) → 0 < k → get_elem? queue k ≡ Some x → get_elem? queue x.1 ≡ Some y → Labelled labels x.0 b → Labelled labels y.0 a
+      → Moves edges costs x.2 y.0 x.0 a b
+  pub eased : (k : ℕ) (x : Step) (l j i v : ℕ) → get_elem? queue k ≡ Some x → (k < now) ⊎ ((k ≡ now) × (j < upto)) → get_elem? (net.row x.0) j ≡ Some (v, i)
+      → Labelled labels x.0 l → Eased len edges costs flows labels i x.0 v l
+
+-- The step at the place `now` is the last one, and `node` has the label `l`, which is as far above its price as any.
+abbrev pub Here : (queue : List Step) → (labels : List (Option ℕ)) → (prices : List ℕ) → (now : ℕ) → (x : Step) → (l level : ℕ) → Type 0
+Here queue labels prices now x l level = (get_elem? queue now ≡ Some x) × ((length queue ≡ now + 1) × (Labelled labels x.0 l × (l ≡ tag prices x.0 + level)))
+
+-- What it costs to get to a node by now, if that is less than `far` above its price.
+abbrev pub lifted : Option ℕ → (price far : ℕ) → ℕ
+lifted None price far = price + far
+lifted (Some l) price far = min l (price + far)
+
+abbrev pub Lifts : (labels : List (Option ℕ)) → (old new : List ℕ) → (far : ℕ) → Type 0
+Lifts labels old new far = (length new ≡ length old) × ((v : ℕ) (o : Option ℕ) → get_elem? labels v ≡ Some o → tag new v ≡ lifted o (tag old v) far)
+
+-- Along the way every step costs what the prices say.
+abbrev pub Exact : Edges → (costs : List ℕ) → (queue : List Step) → (prices : List ℕ) → Type 0
+Exact edges costs queue prices = (k : ℕ) (x y : Step) → 0 < k → get_elem? queue k ≡ Some x → get_elem? queue x.1 ≡ Some y
+  → Moves edges costs x.2 y.0 x.0 (tag prices y.0) (tag prices x.0)
+
+-- No node is dearer than `sink`, and `source` is free.
+abbrev pub Ranged : (len source sink : ℕ) → (prices : List ℕ) → Type 0
+Ranged len source sink prices = (length prices ≡ len) × ((tag prices source ≡ 0) × ((v : ℕ) → tag prices v ≤ tag prices sink))

@@ -1,0 +1,625 @@
+-- Why a flow that agrees with prices costs least, and why the search keeps the prices.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, min, refl, true, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, has_some
+from Rattle.core.specs.Traits.Cmp use Perm
+from Rattle.rattle_ds.crate.proofs.BfsLaws use none_at, none_labelled, same_label
+from Rattle.rattle_ds.crate.proofs.DijkstraLaws use done_or, none_done
+from Rattle.rattle_ds.crate.proofs.ListLaws use at_pushed, below_or, same_or
+from Rattle.rattle_ds.crate.proofs.MaxFlowLaws use capacity_none, evenly, given_other, given_same, idle, sum_both, sum_none, trail_one, trail_push
+from Rattle.rattle_ds.specs.Bfs use Labelled
+from Rattle.rattle_ds.specs.Bridges use Doubled
+from Rattle.rattle_ds.specs.Dijkstra use Done
+from Rattle.rattle_ds.specs.Graph use Net, sum_to
+from Rattle.rattle_ds.specs.MaxFlow use IsFlow, Off, Room, Shut, Step, Trail, capacity, enters, given, leaves, load
+from Rattle.rattle_ds.specs.MinCostFlow use Eased, Exact, Here, Lifts, Moves, Offer, Offered, Priced, Ranged, Spreading, fee, lifted, spent, tag
+from Rattle.rattle_ds.specs.SpanningTree use Edges
+from native.List use get_elem?, get_or, get_or-eq_default, length-append, length-replicate, length-set, replicate, set
+from native.Nat use mul-le-mul
+from std.List use Mem, not-mem-nil, mem-cons_of_mem, mem-cons_self, mem_of_ne_of_mem
+from std.Path use ap, subst, sym, ◌∙◌
+use std.List.Perm
+
+-- ---- Sums over the edges, and over the nodes
+
+abbrev drawn : (h : ℕ → ℕ) → (side : ℕ × ℕ × ℕ → ℕ) → Edges → List ℕ → ℕ
+drawn h side [] _ = 0
+drawn h side (_ ∷ _) [] = 0
+drawn h side (e ∷ es) (f ∷ fs) = f * h (side e) + drawn h side es fs
+
+mod _ (h : ℕ → ℕ) (a f : ℕ) where
+  spot_other : (x : ℕ) → x ≢ a → h x * given x a f ≡ 0
+  spot_other x other = ap (λ n. h x * n) (given_other x a f other) ∙ (let e : h x * 0 ≡ 0 = omega in e)
+
+  spot_here : (x : ℕ) → x ≡ a → h x * given x a f ≡ f * h a
+  spot_here x is = ap (λ n. h x * n) (given_same x a f is) ∙ ap (λ x. h x * f) is ∙ (let e : h a * f ≡ f * h a = omega in e)
+
+  spot_sum : (n : ℕ) → a < n → sum_to (λ x. h x * given x a f) n ≡ f * h a
+  spot_sum zero lt = absurd (omega only (lt))
+  spot_sum (suc n) lt = elim (same_or n a) [
+      inl is ↦ let a' = sum_none (λ x. h x * given x a f) n (λ x small. spot_other x (λ e. omega only (e, is, small))) in let b = spot_here n is in omega only (a', b)
+    | inr other ↦ let a' = spot_sum n (omega only (lt, other)) in let b = spot_other n other in omega only (a', b)
+    ]
+
+  spot_all : (n : ℕ) → (a < n) ⊎ (f ≡ 0) → sum_to (λ x. h x * given x a f) n ≡ f * h a
+  spot_all n why = elim why [
+      inl lt ↦ spot_sum n lt
+    | inr none ↦ sum_none (λ x. h x * given x a f) n (λ x _. zeroed x (same_or x a) none) ∙ sym (ap (λ f. f * h a) none ∙ (let e : 0 * h a ≡ 0 = omega in e))
+    ]
+    where
+      zeroed : (x : ℕ) → (x ≡ a) ⊎ (x ≢ a) → f ≡ 0 → h x * given x a f ≡ 0
+      zeroed x here none = elim here [
+          inl is ↦ spot_here x is ∙ ap (λ f. f * h a) none ∙ (let e : 0 * h a ≡ 0 = omega in e)
+        | inr other ↦ spot_other x other
+        ]
+
+-- Node by node, or edge by edge.
+by_node : (h : ℕ → ℕ) (side : ℕ × ℕ × ℕ → ℕ) (n : ℕ) (es : Edges) (fs : List ℕ)
+    → ((i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → get_elem? es i ≡ Some e → get_elem? fs i ≡ Some f → (side e < n) ⊎ (f ≡ 0))
+    → sum_to (λ x. h x * load (λ e. eqb (side e) x) es fs) n ≡ drawn h side es fs
+by_node h side n [] fs all = sum_none (λ x. h x * 0) n (λ x _. let e : h x * 0 ≡ 0 = omega in e)
+by_node h side n (e ∷ es) [] all = sum_none (λ x. h x * 0) n (λ x _. let e : h x * 0 ≡ 0 = omega in e)
+by_node h side n (e ∷ es) (f ∷ fs) all =
+  sum_both (λ x. h x * load (λ e. eqb (side e) x) (e ∷ es) (f ∷ fs)) (λ x. h x * given x (side e) f) (λ x. h x * load (λ e. eqb (side e) x) es fs) n
+      (λ x _. apart_ (h x) (given x (side e) f) (load (λ e. eqb (side e) x) es fs))
+    ∙ (let a = spot_all h (side e) f n (all 0 e f refl refl) in let b = by_node h side n es fs (λ i. all (suc i)) in omega only (a, b))
+  where
+    apart_ : (a b c : ℕ) → a * (b + c) ≡ a * b + a * c
+    apart_ a b c = omega
+
+sum_four : (a b c d : ℕ → ℕ) (n : ℕ) → ((x : ℕ) → x < n → a x + b x ≡ c x + d x) → sum_to a n + sum_to b n ≡ sum_to c n + sum_to d n
+sum_four a b c d zero all = refl
+sum_four a b c d (suc n) all = let e = sum_four a b c d n (λ x lt. all x (omega only (lt))) in let g = all n omega in omega only (e, g)
+
+-- ---- A flow that agrees with prices costs least
+
+rest_of : List ℕ → List ℕ
+rest_of [] = []
+rest_of (_ ∷ rest) = rest
+
+fee_none : (i : ℕ) → fee [] i ≡ 0
+fee_none i = get_or-eq_default [] 0 {n = i} omega
+
+fee_rest : (costs : List ℕ) (i : ℕ) → fee (rest_of costs) i ≡ fee costs (suc i)
+unfolding rest_of
+fee_rest [] i = fee_none i ∙ sym (fee_none (suc i))
+fee_rest (c ∷ costs) i = refl
+
+spent_rest : (costs : List ℕ) (f : ℕ) (fs : List ℕ) → spent costs (f ∷ fs) ≡ fee costs 0 * f + spent (rest_of costs) fs
+unfolding rest_of
+spent_rest [] f fs = let e = ap (λ n. n * f) (fee_none 0) in omega only (e)
+spent_rest (c ∷ costs) f fs = refl
+
+-- Where one of the two carries more, the prices are for the other. `a` and `b` say how far below the top the prices at the ends are.
+edge_more : (f d c a b : ℕ) → a ≤ b + c → c * f + f * b + (f + d) * a ≤ c * (f + d) + (f + d) * b + f * a
+edge_more f d c a b le = let e : d ≤ d = omega in let m : d * a ≤ d * (b + c) = mul-le-mul e le in omega only (m)
+
+edge_less : (f d c a b : ℕ) → b + c ≤ a → c * (f + d) + (f + d) * b + f * a ≤ c * f + f * b + (f + d) * a
+edge_less f d c a b le = let e : d ≤ d = omega in let m : d * (b + c) ≤ d * a = mul-le-mul e le in omega only (m)
+
+edge_all : (f g c a b : ℕ) → (f < g → a ≤ b + c) → (g < f → b + c ≤ a) → c * f + f * b + g * a ≤ c * g + g * b + f * a
+edge_all f g c a b more less = let cases : (f < g) ⊎ ((g < f) ⊎ (f ≡ g)) = omega in elim cases [
+    inl lt ↦ subst (λ g. c * f + f * b + g * a ≤ c * g + g * b + f * a) (let e : f + (g - f) ≡ g = omega only (lt) in e) (edge_more f (g - f) c a b (more lt))
+  | inr r ↦ elim r [
+      inl lt ↦ subst (λ f. c * f + f * b + g * a ≤ c * g + g * b + f * a) (let e : g + (f - g) ≡ f = omega only (lt) in e) (edge_less g (f - g) c a b (less lt))
+    | inr is ↦ subst (λ g. c * f + f * b + g * a ≤ c * g + g * b + f * a) is (let e : c * f + f * b + f * a ≤ c * f + f * b + f * a = omega in e)
+    ]
+  ]
+
+all_edges : (h : ℕ → ℕ) (es : Edges) (costs fs gs : List ℕ) → length fs ≡ length es → length gs ≡ length es
+    → ((i : ℕ) (e : ℕ × ℕ × ℕ) (f g : ℕ) → get_elem? es i ≡ Some e → get_elem? fs i ≡ Some f → get_elem? gs i ≡ Some g
+        → fee costs i * f + f * h e.1 + g * h e.0 ≤ fee costs i * g + g * h e.1 + f * h e.0)
+    → spent costs fs + drawn h (λ e. e.1) es fs + drawn h (λ e. e.0) es gs ≤ spent costs gs + drawn h (λ e. e.1) es gs + drawn h (λ e. e.0) es fs
+all_edges h [] costs [] [] _ _ all = omega
+all_edges h [] costs (_ ∷ _) gs long _ all = absurd (omega only (long))
+all_edges h [] costs [] (_ ∷ _) _ long all = absurd (omega only (long))
+all_edges h (e ∷ es) costs [] gs long _ all = absurd (omega only (long))
+all_edges h (e ∷ es) costs (f ∷ fs) [] _ long all = absurd (omega only (long))
+all_edges h (e ∷ es) costs (f ∷ fs) (g ∷ gs) long_f long_g all =
+  let head = all 0 e f g refl refl refl in
+  let tail = all_edges h es (rest_of costs) fs gs (omega only (long_f)) (omega only (long_g))
+    (λ i d f' g' at_e at_f at_g. subst (λ c. c * f' + f' * h d.1 + g' * h d.0 ≤ c * g' + g' * h d.1 + f' * h d.0) (sym (fee_rest costs i)) (all (suc i) d f' g' at_e at_f at_g)) in
+  omega only (head, tail, spent_rest costs f fs, spent_rest costs g gs)
+
+mod _ (len : ℕ) (es : Edges) (costs : List ℕ) (source sink total : ℕ) (fs gs prices : List ℕ) (one : IsFlow len es source sink fs total) (two : IsFlow len es source sink gs total)
+    (priced : Priced len es costs fs prices) (top : (v : ℕ) → tag prices v ≤ tag prices sink) where
+  below : ℕ → ℕ
+  below x = tag prices sink - tag prices x
+
+  pub least_cost : spent costs fs ≤ spent costs gs
+  unfolding below
+  least_cost =
+    let edges = all_edges below es costs fs gs one.long two.long (λ i e f g at_e at_f at_g.
+      let (up, down) = priced i e f at_e at_f in let t0 = top e.0 in let t1 = top e.1 in
+      edge_all f g (fee costs i) (below e.0) (below e.1)
+        (λ lt. let u = up (omega only (lt, two.within i e g at_e at_g)) in omega only (u, t0, t1))
+        (λ lt. let d = down (omega only (lt)) in omega only (d, t0, t1))) in
+    let ends = sum_four (λ x. below x * load (leaves x) es fs) (λ x. below x * load (enters x) es gs) (λ x. below x * load (enters x) es fs) (λ x. below x * load (leaves x) es gs) len
+      (λ x _. each x) in
+    let a = by_node below (λ e. e.0) len es fs (λ i e f at_e at_f. elim (idle len es source sink fs total one i e f at_e at_f) [ inl ok ↦ inl ok.0 | inr none ↦ inr none ]) in
+    let b = by_node below (λ e. e.1) len es fs (λ i e f at_e at_f. elim (idle len es source sink fs total one i e f at_e at_f) [ inl ok ↦ inl ok.1 | inr none ↦ inr none ]) in
+    let c = by_node below (λ e. e.0) len es gs (λ i e f at_e at_f. elim (idle len es source sink gs total two i e f at_e at_f) [ inl ok ↦ inl ok.0 | inr none ↦ inr none ]) in
+    let d = by_node below (λ e. e.1) len es gs (λ i e f at_e at_f. elim (idle len es source sink gs total two i e f at_e at_f) [ inl ok ↦ inl ok.1 | inr none ↦ inr none ]) in
+    omega only (edges, ends, a, b, c, d)
+    where
+      over : (a b c d e : ℕ) → b + c ≡ d + e → a * b + a * c ≡ a * d + a * e
+      over a b c d e is = let m = ap (λ n. a * n) is in omega only (m)
+      each : (x : ℕ) → below x * load (leaves x) es fs + below x * load (enters x) es gs ≡ below x * load (enters x) es fs + below x * load (leaves x) es gs
+      each x = elim (same_or x sink) [
+          inr other ↦ over (below x) (load (leaves x) es fs) (load (enters x) es gs) (load (enters x) es fs) (load (leaves x) es gs)
+            (let a = evenly len es source sink fs total one x (inl other) in let b = evenly len es source sink gs total two x (inl other) in omega only (a, b))
+        | inl is ↦ let e : below x ≡ 0 = (let t = ap (tag prices) is in omega only (t)) in
+            let n = λ (m : ℕ). ap (λ b. b * m) e in
+            omega only (n (load (leaves x) es fs), n (load (enters x) es gs), n (load (enters x) es fs), n (load (leaves x) es gs))
+        ]
+
+-- ---- After more was sent along the way
+
+taken_or : (queue : List Step) (i n : ℕ) → ((k : ℕ) × ((x : Step) × ((0 < k) × ((get_elem? queue k ≡ Some x) × (x.2 ≡ i)))))
+    ⊎ ((k : ℕ) (x : Step) → 0 < k → k < n → get_elem? queue k ≡ Some x → x.2 ≢ i)
+taken_or queue i zero = inr (λ k x some lt. absurd (omega only (lt)))
+taken_or queue i (suc n) = elim (taken_or queue i n) [
+    inl it ↦ inl it
+  | inr none ↦ go (get_elem? queue n) refl none
+  ]
+  where
+    more : ((x : Step) → 0 < n → get_elem? queue n ≡ Some x → x.2 ≢ i) → ((k : ℕ) (x : Step) → 0 < k → k < n → get_elem? queue k ≡ Some x → x.2 ≢ i)
+        → (k : ℕ) (x : Step) → 0 < k → k < suc n → get_elem? queue k ≡ Some x → x.2 ≢ i
+    more last none k x some lt at = elim (same_or k n) [
+        inl is ↦ last x (omega only (some, is)) (ap (get_elem? queue) (sym is) ∙ at)
+      | inr other ↦ none k x some (omega only (lt, other)) at
+      ]
+    go : (o : Option Step) → get_elem? queue n ≡ o → ((k : ℕ) (x : Step) → 0 < k → k < n → get_elem? queue k ≡ Some x → x.2 ≢ i)
+        → ((k : ℕ) × ((x : Step) × ((0 < k) × ((get_elem? queue k ≡ Some x) × (x.2 ≡ i))))) ⊎ ((k : ℕ) (x : Step) → 0 < k → k < suc n → get_elem? queue k ≡ Some x → x.2 ≢ i)
+    go None is none = inr (more (λ x _ at. absurd (grind_qf only (is, at))) none)
+    go (Some y) is none = elim (same_or y.2 i) [
+        inr other ↦ inr (more (λ x _ at e. let same : y ≡ x = grind_qf only (is, at) in other (ap (λ (x : Step). x.2) same ∙ e)) none)
+      | inl here ↦ let cases : (n ≡ 0) ⊎ (0 < n) = omega in elim cases [
+          inr some ↦ inl (n, (y, (some, (is, here))))
+        | inl first ↦ inr (more (λ x some. absurd (omega only (first, some))) none)
+        ]
+      ]
+
+pub priced_sent : (len : ℕ) (es : Edges) (costs fs fs' prices : List ℕ) (source : ℕ) (queue : List Step) → Trail len es fs source queue → Priced len es costs fs prices
+    → Exact es costs queue prices → ((i : ℕ) → Off queue i → get_elem? fs' i ≡ get_elem? fs i) → Priced len es costs fs' prices
+priced_sent len es costs fs fs' prices source queue trail priced exact kept i e f at_e at_f = elim (taken_or queue i (length queue)) [
+    inr none ↦ priced i e f at_e (sym (kept i (λ k x some at. none k x some (at_bound queue k at) at)) ∙ at_f)
+  | inl it ↦
+      let (k, (x, (some, (at, is)))) = it in
+      let (y, (at_y, _)) = trail.comes k x some at in
+      let (e', (at_e', ends)) = exact k x y some at at_y in
+      let same : e' ≡ e = (let a = ap (get_elem? es) is in grind_qf only (a, at_e, at_e')) in
+      let p0 = ap (λ (e : ℕ × ℕ × ℕ). tag prices e.0) same in let p1 = ap (λ (e : ℕ × ℕ × ℕ). tag prices e.1) same in let c = ap (fee costs) is in
+      elim ends [
+        inl w ↦ let a = ap (tag prices) w.0 in let b = ap (tag prices) w.1.0 in
+          ((λ _. omega only (a, b, p0, p1, c, w.1.1)), (λ _. omega only (a, b, p0, p1, c, w.1.1)))
+      | inr w ↦ let a = ap (tag prices) w.0 in let b = ap (tag prices) w.1.0 in
+          ((λ _. omega only (a, b, p0, p1, c, w.1.1)), (λ _. omega only (a, b, p0, p1, c, w.1.1)))
+      ]
+  ]
+
+-- The first step had room for the most.
+pub trail_most : (len : ℕ) (es : Edges) (fs : List ℕ) (source : ℕ) (queue : List Step) → Trail len es fs source queue → (first : Step) → get_elem? queue 0 ≡ Some first
+    → (n k : ℕ) (x : Step) → k ≤ n → get_elem? queue k ≡ Some x → x.3 ≤ first.3
+trail_most len es fs source queue it first at_0 zero k x le at =
+  let is : k ≡ 0 = omega only (le) in
+  let a = ap (get_elem? queue) is in let same : x ≡ first = grind_qf only (a, at, at_0) in omega only (ap (λ (x : Step). x.3) same)
+trail_most len es fs source queue it first at_0 (suc n) k x le at = let cases : (k ≡ 0) ⊎ (0 < k) = omega in elim cases [
+    inl is ↦ let a = ap (get_elem? queue) is in let same : x ≡ first = grind_qf only (a, at, at_0) in omega only (ap (λ (x : Step). x.3) same)
+  | inr some ↦
+      let (y, (at_y, (lt, (_, (most, _))))) = it.comes k x some at in
+      omega only (trail_most len es fs source queue it first at_0 n x.1 y (omega only (lt, le)) at_y, most)
+  ]
+
+-- ---- The search
+
+mod _ (es : Edges) (net : Net) (costs fs prices : List ℕ) (source : ℕ) where
+  pub spreading_starts : (most : ℕ) (offers : List Offer) (labels : List (Option ℕ)) (used : List Bool) → source < net.size → 0 < most → length offers ≡ net.size → tag prices source ≡ 0
+      → labels ≡ set (replicate net.size None) source (Some 0) → used ≡ set (replicate net.size false) source true
+      → Here [ (source, 0, 0, most) ] labels prices 0 (source, 0, 0, most) 0 0
+        × Spreading net.size es net costs fs prices source [ (source, 0, 0, most) ] labels offers used [] 0 0 0
+  spreading_starts most offers labels used small some long free labels_is used_is = ((refl, (refl, (label, sym free ∙ (let e : tag prices source ≡ tag prices source + 0 = omega in e)))), record {
+      trail = trail_one net.size es fs source most some;
+      long_labels = ap length labels_is ∙ length-set blank source (Some 0) ∙ length-replicate net.size none; long_offers = long;
+      long_used = ap length used_is ∙ length-set unused source true ∙ length-replicate net.size false;
+      there = λ v done. elim (same_or v source) [
+          inl is ↦ (0, (first, (refl, sym is)))
+        | inr other ↦ absurd (none_done net.size v (sym (at_set_other unused source v true other) ∙ ap (λ l. get_elem? l v) (sym used_is) ∙ done))
+        ];
+      marked = λ k x at. ap (get_elem? used) (ap (λ (x : Step). x.0) (only k x at)) ∙ done_here;
+      final = λ k x at. let is = ap (λ (x : Step). x.0) (only k x at) in (0, (subst (λ v. Labelled labels v 0) (sym is) label, (omega, omega)));
+      low = λ v l at. let (is, none) = single v l at in omega only (ap (tag prices) is, free, none);
+      waiting = λ v l at un. absurd (used_there v l at un);
+      waits = λ v l at un. absurd (used_there v l at un);
+      holds = λ d v member. absurd (not-mem-nil member);
+      offered = λ v l at un. absurd (used_there v l at un);
+      tight = λ k x y b a past at. absurd (omega only (past, at_bound [ first ] k at));
+      eased = λ k x l j i v at why. absurd (elim why [ inl lt ↦ omega only (lt) | inr r ↦ omega only (r.1) ]);
+    })
+    where
+      none : Option ℕ
+      none = None
+      first : Step
+      first = (source, 0, 0, most)
+      blank : List (Option ℕ)
+      blank = replicate net.size None
+      unused : List Bool
+      unused = replicate net.size false
+      label : Labelled labels source 0
+      label = ap (λ l. get_elem? l source) labels_is ∙ at_set_same blank source (Some 0) (omega only (small, length-replicate net.size none))
+      done_here : Done used source
+      done_here = ap (λ l. get_elem? l source) used_is ∙ at_set_same unused source true (omega only (small, length-replicate net.size false))
+      only : (k : ℕ) (x : Step) → get_elem? [ first ] k ≡ Some x → x ≡ first
+      only zero x at = grind_qf only (at)
+      only (suc k) x at = absurd (omega only (at_bound [ first ] (suc k) at))
+      single : (v l : ℕ) → Labelled labels v l → (v ≡ source) × (l ≡ 0)
+      single v l at = elim (same_or v source) [
+          inl is ↦ (is, same_label labels source l 0 (subst (λ v. Labelled labels v l) is at) label)
+        | inr other ↦ absurd (none_labelled net.size v l (sym (at_set_other blank source v (Some 0) other) ∙ ap (λ l. get_elem? l v) (sym labels_is) ∙ at))
+        ]
+      used_there : (v l : ℕ) → Labelled labels v l → get_elem? used v ≡ Some false → ⊥
+      used_there v l at un = let a = ap (get_elem? used) (single v l at).0 in grind_qf only (a, un, done_here)
+
+  mod _ (queue : List Step) (labels : List (Option ℕ)) (offers : List Offer) (used : List Bool) (heap : List (ℕ × ℕ)) where
+    -- All arcs of the last step have been followed.
+    pub spreading_turn : (now upto level : ℕ) (x : Step) → Spreading net.size es net costs fs prices source queue labels offers used heap now upto level
+        → get_elem? queue now ≡ Some x → length queue ≡ now + 1 → length (net.row x.0) ≤ upto → Spreading net.size es net costs fs prices source queue labels offers used heap (length queue) 0 level
+    spreading_turn now upto level x it at_x last all = record {
+        trail = it.trail; long_labels = it.long_labels; long_offers = it.long_offers; long_used = it.long_used; there = it.there; marked = it.marked; final = it.final; low = it.low;
+        waiting = it.waiting; waits = it.waits; holds = it.holds; offered = it.offered; tight = it.tight;
+        eased = λ k y l j i v at _ arc. it.eased k y l j i v at (elim (same_or k now) [
+            inr other ↦ inl (omega only (at_bound queue k at, last, other))
+          | inl is ↦
+              let a = ap (get_elem? queue) is in let same : y ≡ x = grind_qf only (a, at, at_x) in
+              inr (is, omega only (at_bound (net.row y.0) j arc, all, ap (λ (x : Step). length (net.row x.0)) same))
+          ]) arc;
+      }
+
+    -- What was taken from the heap was used before.
+    pub spreading_skip : (now upto level d v : ℕ) (heap' : List (ℕ × ℕ)) → Spreading net.size es net costs fs prices source queue labels offers used heap now upto level
+        → Perm ((d, v) ∷ heap') heap → Done used v → Spreading net.size es net costs fs prices source queue labels offers used heap' now upto level
+    spreading_skip now upto level d v heap' it moved done = record {
+        trail = it.trail; long_labels = it.long_labels; long_offers = it.long_offers; long_used = it.long_used; there = it.there; marked = it.marked; final = it.final; low = it.low;
+        waiting = it.waiting; offered = it.offered; tight = it.tight; eased = it.eased;
+        waits = λ u l at un. mem_of_ne_of_mem
+          (λ same. let e = ap (get_elem? used) (ap (λ (p : ℕ × ℕ). p.1) same) in grind_qf only (e, un, done))
+          (Perm.subset (Perm.symm moved) _ (it.waits u l at un));
+        holds = λ e u member. it.holds e u (Perm.subset moved _ (mem-cons_of_mem (d, v) member));
+      }
+
+    -- It is the one that is least above its price.
+    mod _ (level d v : ℕ) (heap' : List (ℕ × ℕ)) (o : Offer) (it : Spreading net.size es net costs fs prices source queue labels offers used heap (length queue) 0 level)
+        (moved : Perm ((d, v) ∷ heap') heap) (least : (e u : ℕ) → Mem (e, u) heap → d ≤ e) (un : get_elem? used v ≡ Some false) (at_o : get_elem? offers v ≡ Some o)
+        (cheap : (i : ℕ) → fee costs i < 2 ^ 64) where
+      taken_label : (l : ℕ) × (Labelled labels v l × (l ≡ tag prices v + d))
+      taken_label =
+        let (l, (at, le)) = it.holds d v (Perm.subset moved _ mem-cons_self) in
+        (l, (at, omega only (le, least (l - tag prices v) v (it.waits v l at un), it.low v l at)))
+
+      abbrev step_new : Step
+      step_new = (v, o.0, o.1, o.2)
+
+      pub take_here : (l : ℕ) × Here (queue ++ [ step_new ]) labels prices (length queue) step_new l d
+      take_here = let (l, (at, is)) = taken_label in (l, (at_end queue step_new, (length-append queue [ step_new ], (at, is))))
+
+      offer_is : (l : ℕ) → Labelled labels v l → Offered net.size es costs fs queue labels o v l
+      offer_is l at = let (o', (at', it')) = it.offered v l at un in subst (λ o. Offered net.size es costs fs queue labels o v l) (let e : o' ≡ o = grind_qf only (at', at_o) in e) it'
+
+      fresh : (k : ℕ) (y : Step) → get_elem? queue k ≡ Some y → y.0 ≢ v
+      fresh k y at is = let a = it.marked k y at in let b = ap (get_elem? used) is in grind_qf only (a, b, un)
+
+      older : (k : ℕ) (y : Step) → get_elem? queue k ≡ Some y → get_elem? (queue ++ [ step_new ]) k ≡ Some y
+      older k y at = at_front queue [ step_new ] k (at_bound queue k at) ∙ at
+
+      in_used : v < length used
+      in_used = at_bound used v un
+
+      differs : (u : ℕ) → get_elem? (set used v true) u ≡ Some false → u ≢ v
+      differs u at is = let a = ap (get_elem? (set used v true)) is in let b = at_set_same used v true in_used in grind_qf only (at, a, b)
+
+      was_un : (u : ℕ) → get_elem? (set used v true) u ≡ Some false → get_elem? used u ≡ Some false
+      was_un u at = sym (at_set_other used v u true (differs u at)) ∙ at
+
+      pub spreading_take : Spreading net.size es net costs fs prices source (queue ++ [ (v, o.0, o.1, o.2) ]) labels offers (set used v true) heap' (length queue) 0 d
+      spreading_take =
+        let (l, (at_v, l_is)) = taken_label in
+        let (y, (at_y, (a, (at_a, (moves, (some, (most, (r, (room, fits))))))))) = offer_is l at_v in
+        record {
+          trail = trail_push net.size es fs source queue it.trail o.0 y at_y v o.1 r o.2 room some fits most fresh;
+          long_labels = it.long_labels; long_offers = it.long_offers; long_used = length-set used v true ∙ it.long_used; low = it.low;
+          there = λ u done. elim (same_or u v) [
+              inl is ↦ (length queue, (step_new, (at_end queue step_new, sym is)))
+            | inr other ↦ let (k, (z, (at, is))) = it.there u (sym (at_set_other used v u true other) ∙ done) in (k, (z, (older k z at, is)))
+            ];
+          marked = λ k x at. elim (at_pushed queue step_new k x at) [
+              inl old ↦ at_set_other used v x.0 true (fresh k x old.1) ∙ it.marked k x old.1
+            | inr new ↦ ap (λ (x : Step). get_elem? (set used v true) x.0) new.1 ∙ at_set_same used v true in_used
+            ];
+          final = λ k x at. elim (at_pushed queue step_new k x at) [
+              inl old ↦ let (m, (at_m, (fits, le))) = it.final k x old.1 in (m, (at_m, (fits, omega only (le, level_le))))
+            | inr new ↦ let node = ap (λ (x : Step). x.0) new.1 in
+                let (m, (at_m, (small, _))) = it.final o.0 y at_y in let same = same_label labels y.0 m a at_m at_a in
+                let step_le = climb moves in let at_k = at_bound queue o.0 at_y in
+                (l, (subst (λ v. Labelled labels v l) (sym node) at_v,
+                  (rise a l o.0 k (omega only (small, same)) step_le (omega only (at_k, new.0)), omega only (l_is, ap (tag prices) node))))
+            ];
+          waiting = λ u m at un'. let member = it.waits u m at (was_un u un') in omega only (least (m - tag prices u) u member, it.low u m at);
+          waits = λ u m at un'. mem_of_ne_of_mem (λ same. differs u un' (ap (λ (p : ℕ × ℕ). p.1) same)) (Perm.subset (Perm.symm moved) _ (it.waits u m at (was_un u un')));
+          holds = λ e u member. it.holds e u (Perm.subset moved _ (mem-cons_of_mem (d, v) member));
+          offered = λ u m at un'. let (o', (at', (z, (at_z, more)))) = it.offered u m at (was_un u un') in (o', (at', (z, (older o'.0 z at_z, more))));
+          tight = λ k x z b c past at_x at_z label_x label_z. elim (at_pushed queue step_new k x at_x) [
+              inl old ↦
+                let (z', (at_z', _)) = it.trail.comes k x past old.1 in let same : z' ≡ z = (let e = older x.1 z' at_z' in grind_qf only (e, at_z)) in
+                it.tight k x z b c past old.1 (at_z' ∙ ap Some same) label_x label_z
+            | inr new ↦
+                let same : y ≡ z = (let e = older o.0 y at_y in let f = ap (λ (x : Step). get_elem? (queue ++ [ step_new ]) x.1) new.1 in grind_qf only (e, f, at_z)) in
+                let node = ap (λ (x : Step). x.0) new.1 in
+                let b_is = same_label labels v b l (subst (λ v. Labelled labels v b) node label_x) at_v in
+                let c_is = same_label labels z.0 c a label_z (subst (λ (z : Step). Labelled labels z.0 a) same at_a) in
+                subst (λ (x : Step). Moves es costs x.2 z.0 x.0 c b) (sym new.1)
+                  (subst (λ c. Moves es costs o.1 z.0 v c b) (sym c_is) (subst (Moves es costs o.1 z.0 v a) (sym b_is) (subst (λ (z : Step). Moves es costs o.1 z.0 v a l) same moves)))
+            ];
+          eased = λ k x m j i u at_x why. elim (at_pushed queue step_new k x at_x) [
+              inl old ↦ it.eased k x m j i u old.1 (inl old.0)
+            | inr new ↦ absurd (elim why [ inl lt ↦ omega only (lt, new.0) | inr r ↦ omega only (r.1) ])
+            ];
+        }
+        where
+          level_le : level ≤ d
+          level_le = let (l, (at, is)) = taken_label in omega only (it.waiting v l at un, is)
+          climb : {i u v a b : ℕ} → Moves es costs i u v a b → b ≤ a + fee costs i
+          climb (e, (_, ends)) = elim ends [ inl w ↦ omega only (w.1.1) | inr w ↦ omega only (w.1.1) ]
+          rise : (a l j k : ℕ) → a ≤ j * 2 ^ 64 → l ≤ a + fee costs o.1 → j < k → l ≤ k * 2 ^ 64
+          rise a l j k small le lt =
+            let e : 2 ^ 64 ≤ 2 ^ 64 = omega in let m : suc j * 2 ^ 64 ≤ k * 2 ^ 64 = mul-le-mul lt e in omega only (m, small, le, cheap o.1)
+
+    -- Nothing more comes to the heap.
+    pub spreading_shut : (level : ℕ) → Doubled es net → Spreading net.size es net costs fs prices source queue labels offers used heap (length queue) 0 level → heap ≡ []
+        → Shut net.size es net fs source used
+    spreading_shut level both it empty = (begun, (it.long_used, (λ u i v r j done arc room some.
+        let (k, (x, (at, is))) = it.there u done in
+        let (l, (at_l, _)) = it.final k x at in
+        let (e, (f, (at_e, (at_f, ends)))) = room in
+        let (there_, back) = it.eased k x l j i v at (inl (at_bound queue k at)) (ap (λ v. get_elem? (net.row v) j) is ∙ arc) at_l e f at_e at_f in
+        let label : (b : ℕ) × Labelled labels v b = elim ends [
+            inl w ↦ let (b, (at_b, _)) = there_ (w.0 ∙ sym is) w.1.0 (omega only (w.1.1, some)) in (b, at_b)
+          | inr w ↦ let (b, (at_b, _)) = back w.0 (w.1.0 ∙ sym is) (omega only (w.1.1, some)) in (b, at_b)
+          ] in
+        let (b, at_b) = label in
+        elim (done_or used v (omega only (at_bound labels v at_b, it.long_labels, it.long_used))) [
+          inl done ↦ done
+        | inr un ↦ absurd (not-mem-nil (subst (Mem (b - tag prices v, v)) empty (it.waits v b at_b un)))
+        ])))
+      where
+        begun : Done used source
+        begun = let (x, (at, (is, _))) = it.trail.begins in ap (get_elem? used) (sym is) ∙ it.marked 0 x at
+
+    -- ---- One arc of the last step
+
+    mod _ (now upto level l : ℕ) (x : Step) (it : Spreading net.size es net costs fs prices source queue labels offers used heap now upto level) (here : Here queue labels prices now x l level)
+        (next i : ℕ) (arc : get_elem? (net.row x.0) upto ≡ Some (next, i)) (priced : Priced net.size es costs fs prices) where
+      pub spreading_on : Eased net.size es costs fs labels i x.0 next l → Spreading net.size es net costs fs prices source queue labels offers used heap now (upto + 1) level
+      spreading_on eased = record {
+          trail = it.trail; long_labels = it.long_labels; long_offers = it.long_offers; long_used = it.long_used; there = it.there; marked = it.marked; final = it.final; low = it.low;
+          waiting = it.waiting; waits = it.waits; holds = it.holds; offered = it.offered; tight = it.tight;
+          eased = λ k y m j i' v at why arc' label. elim why [
+              inl lt ↦ it.eased k y m j i' v at (inl lt) arc' label
+            | inr r ↦ elim (same_or j upto) [
+                inr other ↦ it.eased k y m j i' v at (inr (r.0, omega only (r.1, other))) arc' label
+              | inl is ↦
+                  let a = ap (get_elem? queue) r.0 in let same : y ≡ x = (let b = here.0 in grind_qf only (a, at, b)) in
+                  let node = ap (λ (x : Step). x.0) same in
+                  let b = ap (λ v. get_elem? (net.row v) j) node in let c = ap (get_elem? (net.row x.0)) is in
+                  let pair : (v, i') ≡ (next, i) = grind_qf only (b, c, arc, arc') in
+                  let m_is = same_label labels x.0 m l (subst (λ v. Labelled labels v m) node label) here.1.1.0 in
+                  subst (λ (p : ℕ × ℕ). Eased net.size es costs fs labels p.1 y.0 p.0 m) (sym pair) (subst (λ u. Eased net.size es costs fs labels i u next m) (sym node) (subst (Eased net.size es costs fs labels i x.0 next) (sym m_is) eased))
+              ]
+            ];
+        }
+
+      -- A node that is used has a label that is no higher above its price.
+      pub eased_used : Done used next → Eased net.size es costs fs labels i x.0 next l
+      eased_used done e f at_e at_f =
+        let (k, (y, (at, is))) = it.there next done in let (b, (at_b, (_, le))) = it.final k y at in
+        let label = subst (λ v. Labelled labels v b) is at_b in let p = ap (tag prices) is in let top = here.1.1.1 in
+        let (up, down) = priced i e f at_e at_f in
+        ((λ zero' one' room. (b, (label, omega only (up room, ap (tag prices) zero', ap (tag prices) one', p, top, le)))),
+         (λ zero' one' some. (b, (label, omega only (down some, ap (tag prices) zero', ap (tag prices) one', p, top, le)))))
+
+      pub eased_none : ((r : ℕ) → Room net.size es fs i x.0 next r → r ≡ 0) → Eased net.size es costs fs labels i x.0 next l
+      eased_none none e f at_e at_f =
+        ((λ zero' one' room. absurd (let z = none (capacity net.size e - f) (e, (f, (at_e, (at_f, inl (zero', (one', omega only (room))))))) in omega only (z, room))),
+         (λ zero' one' some. absurd (let z = none f (e, (f, (at_e, (at_f, inr (zero', (one', refl)))))) in omega only (z, some))))
+
+      -- The way by this arc, which costs `total`.
+      mod _ (total : ℕ) (moves : Moves es costs i x.0 next l total) (apart : x.0 ≢ next) where
+        eased_by : (labels' : List (Option ℕ)) (b : ℕ) → Labelled labels' next b → b ≤ total → Eased net.size es costs fs labels' i x.0 next l
+        eased_by labels' b label le e f at_e at_f =
+          let (e', (at_e', ends)) = moves in let same : e' ≡ e = grind_qf only (at_e, at_e') in
+          let zero' = ap (λ (e : ℕ × ℕ × ℕ). e.0) same in
+          ((λ z o _. elim ends [ inl w ↦ (b, (label, omega only (le, w.1.1))) | inr w ↦ absurd (apart (sym z ∙ sym zero' ∙ w.0)) ]),
+           (λ z o _. elim ends [ inl w ↦ absurd (apart (sym w.0 ∙ zero' ∙ z)) | inr w ↦ (b, (label, omega only (le, w.1.1))) ]))
+
+        pub eased_known : (b : ℕ) → Labelled labels next b → b ≤ total → Eased net.size es costs fs labels i x.0 next l
+        eased_known b = eased_by labels b
+
+        mod _ (un : get_elem? used next ≡ Some false) (small : next < net.size) (r amount : ℕ) (room : Room net.size es fs i x.0 next r) (some : 0 < r) where
+          pub total_low : tag prices next + level ≤ total
+          total_low =
+            let (e, (at_e, ends)) = moves in let (e', (f, (at_e', (at_f, ways)))) = room in let same : e' ≡ e = grind_qf only (at_e, at_e') in
+            let zero' = ap (λ (e : ℕ × ℕ × ℕ). e.0) same in let cap = ap (capacity net.size) same in
+            let (up, down) = priced i e f at_e at_f in let top = here.1.1.1 in
+            elim ends [
+              inl w ↦ elim ways [
+                  inl u ↦ omega only (up (omega only (u.1.1, some, cap)), ap (tag prices) w.0, ap (tag prices) w.1.0, w.1.1, top)
+                | inr u ↦ absurd (apart (sym w.0 ∙ sym zero' ∙ u.0))
+                ]
+            | inr w ↦ elim ways [
+                  inl u ↦ absurd (apart (sym u.0 ∙ zero' ∙ w.0))
+                | inr u ↦ omega only (down (omega only (u.1.1, some)), ap (tag prices) w.0, ap (tag prices) w.1.0, w.1.1, top)
+                ]
+            ]
+
+          pub spreading_better : (heap' : List (ℕ × ℕ)) → 0 < amount → amount ≤ r → amount ≤ x.3 → ((b : ℕ) → Labelled labels next b → total < b)
+              → Perm heap' ((total - tag prices next, next) ∷ heap)
+              → Spreading net.size es net costs fs prices source queue (set labels next (Some total)) (set offers next (now, i, amount)) used heap' now (upto + 1) level
+          spreading_better heap' some' fits most better moved = record {
+              trail = it.trail; long_used = it.long_used; there = it.there; marked = it.marked;
+              long_labels = length-set labels next (Some total) ∙ it.long_labels; long_offers = length-set offers next (now, i, amount) ∙ it.long_offers;
+              final = λ k y at. let (b, (at_b, more)) = it.final k y at in (b, (old y.0 b (kept k y at) at_b, more));
+              low = λ v b at. elim (split v b at) [ inl new ↦ omega only (total_low, ap (tag prices) new.0, new.1) | inr was ↦ it.low v b was.1 ];
+              waiting = λ v b at un'. elim (split v b at) [ inl new ↦ omega only (total_low, ap (tag prices) new.0, new.1) | inr was ↦ it.waiting v b was.1 un' ];
+              waits = λ v b at un'. Perm.subset (Perm.symm moved) _ (elim (split v b at) [
+                  inl new ↦ subst (λ (p : ℕ × ℕ). Mem p ((total - tag prices next, next) ∷ heap)) (sym (pair_of v b new)) mem-cons_self
+                | inr was ↦ mem-cons_of_mem (total - tag prices next, next) (it.waits v b was.1 un')
+                ]);
+              holds = λ d v member. elim (same_or v next) [
+                  inl is ↦ (total, (subst (λ v. Labelled labels' v total) (sym is) label, elim (from_heap d v member) [
+                      inl new ↦ omega only (ap (λ (p : ℕ × ℕ). p.0) new, ap (tag prices) is)
+                    | inr was ↦ let (b, (at, le)) = it.holds d v was in omega only (better b (subst (λ v. Labelled labels v b) is at), le)
+                    ]))
+                | inr other ↦ elim (from_heap d v member) [
+                      inl new ↦ absurd (other (ap (λ (p : ℕ × ℕ). p.1) new))
+                    | inr was ↦ let (b, (at, le)) = it.holds d v was in (b, (old v b other at, le))
+                    ]
+                ];
+              offered = λ v b at un'. elim (split v b at) [
+                  inl new ↦ ((now, i, amount), (ap (get_elem? (set offers next (now, i, amount))) new.0 ∙ at_set_same offers next (now, i, amount) (omega only (small, it.long_offers)),
+                    subst (λ v. Offered net.size es costs fs queue labels' (now, i, amount) v b) (sym new.0) (subst (Offered net.size es costs fs queue labels' (now, i, amount) next) (sym new.1)
+                      (x, (here.0, (l, (old x.0 l apart here.1.1.0, (moves, (some', (most, (r, (room, fits))))))))))))
+                | inr was ↦ let (o, (at_o, (y, (at_y, (a, (at_a, more)))))) = it.offered v b was.1 un' in
+                    (o, (at_set_other offers next v (now, i, amount) was.0 ∙ at_o, (y, (at_y, (a, (old y.0 a (kept o.0 y at_y) at_a, more))))))
+                ];
+              tight = λ k y z b a past at_y at_z label_y label_z. it.tight k y z b a past at_y at_z (back y.0 b (kept k y at_y) label_y) (back z.0 a (kept y.1 z at_z) label_z);
+              eased = λ k y m j i' v at why arc' label_y. elim why [
+                  inl lt ↦ lower i' y.0 v m (it.eased k y m j i' v at (inl lt) arc' (back y.0 m (kept k y at) label_y))
+                | inr w ↦ elim (same_or j upto) [
+                    inr other ↦ lower i' y.0 v m (it.eased k y m j i' v at (inr (w.0, omega only (w.1, other))) arc' (back y.0 m (kept k y at) label_y))
+                  | inl is ↦
+                      let a = ap (get_elem? queue) w.0 in let same : y ≡ x = (let b = here.0 in grind_qf only (a, at, b)) in
+                      let node = ap (λ (x : Step). x.0) same in
+                      let b = ap (λ v. get_elem? (net.row v) j) node in let c = ap (get_elem? (net.row x.0)) is in
+                      let pair : (v, i') ≡ (next, i) = grind_qf only (b, c, arc, arc') in
+                      let m_is = same_label labels x.0 m l (back x.0 m apart (subst (λ v. Labelled labels' v m) node label_y)) here.1.1.0 in
+                      subst (λ (p : ℕ × ℕ). Eased net.size es costs fs labels' p.1 y.0 p.0 m) (sym pair) (subst (λ u. Eased net.size es costs fs labels' i u next m) (sym node)
+                        (subst (Eased net.size es costs fs labels' i x.0 next) (sym m_is) (eased_by labels' total label omega)))
+                  ]
+                ];
+            }
+            where
+              labels' : List (Option ℕ)
+              labels' = set labels next (Some total)
+              label : Labelled labels' next total
+              label = at_set_same labels next (Some total) (omega only (small, it.long_labels))
+              old : (v b : ℕ) → v ≢ next → Labelled labels v b → Labelled labels' v b
+              old v b other at = at_set_other labels next v (Some total) other ∙ at
+              back : (v b : ℕ) → v ≢ next → Labelled labels' v b → Labelled labels v b
+              back v b other at = sym (at_set_other labels next v (Some total) other) ∙ at
+              split : (v b : ℕ) → Labelled labels' v b → ((v ≡ next) × (b ≡ total)) ⊎ ((v ≢ next) × Labelled labels v b)
+              split v b at = elim (same_or v next) [
+                  inl is ↦ inl (is, same_label labels' next b total (subst (λ v. Labelled labels' v b) is at) label)
+                | inr other ↦ inr (other, back v b other at)
+                ]
+              pair_of : (v b : ℕ) → (v ≡ next) × (b ≡ total) → ◌≡◌ {A = ℕ × ℕ} (b - tag prices v, v) (total - tag prices next, next)
+              pair_of v b (v_is, b_is) = ap (λ b. (b - tag prices v, v)) b_is ∙ ap (λ v. (total - tag prices v, v)) v_is
+              kept : (k : ℕ) (y : Step) → get_elem? queue k ≡ Some y → y.0 ≢ next
+              kept k y at is = let a = it.marked k y at in let b = ap (get_elem? used) is in grind_qf only (a, b, un)
+              from_heap : (d v : ℕ) → Mem (d, v) heap' → (◌≡◌ {A = ℕ × ℕ} (d, v) (total - tag prices next, next)) ⊎ Mem (d, v) heap
+              from_heap d v member = elim (same_or v next) [
+                  inr other ↦ inr (mem_of_ne_of_mem (λ same. other (ap (λ (p : ℕ × ℕ). p.1) same)) (Perm.subset moved _ member))
+                | inl is ↦ elim (same_or d (total - tag prices next)) [
+                    inl same ↦ inl (ap (λ d. (d, v)) same ∙ ap (λ v. (total - tag prices next, v)) is)
+                  | inr other ↦ inr (mem_of_ne_of_mem (λ same. other (ap (λ (p : ℕ × ℕ). p.0) same)) (Perm.subset moved _ member))
+                  ]
+                ]
+              lower_one : (v b : ℕ) → Labelled labels v b → (b' : ℕ) × (Labelled labels' v b' × (b' ≤ b))
+              lower_one v b at = elim (same_or v next) [
+                  inl is ↦ (total, (subst (λ v. Labelled labels' v total) (sym is) label, (let lt = better b (subst (λ v. Labelled labels v b) is at) in omega only (lt))))
+                | inr other ↦ (b, (old v b other at, omega))
+                ]
+              lower : (i u v m : ℕ) → Eased net.size es costs fs labels i u v m → Eased net.size es costs fs labels' i u v m
+              lower i u v m eased e f at_e at_f = let (one, two) = eased e f at_e at_f in
+                ((λ z o room. let (b, (at, le)) = one z o room in let (b', (at', le')) = lower_one v b at in (b', (at', omega only (le, le')))),
+                 (λ z o some. let (b, (at, le)) = two z o some in let (b', (at', le')) = lower_one v b at in (b', (at', omega only (le, le')))))
+
+    -- ---- The new prices
+
+    mod _ (now level l : ℕ) (x : Step) (it : Spreading net.size es net costs fs prices source queue labels offers used heap now 0 level) (here : Here queue labels prices now x l level)
+        (both : Doubled es net) (priced : Priced net.size es costs fs prices) (sink : ℕ) (at_sink : x.0 ≡ sink) (ranged : Ranged net.size source sink prices) (prices' : List ℕ)
+        (lifts : Lifts labels prices prices' level) where
+      tag_some : (v m : ℕ) → Labelled labels v m → tag prices' v ≡ min m (tag prices v + level)
+      tag_some v m at = lifts.1 v (Some m) at
+
+      tag_most : (v : ℕ) → tag prices' v ≤ tag prices v + level
+      tag_most v = elim (below_or v (length labels)) [
+          inl lt ↦ let (o, at) = has_some labels v lt in go o at
+        | inr far ↦ omega only (get_or-eq_default prices' 0 {n = v} (omega only (far, it.long_labels, lifts.0, ranged.0)))
+        ]
+        where
+          go : (o : Option ℕ) → get_elem? labels v ≡ Some o → tag prices' v ≤ tag prices v + level
+          go None at = omega only (lifts.1 v None at)
+          go (Some m) at = omega only (lifts.1 v (Some m) at)
+
+      -- The prices of the nodes in the queue are their labels.
+      tag_final : (k : ℕ) (y : Step) (m : ℕ) → get_elem? queue k ≡ Some y → Labelled labels y.0 m → tag prices' y.0 ≡ m
+      tag_final k y m at at_m = let (m', (at', (_, le))) = it.final k y at in let same = same_label labels y.0 m m' at_m at' in omega only (tag_some y.0 m at_m, le, same)
+
+      pub new_exact : Exact es costs queue prices'
+      new_exact k y z past at_y at_z =
+        let (b, (at_b, _)) = it.final k y at_y in let (a, (at_a, _)) = it.final y.1 z at_z in
+        subst (λ a. Moves es costs y.2 z.0 y.0 a (tag prices' y.0)) (sym (tag_final y.1 z a at_z at_a))
+          (subst (Moves es costs y.2 z.0 y.0 a) (sym (tag_final k y b at_y at_b)) (it.tight k y z b a past at_y at_z at_b at_a))
+
+      pub new_ranged : Ranged net.size source sink prices'
+      new_ranged = (lifts.0 ∙ ranged.0, (first, (λ v. omega only (tag_most v, ranged.1.1 v, last))))
+        where
+          first : tag prices' source ≡ 0
+          first = let (y, (at_y, (is, _))) = it.trail.begins in let (m, (at_m, (small, _))) = it.final 0 y at_y in
+            ap (tag prices') (sym is) ∙ tag_final 0 y m at_y at_m ∙ (let e : m ≡ 0 = omega only (small) in e)
+          last : tag prices' sink ≡ tag prices sink + level
+          last = ap (tag prices') (sym at_sink) ∙ tag_final now x l here.0 here.1.1.0 ∙ here.1.1.1 ∙ ap (λ v. tag prices v + level) at_sink
+
+      -- An arc from `u` to `v` whose cost is no less than the prices say, either from its label or from the old price.
+      new_step : (i u v : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → get_elem? es i ≡ Some e → get_elem? fs i ≡ Some f → u < net.size → v < net.size
+          → ((e.0 ≡ u) × (e.1 ≡ v)) ⊎ ((e.0 ≡ v) × (e.1 ≡ u))
+          → (tag prices' u ≡ tag prices u + level) ⊎ ((m : ℕ) × ((tag prices' u ≡ m) × Eased net.size es costs fs labels i u v m))
+      new_step i u v e f at_e at_f u_lt v_lt ends =
+        let (o, at) = has_some labels u (omega only (u_lt, it.long_labels)) in go o at
+        where
+          go : (o : Option ℕ) → get_elem? labels u ≡ Some o → (tag prices' u ≡ tag prices u + level) ⊎ ((m : ℕ) × ((tag prices' u ≡ m) × Eased net.size es costs fs labels i u v m))
+          go None at = inl (lifts.1 u None at)
+          go (Some m) at = elim (done_or used u (omega only (u_lt, it.long_used))) [
+              inr un ↦ inl (omega only (tag_some u m at, it.waiting u m at un))
+            | inl done ↦
+                let (k, (y, (at_y, is))) = it.there u done in
+                elim (same_or k now) [
+                  inl last ↦
+                    let a = ap (get_elem? queue) last in let same : y ≡ x = (let b = here.0 in grind_qf only (a, at_y, b)) in
+                    let node : u ≡ x.0 = sym is ∙ ap (λ (x : Step). x.0) same in
+                    let m_is = same_label labels x.0 m l (subst (λ v. Labelled labels v m) node at) here.1.1.0 in
+                    inl (omega only (tag_some u m at, m_is, here.1.1.1, ap (tag prices) node))
+                | inr other ↦
+                    let (j, arc) = both.there i u v (e, (at_e, ends)) u_lt v_lt in
+                    let at' = subst (λ v. Labelled labels v m) (sym is) at in
+                    inr (m, (ap (tag prices') (sym is) ∙ tag_final k y m at_y at',
+                      subst (λ u. Eased net.size es costs fs labels i u v m) is (it.eased k y m j i v at_y (inl (omega only (at_bound queue k at_y, here.1.0, other))) (ap (λ v. get_elem? (net.row v) j) is ∙ arc) at')))
+                ]
+            ]
+
+      pub new_priced : ((i : ℕ) (e : ℕ × ℕ × ℕ) (f : ℕ) → get_elem? es i ≡ Some e → get_elem? fs i ≡ Some f → f ≤ capacity net.size e) → Priced net.size es costs fs prices'
+      new_priced within i e f at_e at_f =
+        let (up, down) = priced i e f at_e at_f in let fits = within i e f at_e at_f in
+        ((λ room. elim (capacity_none net.size e) [
+            inr none ↦ absurd (omega only (none, room))
+          | inl ok ↦ elim (new_step i e.0 e.1 e f at_e at_f ok.0 ok.1 (inl (refl, refl))) [
+              inl far ↦ omega only (far, tag_most e.1, up room)
+            | inr near ↦ let (m, (is, eased)) = near in let (b, (at_b, le)) = (eased e f at_e at_f).0 refl refl room in omega only (is, le, tag_some e.1 b at_b)
+            ]
+          ]),
+         (λ some. elim (capacity_none net.size e) [
+            inr none ↦ absurd (omega only (none, some, fits))
+          | inl ok ↦ elim (new_step i e.1 e.0 e f at_e at_f ok.1 ok.0 (inr (refl, refl))) [
+              inl far ↦ omega only (far, tag_most e.0, down some)
+            | inr near ↦ let (m, (is, eased)) = near in let (b, (at_b, le)) = (eased e f at_e at_f).1 refl refl some in omega only (is, le, tag_some e.0 b at_b)
+            ]
+          ]))
