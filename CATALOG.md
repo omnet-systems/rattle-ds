@@ -1,6 +1,6 @@
 # Catalog
 
-52 modules with 238 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+53 modules with 239 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -28,6 +28,7 @@
 | [`heap_sort`](src/heap_sort.rt) | A sort that needs no memory and never takes more than O(n log n) steps. | `heap_sort` |
 | [`quick_sort`](src/quick_sort.rt) | A fast sort that needs no extra memory. | `quick_sort` |
 | [`counting_sort`](src/counting_sort.rt) | Sorting small numbers by counting them. | `counting_sort` |
+| [`radix_sort`](src/radix_sort.rt) | Sorting many large numbers without comparing them. | `radix_sort` |
 | [`select`](src/select.rt) | The k-th least element, and the k least, without sorting everything. | `select`, `least` |
 | [`merge`](src/merge.rt) | Merging sorted lists, and treating them as sets. | `merge`, `dedup`, `union`, `intersection`, `difference` |
 | [`heap`](src/heap.rt) | A priority queue whose least element comes out first. | `new`, `from_vec`, `len`, `is_empty`, `peek`, `push`, `pop`, `push_pop`, `replace_least`, `clear`, `into_vec`, `into_sorted_vec` |

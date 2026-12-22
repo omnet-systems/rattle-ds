@@ -1,0 +1,296 @@
+-- Putting numbers in the order of a digit.
+from RattleGenerated.Prelude use List, length, Some, None, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌-◌, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌⊎◌, inl, inr, take, ◌++◌, ◌∷◌, [], cond, eqb
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_set_other, at_set_same, has_some, same_elements
+from Rattle.core.specs.Traits.Cmp use Perm
+from Rattle.rattle_ds.crate.proofs.CountingSortLaws use at_repeated, perm_of_tally, tally_append
+from Rattle.rattle_ds.crate.proofs.HeapLaws use same_item, which
+from Rattle.rattle_ds.specs.CountingSort use tally
+from Rattle.rattle_ds.specs.RadixSort use by_digit, digit, IsSortedMod, IsUnder, part
+from native.List use get_elem?, get_elem?-eq-none, set, length-append, Perm-length-eq, replicate
+from native.Nat use lt-mul-div-succ, mod-eq_of_lt, mod-lt, mul-add-mod_self_left, mul-le-mul_left, div-add-mod, pow-add
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+mod _ (d : ℕ → ℕ) where
+  part_here : (v x : ℕ) (xs : List ℕ) → d x ≡ v → part d v (x ∷ xs) ≡ x ∷ part d v xs
+  part_here v x xs e = grind
+
+  part_other : (v x : ℕ) (xs : List ℕ) → d x ≢ v → part d v (x ∷ xs) ≡ part d v xs
+  part_other v x xs e = grind
+
+  -- How many of the first `i` have the digit `v`.
+  abbrev pub seen : (v i : ℕ) → List ℕ → ℕ
+  seen v i xs = length (part d v (take i xs))
+
+  -- Where the first with the digit `v` belongs.
+  abbrev pub start : List ℕ → (v : ℕ) → ℕ
+  start xs v = length (by_digit d xs v)
+
+  -- Each number has its place among those with its digit.
+  pub in_part : (xs : List ℕ) (i x : ℕ) → get_elem? xs i ≡ Some x → get_elem? (part d (d x) xs) (seen (d x) i xs) ≡ Some x
+  in_part [] i x at = let b = at_bound [] i at in absurd (omega b)
+  in_part (y ∷ xs) zero x at =
+    let e = same_item refl at in ap (λ l. get_elem? l 0) (part_here (d x) y xs (ap d e)) ∙ ap Some e
+  in_part (y ∷ xs) (suc i) x at = let rest = in_part xs i x at in elim (which (d y) (d x)) [
+      inl same ↦ ap (λ l. get_elem? l (length (part d (d x) (y ∷ take i xs)))) (part_here (d x) y xs same)
+        ∙ ap (λ l. get_elem? (y ∷ part d (d x) xs) (length l)) (part_here (d x) y (take i xs) same) ∙ rest
+    | inr other ↦ ap (λ l. get_elem? l (length (part d (d x) (y ∷ take i xs)))) (part_other (d x) y xs other)
+        ∙ ap (λ l. get_elem? (part d (d x) xs) (length l)) (part_other (d x) y (take i xs) other) ∙ rest
+    ]
+
+  from_front : (y v x : ℕ) (xs : List ℕ) → d y ≡ v
+      → ((r x : ℕ) → get_elem? (part d v xs) r ≡ Some x → (i : ℕ) × (get_elem? xs i ≡ Some x) × (d x ≡ v) × (r ≡ seen v i xs))
+      → (r : ℕ) → get_elem? (y ∷ part d v xs) r ≡ Some x → (i : ℕ) × (get_elem? (y ∷ xs) i ≡ Some x) × (d x ≡ v) × (r ≡ seen v i (y ∷ xs))
+  from_front y v x xs same rest zero at = (0, at, ap d (sym (same_item refl at)) ∙ same, refl)
+  from_front y v x xs same rest (suc r) at = let q = rest r x at in
+    (suc q.0, q.1, q.2, ap suc q.3 ∙ ap length (sym (part_here v y (take q.0 xs) same)))
+
+  -- And each place among them is a number's.
+  pub from_part : (xs : List ℕ) (v r x : ℕ) → get_elem? (part d v xs) r ≡ Some x
+      → (i : ℕ) × (get_elem? xs i ≡ Some x) × (d x ≡ v) × (r ≡ seen v i xs)
+  from_part [] v r x at = let b = at_bound [] r at in absurd (omega b)
+  from_part (y ∷ xs) v r x at = elim (which (d y) v) [
+      inl same ↦ from_front y v x xs same (from_part xs v) r (ap (λ l. get_elem? l r) (sym (part_here v y xs same)) ∙ at)
+    | inr other ↦
+        let q = from_part xs v r x (ap (λ l. get_elem? l r) (sym (part_other v y xs other)) ∙ at) in
+        (suc q.0, q.1, q.2, q.3 ∙ ap length (sym (part_other v y (take q.0 xs) other)))
+    ]
+
+  pub seen_more : (xs : List ℕ) (v i j : ℕ) → i ≤ j → seen v i xs ≤ seen v j xs
+  seen_more xs v zero j some = omega
+  seen_more [] v (suc i) j some = omega
+  seen_more (x ∷ xs) v (suc i) zero some = absurd (omega some)
+  seen_more (x ∷ xs) v (suc i) (suc j) some = let rest = seen_more xs v i j omega in elim (which (d x) v) [
+      inl same ↦ let a = ap length (part_here v x (take i xs) same) in let b = ap length (part_here v x (take j xs) same) in omega (rest, a, b)
+    | inr other ↦ let a = ap length (part_other v x (take i xs) other) in let b = ap length (part_other v x (take j xs) other) in omega (rest, a, b)
+    ]
+
+  -- One more has been seen.
+  pub seen_next : (xs : List ℕ) (i x : ℕ) → get_elem? xs i ≡ Some x → seen (d x) (i + 1) xs ≡ seen (d x) i xs + 1
+  seen_next xs i x at = ap (λ n. seen (d x) n xs) next ∙ go xs i at
+    where
+      next : i + 1 ≡ suc i
+      next = omega
+      go : (xs : List ℕ) (i : ℕ) → get_elem? xs i ≡ Some x → seen (d x) (suc i) xs ≡ seen (d x) i xs + 1
+      go [] i at = let b = at_bound [] i at in absurd (omega b)
+      go (y ∷ xs) zero at = ap length (part_here (d x) y [] (ap d (same_item refl at)))
+      go (y ∷ xs) (suc i) at = let rest = go xs i at in elim (which (d y) (d x)) [
+          inl same ↦ let a = ap length (part_here (d x) y (take (suc i) xs) same) in let b = ap length (part_here (d x) y (take i xs) same) in omega (rest, a, b)
+        | inr other ↦ let a = ap length (part_other (d x) y (take (suc i) xs) other) in let b = ap length (part_other (d x) y (take i xs) other) in omega (rest, a, b)
+        ]
+
+  pub seen_still : (xs : List ℕ) (i x v : ℕ) → get_elem? xs i ≡ Some x → d x ≢ v → seen v (i + 1) xs ≡ seen v i xs
+  seen_still xs i x v at apart = ap (λ n. seen v n xs) next ∙ go xs i at
+    where
+      next : i + 1 ≡ suc i
+      next = omega
+      go : (xs : List ℕ) (i : ℕ) → get_elem? xs i ≡ Some x → seen v (suc i) xs ≡ seen v i xs
+      go [] i at = let b = at_bound [] i at in absurd (omega b)
+      go (y ∷ xs) zero at = ap length (part_other v y [] (λ e. apart (ap d (sym (same_item refl at)) ∙ e)))
+      go (y ∷ xs) (suc i) at = let rest = go xs i at in elim (which (d y) v) [
+          inl same ↦ let a = ap length (part_here v y (take (suc i) xs) same) in let b = ap length (part_here v y (take i xs) same) in omega (rest, a, b)
+        | inr other ↦ let a = ap length (part_other v y (take (suc i) xs) other) in let b = ap length (part_other v y (take i xs) other) in omega (rest, a, b)
+        ]
+
+  pub start_next : (xs : List ℕ) (v : ℕ) → start xs (suc v) ≡ start xs v + length (part d v xs)
+  start_next xs v = length-append (by_digit d xs v) (part d v xs)
+
+  pub start_more : (xs : List ℕ) (v w : ℕ) → v ≤ w → start xs v ≤ start xs w
+  start_more xs v zero some = let e : v ≡ 0 = omega in subst (λ v. start xs v ≤ 0) (sym e) omega
+  start_more xs v (suc w) some = let split : (v ≤ w) ⊎ (v ≡ suc w) = omega in elim split [
+      inl l ↦ let a = start_more xs v w l in let b = start_next xs w in omega (a, b)
+    | inr e ↦ subst (λ v. start xs v ≤ start xs (suc w)) (sym e) omega
+    ]
+
+  -- The place where `x`, at `i`, belongs.
+  abbrev pub place : List ℕ → (i x : ℕ) → ℕ
+  place xs i x = start xs (d x) + seen (d x) i xs
+
+  pub in_order : (xs : List ℕ) (n i x : ℕ) → get_elem? xs i ≡ Some x → d x < n → get_elem? (by_digit d xs n) (place xs i x) ≡ Some x
+  in_order xs zero i x at low = absurd (omega only low)
+  in_order xs (suc n) i x at low =
+    let a = by_digit d xs n in let split : (d x < n) ⊎ (d x ≡ n) = omega in elim split [
+      inl l ↦ let rest = in_order xs n i x at l in at_front a (part d n xs) (place xs i x) (at_bound a (place xs i x) rest) ∙ rest
+    | inr e ↦
+        let s = ap (start xs) e in
+        at_back a (part d n xs) (place xs i x) (seen (d x) i xs) (omega s) ∙ ap (λ v. get_elem? (part d v xs) (seen (d x) i xs)) (sym e) ∙ in_part xs i x at
+    ]
+
+  pub origin : (xs : List ℕ) (n p x : ℕ) → get_elem? (by_digit d xs n) p ≡ Some x → (i : ℕ) × (get_elem? xs i ≡ Some x) × (d x < n) × (p ≡ place xs i x)
+  origin xs zero p x at = let b = at_bound [] p at in absurd (omega b)
+  origin xs (suc n) p x at =
+    let a = by_digit d xs n in let split : (p < length a) ⊎ (length a ≤ p) = omega in elim split [
+      inl l ↦ let q = origin xs n p x (sym (at_front a (part d n xs) p l) ∙ at) in (q.0, q.1, omega q.2, q.3)
+    | inr h ↦
+        let q = from_part xs n (p - length a) x (sym (at_back a (part d n xs) p (p - length a) omega) ∙ at) in
+        let s = ap (start xs) q.2 in let t = ap (λ v. seen v q.0 xs) q.2 in
+        (q.0, q.1, omega q.2, omega (q.3, s, t, h))
+    ]
+
+  -- Different numbers have different places.
+  pub apart : (xs : List ℕ) (i j x y : ℕ) → j < i → get_elem? xs i ≡ Some x → get_elem? xs j ≡ Some y → place xs j y ≢ place xs i x
+  apart xs i j x y before at_x at_y e =
+    let split : (d y < d x) ⊎ ((d x < d y) ⊎ (d y ≡ d x)) = omega in elim split [
+      inl l ↦ let m = start_more xs (suc (d y)) (d x) omega in let n = start_next xs (d y) in
+        let b = at_bound (part d (d y) xs) (seen (d y) j xs) (in_part xs j y at_y) in omega (e, m, n, b)
+    | inr r ↦ elim r [
+        inl l ↦ let m = start_more xs (suc (d x)) (d y) omega in let n = start_next xs (d x) in
+          let b = at_bound (part d (d x) xs) (seen (d x) i xs) (in_part xs i x at_x) in omega (e, m, n, b)
+      | inr same ↦ let s = ap (start xs) same in let t = ap (λ v. seen v j xs) same in let u = ap (λ v. seen v (j + 1) xs) same in
+          let n = seen_next xs j y at_y in let m = seen_more xs (d x) (j + 1) i omega in omega (e, s, t, u, n, m)
+      ]
+    ]
+
+  tally_part : (w v : ℕ) (xs : List ℕ) → d w ≡ v → tally w (part d v xs) ≡ tally w xs
+  tally_part w v [] e = refl
+  tally_part w v (x ∷ xs) e = let rest = tally_part w v xs e in elim (which (d x) v) [
+      inl same ↦ ap (tally w) (part_here v x xs same) ∙ ap (λ n. cond (eqb x w) 1 0 + n) rest
+    | inr other ↦ let not : x ≢ w = λ same. other (ap d same ∙ e) in
+        let none : ◌≡◌ {A = ℕ} (cond (eqb x w) 1 0) 0 = grind in ap (tally w) (part_other v x xs other) ∙ omega (rest, none)
+    ]
+
+  tally_no_part : (w v : ℕ) (xs : List ℕ) → d w ≢ v → tally w (part d v xs) ≡ 0
+  tally_no_part w v [] e = refl
+  tally_no_part w v (x ∷ xs) e = let rest = tally_no_part w v xs e in elim (which (d x) v) [
+      inl same ↦ let not : x ≢ w = λ s. e (ap d (sym s) ∙ same) in
+        let none : ◌≡◌ {A = ℕ} (cond (eqb x w) 1 0) 0 = grind in ap (tally w) (part_here v x xs same) ∙ omega (rest, none)
+    | inr other ↦ ap (tally w) (part_other v x xs other) ∙ rest
+    ]
+
+  tally_beyond : (w n : ℕ) (xs : List ℕ) → n ≤ d w → tally w (by_digit d xs n) ≡ 0
+  tally_beyond w zero xs some = refl
+  tally_beyond w (suc n) xs some = let a = tally_append w (by_digit d xs n) (part d n xs) in let b = tally_beyond w n xs omega in
+    let c = tally_no_part w n xs (λ e. omega (e, some)) in omega (a, b, c)
+
+  tally_all : (w n : ℕ) (xs : List ℕ) → d w < n → tally w (by_digit d xs n) ≡ tally w xs
+  tally_all w zero xs some = absurd (omega only some)
+  tally_all w (suc n) xs some = let a = tally_append w (by_digit d xs n) (part d n xs) in elim (which (d w) n) [
+      inl same ↦ let b = tally_beyond w n xs omega in let c = tally_part w n xs same in omega (a, b, c)
+    | inr other ↦ let b = tally_all w n xs omega in let c = tally_no_part w n xs other in omega (a, b, c)
+    ]
+
+  pub all_there : (n : ℕ) (xs : List ℕ) → ((x : ℕ) → d x < n) → Perm (by_digit d xs n) xs
+  all_there n xs low = perm_of_tally (by_digit d xs n) xs (λ w. tally_all w n xs (low w))
+
+  -- Every number is in its place, so this is the whole.
+  pub placed : (n : ℕ) (xs out : List ℕ) → ((x : ℕ) → d x < n) → length out ≡ length xs
+      → ((i x : ℕ) → get_elem? xs i ≡ Some x → get_elem? out (place xs i x) ≡ Some x) → out ≡ by_digit d xs n
+  placed n xs out low same here = same_elements out (by_digit d xs n) λ p.
+    let count = Perm-length-eq (all_there n xs low) in
+    let split : (p < length out) ⊎ (length out ≤ p) = omega in elim split [
+      inl l ↦ let e = has_some (by_digit d xs n) p (omega (l, count, same)) in let q = origin xs n p e.0 e.1 in
+        ap (get_elem? out) q.3 ∙ here q.0 e.0 q.1 ∙ sym e.1
+    | inr h ↦ get_elem?-eq-none _ h ∙ sym (get_elem?-eq-none _ {n = p} (omega (h, count, same)))
+    ]
+
+  pub fits : (n v : ℕ) (xs : List ℕ) → ((x : ℕ) → d x < n) → v < n → start xs v + length (part d v xs) ≤ length xs
+  fits n v xs low some = let a = start_next xs v in let b = start_more xs (suc v) n (omega some) in
+    let c = Perm-length-eq (all_there n xs low) in omega (a, b, c)
+
+  pub place_fits : (n : ℕ) (xs : List ℕ) (i x : ℕ) → ((x : ℕ) → d x < n) → get_elem? xs i ≡ Some x → place xs i x < length xs
+  place_fits n xs i x low at = let a = at_bound (by_digit d xs n) (place xs i x) (in_order xs n i x at (low x)) in
+    let c = Perm-length-eq (all_there n xs low) in omega (a, c)
+
+  -- What a loop knows after counting the first `i`, from `base` on.
+  abbrev pub Counting : (base : ℕ → ℕ) (xs : List ℕ) (i : ℕ) (counts : List ℕ) → Type 0
+  Counting base xs i counts = (v c : ℕ) → get_elem? counts v ≡ Some c → c ≡ base v + seen v i xs
+
+  pub count_next : (base : ℕ → ℕ) (xs counts : List ℕ) (i x b c : ℕ) → get_elem? xs i ≡ Some x → b ≡ d x → get_elem? counts b ≡ Some c
+      → Counting base xs i counts → Counting base xs (i + 1) (set counts b (c + 1))
+  count_next base xs counts i x b c at is here old v n at_v = elim (which v b) [
+      inl same ↦
+        let a = same_item (ap (get_elem? (set counts b (c + 1))) same ∙ at_set_same counts b (c + 1) (at_bound counts b here)) at_v in
+        let e = old b c here in let s = seen_next xs i x at in
+        let t = ap (λ v. seen v (i + 1) xs) is in let u = ap (λ v. seen v i xs) is in
+        let r : n ≡ base b + seen b (i + 1) xs = omega (a, e, s, t, u) in r ∙ ap (λ v. base v + seen v (i + 1) xs) (sym same)
+    | inr other ↦
+        let e = old v n (sym (at_set_other counts b v (c + 1) other) ∙ at_v) in
+        let s = seen_still xs i x v at (λ e. other (sym (is ∙ e))) in omega (e, s)
+    ]
+
+  -- What it knows after putting the first `i` in their places.
+  abbrev pub Moved : (xs : List ℕ) (i : ℕ) (out : List ℕ) → Type 0
+  Moved xs i out = (j x : ℕ) → j < i → get_elem? xs j ≡ Some x → get_elem? out (place xs j x) ≡ Some x
+
+  pub move_next : (xs out : List ℕ) (i x p : ℕ) → get_elem? xs i ≡ Some x → p ≡ place xs i x → p < length out → Moved xs i out → Moved xs (i + 1) (set out p x)
+  move_next xs out i x p at is inside old j y before at_y =
+    let split : (j < i) ⊎ (j ≡ i) = omega in elim split [
+      inl l ↦ at_set_other out p (place xs j y) x (λ e. apart xs i j x y l at at_y (e ∙ is)) ∙ old j y l at_y
+    | inr e ↦ let s : y ≡ x = same_item (ap (get_elem? xs) (sym e) ∙ at_y) at in
+        ap (get_elem? (set out p x)) (ap (λ j. place xs j y) e ∙ ap (place xs i) s ∙ sym is) ∙ at_set_same out p x inside ∙ ap Some (sym s)
+    ]
+
+  -- If the numbers were in the order of `lo`, they are now in the order of the digit and then of `lo`.
+  pub ordered_more : (lo hi : ℕ → ℕ) (n : ℕ) (xs : List ℕ)
+      → ((x y : ℕ) → d x < d y → hi x ≤ hi y) → ((x y : ℕ) → d x ≡ d y → lo x ≤ lo y → hi x ≤ hi y)
+      → ((i j x y : ℕ) → i < j → get_elem? xs i ≡ Some x → get_elem? xs j ≡ Some y → lo x ≤ lo y)
+      → (i j x y : ℕ) → i < j → get_elem? (by_digit d xs n) i ≡ Some x → get_elem? (by_digit d xs n) j ≡ Some y → hi x ≤ hi y
+  ordered_more lo hi n xs less equal sorted i j x y before at_x at_y =
+    let p = origin xs n i x at_x in let q = origin xs n j y at_y in
+    let split : (d x < d y) ⊎ ((d y < d x) ⊎ (d x ≡ d y)) = omega in elim split [
+      inl l ↦ less x y l
+    | inr r ↦ elim r [
+        inl l ↦ let m = start_more xs (suc (d y)) (d x) omega in let e = start_next xs (d y) in
+          let b = at_bound (part d (d y) xs) (seen (d y) q.0 xs) (in_part xs q.0 y q.1) in absurd (omega (before, p.3, q.3, m, e, b))
+      | inr same ↦
+          let where_i : (p.0 < q.0) ⊎ (q.0 ≤ p.0) = omega in elim where_i [
+            inl l ↦ equal x y same (sorted p.0 q.0 x y l p.1 q.1)
+          | inr h ↦ let s = ap (start xs) same in let t = ap (λ v. seen v p.0 xs) same in let m = seen_more xs (d y) q.0 p.0 h in
+              absurd (omega (before, p.3, q.3, s, t, m))
+          ]
+      ]
+    ]
+
+-- What is below the next digit is the digit and what is below it.
+below_next : (m x : ℕ) → 0 < m → x % (m * 256) ≡ m * (x / m % 256) + x % m
+below_next m x some =
+  let q = x / m in let r = x % m in
+  let a : m * q + r ≡ x = div-add-mod x m in
+  let b : 256 * (q / 256) + q % 256 ≡ q = div-add-mod q 256 in
+  let c : x ≡ m * 256 * (q / 256) + (m * (q % 256) + r) = sym a ∙ ap (λ q. m * q + r) (sym b) ∙ split m (q / 256) (q % 256) r in
+  let low : r < m = mod-lt x some in let top : q % 256 < 256 = mod-lt q omega in
+  let fits : m * (q % 256) + r < m * 256 =
+    let step : m * (q % 256 + 1) ≤ m * 256 = mul-le-mul_left m omega in let e : m * (q % 256 + 1) ≡ m * (q % 256) + m = grind in omega (step, e, low) in
+  ap (λ x. x % (m * 256)) c ∙ mul-add-mod_self_left (m * 256) (q / 256) (m * (q % 256) + r) ∙ mod-eq_of_lt fits
+  where
+    split : (m a b r : ℕ) → m * (256 * a + b) + r ≡ m * 256 * a + (m * b + r)
+    split m a b r = grind
+
+pub power_some : (n : ℕ) → 0 < 2 ^ n
+power_some zero = omega
+power_some (suc n) = let a = power_some n in let b : 2 ^ suc n ≡ 2 ^ n * 2 = grind in omega (a, b)
+
+pub digit_low : (shift x : ℕ) → digit shift x < 256
+digit_low shift x = mod-lt (x / 2 ^ shift) omega
+
+-- A pass sorts by one byte more.
+pub one_more : (shift : ℕ) (xs : List ℕ) → IsSortedMod (2 ^ shift) xs → IsSortedMod (2 ^ (shift + 8)) (by_digit (digit shift) xs 256)
+one_more shift xs sorted = subst (λ m. IsSortedMod m (by_digit (digit shift) xs 256)) (sym (pow-add 2 shift 8))
+  (ordered_more (digit shift) (λ x. x % m) (λ x. x % (m * 256)) 256 xs
+    (λ x y less.
+      let a = below_next m x some in let b = below_next m y some in let low : x % m < m = mod-lt x some in
+      let step : m * (digit shift x + 1) ≤ m * digit shift y = mul-le-mul_left m (omega less) in
+      let e : m * (digit shift x + 1) ≡ m * digit shift x + m = grind in omega (a, b, low, step, e))
+    (λ x y same less. let a = below_next m x some in let b = below_next m y some in let e = ap (λ d. m * d) same in omega (a, b, e, less))
+    sorted)
+  where
+    m : ℕ
+    m = 2 ^ shift
+    some : 0 < 2 ^ shift
+    some = power_some shift
+
+pub sorted_none : (xs : List ℕ) → IsSortedMod (2 ^ 0) xs
+sorted_none xs i j x y before at_x at_y = let a = mod-lt x {m = 1} omega in omega a
+
+-- Once all the numbers are below `m` they are sorted.
+pub sorted_all : (m : ℕ) (xs : List ℕ) → IsUnder m xs → IsSortedMod m xs
+    → (i j x y : ℕ) → i < j → get_elem? xs i ≡ Some x → get_elem? xs j ≡ Some y → x ≤ y
+sorted_all m xs low sorted i j x y before at_x at_y =
+  let a = sorted i j x y before at_x at_y in let b = mod-eq_of_lt (low i x at_x) in let c = mod-eq_of_lt (low j y at_y) in omega (a, b, c)
+
+pub under : (most shift : ℕ) → most / 2 ^ shift ≤ 0 → most < 2 ^ shift
+under most shift none = let a = lt-mul-div-succ most (power_some shift) in
+  let b : most / 2 ^ shift ≡ 0 = omega in let c = ap (λ q. 2 ^ shift * (q + 1)) b in omega (a, c)
+
+pub zeros : (n v c : ℕ) → get_elem? (replicate n 0) v ≡ Some c → c ≡ 0
+zeros n v c at = at_repeated n 0 v c at

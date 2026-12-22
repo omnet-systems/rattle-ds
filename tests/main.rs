@@ -37,6 +37,7 @@ mod palindrome;
 mod prefix_sum;
 mod primality;
 mod quick_sort;
+mod radix_sort;
 mod ring_buffer;
 mod scheduling;
 mod search;
@@ -90,6 +91,7 @@ fn main() {
     support::run("prefix_sum", &only, prefix_sum::test);
     support::run("primality", &only, primality::test);
     support::run("quick_sort", &only, quick_sort::test);
+    support::run("radix_sort", &only, radix_sort::test);
     support::run("ring_buffer", &only, ring_buffer::test);
     support::run("scheduling", &only, scheduling::test);
     support::run("search", &only, search::test);

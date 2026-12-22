@@ -1,0 +1,154 @@
+from RattleGenerated.Prelude use ThisTarget
+mod RadixSort ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use ℕ, Some, length, take, ◌++◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌<◌, ◌-◌, ◌+◌, ◌%◌, ◌^◌, ◌/◌, ◌⊎◌, inl, inr
+from Rattle.rattle_ds.crate.proofs.HeapLaws use same_item, which
+from Rattle.rattle_ds.crate.proofs.HeapSortLaws use elsewhere
+from Rattle.rattle_ds.crate.proofs.RadixSortLaws use all_there, count_next, digit_low, fits, in_part, move_next, one_more, place_fits, placed, seen_more, sorted_all, sorted_none, start_next, under, zeros
+from Rattle.rattle_ds.specs.RadixSort use by_digit, digit, IsSortedMod, IsUnder, part
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from Rattle.core.specs.Traits.Cmp use Perm
+from Prim.Native.Nat use suc
+from native.List use get_elem?, set, take-length, length-take_of_le, length-set, replicate, Perm-length-eq
+from std.Path use ap, sym, ◌∙◌, subst, refl
+use std.List.Perm
+
+pub radix_sort-radix_sort-loop-shift-init {𝓁} : needs.radix_sort-radix_sort-loop-shift-init-goal {𝓁}
+radix_sort-radix_sort-loop-shift-init known =
+  (omega, refl, Perm.refl _, sorted_none known.args.items.old, ap length known.copy-spare.ensures.value)
+
+pub radix_sort-radix_sort-loop-shift-preserved {𝓁} : needs.radix_sort-radix_sort-loop-shift-preserved-goal {𝓁}
+radix_sort-radix_sort-loop-shift-preserved known =
+  let old = known.loop-shift.invariant in let s = known.loop-shift.shift in let l = known.loop-shift.items in
+  let spare : known.borrow-as_mut_slice.new ≡ by_digit (digit s) l 256 = grind in
+  let from : known.as_slice.result.now ≡ by_digit (digit s) l 256 = grind in
+  let once = by_digit (digit s) l 256 in
+  let out : known.borrow-pass.new ≡ by_digit (digit (s + 8)) once 256 = known.pass-then-most-gt0.ensures.value ∙ ap (λ l. by_digit (digit (s + 8)) l 256) from in
+  let moved = all_there (digit s) 256 l (digit_low s) in
+  let again = all_there (digit (s + 8)) 256 once (digit_low (s + 8)) in
+  let below = known.if-shift-lt64.is in
+  let n : known.shift.result ≡ s + 8 + 8 = omega (known.shift.is) in
+  ( omega (n, old.0, old.1, below)
+  , omega (n, old.1)
+  , subst (λ l. Perm l known.args.items.old) (sym out) (Perm.trans again (Perm.trans moved old.2))
+  , subst (λ n. IsSortedMod (2 ^ n) known.borrow-pass.new) (sym n) (subst (IsSortedMod (2 ^ (s + 8 + 8))) (sym out) (one_more (s + 8) once (one_more s l old.3)))
+  , ap length spare ∙ Perm-length-eq moved ∙ sym known.borrow-pass.length )
+
+pub radix_sort-radix_sort-returns-clause-sorted {𝓁} : needs.radix_sort-radix_sort-returns-clause-sorted-goal {𝓁}
+radix_sort-radix_sort-returns-clause-sorted known =
+  let old = known.loop-shift.invariant in let l = known.loop-shift.items in let s = known.loop-shift.shift in
+  let low : IsUnder (2 ^ s) l = λ i x at. elim known.not-then-shift-lt64.branch [
+      inl w ↦ let e : s ≡ 64 = omega (w.if-shift-lt64.is, old.0) in subst (λ s. x < 2 ^ s) (sym e) (known.ranges-loop-shift.items-items i x at)
+    | inr w ↦
+        let m = under known.greatest-most.result s w.if-most-gt0.is in
+        let split : (x < 2 ^ s) ⊎ (2 ^ s ≤ x) = omega in elim split [
+          inl l ↦ l
+        | inr h ↦ absurd (elsewhere l known.args.items.old i x {Q = λ x. 2 ^ s ≤ x} old.2 at
+            (λ k at h. let g = known.greatest-most.ensures.value k x at in omega (g, m, h)) h)
+        ]
+    ] in
+  subst (λ l. (i j x y : ℕ) → i < j → get_elem? l i ≡ Some x → get_elem? l j ≡ Some y → x ≤ y) (sym known.end-items) (sorted_all (2 ^ s) l low old.3)
+
+pub radix_sort-greatest-returns {𝓁} : needs.radix_sort-greatest-returns-goal {𝓁}
+radix_sort-greatest-returns known =
+  λ i x at. let b = at_bound known.args.items.now i at in let a = known.loop-i-test.is in known.loop-i.invariant i x (omega (a, b)) at
+
+pub radix_sort-pass-count-requires-clause-none {𝓁} : needs.radix_sort-pass-count-requires-clause-none-goal {𝓁}
+radix_sort-pass-count-requires-clause-none known =
+  λ v c at. zeros 256 v c at
+
+pub radix_sort-pass-in_bounds-to {𝓁} : needs.radix_sort-pass-in_bounds-to-goal {𝓁}
+radix_sort-pass-in_bounds-to known =
+  let d = digit known.args.shift in let xs = known.args.from.now in let i = known.loop-i.i in let x = known.element-from.value in
+  let b : known.byte_at-byte.result ≡ d x = grind in
+  let c = known.loop-i.invariant.1 known.byte_at-byte.result known.element-places.value known.element-places.is in
+  let e = ap (λ v. length (by_digit d xs v) + length (part d v (take i xs))) b in
+  let f = place_fits d 256 xs i x (digit_low known.args.shift) known.element-from.is in
+  omega (c, e, f, known.loop-i.to-keeps_length, known.requires.same)
+
+pub radix_sort-pass-overflow_add-places {𝓁} : needs.radix_sort-pass-overflow_add-places-goal {𝓁}
+radix_sort-pass-overflow_add-places known =
+  let d = digit known.args.shift in let xs = known.args.from.now in let i = known.loop-i.i in let x = known.element-from.value in
+  let b : known.byte_at-byte.result ≡ d x = grind in
+  let c = known.loop-i.invariant.1 known.byte_at-byte.result known.element-places.value known.element-places.is in
+  let e = ap (λ v. length (by_digit d xs v) + length (part d v (take i xs))) b in
+  let f = place_fits d 256 xs i x (digit_low known.args.shift) known.element-from.is in
+  let max = known.ranges.from-length in omega (c, e, f, max)
+
+pub radix_sort-pass-loop-i-preserved {𝓁} : needs.radix_sort-pass-loop-i-preserved-goal {𝓁}
+radix_sort-pass-loop-i-preserved known =
+  let d = digit known.args.shift in let xs = known.args.from.now in let i = known.loop-i.i in let x = known.element-from.value in let at = known.element-from.is in
+  let old = known.loop-i.invariant in let p = known.element-places.value in
+  let b : known.byte_at-byte.result ≡ d x = grind in
+  let c = old.1 known.byte_at-byte.result p known.element-places.is in
+  let e = ap (λ v. length (by_digit d xs v) + length (part d v (take i xs))) b in
+  let n : i + 1 ≡ known.i.result = sym known.i.is in let l = at_bound xs i at in
+  ( omega (l, n)
+  , subst (λ n. (v c : ℕ) → get_elem? (set known.loop-i.places known.byte_at-byte.result (p + 1)) v ≡ Some c
+        → c ≡ length (by_digit d xs v) + length (part d v (take n xs))) n
+      (count_next d (λ v. length (by_digit d xs v)) xs known.loop-i.places i x known.byte_at-byte.result p at b known.element-places.is old.1)
+  , subst (λ n. (j x' : ℕ) → j < n → get_elem? xs j ≡ Some x' → get_elem? (set known.loop-i.to p x) (length (by_digit d xs (d x')) + length (part d (d x') (take j xs))) ≡ Some x') n
+      (move_next d xs known.loop-i.to i x p at (c ∙ e) (at_bound known.loop-i.to p known.element-to.is) old.2) )
+
+pub radix_sort-pass-returns {𝓁} : needs.radix_sort-pass-returns-goal {𝓁}
+radix_sort-pass-returns known =
+  let xs = known.args.from.now in let old = known.loop-i.invariant in
+  known.end-to ∙ placed (digit known.args.shift) 256 xs known.loop-i.to (digit_low known.args.shift) (known.loop-i.to-keeps_length ∙ known.requires.same)
+    (λ i x at. let b = at_bound xs i at in let a = known.loop-i-test.is in old.2 i x (omega (a, b)) at)
+
+pub radix_sort-pass-loop-i-init {𝓁} : needs.radix_sort-pass-loop-i-init-goal {𝓁}
+radix_sort-pass-loop-i-init known =
+  (omega, (λ v c at. known.add_up.ensures.value v c at ∙ omega), λ j x none _. absurd (omega none))
+
+pub radix_sort-count-overflow_add-counts {𝓁} : needs.radix_sort-count-overflow_add-counts-goal {𝓁}
+radix_sort-count-overflow_add-counts known =
+  let d = digit known.args.shift in let xs = known.args.from.now in let i = known.loop-i.i in let x = known.element-from.value in
+  let b : known.byte_at-byte.result ≡ d x = grind in
+  let c = known.loop-i.invariant.1 known.byte_at-byte.result known.element-counts.value known.element-counts.is in
+  let e = ap (λ v. length (part d v (take i xs))) b in
+  let f = place_fits d 256 xs i x (digit_low known.args.shift) known.element-from.is in
+  let max = known.ranges.from-length in omega (c, e, f, max)
+
+pub radix_sort-count-loop-i-preserved {𝓁} : needs.radix_sort-count-loop-i-preserved-goal {𝓁}
+radix_sort-count-loop-i-preserved known =
+  let d = digit known.args.shift in let xs = known.args.from.now in let i = known.loop-i.i in let x = known.element-from.value in let at = known.element-from.is in
+  let old = known.loop-i.invariant in let p = known.element-counts.value in
+  let b : known.byte_at-byte.result ≡ d x = grind in
+  let n : i + 1 ≡ known.i.result = sym known.i.is in let l = at_bound xs i at in
+  let r = count_next d (λ _. 0) xs known.loop-i.counts i x known.byte_at-byte.result p at b known.element-counts.is (λ v c at. let e = old.1 v c at in omega e) in
+  ( omega (l, n)
+  , subst (λ n. (v c : ℕ) → get_elem? (set known.loop-i.counts known.byte_at-byte.result (p + 1)) v ≡ Some c → c ≡ length (part d v (take n xs))) n
+      (λ v c at. let e = r v c at in omega e) )
+
+pub radix_sort-count-returns {𝓁} : needs.radix_sort-count-returns-goal {𝓁}
+radix_sort-count-returns known =
+  let d = digit known.args.shift in let xs = known.args.from.now in let old = known.loop-i.invariant in
+  let a = known.loop-i-test.is in let all : known.loop-i.i ≡ length xs = omega (a, old.0) in
+  λ v c at. old.1 v c (ap (λ l. get_elem? l v) (sym known.end-counts) ∙ at) ∙ ap (λ l. length (part d v l)) (ap (λ n. take n xs) all ∙ take-length xs)
+
+pub radix_sort-add_up-overflow_add-total {𝓁} : needs.radix_sort-add_up-overflow_add-total-goal {𝓁}
+radix_sort-add_up-overflow_add-total known =
+  let d = digit known.args.shift in let xs = known.args.from.now in let v = known.loop-v.v in let old = known.loop-v.invariant in
+  let c = old.3 v known.element-counts.value omega known.element-counts.is in let b = at_bound known.loop-v.counts known.loop-v.v known.element-counts.is in
+  let f = fits d 256 v xs (digit_low known.args.shift) (omega (b, known.loop-v.counts-keeps_length, known.requires.size)) in
+  let max = known.ranges.from-length in omega (c, old.1, f, max)
+
+pub radix_sort-add_up-loop-v-preserved {𝓁} : needs.radix_sort-add_up-loop-v-preserved-goal {𝓁}
+radix_sort-add_up-loop-v-preserved known =
+  let d = digit known.args.shift in let xs = known.args.from.now in let v = known.loop-v.v in let old = known.loop-v.invariant in
+  let counts = known.loop-v.counts in let total = known.loop-v.total in
+  let c = old.3 v known.element-counts.value omega known.element-counts.is in let b = at_bound known.loop-v.counts known.loop-v.v known.element-counts.is in
+  let n = known.v.is in let s = start_next d xs v in
+  let next : v + 1 ≡ suc v = omega in let s' = ap (λ v. length (by_digit d xs v)) (n ∙ next) in
+  ( omega (n, b, known.loop-v.counts-keeps_length, known.requires.size)
+  , omega (known.total.is, old.1, c, s, s')
+  , (λ w k before at. let split : (w < v) ⊎ (w ≡ v) = omega (before, n) in elim split [
+        inl l ↦ old.2 w k l (sym (at_set_other counts v w total (λ e. omega (e, l))) ∙ at)
+      | inr e ↦ sym (same_item (ap (get_elem? (set counts v total)) e ∙ at_set_same counts v total b) at) ∙ old.1 ∙ ap (λ v. length (by_digit d xs v)) (sym e) ])
+  , (λ w k after at. old.3 w k (omega (after, n)) (sym (at_set_other counts v w total (λ e. omega (e, after, n))) ∙ at)) )
+
+pub radix_sort-add_up-returns {𝓁} : needs.radix_sort-add_up-returns-goal {𝓁}
+radix_sort-add_up-returns known =
+  λ v c at. let at' = ap (λ l. get_elem? l v) (sym known.end-counts) ∙ at in let b = at_bound known.loop-v.counts v at' in let a = known.loop-v-test.is in
+  known.loop-v.invariant.2 v c (omega (a, b)) at'
