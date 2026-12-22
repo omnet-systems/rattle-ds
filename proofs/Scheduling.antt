@@ -1,0 +1,114 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Scheduling ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+use std.List.Permᴰ
+from RattleGenerated.Prelude use
+    List, Some, [], cond, eqb, inl, inr, length, refl, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or
+from Rattle.rattle_ds.crate.proofs.SchedulingLaws use at_most, moved, skipped, taken
+from Rattle.rattle_ds.specs.Scheduling use HasMarks, IsSchedule
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, length-append
+from std.List use Permᴰ, append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub scheduling-most_intervals-loop-i-preserved {𝓁} : needs.scheduling-most_intervals-loop-i-preserved-goal {𝓁}
+scheduling-most_intervals-loop-i-preserved known =
+  let old = known.loop-i.invariant in let i = known.loop-i.i in let ends = known.loop-i.ends in
+  let next : (i + 1) % address_space known.target ≡ i + 1 = grind_qf in
+  let v : ℕ × ℕ = (known.element-intervals.value.1, i) in let push = known.push.ensures.value in
+  (ap length push ∙ length-append ends [ v ] ∙ ap (λ n. n + 1) old.0 ∙ sym next,
+   λ k small. elim (below_or k i) [
+      inl less ↦ let (span, at, is) = old.1 k less in
+        (span, at, ap (λ l. get_elem? l k) push ∙ at_front ends [ v ] k (omega only (less, old.0)) ∙ is)
+    | inr more ↦ let e : k ≡ i = omega only (small, more, next) in
+        (known.element-intervals.value, ap (get_elem? known.args.intervals.now) e ∙ known.element-intervals.is,
+         ap (λ l. get_elem? l k) push ∙ ap (get_elem? (ends ++ [ v ])) (e ∙ sym old.0) ∙ at_end ends v
+           ∙ ap (λ n. Some (known.element-intervals.value.1, n)) (sym e)) ])
+
+pub scheduling-most_intervals-loop-k-init {𝓁} : needs.scheduling-most_intervals-loop-k-init-goal {𝓁}
+scheduling-most_intervals-loop-k-init known =
+  let intervals = known.args.intervals.now in let none = known.new-chosen.ensures.value in let size = ap length none in
+  ((λ more it. subst (λ l. IsSchedule intervals 0 (l ++ more)) (sym none) it),
+   ((λ p. 0), ((λ p q _ _. omega), (λ p _. omega), inl refl, (λ q e i span less _ _ _. absurd (omega only (less))))))
+
+-- What the sort leaves: each entry is an interval's end and its index.
+from_sorted : (intervals old new : List (ℕ × ℕ)) (n : ℕ) → length old ≡ n
+    → ((k : ℕ) → k < n → (span : ℕ × ℕ) × (get_elem? intervals k ≡ Some span) × (get_elem? old k ≡ Some (span.1, k)))
+    → Permᴰ old new → (q : ℕ) (one : ℕ × ℕ) → get_elem? new q ≡ Some one
+    → (span : ℕ × ℕ) × (get_elem? intervals one.1 ≡ Some span) × (one.0 ≡ span.1)
+from_sorted intervals old new n size each moves q one at =
+  let (k, at_k) = moved (Permᴰ.symm moves) q one at in
+  let (span, at_span, is) = each k (let b = at_bound old k at_k in omega only (b, size)) in
+  let same : (one.0 ≡ span.1) × (one.1 ≡ k) = grind_qf only (at_k, is) in
+  (span, ap (get_elem? intervals) same.1 ∙ at_span, same.0)
+
+pub scheduling-most_intervals-in_bounds-intervals-2 {𝓁} : needs.scheduling-most_intervals-in_bounds-intervals-2-goal {𝓁}
+scheduling-most_intervals-in_bounds-intervals-2 known =
+  let first = known.loop-i.invariant in
+  let sorted = known.as_mut_slice.ensures.after ∙ known.end-value in
+  let moves = subst (λ l. Permᴰ l known.borrow.new) known.as_mut_slice.ensures.before known.sort_unstable.ensures.moves in
+  let at = sym (ap (λ l. get_elem? l known.loop-k.k) (known.deref-end.ensures.value ∙ sorted)) ∙ known.element-value.is in
+  let (_, at_span, _) = from_sorted known.args.intervals.now known.loop-i.ends known.borrow.new known.loop-i.i first.0 first.1 moves known.loop-k.k known.element-value.value at in
+  at_bound known.args.intervals.now known.element-value.value.1 at_span
+
+pub scheduling-most_intervals-loop-k-preserved {𝓁} : needs.scheduling-most_intervals-loop-k-preserved-goal {𝓁}
+scheduling-most_intervals-loop-k-preserved known =
+  let intervals = known.args.intervals.now in let first = known.loop-i.invariant in
+  let ends = known.borrow-as_mut_slice.new in let k = known.loop-k.k in
+  let is_new : ends ≡ known.borrow.new = known.as_mut_slice.ensures.after ∙ known.end-value in
+  let moves = subst (λ l. Permᴰ l known.borrow.new) known.as_mut_slice.ensures.before known.sort_unstable.ensures.moves in
+  let one = known.element-value.value in let span = known.element-intervals.value in let at_span = known.element-intervals.is in
+  let at : get_elem? ends k ≡ Some one = sym (ap (λ l. get_elem? l k) known.deref-end.ensures.value) ∙ known.element-value.is in
+  let at' : get_elem? known.borrow.new k ≡ Some one = sym (ap (λ l. get_elem? l k) is_new) ∙ at in
+  let (other, at_other, end_is') = from_sorted intervals known.loop-i.ends known.borrow.new known.loop-i.i first.0 first.1 moves k one at' in
+  let end_is : one.0 ≡ span.1 = let e : other ≡ span = grind_qf only (at_other, at_span) in end_is' ∙ ap (λ (s : ℕ × ℕ). s.1) e in
+  let next : (k + 1) % address_space known.target ≡ k + 1 = grind_qf in
+  let (more, (mark, has)) = known.loop-k.invariant in
+  let sorted : (q : ℕ) (a : ℕ × ℕ) → q < k → get_elem? ends q ≡ Some a → a.0 ≤ one.0 = λ q a less at_q.
+    let s = known.sort_unstable.ensures.sorts q k a one less (sym (ap (λ l. get_elem? l q) is_new) ∙ at_q) at' in grind_qf only (s) in
+  let stay : (span.1 ≤ span.0) ⊎ (span.0 < known.loop-k.last) → State intervals ends known.loop-k.chosen known.loop-k.last (k + 1) = λ way. (more, (mark, skipped intervals k ends (length known.loop-k.chosen) known.loop-k.last mark has one.0 one.1 span at at_span sorted way)) in
+  subst (State intervals ends known.if-start-end.chosen known.if-start-end.last) (sym next) (elim known.if-start-end.branch [
+    inl way ↦ elim way.if-start-last.branch [
+        inl on ↦
+          let chosen = known.loop-k.chosen in let c = way.chosen-is ∙ on.chosen-is ∙ on.push-then-start-last.ensures.value in
+          let l = way.last-is ∙ on.last-is in let valid = way.if-start-end.is in let after = on.if-start-last.is in
+          subst (λ c. State intervals ends c known.if-start-end.last (k + 1)) (sym c) (subst (λ l. State intervals ends (chosen ++ [ one.1 ]) l (k + 1)) (sym l)
+            ((λ rest it. subst (IsSchedule intervals 0) (sym (append_assoc chosen [ one.1 ] rest))
+                (more (one.1 ∷ rest) (span, at_span, after, omega only (valid, end_is), subst (λ e. IsSchedule intervals e rest) end_is it))),
+             (made, subst (λ n. HasMarks intervals (k + 1) ends n one.0 made) (sym (length-append chosen [ one.1 ]))
+                (taken intervals k ends (length chosen) known.loop-k.last mark has one.0 one.1 span at at_span end_is valid after))))
+      | inr on ↦ same (way.chosen-is ∙ on.chosen-is) (way.last-is ∙ on.last-is) (stay (inr on.if-start-last.is)) ]
+  | inr way ↦ same way.chosen-is way.last-is (stay (inl (omega only (way.if-start-end.is, end_is)))) ])
+  where
+    State : (intervals ends : List (ℕ × ℕ)) (chosen : List ℕ) (last seen : ℕ) → Type 0
+    State intervals ends chosen last seen = ((more : List ℕ) → IsSchedule intervals last more → IsSchedule intervals 0 (chosen ++ more))
+      × ((mark : ℕ → ℕ) × HasMarks intervals seen ends (length chosen) last mark)
+
+    made : ℕ → ℕ
+    made p = cond (eqb p (length known.loop-k.chosen)) known.element-value.value.0 (known.loop-k.invariant.1.0 p)
+
+    same : {c d : List ℕ} {l m : ℕ} → c ≡ d → l ≡ m → State known.args.intervals.now known.borrow-as_mut_slice.new d m (known.loop-k.k + 1)
+      → State known.args.intervals.now known.borrow-as_mut_slice.new c l (known.loop-k.k + 1)
+    same {c} {d} {l} {m} p q state = subst (λ c. State _ _ c l _) (sym p) (subst (λ l. State _ _ d l _) (sym q) state)
+
+pub scheduling-most_intervals-returns-clause-schedule {𝓁} : needs.scheduling-most_intervals-returns-clause-schedule-goal {𝓁}
+scheduling-most_intervals-returns-clause-schedule known =
+  subst (IsSchedule known.args.intervals.now 0) (append-nil known.loop-k.chosen) (known.loop-k.invariant.0 [] tt)
+
+pub scheduling-most_intervals-returns-clause-most {𝓁} : needs.scheduling-most_intervals-returns-clause-most-goal {𝓁}
+scheduling-most_intervals-returns-clause-most known other it =
+  let intervals = known.args.intervals.now in let first = known.loop-i.invariant in let ends = known.borrow-as_mut_slice.new in
+  let is_new : ends ≡ known.borrow.new = known.as_mut_slice.ensures.after ∙ known.end-value in
+  let moves = subst (λ l. Permᴰ l known.borrow.new) known.as_mut_slice.ensures.before known.sort_unstable.ensures.moves in
+  let (mark, has) = known.loop-k.invariant.1 in
+  let all : (i : ℕ) (span : ℕ × ℕ) → get_elem? intervals i ≡ Some span → (q : ℕ) × (q < known.loop-k.k) × (get_elem? ends q ≡ Some (span.1, i)) = λ i span at.
+    let (s, at_s, at_i) = first.1 i (let b = at_bound intervals i at in omega only (b, known.loop-i-test.is, known.len-2.ensures.value)) in
+    let same : s ≡ span = grind_qf only (at, at_s) in
+    let (q, at_q) = moved moves i (span.1, i) (at_i ∙ ap (λ (s : ℕ × ℕ). Some (s.1, i)) same) in
+    let at_q' = ap (λ l. get_elem? l q) is_new ∙ at_q in
+    (q, (let b = at_bound ends q at_q' in omega only (b, known.loop-k-test.is, known.len-3.ensures.value)), at_q') in
+  let m = at_most intervals known.loop-k.k ends (length known.loop-k.chosen) known.loop-k.last mark has all 0 0 other omega (λ p less. absurd (omega only (less))) it in
+  omega only (m)

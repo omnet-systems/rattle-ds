@@ -1,6 +1,6 @@
 # Catalog
 
-43 modules with 209 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+44 modules with 210 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 ## Hold things
 
@@ -78,6 +78,7 @@
 | [`increasing`](src/increasing.rt) | A longest increasing subsequence: the most items that increase from each to the next, in the order they stand in, though not always next to each other. | `longest_increasing` |
 | [`knapsack`](src/knapsack.rt) | The 0/1 knapsack: which items, each a weight and a value, are worth the most within a total weight. | `best_value`, `best_items` |
 | [`coin_change`](src/coin_change.rt) | Pays an amount in the fewest coins, when there are as many of each coin as needed. | `fewest_coins` |
+| [`scheduling`](src/scheduling.rt) | Interval scheduling: the most intervals that don't overlap, such as the most talks that one can hear. | `most_intervals` |
 
 ## More
 

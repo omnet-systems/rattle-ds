@@ -32,6 +32,7 @@ mod prefix_sum;
 mod primality;
 mod quick_sort;
 mod ring_buffer;
+mod scheduling;
 mod search;
 mod segment_tree;
 mod select;
@@ -77,6 +78,7 @@ fn main() {
     support::run("primality", &only, primality::test);
     support::run("quick_sort", &only, quick_sort::test);
     support::run("ring_buffer", &only, ring_buffer::test);
+    support::run("scheduling", &only, scheduling::test);
     support::run("search", &only, search::test);
     support::run("segment_tree", &only, segment_tree::test);
     support::run("select", &only, select::test);

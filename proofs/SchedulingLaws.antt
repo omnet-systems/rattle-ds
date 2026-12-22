@@ -1,0 +1,90 @@
+-- Each interval that was looked at contains the end of a chosen one, so no choice has more than there are.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, Some, [], cond, eqb, inl, inr, length, refl, ℕ, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.crate.proofs.ListLaws use below_or, same_or
+from Rattle.rattle_ds.specs.Scheduling use HasMarks, IsSchedule
+from native.List use get_elem?
+from std.List use Permᴰ
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Each item of a list is somewhere in the list after a sort.
+pub moved : {A : Type 0} {old new : List A} → Permᴰ old new → (i : ℕ) (x : A) → get_elem? old i ≡ Some x → (j : ℕ) × (get_elem? new j ≡ Some x)
+moved Permᴰ.nil i x at = (i, at)
+moved (Permᴰ.cons heads _) zero x at = (zero, ap Some (sym heads) ∙ at)
+moved (Permᴰ.cons _ tails) (suc i) x at = let (j, at') = moved tails i x at in (suc j, at')
+moved (Permᴰ.swap down _) zero x at = (suc zero, ap Some (sym down) ∙ at)
+moved (Permᴰ.swap _ up) (suc zero) x at = (zero, ap Some (sym up) ∙ at)
+moved (Permᴰ.swap _ _) (suc (suc i)) x at = (suc (suc i), at)
+moved (Permᴰ.trans first second) i x at = let (j, at') = moved first i x at in moved second j x at'
+
+picked : (j i p v : ℕ) → j ≡ i → cond (eqb j i) p v ≡ p
+picked j i p v is = grind only is
+
+kept : (j i p v : ℕ) → j ≢ i → cond (eqb j i) p v ≡ v
+kept j i p v other = grind only other
+
+mod _ (intervals : List (ℕ × ℕ)) where
+  mod _ (seen : ℕ) (ends : List (ℕ × ℕ)) (count last : ℕ) (mark : ℕ → ℕ) (has : HasMarks intervals seen ends count last mark)
+      (end i : ℕ) (span : ℕ × ℕ) (at_end : get_elem? ends seen ≡ Some (end, i)) (at_span : get_elem? intervals i ≡ Some span) where
+    -- The interval at `seen` is taken.
+    pub taken : end ≡ span.1 → span.0 < end → last ≤ span.0 → HasMarks intervals (seen + 1) ends (count + 1) end (λ p. cond (eqb p count) end (mark p))
+    taken is valid after = (
+      (λ p q order less. elim (same_or q count) [
+          inl e ↦ let a = now q e in elim (same_or p count) [
+              inl f ↦ let b = now p f in omega only (a, b)
+            | inr f ↦ let b = before p f in let c = has.1 p (omega only (order, e, f)) in omega only (a, b, c, valid, after) ]
+        | inr e ↦ let a = before q e in let b = before p (λ f. omega only (f, e, order, less)) in
+            let c = has.0 p q order (omega only (e, less)) in omega only (a, b, c) ]),
+      (λ p less. elim (same_or p count) [
+          inl e ↦ let a = now p e in omega only (a)
+        | inr e ↦ let a = before p e in let c = has.1 p (omega only (e, less)) in omega only (a, c, valid, after) ]),
+      inr (count, omega, now count refl, (seen, i, omega, at_end)),
+      (λ q e k s less at at' good. elim (same_or q seen) [
+          inl here ↦
+            let same : (e ≡ end) × (k ≡ i) = let f = ap (get_elem? ends) here in grind_qf only (f, at, at_end) in
+            let span_is : s ≡ span = let f = ap (get_elem? intervals) same.1 in grind_qf only (f, at', at_span) in
+            let a = now count refl in let b = ap (λ (s : ℕ × ℕ). s.0) span_is in
+            (count, omega, omega only (a, same), omega only (a, b, valid))
+        | inr other ↦
+            let (p, small, low, high) = has.3 q e k s (omega only (less, other)) at at' good in
+            let a = before p (λ f. omega only (f, small)) in (p, omega only (small), omega only (a, low), omega only (a, high)) ]))
+      where
+        now : (p : ℕ) → p ≡ count → cond (eqb p count) end (mark p) ≡ end
+        now p e = picked p count end (mark p) e
+
+        before : (p : ℕ) → p ≢ count → cond (eqb p count) end (mark p) ≡ mark p
+        before p e = kept p count end (mark p) e
+
+    -- It isn't, as it isn't an interval, or since it starts before the last one ends.
+    pub skipped : ((q : ℕ) (one : ℕ × ℕ) → q < seen → get_elem? ends q ≡ Some one → one.0 ≤ end)
+        → (span.1 ≤ span.0) ⊎ (span.0 < last) → HasMarks intervals (seen + 1) ends count last mark
+    skipped sorted way = (has.0, has.1,
+      elim has.2 [
+          inl none ↦ inl none
+        | inr (p, small, is, (q, k, less, at)) ↦ inr (p, small, is, (q, k, omega only (less), at)) ],
+      (λ q e k s less at at' good. elim (same_or q seen) [
+          inl here ↦
+            let same : (e ≡ end) × (k ≡ i) = let f = ap (get_elem? ends) here in grind_qf only (f, at, at_end) in
+            let span_is : s ≡ span = let f = ap (get_elem? intervals) same.1 in grind_qf only (f, at', at_span) in
+            let b = ap (λ (s : ℕ × ℕ). s.0) span_is in let c = ap (λ (s : ℕ × ℕ). s.1) span_is in
+            elim way [
+              inl bad ↦ absurd (omega only (b, c, good, bad))
+            | inr early ↦ elim has.2 [
+                inl none ↦ absurd (omega only (none, early))
+              | inr (p, small, is, (q, k, before, at_q)) ↦
+                  let low = sorted q (last, k) before at_q in (p, small, omega only (is, low, same), omega only (is, b, early)) ] ]
+        | inr other ↦ has.3 q e k s (omega only (less, other)) at at' good ]))
+
+  -- A choice that starts once `m` marks are over has at most as many intervals as there are marks left.
+  mod _ (seen : ℕ) (ends : List (ℕ × ℕ)) (count last : ℕ) (mark : ℕ → ℕ) (has : HasMarks intervals seen ends count last mark)
+      (all : (i : ℕ) (span : ℕ × ℕ) → get_elem? intervals i ≡ Some span → (q : ℕ) × (q < seen) × (get_elem? ends q ≡ Some (span.1, i))) where
+    pub at_most : (from m : ℕ) (other : List ℕ) → m ≤ count → ((p : ℕ) → p < m → mark p ≤ from) → IsSchedule intervals from other → length other + m ≤ count
+    at_most from m [] small _ _ = omega
+    at_most from m (i ∷ rest) small over (span, at, starts, valid, more) =
+      let (q, q_seen, at_q) = all i span at in
+      let (p, p_small, low, high) = has.3 q span.1 i span q_seen at_q at valid in
+      let later : m ≤ p = elim (below_or p m) [ inl less ↦ absurd (let o = over p less in omega only (o, starts, high)) | inr more ↦ more ] in
+      let next = at_most span.1 (p + 1) rest (omega only (p_small))
+          (λ r less. let o = has.0 r p (omega only (less)) p_small in omega only (o, low)) more in
+      omega only (next, later)
