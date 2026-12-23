@@ -68,6 +68,41 @@ These examples solve a whole problem in steps, each step with another module:
 - [`gateway`](examples/gateway/src/main.rs): a web gateway with rate limits, cached answers and a choice of servers
 - [`finder`](examples/finder/src/main.rs): a search over notes that forgives typing errors
 
+## Building with Bazel
+
+This is also a Bazel module, for Rattle's own rules, which are in its repository. rattleup can put its compiler there, and its proofs of the standard library:
+
+```sh
+git clone https://github.com/anthropics/rattle ../rattle
+git -C ../rattle checkout 3237c1496
+~/.rattle/bin/rattle-bazel-setup ../rattle/rattle
+
+bazel build //... --override_module=rattle=../rattle/rattle --define checked=take
+```
+
+This proves the library as one crate, as `scripts/prove --whole` does, and then each example, and it fails where a proof does. On 2 CPUs, the library takes 10 minutes the first time. Its proof needs more than 3 GB of memory, so a machine with 4 GB needs some swap too. The programs are in `bazel-bin/examples/`. A Rattle that you built yourself works too, without `--define checked=take`.
+
+To use the library in your own module, name it there, and say where Rattle is, since only your module can:
+
+```python
+# MODULE.bazel
+bazel_dep(name = "rattle_ds", version = "0.1.0")
+bazel_dep(name = "rattle")
+local_path_override(module_name = "rattle", path = "/path/to/rattle/rattle")
+```
+
+```python
+# BUILD.bazel, for a program in src/main.rs
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "app",
+    deps = ["@rattle//library/std", "@rattle_ds"],
+)
+```
+
+With a Rattle set up as above, build with `--define checked=take` here too. Bazel looks for `rattle_ds` in your registries. To use a clone instead, add `local_path_override(module_name = "rattle_ds", path = "/path/to/rattle-ds")`.
+
 ## Speed
 
 In 24 tasks, this library was faster than Rust or within 10% of it in 18, and slower in 6. Against C++ those were 19 and 5. Some examples, in milliseconds:
