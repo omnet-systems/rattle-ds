@@ -4094,6 +4094,55 @@ CallerLimits: pub fn is_empty(&self) -> bool
 Whether it remembers none.
     ensures { result ≡ eqb (length self.now.busy) 0 }
 
+## rattle_ds::packet_rules
+
+Firewall rules: whether a change of them lets any packet through, or stops any, that it shouldn't.
+
+A rule allows or denies the packets of a zone: ranges of source, target, protocol and port. The first rule that
+fits a packet decides, and a packet that none fits is denied. `compare` finds a packet that two lists of rules treat
+differently, or shows that there is none among all 2^88 that there are. This answers other questions, too:
+
+- Is a rule of any use? Compare the list with the one without it, as `without_rule` does.
+- Can anyone reach port 22? Compare the list with an empty one, in the zone of port 22.
+
+It cuts the zone along the edges of the rules. Lists as people write them take few cuts, but some need very many, so
+there is a limit on the steps.
+
+```text
+use rattle_ds::packet_rules::{compare, Answer, EVERYTHING};
+
+let web = (true, (ANY, ANY, (6, 6), (443, 443)));
+compare(EVERYTHING, &[web], &[web, web], 1000)   // Same
+compare(EVERYTHING, &[web], &[], 1000)           // Differs((0, 0, 6, 443))
+```
+
+pub type Range =
+From the first number to the second, with both. It is empty if the first is greater.
+
+pub type Zone =
+Ranges of the source address, the target address, the protocol and the target port.
+
+pub type Rule =
+Whether it allows, and what it is about.
+
+pub type Packet =
+Source, target, protocol and port.
+
+pub enum Answer
+What `compare` found.
+
+pub fn allows(rules: &[Rule], packet: Packet) -> bool
+Whether the rules allow the packet: as the first one that fits says, and not if none does.
+    ensures { result ≡ verdict rules.now packet }
+
+pub fn compare(zone: Zone, old: &[Rule], new: &[Rule], limit: usize) -> Answer
+Compares two lists of rules on every packet of the zone, in at most `limit` steps.  Proved: after `Same`, no packet of the zone is treated differently. After `Differs`, the packet is in the zone, and is.
+    ensures { Tells zone old.now new.now result }
+
+pub fn without_rule(rules: &[Rule], index: usize, limit: usize) -> Answer
+Compares the rules with those that are left without the one at `index`. After `Same`, that rule is useless: it never changes what happens to a packet of `EVERYTHING`. If there is no such rule, nothing is left out.
+    ensures { Tells everything rules.now (but index rules.now) result }
+
 ## rattle_ds::timer_queue
 
 Things to do at some time: timeouts of connections, retries, or reminders. Each one can be taken back.

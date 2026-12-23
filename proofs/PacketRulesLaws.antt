@@ -1,0 +1,122 @@
+-- Zones that are left to look at, as a list that grows and shrinks at its end.
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, eqb, false, inl, inr, leb, length, refl, take, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, take_next
+from Rattle.rattle_ds.specs.PacketRules use Among, Covered, Halves, Inside, IsProper, Packet, Zone, fits, but, holds, verdict
+from native.List use drop, drop-append_of_le, drop_of_length-le, get_elem?, length-append, take-append_of_le, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- One rule after the other
+
+pub skips : (rules : List (Bool × Zone)) (i : ℕ) (rule : Bool × Zone) (packet : Packet) → get_elem? rules i ≡ Some rule
+    → fits rule.1 packet ≡ false → verdict (drop (i + 1) rules) packet ≡ verdict (drop i rules) packet
+skips rules i rule packet is not_it =
+  sym (ap (λ l. verdict l packet) (drop_next rules i is) ∙ ap (λ b. cond b rule.0 (verdict (drop (i + 1) rules) packet)) not_it)
+
+pub decides : (rules : List (Bool × Zone)) (i : ℕ) (rule : Bool × Zone) (packet : Packet) → get_elem? rules i ≡ Some rule
+    → fits rule.1 packet ≡ true → verdict (drop i rules) packet ≡ rule.0
+decides rules i rule packet is it =
+  ap (λ l. verdict l packet) (drop_next rules i is) ∙ ap (λ b. cond b rule.0 (verdict (drop (i + 1) rules) packet)) it
+
+-- ---- The zones that are left
+
+pub popped : (zones : List Zone) (zone : Zone) → get_elem? zones (length zones - 1) ≡ Some zone → zones ≡ take (length zones - 1) zones ++ [ zone ]
+popped zones zone is =
+  let some = at_bound zones (length zones - 1) is in
+  sym (take_of_length-le zones {i = length zones - 1 + 1} (omega only (some))) ∙ take_next zones (length zones - 1) is
+
+pub among_front : (whole : Zone) (zones : List Zone) (zone : Zone) → Among whole (zones ++ [ zone ]) → Among whole zones × IsProper zone × Inside zone whole
+among_front whole [] zone (is, in_, _) = (tt, is, in_)
+among_front whole (z ∷ zones) zone (is, in_, rest) = let (front, good, there) = among_front whole zones zone rest in ((is, in_, front), good, there)
+
+pub among_more : (whole : Zone) (zones : List Zone) (zone : Zone) → Among whole zones → IsProper zone → Inside zone whole → Among whole (zones ++ [ zone ])
+among_more whole [] zone are is in_ = (is, in_, tt)
+among_more whole (z ∷ zones) zone (first, there, rest) is in_ = (first, there, among_more whole zones zone rest is in_)
+
+pub covered_apart : (zones : List Zone) (zone : Zone) (packet : Packet) → Covered (zones ++ [ zone ]) packet → Covered zones packet ⊎ (fits zone packet ≡ true)
+covered_apart [] zone packet (inl it) = inr it
+covered_apart [] zone packet (inr never) = absurd never
+covered_apart (z ∷ zones) zone packet (inl it) = inl (inl it)
+covered_apart (z ∷ zones) zone packet (inr rest) = elim (covered_apart zones zone packet rest) [ inl a ↦ inl (inr a) | inr b ↦ inr b ]
+
+pub covered_more : (zones : List Zone) (zone : Zone) (packet : Packet) → Covered zones packet ⊎ (fits zone packet ≡ true) → Covered (zones ++ [ zone ]) packet
+covered_more [] zone packet (inl never) = absurd never
+covered_more [] zone packet (inr it) = inl it
+covered_more (z ∷ zones) zone packet (inl (inl it)) = inl it
+covered_more (z ∷ zones) zone packet (inl (inr rest)) = inr (covered_more zones zone packet (inl rest))
+covered_more (z ∷ zones) zone packet (inr it) = inr (covered_more zones zone packet (inr it))
+
+-- The first packet of a proper zone is in it.
+low : (a b : ℕ) → a ≤ b → holds (a, b) a ≡ true
+low a b is = let r : a ≤ a = omega in let e : leb a a ≡ true = grind only (r) in let f : leb a b ≡ true = grind only (is) in grind_qf only (e, f)
+
+pub corner : (zone : Zone) → IsProper zone → fits zone (zone.0.0, zone.1.0, zone.2.0, zone.3.0) ≡ true
+corner zone (a, b, c, d) =
+  let e = low zone.0.0 zone.0.1 a in let f = low zone.1.0 zone.1.1 b in let g = low zone.2.0 zone.2.1 c in let h = low zone.3.0 zone.3.1 d in
+  grind_qf only (e, f, g, h)
+
+-- What holds of the loop: `Left` says it of the zones that are left.
+abbrev pub Left : (whole : Zone) (old new : List (Bool × Zone)) (zones : List Zone) → Type 0
+Left whole old new zones = Among whole zones
+  × ((packet : Packet) → fits whole packet ≡ true → (verdict old packet ≡ verdict new packet) ⊎ Covered zones packet)
+
+-- The last zone is replaced by two that make it up.
+pub cut_in_two : (whole : Zone) (old new : List (Bool × Zone)) (zones rest one two : List Zone) (zone a b : Zone)
+    → get_elem? zones (length zones - 1) ≡ Some zone → rest ≡ take (length zones - 1) zones → one ≡ rest ++ [ a ] → two ≡ one ++ [ b ]
+    → Halves zone (Some (a, b)) → Left whole old new zones → Left whole old new two
+cut_in_two whole old new zones rest one two zone a b is rest_is one_is two_is (proper, in_a, in_b, parts) (among, all) =
+  let whole_is : zones ≡ rest ++ [ zone ] = popped zones zone is ∙ ap (λ l. l ++ [ zone ]) (sym rest_is) in
+  let (front, good, there) = among_front whole rest zone (subst (Among whole) whole_is among) in
+  let (good_a, good_b) = proper good in
+  let end : two ≡ (rest ++ [ a ]) ++ [ b ] = two_is ∙ ap (λ l. l ++ [ b ]) one_is in
+  subst (Left whole old new) (sym end)
+    (among_more whole (rest ++ [ a ]) b (among_more whole rest a front good_a (λ p at. there p (in_a p at))) good_b (λ p at. there p (in_b p at)),
+     λ packet at. elim (all packet at) [
+         inl same ↦ inl same
+       | inr some ↦ inr (elim (covered_apart rest zone packet (subst (λ l. Covered l packet) whole_is some)) [
+             inl before ↦ covered_more (rest ++ [ a ]) b packet (inl (covered_more rest a packet (inl before)))
+           | inr here ↦ elim (parts packet here) [
+                 inl in_one ↦ covered_more (rest ++ [ a ]) b packet (inl (covered_more rest a packet (inr in_one)))
+               | inr in_two ↦ covered_more (rest ++ [ a ]) b packet (inr in_two) ] ]) ])
+
+-- The last zone is done with, as both lists treat it alike.
+pub done_with : (whole : Zone) (old new : List (Bool × Zone)) (zones rest : List Zone) (zone : Zone)
+    → get_elem? zones (length zones - 1) ≡ Some zone → rest ≡ take (length zones - 1) zones
+    → ((packet : Packet) → fits zone packet ≡ true → verdict old packet ≡ verdict new packet)
+    → Left whole old new zones → Left whole old new rest
+done_with whole old new zones rest zone is rest_is same (among, all) =
+  let whole_is : zones ≡ rest ++ [ zone ] = popped zones zone is ∙ ap (λ l. l ++ [ zone ]) (sym rest_is) in
+  ((among_front whole rest zone (subst (Among whole) whole_is among)).0,
+   λ packet at. elim (all packet at) [
+       inl alike ↦ inl alike
+     | inr some ↦ elim (covered_apart rest zone packet (subst (λ l. Covered l packet) whole_is some)) [
+           inl before ↦ inr before
+         | inr here ↦ inl (same packet here) ] ])
+
+pub last_good : (whole : Zone) (zones : List Zone) (zone : Zone) → get_elem? zones (length zones - 1) ≡ Some zone → Among whole zones → IsProper zone × Inside zone whole
+last_good whole zones zone is among =
+  let (_, good, there) = among_front whole (take (length zones - 1) zones) zone (subst (Among whole) (popped zones zone is) among) in (good, there)
+
+-- ---- A list without one item, built from the front
+
+mod _ {A : Type 0} where
+  -- The item at the index is left out.
+  pub but_here : (items : List A) (x : A) (index : ℕ) → length items ≡ index → but index (items ++ [ x ]) ≡ but index items
+  but_here items x index is =
+    ap (λ l. l ++ drop (index + 1) (items ++ [ x ])) (take-append_of_le index items [ x ] (omega only (is)))
+      ∙ ap (λ l. take index items ++ l)
+          (drop_of_length-le (items ++ [ x ]) {i = index + 1} (omega only (is, length-append items [ x ]))
+            ∙ sym (drop_of_length-le items {i = index + 1} (omega only (is))))
+
+  -- Any other goes to the end.
+  pub but_other : (items : List A) (x : A) (index : ℕ) → length items ≢ index → but index (items ++ [ x ]) ≡ but index items ++ [ x ]
+  but_other items x index not = elim (let c : (index < length items) ⊎ (length items < index) = omega only (not) in c) [
+      inl past ↦
+        ap (λ l. l ++ drop (index + 1) (items ++ [ x ])) (take-append_of_le index items [ x ] (omega only (past)))
+          ∙ ap (λ l. take index items ++ l) (drop-append_of_le (index + 1) items [ x ] (omega only (past)))
+          ∙ sym (append_assoc (take index items) (drop (index + 1) items) [ x ])
+    | inr before ↦
+        let whole : (l : List A) → length l ≤ index → but index l ≡ l =
+          λ l few. ap (λ t. t ++ drop (index + 1) l) (take_of_length-le l {i = index} few)
+            ∙ ap (λ t. l ++ t) (drop_of_length-le l {i = index + 1} (omega only (few))) ∙ append-nil l in
+        whole (items ++ [ x ]) (omega only (before, length-append items [ x ])) ∙ ap (λ l. l ++ [ x ]) (sym (whole items (omega only (before)))) ]

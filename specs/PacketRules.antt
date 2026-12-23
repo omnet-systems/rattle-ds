@@ -1,0 +1,66 @@
+-- Lists of firewall rules, and what they do with a packet.
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, leb, take, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+
+from Rattle.rattle_ds.types use Differs, Same, TooManySteps, packet_rules-Answer
+from native.List use drop
+
+abbrev pub Range : Type 0
+Range = ℕ × ℕ
+
+-- Ranges of the source, the target, the protocol and the port.
+abbrev pub Zone : Type 0
+Zone = Range × Range × Range × Range
+
+abbrev pub Packet : Type 0
+Packet = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub holds : (range : Range) (x : ℕ) → Bool
+holds range x = leb range.0 x && leb x range.1
+
+-- Whether the packet is in the zone.
+abbrev pub fits : (zone : Zone) (packet : Packet) → Bool
+fits zone packet = holds zone.0 packet.0 && (holds zone.1 packet.1 && (holds zone.2 packet.2 && holds zone.3 packet.3))
+
+-- The first rule that fits decides whether the packet is allowed, and if none does, it isn't.
+abbrev pub verdict : (rules : List (Bool × Zone)) (packet : Packet) → Bool
+verdict [] packet = false
+verdict ((allow, zone) ∷ rules) packet = cond (fits zone packet) allow (verdict rules packet)
+
+-- All packets there are: 32 bits for each address, 8 for the protocol and 16 for the port.
+abbrev pub everything : Zone
+everything = ((0, 4294967295), (0, 4294967295), (0, 255), (0, 65535))
+
+-- A list without the item at an index.
+abbrev pub but : {A : Type 0} (index : ℕ) (items : List A) → List A
+but index items = take index items ++ drop (index + 1) items
+
+-- What an answer says about two lists of rules: that they treat no packet of the zone differently, or that they do so
+-- with this one, which is in the zone.
+abbrev pub Tells : (zone : Zone) (old new : List (Bool × Zone)) (answer : packet_rules-Answer) → Type 0
+Tells zone old new Same = (packet : Packet) → fits zone packet ≡ true → verdict old packet ≡ verdict new packet
+Tells zone old new (Differs packet) = (fits zone packet ≡ true) × (verdict old packet ≢ verdict new packet)
+Tells zone old new TooManySteps = ⊤
+
+-- ---- For the proofs
+
+abbrev pub IsProper : (zone : Zone) → Type 0
+IsProper zone = (zone.0.0 ≤ zone.0.1) × (zone.1.0 ≤ zone.1.1) × (zone.2.0 ≤ zone.2.1) × (zone.3.0 ≤ zone.3.1)
+
+abbrev pub Inside : (part zone : Zone) → Type 0
+Inside part zone = (packet : Packet) → fits part packet ≡ true → fits zone packet ≡ true
+
+-- The packet is in one of the zones.
+abbrev pub Covered : (zones : List Zone) (packet : Packet) → Type 0
+Covered [] packet = ⊥
+Covered (zone ∷ zones) packet = (fits zone packet ≡ true) ⊎ Covered zones packet
+
+-- Each of the zones is a proper part of the whole.
+abbrev pub Among : (whole : Zone) (zones : List Zone) → Type 0
+Among whole [] = ⊤
+Among whole (zone ∷ zones) = IsProper zone × Inside zone whole × Among whole zones
+
+-- Two parts that make up the zone, if there are any.
+abbrev pub Halves : (zone : Zone) (parts : Option (Zone × Zone)) → Type 0
+Halves zone None = ⊤
+Halves zone (Some (a, b)) = (IsProper zone → IsProper a × IsProper b) × Inside a zone × Inside b zone
+  × ((packet : Packet) → fits zone packet ≡ true → (fits a packet ≡ true) ⊎ (fits b packet ≡ true))

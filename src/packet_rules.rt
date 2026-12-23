@@ -1,0 +1,216 @@
+//! Firewall rules: whether a change of them lets any packet through, or stops any, that it shouldn't.
+//!
+//! A rule allows or denies the packets of a zone: ranges of source, target, protocol and port. The first rule that
+//! fits a packet decides, and a packet that none fits is denied. `compare` finds a packet that two lists of rules treat
+//! differently, or shows that there is none among all 2^88 that there are. This answers other questions, too:
+//!
+//! - Is a rule of any use? Compare the list with the one without it, as `without_rule` does.
+//! - Can anyone reach port 22? Compare the list with an empty one, in the zone of port 22.
+//!
+//! It cuts the zone along the edges of the rules. Lists as people write them take few cuts, but some need very many, so
+//! there is a limit on the steps.
+//!
+//! ```text
+//! use rattle_ds::packet_rules::{compare, Answer, EVERYTHING};
+//!
+//! let web = (true, (ANY, ANY, (6, 6), (443, 443)));
+//! compare(EVERYTHING, &[web], &[web, web], 1000)   // Same
+//! compare(EVERYTHING, &[web], &[], 1000)           // Differs((0, 0, 6, 443))
+//! ```
+
+use std::vec::Vec;
+
+ghost { from Rattle.rattle_ds.specs.PacketRules use Halves, IsProper, Tells, but, everything, fits, holds, verdict };
+
+/// From the first number to the second, with both. It is empty if the first is greater.
+pub type Range = (u32, u32);
+
+/// Ranges of the source address, the target address, the protocol and the target port.
+pub type Zone = (Range, Range, Range, Range);
+
+/// Whether it allows, and what it is about.
+pub type Rule = (bool, Zone);
+
+/// Source, target, protocol and port.
+pub type Packet = (u32, u32, u32, u32);
+
+/// All numbers.
+pub const ANY: Range = (0, 4294967295);
+
+/// All packets there are: protocols are below 256, and ports below 65536.
+pub const EVERYTHING: Zone = ((0, 4294967295), (0, 4294967295), (0, 255), (0, 65535));
+
+/// What `compare` found.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Answer {
+    /// The lists treat all packets of the zone alike.
+    Same,
+    /// This one is allowed by one of them and denied by the other.
+    Differs(Packet),
+    /// It gave up at the limit. How high that must be isn't proved.
+    TooManySteps,
+}
+
+/// Whether the rules allow the packet: as the first one that fits says, and not if none does.
+pub fn allows(rules: &[Rule], packet: Packet) -> bool
+    ensures { result ≡ verdict rules.now packet }
+{
+    for i in 0..rules.len() {
+        let (allow, zone) = rules[i];
+        if zone_has(zone, packet) {
+            return allow;
+        }
+    }
+    false
+}
+
+/// Compares two lists of rules on every packet of the zone, in at most `limit` steps.
+///
+/// Proved: after `Same`, no packet of the zone is treated differently. After `Differs`, the packet is in the zone, and
+/// is.
+pub fn compare(zone: Zone, old: &[Rule], new: &[Rule], limit: usize) -> Answer
+    ensures { Tells zone old.now new.now result }
+{
+    if !proper(zone) {
+        return Answer::Same;
+    }
+    let mut left = Vec::new();
+    left.push(zone);
+    for step in 0..limit {
+        let Some(part) = left.pop() else { return Answer::Same };
+        let (one, at) = look(old, part);
+        if one == 2 {
+            let Some((a, b)) = split(part, old[at].1) else { return Answer::TooManySteps };
+            left.push(a);
+            left.push(b);
+            continue;
+        }
+        let (other, at) = look(new, part);
+        if other == 2 {
+            let Some((a, b)) = split(part, new[at].1) else { return Answer::TooManySteps };
+            left.push(a);
+            left.push(b);
+            continue;
+        }
+        if one != other {
+            return Answer::Differs((part.0.0, part.1.0, part.2.0, part.3.0));
+        }
+    }
+    Answer::TooManySteps
+}
+
+/// Compares the rules with those that are left without the one at `index`. After `Same`, that rule is useless: it never
+/// changes what happens to a packet of `EVERYTHING`. If there is no such rule, nothing is left out.
+pub fn without_rule(rules: &[Rule], index: usize, limit: usize) -> Answer
+    ensures { Tells everything rules.now (but index rules.now) result }
+{
+    let mut rest = Vec::with_capacity(rules.len());
+    for i in 0..rules.len() {
+        if i != index {
+            rest.push(rules[i]);
+        }
+    }
+    compare(EVERYTHING, rules, rest.as_slice(), limit)
+}
+
+/// 1 if the rules allow all of the zone, 0 if they deny all of it. Otherwise 2, and which rule may cut it.
+fn look(rules: &[Rule], zone: Zone) -> (u8, usize)
+    ensures all { result.0 ≢ 2 → (packet : _) → fits zone packet ≡ true → verdict rules.now packet ≡ eqb result.0 1 }
+    ensures at { result.0 ≡ 2 → result.1 < length rules.now }
+    ensures small { result.0 ≤ 2 }
+{
+    for i in 0..rules.len() {
+        let (allow, by) = rules[i];
+        if apart(zone, by) {
+            continue;
+        }
+        if within(zone, by) {
+            return (if allow { 1 } else { 0 }, i);
+        }
+        return (2, i);
+    }
+    (0, 0)
+}
+
+fn zone_has(zone: Zone, packet: Packet) -> bool
+    ensures { result ≡ fits zone packet }
+{
+    has(zone.0, packet.0) && has(zone.1, packet.1) && has(zone.2, packet.2) && has(zone.3, packet.3)
+}
+
+fn has(range: Range, x: u32) -> bool
+    ensures { result ≡ holds range x }
+{
+    range.0 <= x && x <= range.1
+}
+
+/// Whether no range of the zone is empty.
+fn proper(zone: Zone) -> bool
+    ensures yes { result ≡ true → IsProper zone }
+    ensures no { result ≡ false → (packet : _) → fits zone packet ≡ true → ⊥ }
+{
+    zone.0.0 <= zone.0.1 && zone.1.0 <= zone.1.1 && zone.2.0 <= zone.2.1 && zone.3.0 <= zone.3.1
+}
+
+/// If it is true, then no packet is in both.
+fn apart(zone: Zone, by: Zone) -> bool
+    ensures { result ≡ true → (packet : _) → fits zone packet ≡ true → fits by packet ≡ false }
+{
+    disjoint(zone.0, by.0) || disjoint(zone.1, by.1) || disjoint(zone.2, by.2) || disjoint(zone.3, by.3)
+}
+
+fn disjoint(a: Range, b: Range) -> bool
+    ensures { result ≡ true → (x : ℕ) → holds a x ≡ true → holds b x ≡ false }
+{
+    a.1 < b.0 || b.1 < a.0 || b.1 < b.0
+}
+
+/// If it is true, then all of the zone is in `by`.
+fn within(zone: Zone, by: Zone) -> bool
+    ensures { result ≡ true → (packet : _) → fits zone packet ≡ true → fits by packet ≡ true }
+{
+    inside(zone.0, by.0) && inside(zone.1, by.1) && inside(zone.2, by.2) && inside(zone.3, by.3)
+}
+
+fn inside(a: Range, b: Range) -> bool
+    ensures { result ≡ true → (x : ℕ) → holds a x ≡ true → holds b x ≡ true }
+{
+    b.0 <= a.0 && a.1 <= b.1
+}
+
+/// Two parts that make up the zone, cut at an edge of `by`, or `None` if no edge goes through it.
+fn split(zone: Zone, by: Zone) -> Option<(Zone, Zone)>
+    ensures { Halves zone result }
+{
+    if let Some((a, b)) = cut(zone.3, by.3) {
+        return Some(((zone.0, zone.1, zone.2, a), (zone.0, zone.1, zone.2, b)));
+    }
+    if let Some((a, b)) = cut(zone.2, by.2) {
+        return Some(((zone.0, zone.1, a, zone.3), (zone.0, zone.1, b, zone.3)));
+    }
+    if let Some((a, b)) = cut(zone.1, by.1) {
+        return Some(((zone.0, a, zone.2, zone.3), (zone.0, b, zone.2, zone.3)));
+    }
+    if let Some((a, b)) = cut(zone.0, by.0) {
+        return Some(((a, zone.1, zone.2, zone.3), (b, zone.1, zone.2, zone.3)));
+    }
+    None
+}
+
+fn cut(range: Range, by: Range) -> Option<(Range, Range)>
+    ensures {
+        elim result [
+          Some (a, b) ↦ (a.0 ≤ a.1) × (b.0 ≤ b.1) × (range.0 ≤ a.0) × (a.1 ≤ range.1) × (range.0 ≤ b.0) × (b.1 ≤ range.1)
+              × (b.0 ≡ a.1 + 1) × (a.0 ≡ range.0) × (b.1 ≡ range.1)
+        | None ↦ ⊤
+        ]
+    }
+{
+    if range.0 < by.0 && by.0 <= range.1 {
+        return Some(((range.0, by.0 - 1), (by.0, range.1)));
+    }
+    if range.0 <= by.1 && by.1 < range.1 {
+        return Some(((range.0, by.1), (by.1 + 1, range.1)));
+    }
+    None
+}

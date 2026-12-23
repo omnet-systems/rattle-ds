@@ -16,6 +16,7 @@ Everyday problems, each solved in a few steps with modules of this library. Look
 - [Find groups: accounts that belong to one person](#find-groups-accounts-that-belong-to-one-person): `interner`, `union_find`
 - [Free hour that suits everyone](#free-hour-that-suits-everyone): `interval_set`
 - [Highlight several words in a text](#highlight-several-words-in-a-text): `aho_corasick`, `interval_set`
+- [Is this firewall change safe?](#is-this-firewall-change-safe)
 - [Leaderboard with everyone's rank](#leaderboard-with-everyones-rank): `flat_map`, `tree_map`
 - [Limit how often a user may try](#limit-how-often-a-user-may-try): `rate_limiter`
 - [Match people to shifts](#match-people-to-shifts): `matching`
@@ -439,6 +440,35 @@ println!("{out}{}", &text[at..]);
 
 ```text
 the [rainbow] [after] the [rain]
+```
+
+## Is this firewall change safe?
+
+Modules: `packet_rules`
+
+`compare` looks at every packet there is, without trying them one by one. If two lists of rules differ, it shows a packet that they treat differently. If it says `Same`, there is none, and that is proved. Here someone moved a rule up to tidy the list.
+
+```rust
+use rattle_ds::packet_rules::{compare, without_rule, Answer, Rule, ANY, EVERYTHING};
+
+let office = (167772160, 184549375); // 10.0.0.0/8
+let tcp = (6, 6);
+let web: Rule = (true, (ANY, ANY, tcp, (443, 443)));
+let no_office: Rule = (false, (office, ANY, ANY, ANY));
+let ssh: Rule = (true, (ANY, ANY, tcp, (22, 22)));
+
+let old = [web, no_office, ssh];
+let new = [web, ssh, no_office];
+match compare(EVERYTHING, &old, &new, 10_000) {
+    Answer::Differs((from, _, _, port)) => println!("not the same: {}.x.x.x, port {port}", from >> 24),
+    other => println!("{other:?}"),
+}
+println!("without the last rule: {:?}", without_rule(&new, 2, 10_000));
+```
+
+```text
+not the same: 10.x.x.x, port 22
+without the last rule: Same
 ```
 
 ## Leaderboard with everyone's rank

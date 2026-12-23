@@ -82,6 +82,7 @@ mod mod_pow;
 mod moving_window;
 mod multiset;
 mod orientation;
+mod packet_rules;
 mod palindrome;
 mod percent;
 mod percentile;
@@ -212,6 +213,7 @@ fn main() {
     support::run("moving_window", &only, moving_window::test);
     support::run("multiset", &only, multiset::test);
     support::run("orientation", &only, orientation::test);
+    support::run("packet_rules", &only, packet_rules::test);
     support::run("palindrome", &only, palindrome::test);
     support::run("percent", &only, percent::test);
     support::run("percentile", &only, percentile::test);
