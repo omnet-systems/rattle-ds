@@ -1,0 +1,291 @@
+//! Reads a body in HTTP/1.1's chunked coding, from pieces of any size as they arrive.
+//!
+//! A network hands over data cut at any place, even between the two digits of a size. The answer here doesn't
+//! depend on the cuts, and that is proved, not only tested. It is strict, as servers should be: a line ends only in
+//! CRLF, a size has at most 16 hex digits, and there are limits on the body, the extensions and the trailers.
+//!
+//! Extensions and trailers are dropped. A trailer needs a name, a colon and a value without control characters. An
+//! extension may be any text without control characters after a semicolon, which is more than the standard allows.
+//!
+//! Each byte is looked at once, and data is copied in blocks.
+//!
+//! ```text
+//! use rattle_ds::chunked::Chunked;
+//!
+//! let mut body = Chunked::new(1000);     // refuses a body of more than 1000 bytes
+//! body.push(b"5\r\nhel");                // 6: it took them all
+//! body.push(b"lo\r\n0\r\n\r\nGET /");    // 9: the rest is the next request's
+//! body.is_done()                         // true
+//! body.bytes()                           // b"hello"
+//! ```
+
+use core::marker::Model;
+use std::vec::Vec;
+
+ghost { from RattleGenerated.Prelude use eqb, ◌||◌ };
+ghost { from Rattle.rattle_ds.specs.Chunked use AreChunks, State, blank, carried, eaten, follow, hex_value, is_token, is_visible, next, sent, start, state };
+
+const DATA: u8 = 4;
+const DONE: u8 = 12;
+const REFUSED: u8 = 13;
+const TOO_LARGE: u8 = 14;
+
+/// A body on its way in. Contracts see it as the state that `specs/Chunked.antt` describes.
+#[derive(Drop)]
+pub struct Chunked {
+    body: Vec<u8>,
+    limit: usize,
+    phase: u8,
+    left: usize,
+    count: usize,
+}
+
+impl Model for Chunked {
+    ghost Value = { State };
+    ghost Chunked = { λ body limit phase left count. state body limit phase left count };
+}
+
+impl Chunked {
+    /// Nothing read yet. A body of more than `limit` bytes will be refused, and so will a chunk of 2^60 bytes or more.
+    pub fn new(limit: usize) -> Chunked
+        ensures { result ≡ start limit }
+    {
+        Chunked { body: Vec::new(), limit, phase: 0, left: 0, count: 0 }
+    }
+
+    /// Reads on, and says how many of the bytes it took: all, unless the body ended or was refused before.
+    ///
+    /// Proved: however the bytes that came so far were cut into pieces, the state is the one that they lead to when
+    /// they are read one by one. So once a whole body has come that is sent as chunks, this is done, has just the body that
+    /// they carry, and took none of the bytes after it, wherever the cuts were (`reads`, for limits below 2^60, and for
+    /// chunks without extensions and trailers).
+    pub fn push(&mut self, bytes: &[u8]) -> usize
+        ensures state { self.new ≡ follow self.old bytes.now }
+        ensures taken { result ≡ eaten self.old bytes.now }
+        ensures joined {
+            (limit : ℕ) (before : List ℕ) → self.old ≡ follow (start limit) before
+              → self.new ≡ follow (start limit) (before ++ bytes.now)
+        }
+        ensures reads {
+            (limit : ℕ) (before rest : List ℕ) (chunks : List (List ℕ × List ℕ)) → AreChunks chunks → length (carried chunks) ≤ limit
+              → limit < 2 ^ 60 → self.old ≡ follow (start limit) before → before ++ bytes.now ≡ sent chunks ++ rest
+              → (self.new ≡ state (carried chunks) limit 12 0 0) × (eaten (start limit) before + result ≡ length (sent chunks))
+        }
+    {
+        let (phase, left, count, at) = run(&mut self.body, self.limit, self.phase, self.left, self.count, bytes);
+        self.phase = phase;
+        self.left = left;
+        self.count = count;
+        at
+    }
+
+    /// Whether the whole body is there.
+    pub fn is_done(&self) -> bool
+        ensures { result ≡ eqb self.now.phase 12 }
+    {
+        self.phase == DONE
+    }
+
+    /// Whether what came isn't in the chunked coding, or is more than the limits allow.
+    pub fn is_refused(&self) -> bool
+        ensures { result ≡ (eqb self.now.phase 13 || eqb self.now.phase 14) }
+    {
+        self.phase == REFUSED || self.phase == TOO_LARGE
+    }
+
+    /// Whether it was refused because the body would be longer than the limit, or a chunk has 2^60 bytes or more.
+    pub fn is_too_large(&self) -> bool
+        ensures { result ≡ eqb self.now.phase 14 }
+    {
+        self.phase == TOO_LARGE
+    }
+
+    /// The body as far as it was read.
+    pub fn bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now.body }
+    {
+        self.body.as_slice()
+    }
+}
+
+/// Reads until the end of the bytes or of the body. The answer is the new phase, `left` and `count`, and how many
+/// bytes it took.
+fn run(body: &mut Vec<u8>, limit: usize, phase: u8, left: usize, count: usize, bytes: &[u8]) -> (u8, usize, usize, usize)
+    ensures state {
+        state body.new limit result.0 result.1 result.2 ≡ follow (state body.old limit phase left count) bytes.now
+    }
+    ensures taken { result.3 ≡ eaten (state body.old limit phase left count) bytes.now }
+{
+    let mut phase = phase;
+    let mut left = left;
+    let mut count = count;
+    let mut at = 0;
+    while at < bytes.len() && phase < DONE {
+        if phase == DATA {
+            let want = if left > 1 { left } else { 1 };
+            let rest = bytes.len() - at;
+            if rest < want {
+                body.extend_from_slice(&bytes[at..]);
+                return (DATA, want - rest, count, bytes.len());
+            }
+            body.extend_from_slice(&bytes[at..at + want]);
+            at += want;
+            phase = 5;
+            left = 0;
+            continue;
+        }
+        let room = if body.len() < limit { limit - body.len() } else { 0 };
+        let (p, l, c) = step(phase, left, count, room, bytes[at]);
+        phase = p;
+        left = l;
+        count = c;
+        at += 1;
+    }
+    (phase, left, count, at)
+}
+
+/// What a byte that isn't data leads to. `room` is how many more bytes the body may have.
+fn step(phase: u8, left: usize, count: usize, room: usize, byte: u8) -> (u8, usize, usize)
+    ensures { result ≡ next phase left count room byte }
+{
+    // The size, in hex.
+    if phase == 0 {
+        let digit = hex(byte);
+        if digit < 16 {
+            if count >= 16 {
+                return (REFUSED, 0, 0);
+            }
+            if left >= 72057594037927936 {
+                return (TOO_LARGE, 0, 0);
+            }
+            return (0, left * 16 + digit, count + 1);
+        }
+        if count == 0 {
+            return (REFUSED, 0, 0);
+        }
+        if byte == 13 {
+            return (3, left, 0);
+        }
+        return before_extension(left, 0, byte);
+    }
+    // Blanks after the size, which only an extension may follow, and then that.
+    if phase == 1 {
+        if count >= 1024 {
+            return (REFUSED, 0, 0);
+        }
+        return before_extension(left, count + 1, byte);
+    }
+    if phase == 2 {
+        if byte == 13 {
+            return (3, left, 0);
+        }
+        if count >= 1024 || !visible(byte) {
+            return (REFUSED, 0, 0);
+        }
+        return (2, left, count + 1);
+    }
+    // The line feed that ends the size's line.
+    if phase == 3 {
+        if byte != 10 {
+            return (REFUSED, 0, 0);
+        }
+        if left == 0 {
+            return (7, 0, 0);
+        }
+        if left > room {
+            return (TOO_LARGE, 0, 0);
+        }
+        return (DATA, left, 0);
+    }
+    // The empty line after a chunk's data.
+    if phase == 5 {
+        return if byte == 13 { (6, 0, 0) } else { (REFUSED, 0, 0) };
+    }
+    if phase == 6 {
+        return if byte == 10 { (0, 0, 0) } else { (REFUSED, 0, 0) };
+    }
+    // Trailers: a name, a colon and a value on each line. An empty line ends them and the body.
+    if phase == 11 {
+        return if byte == 10 { (DONE, 0, 0) } else { (REFUSED, 0, 0) };
+    }
+    if phase == 7 && byte == 13 {
+        return (11, 0, 0);
+    }
+    if count >= 8192 {
+        return (REFUSED, 0, 0);
+    }
+    if phase == 7 {
+        return if token(byte) { (8, 0, count + 1) } else { (REFUSED, 0, 0) };
+    }
+    if phase == 8 {
+        if byte == 58 {
+            return (9, 0, count + 1);
+        }
+        return if token(byte) { (8, 0, count + 1) } else { (REFUSED, 0, 0) };
+    }
+    if phase == 9 {
+        if byte == 13 {
+            return (10, 0, count + 1);
+        }
+        return if visible(byte) { (9, 0, count + 1) } else { (REFUSED, 0, 0) };
+    }
+    if phase == 10 && byte == 10 {
+        return (7, 0, count + 1);
+    }
+    (REFUSED, 0, 0)
+}
+
+/// What may come between a size and its extension.
+fn before_extension(left: usize, count: usize, byte: u8) -> (u8, usize, usize)
+    ensures { result ≡ blank left count byte }
+{
+    if byte == 59 {
+        return (2, left, 0);
+    }
+    if byte == 32 || byte == 9 {
+        return (1, left, count);
+    }
+    (REFUSED, 0, 0)
+}
+
+/// The value of a hex digit, or 16 for any other byte.
+fn hex(byte: u8) -> usize
+    ensures { result ≡ hex_value byte }
+    ensures small { result ≤ 16 }
+{
+    if byte >= 48 && byte <= 57 {
+        return (byte - 48) as usize;
+    }
+    if byte >= 97 && byte <= 102 {
+        return (byte - 87) as usize;
+    }
+    if byte >= 65 && byte <= 70 {
+        return (byte - 55) as usize;
+    }
+    16
+}
+
+/// Whether a value may have the byte: a tab, or anything that isn't a control character.
+fn visible(byte: u8) -> bool
+    ensures { result ≡ is_visible byte }
+{
+    byte == 9 || byte >= 32 && byte != 127
+}
+
+/// Whether a trailer's name may have the byte.
+fn token(byte: u8) -> bool
+    ensures { result ≡ is_token byte }
+{
+    byte >= 97 && byte <= 122
+        || byte >= 65 && byte <= 90
+        || byte >= 48 && byte <= 57
+        || byte == 33
+        || byte >= 35 && byte <= 39
+        || byte == 42
+        || byte == 43
+        || byte == 45
+        || byte == 46
+        || byte >= 94 && byte <= 96
+        || byte == 124
+        || byte == 126
+}

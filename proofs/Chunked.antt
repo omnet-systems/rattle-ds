@@ -1,0 +1,139 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Chunked ⦃this_target : ThisTarget⦄ where
+
+use Rattle.rattle_ds.crate.needs as needs
+from RattleGenerated.Prelude use List, [], cond, eqb, false, inl, inr, leb, length, ltb, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use with_exact_clones
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.rattle_ds.crate.proofs.ChunkedLaws use data_all, data_part, data_part_eaten, eaten_append, eaten_next, ended_eaten, ended_follow, follow_append, reads_from
+from Rattle.rattle_ds.crate.proofs.Lz77Laws use between_is
+from Rattle.rattle_ds.specs.Chunked use State, carried, eaten, follow, moved, next, sent, start, state, step
+from native.List use drop, drop-drop, drop_of_length-le, length-drop, length-take, take, take-append-drop
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub chunked-impl-Chunked-push-returns-clause-joined {𝓁} : needs.chunked-impl-Chunked-push-returns-clause-joined-goal {𝓁}
+chunked-impl-Chunked-push-returns-clause-joined known limit before is =
+  let on : known.args.self.new ≡ follow known.args.self.old known.args.bytes.now = grind_qf in
+  on ∙ ap (λ s. follow s known.args.bytes.now) is ∙ sym (follow_append (start limit) before known.args.bytes.now)
+
+pub chunked-impl-Chunked-push-returns-clause-reads {𝓁} : needs.chunked-impl-Chunked-push-returns-clause-reads-goal {𝓁}
+chunked-impl-Chunked-push-returns-clause-reads known limit before rest chunks are fits small is all =
+  let bytes = known.args.bytes.now in let from = start limit in
+  let read = reads_from [] limit chunks are (omega only (fits)) small in
+  let done = state (carried chunks) limit 12 0 0 in
+  let took : known.run-phase.result.3 ≡ eaten (follow from before) bytes = known.run-phase.ensures.taken ∙ ap (λ s. eaten s bytes) (let e : state known.fields_of-self.body known.fields_of-self.limit known.fields_of-self.phase known.fields_of-self.left known.fields_of-self.count ≡ known.args.self.old = grind_qf in e ∙ is) in
+  let before_ = eaten_append from before bytes in
+  let same = ap (eaten from) all in
+  let past = eaten_append from (sent chunks) rest in
+  let none = ap (λ s. eaten s rest) read.0 ∙ ended_eaten done rest omega in
+  (chunked-impl-Chunked-push-returns-clause-joined known limit before is ∙ ap (follow from) all ∙ follow_append from (sent chunks) rest
+     ∙ ap (λ s. follow s rest) read.0 ∙ ended_follow done rest omega,
+   omega only (took, before_, same, past, none, read.1))
+
+-- The data that is there doesn't reach the end of the chunk.
+short : (b new : List ℕ) (m p l c want rest : ℕ) (piece : List ℕ) → p ≡ 4 → ((1 < l) × (want ≡ l)) ⊎ ((l ≤ 1) × (want ≡ 1)) → 0 < rest
+    → rest < want → rest ≡ length piece → new ≡ b ++ piece
+    → (state new m 4 (want - rest) c ≡ follow (state b m p l c) piece) × (eaten (state b m p l c) piece ≡ length piece)
+short b new m p l c want rest piece in_data most some few size is =
+  let less : length piece < l = elim most [ inl a ↦ omega only (a.1, few, size) | inr a ↦ absurd (omega only (a.1, few, some)) ] in
+  let left : want - rest ≡ l - length piece = elim most [ inl a ↦ omega only (a.1, size) | inr a ↦ absurd (omega only (a.1, few, some)) ] in
+  let here : state b m p l c ≡ state b m 4 l c = ap (λ p. state b m p l c) in_data in
+  (ap (λ b. state b m 4 (want - rest) c) is ∙ ap (λ n. state (b ++ piece) m 4 n c) left ∙ sym (data_part b m l c piece less)
+     ∙ ap (λ s. follow s piece) (sym here),
+   ap (λ s. eaten s piece) here ∙ data_part_eaten b m l c piece less)
+
+pub chunked-run-returns-then-rest-want-clause-state {𝓁} : needs.chunked-run-returns-then-rest-want-clause-state-goal {𝓁}
+chunked-run-returns-then-rest-want-clause-state known =
+  let bytes = known.args.bytes.now in let at = known.loop-at.at in let piece = known.index.result.now in
+  let cut : piece ≡ drop at bytes = known.index.ensures.value in
+  let size : known.rest.result ≡ length piece = grind only (known.rest.is, known.len-then-phase-eq4.ensures.value, cut, length-drop at bytes) in
+  let most : ((1 < known.loop-at.left) × (known.if-left-gt1.want ≡ known.loop-at.left)) ⊎ ((known.loop-at.left ≤ 1) × (known.if-left-gt1.want ≡ 1)) =
+    elim known.if-left-gt1.branch [ inl a ↦ inl (a.if-left-gt1.is, a.want-is) | inr a ↦ inr (a.if-left-gt1.is, a.want-is) ] in
+  let s = short known.loop-at.body known.args.body.new known.args.limit known.loop-at.phase known.loop-at.left known.loop-at.count
+      known.if-left-gt1.want known.rest.result piece known.if-phase-eq4.is most
+      (omega only (known.rest.is, known.len-then-phase-eq4.ensures.value, known.len.ensures.value, known.if-at-len.is)) known.if-rest-want.is size (grind with_exact_clones) in
+  s.0 ∙ ap (follow _) cut ∙ known.loop-at.invariant.1
+
+pub chunked-run-returns-then-rest-want-clause-taken {𝓁} : needs.chunked-run-returns-then-rest-want-clause-taken-goal {𝓁}
+chunked-run-returns-then-rest-want-clause-taken known =
+  let bytes = known.args.bytes.now in let at = known.loop-at.at in let piece = known.index.result.now in
+  let cut : piece ≡ drop at bytes = known.index.ensures.value in
+  let size : known.rest.result ≡ length piece = grind only (known.rest.is, known.len-then-phase-eq4.ensures.value, cut, length-drop at bytes) in
+  let most : ((1 < known.loop-at.left) × (known.if-left-gt1.want ≡ known.loop-at.left)) ⊎ ((known.loop-at.left ≤ 1) × (known.if-left-gt1.want ≡ 1)) =
+    elim known.if-left-gt1.branch [ inl a ↦ inl (a.if-left-gt1.is, a.want-is) | inr a ↦ inr (a.if-left-gt1.is, a.want-is) ] in
+  let here = state known.loop-at.body known.args.limit known.loop-at.phase known.loop-at.left known.loop-at.count in
+  let s = short known.loop-at.body known.args.body.new known.args.limit known.loop-at.phase known.loop-at.left known.loop-at.count
+      known.if-left-gt1.want known.rest.result piece known.if-phase-eq4.is most
+      (omega only (known.rest.is, known.len-then-phase-eq4.ensures.value, known.len.ensures.value, known.if-at-len.is)) known.if-rest-want.is size (grind with_exact_clones) in
+  let all : eaten here (drop at bytes) ≡ length piece = ap (eaten here) (sym cut) ∙ s.1 in
+  omega only (all, size, known.rest.is, known.len-then-phase-eq4.ensures.value, known.len-then-rest-want.ensures.value, known.loop-at.invariant.0, known.loop-at.invariant.2)
+
+-- The rest of the bytes, once a front part of them has been read.
+goes_on : (s : State) (rest : List ℕ) (n : ℕ)
+    → (follow (follow s (take n rest)) (drop n rest) ≡ follow s rest) × (eaten s (take n rest) + eaten (follow s (take n rest)) (drop n rest) ≡ eaten s rest)
+goes_on s rest n =
+  (sym (follow_append s (take n rest) (drop n rest)) ∙ ap (follow s) (take-append-drop n rest),
+   sym (eaten_append s (take n rest) (drop n rest)) ∙ ap (eaten s) (take-append-drop n rest))
+
+pub chunked-run-loop-at-preserved {𝓁} : needs.chunked-run-loop-at-preserved-goal {𝓁}
+chunked-run-loop-at-preserved known =
+  let bytes = known.args.bytes.now in let at = known.loop-at.at in let want = known.if-left-gt1.want in let l = known.loop-at.left in
+  let b = known.loop-at.body in let m = known.args.limit in let c = known.loop-at.count in let inv = known.loop-at.invariant in
+  let piece = known.index-then-phase-eq4.result.now in let new = known.borrow-extend_from_slice-then-phase-eq4.new in
+  let whole : want ≡ l + (1 - l) = elim known.if-left-gt1.branch [
+      inl a ↦ omega only (a.if-left-gt1.is, a.want-is) | inr a ↦ omega only (a.if-left-gt1.is, a.want-is) ] in
+  let rest = drop at bytes in
+  let cut : piece ≡ take want rest = known.index-then-phase-eq4.ensures.value ∙ between_is bytes at want in
+  let there : want ≤ length rest = omega only (length-drop at bytes, known.if-rest-want.is, known.rest.is, known.len-then-phase-eq4.ensures.value) in
+  let size : length piece ≡ want = ap length cut ∙ length-take want rest ∙ omega only (there) in
+  let here = state b m known.loop-at.phase l c in
+  let four : here ≡ state b m 4 l c = ap (λ p. state b m p l c) known.if-phase-eq4.is in
+  let d = data_all b m l c piece (size ∙ whole) in
+  let is : state new m 5 0 c ≡ follow here (take want rest) =
+    ap (λ b. state b m 5 0 c) (let e : new ≡ b ++ piece = grind with_exact_clones in e) ∙ sym d.0 ∙ ap (λ s. follow s piece) (sym four) ∙ ap (follow here) cut in
+  let took : eaten here (take want rest) ≡ want = ap (eaten here) (sym cut) ∙ ap (λ s. eaten s piece) four ∙ d.1 ∙ size in
+  let past : drop known.at.result bytes ≡ drop want rest = ap (λ n. drop n bytes) known.at.is ∙ sym (drop-drop want at bytes) in
+  let on = goes_on here rest want in
+  let after : eaten (state new m 5 0 c) (drop known.at.result bytes) ≡ eaten (follow here (take want rest)) (drop want rest) =
+    ap (λ s. eaten s (drop known.at.result bytes)) is ∙ ap (eaten (follow here (take want rest))) past in
+  (omega only (known.at.is, there, length-drop at bytes, inv.0),
+   ap (λ s. follow s (drop known.at.result bytes)) is ∙ ap (follow (follow here (take want rest))) past ∙ on.0 ∙ inv.1,
+   omega only (after, took, on.1, inv.2, known.at.is))
+
+-- One byte that isn't data.
+one : (b : List ℕ) (m p l c room byte at : ℕ) (bytes : List ℕ) (to : ℕ × ℕ × ℕ) → p < 12 → (¬ (p ≡ 4)) → room ≡ m - length b
+    → to ≡ next p l c room byte → drop at bytes ≡ byte ∷ drop (at + 1) bytes
+    → (follow (state b m to.0 to.1 to.2) (drop (at + 1) bytes) ≡ follow (state b m p l c) (drop at bytes))
+      × (at + 1 + eaten (state b m to.0 to.1 to.2) (drop (at + 1) bytes) ≡ at + eaten (state b m p l c) (drop at bytes))
+one b m p l c room byte at bytes to on not_data room_is is cut =
+  let s = state b m p l c in
+  let e : leb 12 p ≡ false = grind only (on) in
+  let d : eqb p 4 ≡ false = grind only (not_data) in
+  let here : state b m to.0 to.1 to.2 ≡ step s byte =
+    ap (moved s) (is ∙ ap (λ r. next p l c r byte) room_is) ∙ grind_qf only (e, d) in
+  let rest = drop (at + 1) bytes in
+  let same = ap (eaten s) cut ∙ eaten_next s byte rest on in let there = ap (λ t. eaten t rest) here in
+  (ap (λ t. follow t rest) here ∙ ap (follow s) (sym cut), omega only (same, there))
+
+pub chunked-run-loop-at-preserved-2 {𝓁} : needs.chunked-run-loop-at-preserved-2-goal {𝓁}
+chunked-run-loop-at-preserved-2 known =
+  let bytes = known.args.bytes.now in let at = known.loop-at.at in let inv = known.loop-at.invariant in
+  let next_at : known.at.result ≡ at + 1 = known.at.is in
+  let room : known.if-len-limit.room ≡ known.args.limit - length known.loop-at.body = elim known.if-len-limit.branch [
+      inl a ↦ grind only (a.room-is, a.room.is, a.len-then-len-limit.ensures.value)
+    | inr a ↦ omega only (a.room-is, a.if-len-limit.is, known.len-then-phase-lt12.ensures.value) ] in
+  let o = one known.loop-at.body known.args.limit known.loop-at.phase known.loop-at.left known.loop-at.count known.if-len-limit.room known.element-bytes.value at bytes
+      known.step-p.result known.if-phase-lt12.is known.if-phase-eq4.is room known.step-p.ensures.value (drop_next bytes at known.element-bytes.is) in
+  let new = state known.loop-at.body known.args.limit known.step-p.result.0 known.step-p.result.1 known.step-p.result.2 in
+  (omega only (next_at, known.if-at-len.is, known.len.ensures.value),
+   ap (λ n. follow new (drop n bytes)) next_at ∙ o.0 ∙ inv.1,
+   ap (λ n. n + eaten new (drop n bytes)) next_at ∙ o.1 ∙ inv.2)
+
+pub chunked-run-returns-clause-state {𝓁} : needs.chunked-run-returns-clause-state-goal {𝓁}
+chunked-run-returns-clause-state known =
+  let bytes = known.args.bytes.now in let at = known.loop-at.at in
+  let here = state known.loop-at.body known.args.limit known.loop-at.phase known.loop-at.left known.loop-at.count in
+  let still : follow here (drop at bytes) ≡ here = elim known.not-then-at-len.branch [
+      inl a ↦ ap (follow here) (drop_of_length-le bytes {i = at} (omega only (a.if-at-len.is, known.len.ensures.value)))
+    | inr a ↦ ended_follow here (drop at bytes) a.if-phase-lt12.is ] in
+  ap (λ b. state b known.args.limit known.loop-at.phase known.loop-at.left known.loop-at.count) known.end-body ∙ sym still ∙ known.loop-at.invariant.1

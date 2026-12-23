@@ -1,0 +1,122 @@
+-- The chunked coding of RFC 9112, section 7.1, read one byte at a time.
+--
+-- The phases: 0 in a size, 1 in blanks after it, 2 in an extension, 3 before the line feed after those, 4 in data,
+-- 5 and 6 before the CR and LF after data, 7 at the start of a trailer's line, 8 in its name, 9 in its value,
+-- 10 before its LF, 11 before the last LF, 12 done, 13 refused, 14 refused because it is too large.
+-- `left` is the size so far, and then how much of the data is to come. `count` is how many digits, or bytes of an
+-- extension or of all trailers, there were.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, leb, length, ltb, true, ℕ, ⊤, ◌<◌, ◌≡◌, ◌≤◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌||◌, ◌∷◌
+
+pub record State : Type 0 where
+  pub body : List ℕ
+  pub limit : ℕ
+  pub phase : ℕ
+  pub left : ℕ
+  pub count : ℕ
+
+abbrev pub state : (body : List ℕ) (limit phase left count : ℕ) → State
+state b m p l c = record { body = b; limit = m; phase = p; left = l; count = c }
+
+abbrev pub start : (limit : ℕ) → State
+start limit = state [] limit 0 0 0
+
+abbrev pub between : (low high byte : ℕ) → Bool
+between low high byte = leb low byte && leb byte high
+
+-- 16 if it is no hex digit.
+abbrev pub hex_value : (byte : ℕ) → ℕ
+hex_value byte =
+  cond (between 48 57 byte) (byte - 48) (cond (between 97 102 byte) (byte - 87) (cond (between 65 70 byte) (byte - 55) 16))
+
+abbrev pub is_visible : (byte : ℕ) → Bool
+is_visible byte = eqb byte 9 || (leb 32 byte && not_delete byte)
+  where
+    not_delete : ℕ → Bool
+    not_delete b = cond (eqb b 127) false true
+
+-- A letter, a digit or one of !#$%&'*+-.^_`|~
+abbrev pub is_token : (byte : ℕ) → Bool
+is_token byte =
+  between 97 122 byte || (between 65 90 byte || (between 48 57 byte || (eqb byte 33 || (between 35 39 byte || (eqb byte 42
+    || (eqb byte 43 || (eqb byte 45 || (eqb byte 46 || (between 94 96 byte || (eqb byte 124 || eqb byte 126))))))))))
+
+abbrev pub refused : ℕ × ℕ × ℕ
+refused = (13, 0, 0)
+
+abbrev pub too_large : ℕ × ℕ × ℕ
+too_large = (14, 0, 0)
+
+abbrev pub blank : (left count byte : ℕ) → ℕ × ℕ × ℕ
+blank left count byte = cond (eqb byte 59) (2, left, 0) (cond (eqb byte 32 || eqb byte 9) (1, left, count) refused)
+
+-- What a byte that isn't data leads to: the phase, `left` and `count`. `room` is how much longer the body may get.
+abbrev pub next : (phase left count room byte : ℕ) → ℕ × ℕ × ℕ
+next phase left count room byte =
+  cond (eqb phase 0)
+    (cond (ltb (hex_value byte) 16)
+      (cond (leb 16 count) refused (cond (leb 72057594037927936 left) too_large (0, left * 16 + hex_value byte, count + 1)))
+      (cond (eqb count 0) refused (cond (eqb byte 13) (3, left, 0) (blank left 0 byte))))
+  (cond (eqb phase 1) (cond (leb 1024 count) refused (blank left (count + 1) byte))
+  (cond (eqb phase 2)
+    (cond (eqb byte 13) (3, left, 0) (cond (ltb count 1024 && is_visible byte) (2, left, count + 1) refused))
+  (cond (eqb phase 3)
+    (cond (eqb byte 10) (cond (eqb left 0) (7, 0, 0) (cond (ltb room left) too_large (4, left, 0))) refused)
+  (cond (eqb phase 5) (cond (eqb byte 13) (6, 0, 0) refused)
+  (cond (eqb phase 6) (cond (eqb byte 10) (0, 0, 0) refused)
+  (cond (eqb phase 11) (cond (eqb byte 10) (12, 0, 0) refused)
+  (cond (eqb phase 7 && eqb byte 13) (11, 0, 0)
+  (cond (leb 8192 count) refused
+  (cond (eqb phase 7) (cond (is_token byte) (8, 0, count + 1) refused)
+  (cond (eqb phase 8) (cond (eqb byte 58) (9, 0, count + 1) (cond (is_token byte) (8, 0, count + 1) refused))
+  (cond (eqb phase 9) (cond (eqb byte 13) (10, 0, count + 1) (cond (is_visible byte) (9, 0, count + 1) refused))
+  (cond (eqb phase 10 && eqb byte 10) (7, 0, count + 1) refused))))))))))))
+
+abbrev pub moved : (s : State) (to : ℕ × ℕ × ℕ) → State
+moved s to = state s.body s.limit to.0 to.1 to.2
+
+-- One byte. It changes nothing once the body is done or refused.
+abbrev pub step : (s : State) (byte : ℕ) → State
+step s byte =
+  cond (leb 12 s.phase) s (
+    cond (eqb s.phase 4)
+      (state (s.body ++ [ byte ]) s.limit (cond (leb s.left 1) 5 4) (s.left - 1) s.count)
+      (moved s (next s.phase s.left s.count (s.limit - length s.body) byte)))
+
+abbrev pub follow : (s : State) (bytes : List ℕ) → State
+follow s [] = s
+follow s (byte ∷ rest) = follow (step s byte) rest
+
+-- How many of the bytes come before the end.
+abbrev pub eaten : (s : State) (bytes : List ℕ) → ℕ
+eaten s [] = 0
+eaten s (byte ∷ rest) = cond (leb 12 s.phase) 0 (suc (eaten (step s byte) rest))
+
+-- ---- What a body looks like, said without the phases
+
+-- What hex digits stand for, after a number that came before them.
+abbrev pub value : (before : ℕ) (digits : List ℕ) → ℕ
+value n [] = n
+value n (d ∷ digits) = value (n * 16 + hex_value d) digits
+
+abbrev pub AllHex : (digits : List ℕ) → Type 0
+AllHex [] = ⊤
+AllHex (d ∷ digits) = (hex_value d < 16) × AllHex digits
+
+-- A chunk is the digits of its size, and its data. The size is that of the data, which isn't empty.
+abbrev pub IsChunk : (chunk : List ℕ × List ℕ) → Type 0
+IsChunk (digits, data_) = AllHex digits × (0 < length digits) × (length digits ≤ 16) × (0 < length data_) × (value 0 digits ≡ length data_)
+
+abbrev pub AreChunks : (chunks : List (List ℕ × List ℕ)) → Type 0
+AreChunks [] = ⊤
+AreChunks (chunk ∷ chunks) = IsChunk chunk × AreChunks chunks
+
+-- The chunks as they are sent, and then the last one, which is empty. 13 and 10 are CR and LF, and 48 is the digit 0.
+abbrev pub sent : (chunks : List (List ℕ × List ℕ)) → List ℕ
+sent [] = [ 48, 13, 10, 13, 10 ]
+sent ((digits, data_) ∷ chunks) = digits ++ (13 ∷ 10 ∷ (data_ ++ (13 ∷ 10 ∷ sent chunks)))
+
+-- The body that they carry.
+abbrev pub carried : (chunks : List (List ℕ × List ℕ)) → List ℕ
+carried [] = []
+carried ((digits, data_) ∷ chunks) = data_ ++ carried chunks

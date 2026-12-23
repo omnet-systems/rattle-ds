@@ -5281,6 +5281,66 @@ The text of a query with these names and values.  Proved: it is what `query_writ
     ensures same { result ≡ query_written pairs.now }
     ensures right { IsQuery pairs.now (pieces result) }
 
+## rattle_ds::chunked
+
+Reads a body in HTTP/1.1's chunked coding, from pieces of any size as they arrive.
+
+A network hands over data cut at any place, even between the two digits of a size. The answer here doesn't
+depend on the cuts, and that is proved, not only tested. It is strict, as servers should be: a line ends only in
+CRLF, a size has at most 16 hex digits, and there are limits on the body, the extensions and the trailers.
+
+Extensions and trailers are dropped. A trailer needs a name, a colon and a value without control characters. An
+extension may be any text without control characters after a semicolon, which is more than the standard allows.
+
+Each byte is looked at once, and data is copied in blocks.
+
+```text
+use rattle_ds::chunked::Chunked;
+
+let mut body = Chunked::new(1000);     // refuses a body of more than 1000 bytes
+body.push(b"5\r\nhel");                // 6: it took them all
+body.push(b"lo\r\n0\r\n\r\nGET /");    // 9: the rest is the next request's
+body.is_done()                         // true
+body.bytes()                           // b"hello"
+```
+
+pub struct Chunked
+A body on its way in. Contracts see it as the state that `specs/Chunked.antt` describes.
+
+Chunked: pub fn new(limit: usize) -> Chunked
+Nothing read yet. A body of more than `limit` bytes will be refused, and so will a chunk of 2^60 bytes or more.
+    ensures { result ≡ start limit }
+
+Chunked: pub fn push(&mut self, bytes: &[u8]) -> usize
+Reads on, and says how many of the bytes it took: all, unless the body ended or was refused before.  Proved: however the bytes that came so far were cut into pieces, the state is the one that they lead to when they are read one by one. So once a whole body has come that is sent as chunks, this is done, has just the body that they carry, and took none of the bytes after it, wherever the cuts were (`reads`, for limits below 2^60, and for chunks without extensions and trailers).
+    ensures state { self.new ≡ follow self.old bytes.now }
+    ensures taken { result ≡ eaten self.old bytes.now }
+    ensures joined {
+        (limit : ℕ) (before : List ℕ) → self.old ≡ follow (start limit) before
+        → self.new ≡ follow (start limit) (before ++ bytes.now)
+    }
+    ensures reads {
+        (limit : ℕ) (before rest : List ℕ) (chunks : List (List ℕ × List ℕ)) → AreChunks chunks → length (carried chunks) ≤ limit
+        → limit < 2 ^ 60 → self.old ≡ follow (start limit) before → before ++ bytes.now ≡ sent chunks ++ rest
+        → (self.new ≡ state (carried chunks) limit 12 0 0) × (eaten (start limit) before + result ≡ length (sent chunks))
+    }
+
+Chunked: pub fn is_done(&self) -> bool
+Whether the whole body is there.
+    ensures { result ≡ eqb self.now.phase 12 }
+
+Chunked: pub fn is_refused(&self) -> bool
+Whether what came isn't in the chunked coding, or is more than the limits allow.
+    ensures { result ≡ (eqb self.now.phase 13 || eqb self.now.phase 14) }
+
+Chunked: pub fn is_too_large(&self) -> bool
+Whether it was refused because the body would be longer than the limit, or a chunk has 2^60 bytes or more.
+    ensures { result ≡ eqb self.now.phase 14 }
+
+Chunked: pub fn bytes(&self) -> &[u8]
+The body as far as it was read.
+    ensures { result.now ≡ self.now.body }
+
 ## rattle_ds::hashing
 
 Hashes that are the same on every machine and in every run, for the structures here that take a hash:

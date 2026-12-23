@@ -1,6 +1,6 @@
 # Catalog
 
-128 modules with 661 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
+129 modules with 667 public functions. Each function is proved never to panic, to finish, and to do what its contract says. Written by `scripts/catalog` from the source.
 
 The basic structures are in `std`, proved: `Vec`, `VecDeque`, `LinkedList`, `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet` and `BinaryHeap`.
 
@@ -145,6 +145,7 @@ The basic structures are in `std`, proved: `Vec`, `VecDeque`, `LinkedList`, `Has
 | [`csv`](src/csv.rt) | Tables as comma-separated values (CSV), after RFC 4180: `parse` and `write`. | `parse`, `write` |
 | [`html_escape`](src/html_escape.rt) | Text in HTML pages: `escape` makes a text safe to put into one, and `unescape` gives it back. | `escape`, `unescape` |
 | [`url`](src/url.rt) | The parts of a URL, and the names and values of its query. | `split`, `join`, `parse_query`, `write_query` |
+| [`chunked`](src/chunked.rt) | Reads a body in HTTP/1.1's chunked coding, from pieces of any size as they arrive. | `new`, `push`, `is_done`, `is_refused`, `is_too_large`, `bytes` |
 | [`hashing`](src/hashing.rt) | Hashes that are the same on every machine and in every run, for the structures here that take a hash: `bloom_filter`, `count_min` and `hyper_log_log`. | `hash_number`, `hash_bytes`, `place` |
 
 ## Geometry

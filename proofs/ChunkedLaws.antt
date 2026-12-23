@@ -1,0 +1,147 @@
+-- What the steps of a chunked body do together.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], cond, eqb, inl, inr, false, leb, length, ltb, refl, true, ℕ, ◌*◌, ◌^◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.rattle_ds.specs.Chunked use AllHex, AreChunks, IsChunk, State, carried, eaten, follow, hex_value, sent, state, step, value
+from native.List use length-append
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+pub follow_append : (s : State) (one two : List ℕ) → follow s (one ++ two) ≡ follow (follow s one) two
+follow_append s [] two = refl
+follow_append s (b ∷ one) two = follow_append (step s b) one two
+
+pub stays : (s : State) (byte : ℕ) → 12 ≤ s.phase → step s byte ≡ s
+stays s byte ended = let e : leb 12 s.phase ≡ true = grind only (ended) in grind_qf only (e)
+
+pub ended_follow : (s : State) (bytes : List ℕ) → 12 ≤ s.phase → follow s bytes ≡ s
+ended_follow s [] ended = refl
+ended_follow s (b ∷ rest) ended = ap (λ t. follow t rest) (stays s b ended) ∙ ended_follow s rest ended
+
+pub ended_eaten : (s : State) (bytes : List ℕ) → 12 ≤ s.phase → eaten s bytes ≡ 0
+ended_eaten s [] ended = refl
+ended_eaten s (b ∷ rest) ended = let e : leb 12 s.phase ≡ true = grind only (ended) in grind_qf only (e)
+
+pub eaten_next : (s : State) (byte : ℕ) (rest : List ℕ) → s.phase < 12 → eaten s (byte ∷ rest) ≡ 1 + eaten (step s byte) rest
+eaten_next s byte rest on = let e : leb 12 s.phase ≡ false = grind only (on) in grind only (e)
+
+pub eaten_append : (s : State) (one two : List ℕ) → eaten s (one ++ two) ≡ eaten s one + eaten (follow s one) two
+eaten_append s [] two = omega
+eaten_append s (b ∷ one) two = elim (let c : (s.phase < 12) ⊎ (12 ≤ s.phase) = omega in c) [
+    inl on ↦ let rest = eaten_append (step s b) one two in
+      omega only (eaten_next s b (one ++ two) on, eaten_next s b one on, rest)
+  | inr ended ↦
+      let after = ap (λ t. eaten t two) (ended_follow s (b ∷ one) ended) in
+      omega only (ended_eaten s (b ∷ (one ++ two)) ended, ended_eaten s (b ∷ one) ended, after, ended_eaten s two ended)
+  ]
+
+-- One byte of data, before the last and as the last.
+more : (b : List ℕ) (m l c x : ℕ) → 1 < l → step (state b m 4 l c) x ≡ state (b ++ [ x ]) m 4 (l - 1) c
+more b m l c x is = let e : leb l 1 ≡ false = grind only (is) in grind_qf only (e)
+
+last : (b : List ℕ) (m l c x : ℕ) → l ≤ 1 → step (state b m 4 l c) x ≡ state (b ++ [ x ]) m 5 0 c
+last b m l c x is = let e : leb l 1 ≡ true = grind only (is) in let z : l - 1 ≡ 0 = omega only (is) in grind_qf only (e, z)
+
+pub data_part : (b : List ℕ) (m l c : ℕ) (piece : List ℕ) → length piece < l
+    → follow (state b m 4 l c) piece ≡ state (b ++ piece) m 4 (l - length piece) c
+data_part b m l c [] some =
+  ap (λ b. state b m 4 l c) (sym (append-nil b)) ∙ ap (λ n. state (b ++ []) m 4 n c) (let e : l ≡ l - 0 = omega in e)
+data_part b m l c (x ∷ piece) some =
+  ap (λ t. follow t piece) (more b m l c x (omega only (some)))
+    ∙ data_part (b ++ [ x ]) m (l - 1) c piece (omega only (some))
+    ∙ ap (λ b. state b m 4 (l - 1 - length piece) c) (append_assoc b [ x ] piece)
+    ∙ ap (λ n. state (b ++ (x ∷ piece)) m 4 n c) (let e : l - 1 - length piece ≡ l - suc (length piece) = omega in e)
+
+pub data_part_eaten : (b : List ℕ) (m l c : ℕ) (piece : List ℕ) → length piece < l → eaten (state b m 4 l c) piece ≡ length piece
+data_part_eaten b m l c [] some = refl
+data_part_eaten b m l c (x ∷ piece) some =
+  eaten_next (state b m 4 l c) x piece (omega) ∙ ap (λ t. 1 + eaten t piece) (more b m l c x (omega only (some)))
+    ∙ ap (λ n. 1 + n) (data_part_eaten (b ++ [ x ]) m (l - 1) c piece (omega only (some))) ∙ omega
+
+-- All that is left of the data. If nothing is, it takes one byte, but no state that is reached has that.
+pub data_all : (b : List ℕ) (m l c : ℕ) (piece : List ℕ) → length piece ≡ l + (1 - l)
+    → (follow (state b m 4 l c) piece ≡ state (b ++ piece) m 5 0 c) × (eaten (state b m 4 l c) piece ≡ length piece)
+data_all b m l c [] all = absurd (omega only (all))
+data_all b m l c (x ∷ []) all =
+  (last b m l c x (omega only (all)), eaten_next (state b m 4 l c) x [] omega ∙ omega)
+data_all b m l c (x ∷ y ∷ piece) all =
+  let first = more b m l c x (omega only (all)) in
+  let rest = data_all (b ++ [ x ]) m (l - 1) c (y ∷ piece) (omega only (all)) in
+  (ap (λ t. follow t (y ∷ piece)) first ∙ rest.0 ∙ ap (λ b. state b m 5 0 c) (append_assoc b [ x ] (y ∷ piece)),
+   eaten_next (state b m 4 l c) x (y ∷ piece) omega ∙ ap (λ t. 1 + eaten t (y ∷ piece)) first ∙ ap (λ n. 1 + n) rest.1 ∙ omega)
+
+-- ---- A body that was sent is read
+
+grows : (n : ℕ) (digits : List ℕ) → n ≤ value n digits
+grows n [] = omega
+grows n (d ∷ digits) = let rest = grows (n * 16 + hex_value d) digits in omega only (rest)
+
+digit : (b : List ℕ) (m l c d : ℕ) → hex_value d < 16 → c < 16 → l < 72057594037927936
+    → step (state b m 0 l c) d ≡ state b m 0 (l * 16 + hex_value d) (c + 1)
+digit b m l c d hex few small =
+  let e : ltb (hex_value d) 16 ≡ true = grind only (hex) in
+  let f : leb 16 c ≡ false = grind only (few) in
+  let g : leb 72057594037927936 l ≡ false = grind only (small) in
+  grind_qf only (e, f, g)
+
+digits_read : (b : List ℕ) (m l c : ℕ) (digits : List ℕ) → AllHex digits → c + length digits ≤ 16 → value l digits < 2 ^ 60
+    → follow (state b m 0 l c) digits ≡ state b m 0 (value l digits) (c + length digits)
+digits_read b m l c [] all few small = ap (λ n. state b m 0 l n) (let e : c ≡ c + 0 = omega in e)
+digits_read b m l c (d ∷ digits) all few small =
+  let up = grows (l * 16 + hex_value d) digits in
+  ap (λ s. follow s digits) (digit b m l c d all.0 (omega only (few)) (omega only (up, small)))
+    ∙ digits_read b m (l * 16 + hex_value d) (c + 1) digits all.1 (omega only (few)) small
+    ∙ ap (λ n. state b m 0 (value (l * 16 + hex_value d) digits) n) (let e : c + 1 + length digits ≡ c + suc (length digits) = omega in e)
+
+size_ends : (b : List ℕ) (m l c : ℕ) → 0 < c → 0 < l → length b + l ≤ m → step (step (state b m 0 l c) 13) 10 ≡ state b m 4 l 0
+size_ends b m l c some more fits =
+  let e : eqb c 0 ≡ false = grind only (some) in
+  let one : step (state b m 0 l c) 13 ≡ state b m 3 l 0 = grind_qf only (e) in
+  let f : eqb l 0 ≡ false = grind only (more) in
+  let g : ltb (m - length b) l ≡ false = (let h : l ≤ m - length b = omega only (fits) in grind only (h)) in
+  let two : step (state b m 3 l 0) 10 ≡ state b m 4 l 0 = grind_qf only (f, g) in
+  ap (λ s. step s 10) one ∙ two
+
+-- One chunk, up to the start of the next one.
+abbrev one_chunk : (digits data_ : List ℕ) → List ℕ
+one_chunk digits data_ = digits ++ (13 ∷ 10 ∷ (data_ ++ [ 13, 10 ]))
+
+chunk_read : (b : List ℕ) (m : ℕ) (digits data_ : List ℕ) → IsChunk (digits, data_) → length b + length data_ ≤ m → m < 2 ^ 60
+    → follow (state b m 0 0 0) (one_chunk digits data_) ≡ state (b ++ data_) m 0 0 0
+chunk_read b m digits data_ (all, some, few, more_, size) fits small =
+  let n = length data_ in
+  let read = digits_read b m 0 0 digits all (omega only (few)) (omega only (size, fits, small)) in
+  let full = data_all b m n 0 data_ (omega only (more_)) in
+  follow_append (state b m 0 0 0) digits (13 ∷ 10 ∷ (data_ ++ [ 13, 10 ]))
+    ∙ ap (λ s. follow s (13 ∷ 10 ∷ (data_ ++ [ 13, 10 ])))
+        (read ∙ ap (λ l. state b m 0 l (0 + length digits)) size ∙ ap (λ c. state b m 0 n c) (let e : 0 + length digits ≡ length digits = omega in e))
+    ∙ ap (λ s. follow s (data_ ++ [ 13, 10 ])) (size_ends b m n (length digits) some more_ (omega only (fits)))
+    ∙ follow_append (state b m 4 n 0) data_ [ 13, 10 ]
+    ∙ ap (λ s. follow s [ 13, 10 ]) full.0
+
+chunk_first : (digits data_ : List ℕ) (chunks : List (List ℕ × List ℕ)) → sent ((digits, data_) ∷ chunks) ≡ one_chunk digits data_ ++ sent chunks
+chunk_first digits data_ chunks =
+  ap (λ l. digits ++ (13 ∷ 10 ∷ l)) (sym (append_assoc data_ [ 13, 10 ] (sent chunks)))
+    ∙ sym (append_assoc digits (13 ∷ 10 ∷ (data_ ++ [ 13, 10 ])) (sent chunks))
+
+-- What didn't end took everything.
+took_all : (s : State) (bytes : List ℕ) → (follow s bytes).phase < 12 → eaten s bytes ≡ length bytes
+took_all s [] on = refl
+took_all s (b ∷ rest) on = elim (let c : (s.phase < 12) ⊎ (12 ≤ s.phase) = omega in c) [
+    inl still ↦ eaten_next s b rest still ∙ ap (λ n. 1 + n) (took_all (step s b) rest on) ∙ omega
+  | inr ended ↦ absurd (let e = ap (λ t. t.phase) (ended_follow s (b ∷ rest) ended) in omega only (e, on, ended))
+  ]
+
+pub reads_from : (b : List ℕ) (m : ℕ) (chunks : List (List ℕ × List ℕ)) → AreChunks chunks → length b + length (carried chunks) ≤ m → m < 2 ^ 60
+    → (follow (state b m 0 0 0) (sent chunks) ≡ state (b ++ carried chunks) m 12 0 0) × (eaten (state b m 0 0 0) (sent chunks) ≡ length (sent chunks))
+reads_from b m [] are fits small = (ap (λ b. state b m 12 0 0) (sym (append-nil b)), refl)
+reads_from b m ((digits, data_) ∷ chunks) (is, are) fits small =
+  let s = state b m 0 0 0 in let one = one_chunk digits data_ in
+  let long = length-append data_ (carried chunks) in
+  let read = chunk_read b m digits data_ is (omega only (long, fits)) small in
+  let rest = reads_from (b ++ data_) m chunks are (omega only (length-append b data_, long, fits)) small in
+  let cut = chunk_first digits data_ chunks in
+  let whole = took_all s one (let e = ap (λ t. t.phase) read in omega only (e)) in
+  let after = ap (λ t. eaten t (sent chunks)) read ∙ rest.1 in
+  (ap (follow s) cut ∙ follow_append s one (sent chunks) ∙ ap (λ t. follow t (sent chunks)) read ∙ rest.0
+     ∙ ap (λ b. state b m 12 0 0) (append_assoc b data_ (carried chunks)),
+   ap (eaten s) cut ∙ eaten_append s one (sent chunks) ∙ omega only (whole, after, length-append one (sent chunks)) ∙ sym (ap length cut))

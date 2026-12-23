@@ -25,6 +25,7 @@ Everyday problems, each solved in a few steps with modules of this library. Look
 - [Pattern: find every date in a text](#pattern-find-every-date-in-a-text): `regex`
 - [Percentile of the last requests](#percentile-of-the-last-requests): `percentile`
 - [Playlist, or any list that a user puts in order](#playlist-or-any-list-that-a-user-puts-in-order): `linked_list`
+- [Read an upload that arrives in pieces](#read-an-upload-that-arrives-in-pieces)
 - [Read JSON, and say what is wrong with it](#read-json-and-say-what-is-wrong-with-it): `json`
 - [Reminders, timeouts and retries](#reminders-timeouts-and-retries): `timer_queue`
 - [Route a web address to its handler](#route-a-web-address-to-its-handler): `percent`, `trie`
@@ -704,6 +705,33 @@ None
 Finale
 Intro
 Waltz
+```
+
+## Read an upload that arrives in pieces
+
+Modules: `chunked`
+
+A network cuts data at any place, here even inside a size. `chunked` reads HTTP's chunked coding, and is proved to give the same body wherever the cuts are, and to leave alone what comes after it.
+
+```rust
+use rattle_ds::chunked::Chunked;
+
+let mut upload = Chunked::new(1000);
+for piece in ["1", "0\r\nsixteen", " letters", "!\r", "\n0\r\n\r", "\nGET /next"] {
+    let took = upload.push(piece.as_bytes());
+    println!("took {took} of {}, done: {}", piece.len(), upload.is_done());
+}
+println!("{}", String::from_utf8_lossy(upload.bytes()));
+```
+
+```text
+took 1 of 1, done: false
+took 10 of 10, done: false
+took 8 of 8, done: false
+took 2 of 2, done: false
+took 5 of 5, done: false
+took 1 of 10, done: true
+sixteen letters!
 ```
 
 ## Read JSON, and say what is wrong with it
